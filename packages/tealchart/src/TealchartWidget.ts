@@ -171,6 +171,7 @@ import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
+import { followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
 
@@ -328,6 +329,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Nanostores for imperative state access
   private _chartStore: ChartStore | null = null;
+  /** The newest bar time `_viewport` was last carried to by `_followLiveEdge`. */
+  private _liveEdgeBarTime: number | undefined;
 
   // Unified viewport controller for all panes (main + indicator)
   private _viewportController = new ViewportController();
@@ -791,6 +794,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             result.warnings,
             current.layoutId!,
             current.layoutName || DEFAULT_LAYOUT_NAME,
+            { coldStart: true },
           );
           // Sync layout selector UI
           this._ui?.setCurrentLayout(current.layoutId, current.layoutName || DEFAULT_LAYOUT_NAME);
@@ -855,6 +859,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._plots = [];
     this._drawings = [];
     this._viewport = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval));
+    this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
     this._scheduler.markDirty(DIRTY.DATA_LOAD);
     this._tealScriptManager?.setBars(normalizedBars);
   }
@@ -944,7 +949,10 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (!repair && normalizedBars.length > 0) {
           const vp = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval));
           this._viewport = vp;
+          this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
         }
+        // Repair history can run past the live bar; a following view moves with it.
+        if (repair) this._followLiveEdge();
 
         this._isLoadingBars = false;
         // Single dirty flag triggers atomic render of viewport + bars + empty plots
@@ -1088,16 +1096,6 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleNewBar(bar: Bar): void {
     const gapEvent = this._bars.length > 0 ? this._gapDetectionManager?.checkBarGap(bar.time) : null;
     const previousBarTime = this._bars.at(-1)?.time ?? 0;
-    // AGT-156: in auto scale mode a view showing the newest candle moves with each
-    // new bar by exactly its advance, so every candle shifts left one bar width and
-    // the newest keeps its x. A view scrolled into history stays put.
-    const followLiveEdge =
-      this._bars.length > 0 &&
-      bar.time > previousBarTime &&
-      this._viewport !== null &&
-      previousBarTime >= this._viewport.startTime &&
-      previousBarTime <= this._viewport.endTime &&
-      this._viewportController.isAutoScale('main');
 
     if (this._bars.length === 0) {
       this._bars.push(bar);
@@ -1140,28 +1138,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // The DIRTY.BARS mark below drives the single render for this tick.
     this._ui?.updateBar(bar, this._bars);
 
-    if (followLiveEdge && this._viewport) {
-      const shift = bar.time - previousBarTime;
-      this._viewport = {
-        ...this._viewport,
-        startTime: this._viewport.startTime + shift,
-        endTime: this._viewport.endTime + shift,
-      };
-      this._ui?.setViewport(this._viewport);
-    }
-
-    // Auto-scale: refit price axis if a new tick extends beyond visible range
-    if (this._viewportController.isAutoScale('main') && this._viewport) {
-      const fitted = this._viewportController.handleViewportChange(
-        this._viewport,
-        this._bars,
-        intervalToMs(this._interval),
-      );
-      if (fitted.priceMin !== this._viewport.priceMin || fitted.priceMax !== this._viewport.priceMax) {
-        this._viewport = fitted;
-        this._ui?.setViewport(fitted);
-      }
-    }
+    this._followLiveEdge();
 
     // Single render for this tick: BARS repaints the candle, LINES refreshes
     // the last-trade / order / position lines. The worker's PLOTS callback (if
@@ -1184,6 +1161,32 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._reportDatafeedRecovery('repair-start', gapEvent.reason);
       this._loadBars(false, this._barGapRepair);
     }
+  }
+
+  /**
+   * AGT-416: the live-edge rule (`viewport/liveEdge.ts`) for every change to the
+   * bars in view, not only a live tick. In auto scale mode a following view shifts
+   * by the newest bar's advance and the axis refits. Never under a drag or pinch:
+   * writing the widget's pre-gesture window there snapped the chart back, and the
+   * gesture's release re-bases `_liveEdgeBarTime` instead.
+   */
+  private _followLiveEdge(): void {
+    if (!this._viewport || this._ui?.isViewportGestureActive()) return;
+    const newestTime = this._bars.at(-1)?.time;
+    const previousNewestTime = this._liveEdgeBarTime;
+    this._liveEdgeBarTime = newestTime;
+    if (!this._viewportController.isAutoScale('main')) return;
+    const viewport = followLiveEdge(this._viewport, previousNewestTime, newestTime) ?? this._viewport;
+    const fitted = this._viewportController.handleViewportChange(viewport, this._bars, intervalToMs(this._interval));
+    if (
+      fitted.startTime === this._viewport.startTime &&
+      fitted.priceMin === this._viewport.priceMin &&
+      fitted.priceMax === this._viewport.priceMax
+    ) {
+      return;
+    }
+    this._viewport = fitted;
+    this._ui?.setViewport(fitted);
   }
 
   private _loadMoreBars(direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint): void {
@@ -1664,6 +1667,8 @@ export class TealchartWidget implements ITealchartWebWidget {
           intervalToMs(this._interval),
         );
         this._viewport = fitted;
+        // The user placed this window against the bars on screen now (AGT-416).
+        this._liveEdgeBarTime = this._bars.at(-1)?.time;
         if (fitted.priceMin !== viewport.priceMin || fitted.priceMax !== viewport.priceMax) {
           this._ui?.setViewport(fitted);
         }
@@ -4588,6 +4593,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     warnings: string[],
     _layoutId: string | number,
     _layoutName: string,
+    { coldStart = false }: { coldStart?: boolean } = {},
   ): void {
     if (warnings.length > 0) {
       this._logger?.warn(LogCategory.Layout, 'Layout load warnings', warnings);
@@ -4637,8 +4643,24 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._viewportController.disableAutoScale('main');
     }
 
-    // Apply viewport if saved (after symbol/interval change triggers bar load)
-    if (settings.viewport) {
+    // AGT-416: a startup restore keeps only the saved zoom and opens at the newest
+    // bar, as native does (AGT-148). The auto-saved window is absolute, so a reload
+    // hours later opened that far behind the market and never followed it.
+    if (coldStart && settings.viewport) {
+      const layoutIntervalMs = intervalToMs(settings.interval || this._interval);
+      this._viewportController.restoreAtLiveEdge(
+        (settings.viewport.endTime - settings.viewport.startTime) / layoutIntervalMs,
+      );
+      // Bars not loaded yet, or for an interval the layout just switched away from:
+      // their load restores from the view scale.
+      if (this._barsAreForRequestedMarket()) {
+        this._viewport = this._viewportController.handleBarsLoaded(this._bars, intervalToMs(this._interval));
+        this._liveEdgeBarTime = this._bars.at(-1)?.time;
+        this._ui?.setViewport(this._viewport);
+        this._requestHistoryForViewport();
+      }
+    } else if (settings.viewport) {
+      // Apply viewport if saved (after symbol/interval change triggers bar load)
       const vp = {
         startTime: settings.viewport.startTime,
         endTime: settings.viewport.endTime,

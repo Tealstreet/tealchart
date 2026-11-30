@@ -7,12 +7,6 @@ import type { Bar, Viewport } from '../../types';
  */
 export const NATIVE_REFOCUS_RECENTRE_WINDOW_MS = 150_000;
 
-/** The newest loaded bar is inside the window: the view is following the market. */
-export function isNativeViewportAtLiveEdge(viewport: Viewport | null, bars: readonly Bar[]): boolean {
-  const last = bars[bars.length - 1];
-  return Boolean(viewport && last && last.time >= viewport.startTime && last.time <= viewport.endTime);
-}
-
 /** The same width with the newest bar at its horizontal centre; null with no bars. */
 export function centreNativeViewportOnNewestBar(viewport: Viewport, bars: readonly Bar[]): Viewport | null {
   const last = bars[bars.length - 1];

@@ -710,6 +710,10 @@ export class TealchartWidgetUI {
     this.renderUserDrawingTextEditor(this.options.userDrawingState);
   }
 
+  isViewportGestureActive(): boolean {
+    return this.chartCore?.isViewportGestureActive() ?? false;
+  }
+
   /**
    * Update the legend for a real-time tick. The candle itself repaints via the
    * widget's DIRTY.BARS render (ChartCore reads the shared bar array), so this

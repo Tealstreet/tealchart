@@ -2,15 +2,16 @@ import type { Viewport } from '../../types';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { createNativeAutoScaleBars } from './nativeAutoScale';
 import {
   captureNativeDataLoadViewScale,
   createNativeViewportDataKey,
-  nativeViewportMarket,
+  followNativeLiveEdge,
   NATIVE_EMPTY_RENDER_VIEWPORT,
+  nativeViewportMarket,
   resolveNativeHistoryBackfillHint,
   resolveNativeRenderViewport,
   resolveNativeSharedViewportSyncTarget,
-  restoreNativeAutoOwnedViewportAcrossBars,
   restoreNativeDataLoadViewport,
   shouldRebaseNativeCandidateViewport,
   shouldResetNativeViewScalePricePadding,
@@ -101,12 +102,12 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMax: 160,
     };
 
-    const next = restoreNativeAutoOwnedViewportAcrossBars({
+    const next = followNativeLiveEdge({
+      autoOwned: true,
+      autoScaleBars: createNativeAutoScaleBars(bars),
       autoScaleEnabled: true,
       bars,
-      interval: '1',
       previousBars,
-      previousInterval: '1',
       viewport,
     });
 
@@ -129,12 +130,12 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMax: 160,
     };
 
-    const next = restoreNativeAutoOwnedViewportAcrossBars({
+    const next = followNativeLiveEdge({
+      autoOwned: true,
+      autoScaleBars: createNativeAutoScaleBars(bars),
       autoScaleEnabled: true,
       bars,
-      interval: '1',
       previousBars,
-      previousInterval: '1',
       viewport,
     });
 

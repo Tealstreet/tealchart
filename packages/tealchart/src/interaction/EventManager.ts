@@ -408,6 +408,11 @@ export class EventManager {
     return this.state.isDragging;
   }
 
+  /** A drag or pinch is moving the chart, so the widget must not write the viewport under it. */
+  isViewportGestureActive(): boolean {
+    return this.state.isDragging || this.pinchStartViewport !== null;
+  }
+
   /**
    * Cursor intent owned by the active gesture. While this returns a cursor,
    * hover/crosshair layers must not override it.

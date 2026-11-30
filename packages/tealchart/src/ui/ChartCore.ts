@@ -1969,6 +1969,10 @@ export class ChartCore {
     };
   }
 
+  isViewportGestureActive(): boolean {
+    return this.eventManager.isViewportGestureActive();
+  }
+
   canStartAnalysisSelection(): boolean {
     return !this.eventManager.getIsDragging() && !this.priceLineManager?.isDragging();
   }

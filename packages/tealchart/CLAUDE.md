@@ -984,21 +984,42 @@ or any other placement (a layout restore) ends it. A view scrolled into history
 IS recentred: the earlier rule (follow for 150 s only if the newest bar was in
 view at the background edge, #1552) left those stranded and was replaced.
 
-## Native rollover follow (`useNativeViewportRuntime`)
+## Live-edge follow, web + native (`viewport/liveEdge.ts`)
 
-An auto-owned native view (no manual viewport, no gesture) keeps its offset from
-the newest bar. So does a hand-placed one in auto scale mode while the newest
-candle is in view (AGT-156): `followNativeLiveEdgeByNewBars` shifts it by exactly
-the time the newest bar advanced, so the newest candle keeps its x, and refits
-the axis. Auto scale off, or newest candle out of view (scrolled into history),
-and the view stays put. Web does the same in `TealchartWidget._handleNewBar`. It must follow in the SAME render that brings the new bars:
-the bars the settled window belongs to are state (`autoFollow`), and a changed
-`bars` updates the window during render, so React re-runs the render before
-committing and no commit pairs the new bars with the old window. It used to
-follow from a layout effect, which committed one frame of the old range at every
-rollover (AGT-90). The shared viewport is written in that commit's layout phase.
-`nativeRolloverViewport.test.tsx` records each commit and fails on the old shape.
-A new market's first bars only rebase; the data-load restore frames them.
+ONE rule, applied to every change of the bars in view (AGT-156, AGT-416). A view
+is following when the newest bar it was last drawn against is inside its window.
+When the newest bar advances (rollover, a resumed stream that skipped bars, gap
+repair or a backfill that runs past the live bar), `followLiveEdge` shifts it by
+exactly that advance: the zoom stays and the newest candle keeps its x. Prepends,
+ticks to the bar in progress and views scrolled into history leave the window
+alone. In auto scale mode the axis refits on EVERY bars change, ticks included.
+A hand-placed view follows only in auto scale mode; a native auto-owned view is
+the chart's own placement and always follows.
+
+The earlier fixes held one path each, and that is why they kept regressing: web
+followed only inside `_handleNewBar`, and native refitted a hand-placed view only
+when a new bar printed. So a gap repair newer than the live bar never moved the
+web view, and a native live candle ran off the plot within its bar. Route a new
+bars-changing path through this rule rather than adding another shift.
+
+- **Web** (`TealchartWidget._followLiveEdge`): `_liveEdgeBarTime` is the newest
+  bar the window was carried to, reset on each data load and re-based by
+  `onViewportChange` (the user placed the window). Nothing writes the viewport
+  under a drag or pinch (`isViewportGestureActive`). The widget's copy is the
+  pre-gesture window, and pushing it snapped the chart back on every tick.
+- **Native** (`followNativeLiveEdge`): runs in the SAME render that brings the
+  bars. The bars the settled window belongs to are state (`autoFollow`), and a
+  changed `bars` updates the window during render, so React re-runs the render
+  before committing and no commit pairs new bars with the old window. A layout
+  effect committed one frame of the old range at every rollover (AGT-90).
+  `nativeRolloverViewport.test.tsx` records each commit and fails on that shape.
+  A new market's first bars only rebase; the data-load restore frames them.
+- **Web cold start**: `_loadLayoutFromAdapter` passes `{ coldStart: true }`, and
+  the auto-saved layout keeps only its zoom (`ViewportController.restoreAtLiveEdge`),
+  measured at the layout's interval. It lands at the newest bar with the
+  fresh-load right padding. The absolute window reopened hours behind the market,
+  where the follow rule correctly never engages. A layout the user picks still
+  restores its absolute window. Native's cold launch is below (centred, AGT-148).
 
 ## Native interval switch (`withNativeLiveEdgeViewScale`)
 

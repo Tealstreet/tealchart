@@ -13,6 +13,7 @@ import type { Bar, Viewport, ViewScaleState } from '../types';
 
 import { TealchartRenderer } from '../TealchartRenderer';
 import { AutoScaleManager } from './AutoScaleManager';
+import { createLiveEdgeViewScale } from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
 
 export class ViewportController {
@@ -52,6 +53,14 @@ export class ViewportController {
     vp = this._autoScaleManager.applyToViewport(vp, bars);
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
+  }
+
+  /**
+   * Keep `visibleBarCount` candles and nothing else: the next `handleBarsLoaded`
+   * lands at the newest bar with the fresh-load right padding and a fitted axis.
+   */
+  restoreAtLiveEdge(visibleBarCount: number): void {
+    this._viewScale = createLiveEdgeViewScale(visibleBarCount);
   }
 
   /**
