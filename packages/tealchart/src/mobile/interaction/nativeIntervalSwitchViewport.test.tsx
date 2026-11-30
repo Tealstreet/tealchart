@@ -414,4 +414,34 @@ describe('native market switch placement (AGT-416)', () => {
     expect(result.current.viewport.endTime).toBe(saved.endTime);
     expect((result.current.viewport.endTime - result.current.viewport.startTime) / HOUR).toBeCloseTo(60, 6);
   });
+
+  // CodeRabbit on 4f4acc4f: the queued layout window lost its saved price range (auto
+  // scale off) and could fall into the 1,500-bar market-switch recentre.
+  it('lands a queued picked layout with auto scale off on its saved price range', () => {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' }, false);
+    const priced = { ...saved, priceMin: 10, priceMax: 20 };
+    act(() => {
+      result.current.applyNativeViewport(priced, {
+        autoScaleEnabled: false,
+        fitPriceToBars: true,
+        windowInterval: '60',
+      });
+    });
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [...hours], interval: '60' }));
+
+    expect(result.current.viewport).toMatchObject(priced);
+  });
+
+  it('restores a queued picked layout far back in history at its saved window, never recentred', () => {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    const far = { startTime: NOW - 3060 * HOUR, endTime: NOW - 3000 * HOUR, priceMin: 1, priceMax: 2 };
+    act(() => {
+      result.current.applyNativeViewport(far, { fitPriceToBars: true, windowInterval: '60' });
+    });
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [...hours], interval: '60' }));
+
+    expect(result.current.viewport).toMatchObject({ startTime: far.startTime, endTime: far.endTime });
+  });
 });

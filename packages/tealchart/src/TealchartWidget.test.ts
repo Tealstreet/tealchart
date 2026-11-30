@@ -5156,6 +5156,111 @@ describe('TealchartWidget', () => {
       expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
     });
 
+    // Review of #1570 (fourth BLOCK): after a failed load no load is in flight, but the
+    // bars on screen are still the previous timeframe's. A picked layout on the new one
+    // was written over them, and the next switch measured its 60h window in 1m bars.
+    it("queues a picked layout's window while the bars on screen are another timeframe's", () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('history unavailable');
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout(
+        { ...internals._getCurrentSettings(), interval: '60' as ResolutionString, viewport: saved },
+        [],
+        'picked',
+        'Picked',
+      );
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(700, 5 * MINUTE), {});
+
+      const viewport = internals._viewport!;
+      expect(viewport.endTime).toBe(saved.endTime);
+      expect((viewport.endTime - viewport.startTime) / (5 * MINUTE)).toBeCloseTo(60, 6);
+      widget.remove();
+    });
+
+    // CodeRabbit on 4f4acc4f: a queued picked layout lost its saved price range (auto
+    // scale off), fell into the 1,500-bar market-switch recentre, and outlived a newer
+    // layout applied directly.
+    function pickLayout(widget: TealchartWidget, saved: Viewport, overrides: Partial<ChartSettings> = {}) {
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      internals._handleLoadLayout({ ...internals._getCurrentSettings(), viewport: saved, ...overrides }, [], 'p', 'P');
+    }
+
+    it('lands a queued picked layout with auto scale off on its saved price range', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 10, priceMax: 20 };
+      pickLayout(widget, saved, { interval: '60' as ResolutionString, autoScale: false });
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport).toMatchObject(saved);
+      widget.remove();
+    });
+
+    it('restores a queued picked layout far back in history at its saved window, never recentred', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const saved = { startTime: NOW - 3060 * HOUR, endTime: NOW - 3000 * HOUR, priceMin: 1, priceMax: 2 };
+      pickLayout(widget, saved, { interval: '60' as ResolutionString });
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport).toMatchObject({ startTime: saved.startTime, endTime: saved.endTime });
+      widget.remove();
+    });
+
+    it('lets a layout applied directly replace an older queued one', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      pickLayout(widget, { startTime: NOW - 9 * HOUR, endTime: NOW - 8 * HOUR, priceMin: 1, priceMax: 2 });
+      datafeed._getBarsErrCb?.('history unavailable');
+      const later = { startTime: NOW - 4 * HOUR, endTime: NOW - 3 * HOUR, priceMin: 1, priceMax: 2 };
+      pickLayout(widget, later);
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(700, 5 * MINUTE), {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(later.endTime);
+      widget.remove();
+    });
+
+    it('refits auto scale when a history prepend fills the visible window', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const T = NOW - 1000 * MINUTE;
+      completeInit(datafeed, makeBars(300, T + 300 * MINUTE, MINUTE));
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: T + 50 * MINUTE, endTime: T + 110 * MINUTE, priceMin: 1, priceMax: 2 });
+      const internals = widget as unknown as Internals & { _loadMoreBars: (direction: 'left') => void };
+      internals._loadMoreBars('left');
+      const older = makeBars(300, T, MINUTE);
+      datafeed._getBarsCb?.(older, {});
+
+      const inView = older.filter((bar) => bar.time >= T + 50 * MINUTE && bar.time <= T + 110 * MINUTE);
+      const viewport = internals._viewport!;
+      expect(viewport.startTime).toBe(T + 50 * MINUTE);
+      expect(viewport.priceMin).toBeLessThanOrEqual(Math.min(...inView.map((bar) => bar.low)));
+      expect(viewport.priceMax).toBeGreaterThanOrEqual(Math.max(...inView.map((bar) => bar.high)));
+      widget.remove();
+    });
+
     // Review A on 38a6d100 found these two guards untested: dropping either passed the suite.
     it('keeps the pending placement through an empty response and the next switch', () => {
       const datafeed = createMockDatafeed();
