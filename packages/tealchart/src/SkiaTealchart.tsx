@@ -20,6 +20,7 @@ import type {
 } from './drawings';
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
+import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
 import type { NativeAnalysisSelectorHandle } from './mobile/render/NativeAnalysisSelectorOverlay';
@@ -88,6 +89,7 @@ import {
 } from './drawings';
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
+import { createBarSlotGrid } from './interaction/crosshairSnap';
 import { isNativeGestureControlPoint } from './mobile/interaction/nativeGestureControlZones';
 import {
   createNativePaneGeometrySignature,
@@ -197,7 +199,6 @@ import { DEFAULT_MARGINS } from './types';
 import { normalizeResolution } from './utils/normalizeResolution';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from './utils/priceAxisTagSizing';
 import { IDLE_PANE_MAXIMIZE_STATE, togglePaneMaximize } from './utils/paneMaximize';
-import { intervalToMs } from './viewport/viewScale';
 
 const STATIC_TOP_BAR_HEIGHT = 36;
 const TRADE_LABEL_HEIGHT = 18;
@@ -1319,6 +1320,15 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const nativeRenderBars = nativeRenderSnapshot.bars;
   const nativeRenderHasDataViewport = nativeRenderSnapshot.hasDataViewport;
   const nativeRenderInterval = nativeRenderSnapshot.interval;
+  const {
+    intervalMs: barSlotIntervalMs,
+    months: barSlotMonths,
+    anchorTime: barSlotAnchorTime,
+  } = createBarSlotGrid(nativeRenderInterval, nativeRenderBars.at(-1)?.time);
+  const nativeBarSlotGrid = useMemo<BarSlotGrid>(
+    () => ({ intervalMs: barSlotIntervalMs, months: barSlotMonths, anchorTime: barSlotAnchorTime }),
+    [barSlotAnchorTime, barSlotIntervalMs, barSlotMonths],
+  );
   const nativeRenderLiveMarket = nativeRenderSnapshot.liveMarket;
   const nativeRenderPriceLines = nativeRenderSnapshot.priceLines;
   const nativeRenderProjection = nativeRenderSnapshot.projection;
@@ -2298,7 +2308,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   useNativeCrossHairEvents({
     crosshair,
     frame: hasDataViewport ? frame : null,
-    intervalMs: intervalToMs(nativeRenderInterval),
+    barSlotGrid: nativeBarSlotGrid,
     onCrossHairMoved: handleNativeCrossHairMoved,
     pricePrecision: nativePricePrecision,
     sharedViewport,
@@ -2326,7 +2336,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     frame,
     hasContextMenu: hasNativeContextMenu,
     hasDataViewport: hasDataViewport && !nativeAnalysisSelectionActive,
-    intervalMs: intervalToMs(nativeRenderInterval),
+    barSlotGrid: nativeBarSlotGrid,
     leftToolRailLayout,
     orderDragState,
     orderDragZones,
@@ -2499,7 +2509,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
                 gridColor={gridColor}
                 hasDataViewport={nativeRenderHasDataViewport}
                 hasContextMenu={hasNativeContextMenu}
-                intervalMs={intervalToMs(nativeRenderInterval)}
+                barSlotGrid={nativeBarSlotGrid}
                 indicatorPaneInfo={nativeIndicatorPaneInfo}
                 indicatorPlots={nativeIndicatorPlots}
                 indicatorDrawings={nativeIndicatorDrawings}

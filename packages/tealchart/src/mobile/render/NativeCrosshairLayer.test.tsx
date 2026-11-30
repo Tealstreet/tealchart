@@ -4,6 +4,7 @@ import type { RenderOptions } from '../../types';
 import { matchFont, RoundedRect } from '@shopify/react-native-skia';
 import { describe, expect, it } from 'vitest';
 
+import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import {
   resolveNativeCrosshairContextMenuButtonLayout,
   resolveNativeCrosshairPriceLabelLayout,
@@ -71,7 +72,7 @@ function renderCrosshair(hasContextMenu = false) {
     },
     frame,
     hasContextMenu,
-    intervalMs: 60_000,
+    barSlotGrid: createBarSlotGrid('1'),
     options: { crosshairColor: '#888888', backgroundColor: '#131722' } as RenderOptions,
     pricePrecision: 0.1,
     sharedViewport,

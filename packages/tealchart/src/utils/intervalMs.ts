@@ -12,6 +12,11 @@ function monthsInResolution(normalized: string): number {
   return months && Number(months[1]) > 0 ? Number(months[1]) : 0;
 }
 
+/** Calendar months per bar for a month resolution (`1M`, `3M`), or 0 for anything else. */
+export function resolutionMonths(resolution: ResolutionInput): number {
+  return monthsInResolution(normalizeResolution(resolution));
+}
+
 /**
  * When the bar that opened at `barTimeMs` closes. A month bar closes on the
  * same day N calendar months later — the 1st 00:00 UTC for the venues' UTC

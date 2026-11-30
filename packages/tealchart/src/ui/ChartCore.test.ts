@@ -12,6 +12,7 @@ import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR } from '../constants';
+import { crosshairCandleCentreCases, cursorOffsetsAround } from '../test/crosshairCandleCentreCases';
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings';
 import { DIRTY } from '../rendering/RenderScheduler';
@@ -27,6 +28,7 @@ interface EventManagerCallbackProbe {
   onDrawingDragCancel?: (source: 'mouse' | 'touch') => void;
   onCrossHairMoved?: (x: number, y: number) => void;
   onCrosshairRender?: () => void;
+  snapCrosshairPoint?: (x: number, y: number) => { x: number; y: number };
   onCursorChange?: (cursor: string) => void;
   onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }) => void;
   isOverInteractiveElement?: (x: number, y: number) => boolean;
@@ -2644,4 +2646,104 @@ describe('ChartCore host-rendered context menu', () => {
 
     core.dispose();
   });
+});
+
+// AGT-417: the vertical crosshair snapped to candles but not always to the body
+// centre. Both are read off the same recorded canvas calls, in device pixels.
+describe('ChartCore crosshair lands on the candle body centre', () => {
+  const margins = { top: 10, right: 58, bottom: 28, left: 0 };
+  const width = 800;
+  const height = 600;
+
+  afterEach(() => {
+    clearChartStoreCache();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+  });
+
+  it.each(crosshairCandleCentreCases().map((testCase) => [testCase.name, testCase] as const))(
+    '%s',
+    async (_name, testCase) => {
+      type Call = { op: string; args: number[] };
+      const calls: Call[] = [];
+      const record =
+        (op: string) =>
+        (...args: number[]) => {
+          calls.push({ op, args });
+        };
+      stubCanvasContext({
+        moveTo: record('moveTo'),
+        lineTo: record('lineTo'),
+        stroke: record('stroke'),
+        fillRect: record('fillRect'),
+      });
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        cb(0);
+        return 0;
+      });
+      vi.stubGlobal('cancelAnimationFrame', () => {});
+      vi.stubGlobal('devicePixelRatio', testCase.devicePixelRatio);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+
+      const { ChartCore } = await import('./ChartCore');
+      const core = new ChartCore({
+        container,
+        width,
+        height,
+        margins,
+        interval: testCase.interval as never,
+        renderOptions: { showVolume: false },
+      });
+      core.setBars(testCase.bars);
+      core.setViewport(testCase.viewport);
+      calls.length = 0;
+      core.paint(DIRTY.FULL);
+
+      // A candle is its wick (moveTo/lineTo at one x, strictly inside the pane)
+      // followed by its body's fillRect.
+      const bodyCentres: number[] = [];
+      for (let i = 0; i + 3 < calls.length; i += 1) {
+        const [move, line, stroke, body] = calls.slice(i, i + 4);
+        if (move.op !== 'moveTo' || line.op !== 'lineTo' || stroke.op !== 'stroke' || body.op !== 'fillRect') continue;
+        if (move.args[0] !== line.args[0] || move.args[1] <= margins.top) continue;
+        const wickX = move.args[0];
+        if (wickX < margins.left || wickX > width - margins.right) continue;
+        const [bodyX, , bodyWidth] = body.args;
+        expect(bodyX + bodyWidth / 2).toBeCloseTo(wickX, 9);
+        bodyCentres.push(wickX);
+      }
+      expect(bodyCentres.length).toBeGreaterThan(3);
+
+      const eventManager = eventManagerInstances.at(-1)!;
+      const snap = eventManager.callbacks.snapCrosshairPoint!;
+      const y = height / 3;
+      const dpr = testCase.devicePixelRatio;
+      const misses: string[] = [];
+      bodyCentres.forEach((centre, index) => {
+        for (const offset of cursorOffsetsAround(bodyCentres, index)) {
+          const point = snap(centre + offset, y);
+          calls.length = 0;
+          eventManager.callbacks.onCrossHairMoved?.(point.x, point.y);
+          eventManager.callbacks.onCrosshairRender?.();
+          const vertical = calls.find(
+            (call, callIndex) =>
+              call.op === 'moveTo' &&
+              call.args[1] === margins.top &&
+              calls[callIndex + 1]?.op === 'lineTo' &&
+              calls[callIndex + 1].args[0] === call.args[0],
+          );
+          const drawnX = vertical?.args[0] ?? Number.NaN;
+          if (!(Math.abs(drawnX * dpr - centre * dpr) < 1e-6)) {
+            misses.push(
+              `cursor ${(centre + offset).toFixed(2)}: crosshair ${(drawnX * dpr).toFixed(3)} != body ${(centre * dpr).toFixed(3)} device px`,
+            );
+          }
+        }
+      });
+      expect(misses.slice(0, 5)).toEqual([]);
+
+      core.dispose();
+    },
+  );
 });

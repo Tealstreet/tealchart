@@ -1,9 +1,10 @@
 import type { SharedValue } from 'react-native-reanimated';
+import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativePaneRangeOverrides } from '../render/nativePaneRangeOverride';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 
-import { snapPriceToTick, snapTimeToInterval } from '../../interaction/crosshairSnap';
+import { snapPriceToTick, snapTimeToBarSlot } from '../../interaction/crosshairSnap';
 import { getNativePaneAtY } from '../render/nativeChartFrame';
 import { getNativePriceGridSlot, NATIVE_INDICATOR_PANE_MIN_LABEL_SPACING } from '../render/nativeGridSlots';
 import { resolveNativePaneRange } from '../render/nativePaneRangeOverride';
@@ -12,6 +13,7 @@ import {
   formatNativeTradeLinePriceWorklet,
   getNativeTradeLinePriceDecimalsWorklet,
 } from '../render/nativePriceFormat';
+import { sharedTimeToNativeX } from '../render/nativeSharedViewport';
 import {
   NATIVE_PRICE_AXIS_LANE_LEFT_INSET,
   NATIVE_PRICE_AXIS_LANE_RIGHT_INSET,
@@ -173,23 +175,22 @@ export function resolveNativeCrosshairSnappedTime(
   frame: NativeChartFrame,
   sharedViewport: NativeViewportSharedValues,
   crosshairX: number,
-  intervalMs: number,
+  barSlotGrid: BarSlotGrid,
 ): number {
   'worklet';
-  return snapTimeToInterval(nativeCrosshairXToTime(crosshairX, sharedViewport, frame), intervalMs);
+  return snapTimeToBarSlot(nativeCrosshairXToTime(crosshairX, sharedViewport, frame), barSlotGrid);
 }
 
 export function resolveNativeCrosshairSnappedX(
   frame: NativeChartFrame,
   sharedViewport: NativeViewportSharedValues,
   crosshairX: number,
-  intervalMs: number,
+  barSlotGrid: BarSlotGrid,
 ): number {
   'worklet';
-  const timeRange = sharedViewport.endTime.value - sharedViewport.startTime.value;
-  if (timeRange === 0 || frame.contentWidth === 0) return frame.contentLeft + frame.contentWidth / 2;
-  const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshairX, intervalMs);
-  return frame.contentLeft + ((time - sharedViewport.startTime.value) / timeRange) * frame.contentWidth;
+  // The candle layer's own projection, so the line cannot drift off the body centre.
+  const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshairX, barSlotGrid);
+  return sharedTimeToNativeX(time, sharedViewport, frame);
 }
 
 export function resolveNativeCrosshairContextMenuButtonLayout(

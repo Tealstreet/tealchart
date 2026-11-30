@@ -3,6 +3,7 @@ import type { NativeChartCanvasLayersProps } from './NativeChartCanvasLayers';
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 
 const layerRenders = vi.fn();
@@ -52,7 +53,7 @@ const props = {
   gridColor: '#222831',
   hasDataViewport: true,
   hasContextMenu: false,
-  intervalMs: 60_000,
+  barSlotGrid: createBarSlotGrid('1'),
   indicatorPaneInfo: {},
   indicatorPlots: [],
   indicatorTotalBarCount: 0,

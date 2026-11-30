@@ -1,5 +1,6 @@
 import type { GestureType } from 'react-native-gesture-handler';
 import type { SharedValue } from 'react-native-reanimated';
+import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { Viewport } from '../../types';
 import type { NativePaneDividerBand, NativePaneHeight } from './nativePaneDivider';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
@@ -79,7 +80,7 @@ export interface NativeChartGestureRuntimeInput {
   frame: NativeChartFrame | null;
   hasContextMenu?: boolean;
   hasDataViewport: boolean;
-  intervalMs: number;
+  barSlotGrid: BarSlotGrid;
   leftToolRailLayout: NativeLeftToolRailLayout | null;
   orderDragState: NativeOrderDragInteractionState;
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
@@ -177,7 +178,7 @@ export function useNativeChartGestureRuntime({
   frame,
   hasContextMenu = false,
   hasDataViewport,
-  intervalMs,
+  barSlotGrid,
   leftToolRailLayout,
   orderDragState,
   orderDragZones,
@@ -397,7 +398,7 @@ export function useNativeChartGestureRuntime({
       drawingSelectionEnabled,
       frame: dataFrame,
       hasContextMenu,
-      intervalMs,
+      barSlotGrid,
       onCanvasClick: stableOnCanvasClick,
       onContextMenuTap: stableOnContextMenuTap,
       onDrawingPlacementTap: stableOnDrawingTap,
@@ -421,7 +422,7 @@ export function useNativeChartGestureRuntime({
     drawingInputEnabled,
     drawingSelectionEnabled,
     hasContextMenu,
-    intervalMs,
+    barSlotGrid,
     orderDragZones,
     pricePrecision,
     sharedViewport,
