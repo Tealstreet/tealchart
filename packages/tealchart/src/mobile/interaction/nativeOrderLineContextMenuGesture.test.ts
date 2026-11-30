@@ -135,6 +135,18 @@ describe('native order-line context menu long-press', () => {
     expect(gesture.config.maxDistance).toBe(NATIVE_TAP_MAX_DISTANCE);
   });
 
+  // Sam's rule: a long-press acts when the hold threshold is reached, finger still down, never on release.
+  it('opens at activation, with the finger still down, and has nothing that waits for the lift', () => {
+    const { gesture, onOpen } = setup();
+    gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    gesture.handlers.onStart({ x: 60, y: centerY });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(gesture.handlers.onEnd).toBeUndefined();
+    expect(gesture.handlers.onTouchesUp).toBeUndefined();
+    gesture.handlers.onFinalize();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
   it('opens the menu for a long-press on a limit line label, at the press point', () => {
     const { gesture, onOpen } = setup();
     const accepted = stateManager();
@@ -168,6 +180,12 @@ describe('native order-line context menu long-press', () => {
       { rows: [lineRow(), { objectType: 'order', objectId: 'order-1', price, x1: 150, x2: 170 }], x: 160, y: centerY },
       // Only an order's line has a menu, whatever a row claims.
       { rows: [lineRow({ objectType: 'position' })], x: 140, y: centerY },
+      // Below the main pane: a line at its bottom edge is not under a finger on the time axis.
+      {
+        rows: [lineRow({ price: 64_000 - (2_000 * (frame.mainPane.height - 4)) / frame.mainPane.height })],
+        x: 140,
+        y: frame.mainPane.top + frame.mainPane.height + 10,
+      },
       // A line priced just above the main pane is not under a finger at the pane's top edge.
       { rows: [lineRow({ price: 64_000 + (2_000 * 4) / frame.mainPane.height })], x: 140, y: frame.mainPane.top + 2 },
     ];

@@ -60,12 +60,17 @@ export function findNativeOrderLineContextMenuRow({
   if (labelOrTag) return labelOrTag.objectType === 'order' && labelOrTag.contextMenu ? labelOrTag : null;
 
   // Off every label: the nearest menu line whose band holds the point; on a tie, the one drawn on top.
+  // A press outside the main pane (a study pane, the time axis) is never on a main-pane line.
+  if (!isNativeYInMainPane(y, frame)) return null;
   let nearest: NativeTradeLineRow | null = null;
   let nearestDistance = Infinity;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     if (row.objectType !== 'order' || !row.contextMenu) continue;
-    if (x < (row.contextMenuX1 ?? row.x1 ?? frame.contentLeft) || x > (row.contextMenuX2 ?? row.x2 ?? frame.priceAxisHitLeft))
+    if (
+      x < (row.contextMenuX1 ?? row.x1 ?? frame.contentLeft) ||
+      x > (row.contextMenuX2 ?? row.x2 ?? frame.priceAxisHitLeft)
+    )
       continue;
     const lineY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
     if (!isNativeYInMainPane(lineY, frame)) continue;

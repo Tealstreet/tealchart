@@ -1314,8 +1314,11 @@ web's row hit rect) runs simultaneously with the order drag; moving past tap
 distance fails it, and opening it retires that touch's drag so the order cannot
 move afterwards. Taps and drags still hit the label box only; a label, price
 tag or action button under the finger keeps the point. Only the label opening
-it was a live bug: a finger lands on the line, and nothing happened. A click re-reads the live line,
-and an open menu closes when its line loses the menu.
+it was a live bug: a finger lands on the line, and nothing happened. It opens at
+activation (`onStart`, 500ms, finger still down), never on release, and only
+then calls `SkiaTealchart`'s `onOrderLineContextMenuOpen`, once, for host
+feedback such as a haptic; a long-press on no menu line never calls it. A click
+re-reads the live line, and an open menu closes when its line loses the menu.
 
 `rendering/priceLineLayout.ts` is the shared measurement/collision/clipping pass.
 `TealchartRenderer.computeExternalPriceLineLabelBounds` supplies existing

@@ -280,6 +280,12 @@ export interface SkiaTealchartProps {
   renderContextMenu?: (context: ContextMenuRenderContext) => ReactNode | NativeContextMenuRenderResult;
   /** Called when anything but the host dismisses a host-rendered menu. */
   onContextMenuClose?: () => void;
+  /**
+   * Called once, as a long-press opens an order line's menu: at activation, the
+   * finger still down - the moment a host gives feedback, such as a haptic. A
+   * long-press on no menu line never calls it.
+   */
+  onOrderLineContextMenuOpen?: (orderLineId: string) => void;
   onViewportChange?: (viewport: Viewport) => void;
   onIntervalChange?: (interval: string) => void;
   onSymbolClick?: () => void;
@@ -322,6 +328,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onAnalysisRequest,
     renderContextMenu,
     onContextMenuClose,
+    onOrderLineContextMenuOpen,
     onViewportChange,
     onIntervalChange,
     onSymbolClick,
@@ -1948,8 +1955,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         items,
         orderLineId: objectId,
       });
+      onOrderLineContextMenuOpen?.(objectId);
     },
-    [findNativeOrderLine],
+    [findNativeOrderLine, onOrderLineContextMenuOpen],
   );
   // An order that filled or went pending under its open menu takes the menu with it.
   useEffect(() => {
