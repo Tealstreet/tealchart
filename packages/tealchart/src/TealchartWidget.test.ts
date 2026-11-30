@@ -5306,6 +5306,31 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    // CodeRabbit on 7b22494f: after a picked layout's load fails, a pan is the user's
+    // newer intent. The pin kept the layout window and threw the pan away on the next switch.
+    it('lets a pan after a failed layout load win the next switch', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      pickLayout(
+        widget,
+        { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 },
+        { interval: '60' as ResolutionString },
+      );
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('history unavailable');
+      const panned = { startTime: NOW - 300 * MINUTE, endTime: NOW - 240 * MINUTE, priceMin: 1, priceMax: 2 };
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(panned);
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(700, 5 * MINUTE), {});
+
+      const viewport = (widget as unknown as Internals)._viewport!;
+      expect(viewport.endTime).toBe(panned.endTime);
+      expect((viewport.endTime - viewport.startTime) / (5 * MINUTE)).toBeCloseTo(60, 6);
+      widget.remove();
+    });
+
     // Review A on 38a6d100 found these two guards untested: dropping either passed the suite.
     it('keeps the pending placement through an empty response and the next switch', () => {
       const datafeed = createMockDatafeed();

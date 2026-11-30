@@ -482,4 +482,26 @@ describe('native market switch placement (AGT-416)', () => {
     expect(result.current.viewport.endTime).toBe(saved.endTime);
     expect(result.current.viewport.priceMax).toBeGreaterThan(20);
   });
+
+  // CodeRabbit on 7b22494f: a pan after a picked layout's load failed is the user's newer
+  // intent, so the next switch measures it instead of the pinned layout window.
+  it('lets a pan after a failed layout load win the next switch', () => {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    act(() => {
+      result.current.applyNativeViewport(saved, { fitPriceToBars: true, windowInterval: '60' });
+    });
+    act(() => rerender({ bars: [], interval: '60' }));
+    const panned = { startTime: NOW - 300 * MINUTE, endTime: NOW - 240 * MINUTE, priceMin: 1, priceMax: 2 };
+    act(() => {
+      result.current.beginNativeViewportInteraction();
+      result.current.commitPanViewport(panned);
+      result.current.cancelNativeViewportInteraction();
+    });
+    act(() => rerender({ bars: [], interval: '5' }));
+    act(() => rerender({ bars: [...fiveMinutesNow], interval: '5' }));
+
+    const viewport = result.current.viewport;
+    expect(viewport.endTime).toBe(panned.endTime);
+    expect((viewport.endTime - viewport.startTime) / (5 * MINUTE)).toBeCloseTo(60, 6);
+  });
 });
