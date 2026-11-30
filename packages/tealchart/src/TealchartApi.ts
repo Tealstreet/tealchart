@@ -46,6 +46,8 @@ import {
   OemsActionCallback,
   OemsActionResult,
   OemsPriceActionCallback,
+  OrderLineContextMenuItem,
+  OrderLineContextMenuItemClickCallback,
   OrderLineLengthUnit,
   OrderLineOptions,
   OrderLineRenderData,
@@ -979,6 +981,7 @@ export class TealchartApi {
       modifyTooltip: 'Modify',
       brackets: null,
       partialEnabled: false,
+      contextMenuItems: [],
     };
 
     // Callbacks (not part of render data)
@@ -994,6 +997,7 @@ export class TealchartApi {
     let _onSLMove: OemsPriceActionCallback | null = null;
     let _onTPMoveEnd: OemsPriceActionCallback | null = null;
     let _onSLMoveEnd: OemsPriceActionCallback | null = null;
+    let _onContextMenuItemClick: OrderLineContextMenuItemClickCallback | null = null;
 
     // Minted once, not per render-data read: they delegate through the mutable
     // `let` above, so a stable wrapper still calls whatever is assigned now, and
@@ -1356,6 +1360,22 @@ export class TealchartApi {
         return this;
       },
 
+      // TEALSTREET: Context menu (right-click / long-press)
+      setContextMenuItems(items: readonly OrderLineContextMenuItem[]) {
+        // Frozen copies, so a host mutating its array or items cannot change an open menu's rows.
+        data.contextMenuItems = items.map((item) => Object.freeze({ ...item }));
+        notifyChange();
+        return this;
+      },
+      getContextMenuItems(): readonly OrderLineContextMenuItem[] {
+        return data.contextMenuItems ?? [];
+      },
+      onContextMenuItemClick(callback: OrderLineContextMenuItemClickCallback) {
+        _onContextMenuItemClick = callback;
+        notifyChange();
+        return this;
+      },
+
       // @internal: Get render data for canvas drawing
       _getCreatedSeq(): number {
         return createdSeq;
@@ -1376,6 +1396,7 @@ export class TealchartApi {
             onTPMoveEnd: _onTPMoveEnd ?? undefined,
             onSLMoveEnd: _onSLMoveEnd ?? undefined,
             onCancel: _onCancelCallback ?? undefined,
+            onContextMenuItemClick: _onContextMenuItemClick ?? undefined,
           },
         };
       },
@@ -1394,6 +1415,7 @@ export class TealchartApi {
           onSLMove: _onSLMove,
           onTPMoveEnd: _onTPMoveEnd,
           onSLMoveEnd: _onSLMoveEnd,
+          onContextMenuItemClick: _onContextMenuItemClick,
         };
       },
     };

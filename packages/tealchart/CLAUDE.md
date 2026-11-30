@@ -1301,6 +1301,19 @@ brackets display-only. A line drag commits through the parent's
 `onTPMoveEnd`/`onSLMoveEnd`, and a native TP/SL drag holds the same touch lease
 and lifetime fence as an order move (`nativeBracketMoveRuntime.test.tsx`).
 
+**Order-line context menu (TEAL-41).** `setContextMenuItems(items)` and
+`onContextMenuItemClick(callback)` are Tealchart-only order-line extensions. The
+menu opens only on a line with items, a callback and no pending OEMS action
+(`interaction/orderLineContextMenu.ts`), so the host picks the lines - limit
+orders, for Tealstreet - by setting items or an empty list. Web: right-click,
+claimed by `EventManager.onTradingLineContextMenu` before the chart menu, hit
+through `PriceLineManager.getOrderLineIdAtPoint`, shown by the keyboard-driven
+`ContextMenu`; a line without items still gets the chart menu. Native: a 500ms
+long-press on the label row (`row.contextMenu`) runs simultaneously with the
+order drag; moving past tap distance fails it, and opening it retires that
+touch's drag so the order cannot move afterwards. A click re-reads the live line,
+and an open menu closes when its line loses the menu.
+
 `rendering/priceLineLayout.ts` is the shared measurement/collision/clipping pass.
 `TealchartRenderer.computeExternalPriceLineLabelBounds` supplies existing
 measurement and grow-only tag widths against a host's actual projection.

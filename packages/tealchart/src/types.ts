@@ -1412,6 +1412,8 @@ export interface OrderLineRenderData {
   partialPercents?: number[];
   /** Current OEMS action lifecycle state for presentation and input blocking. */
   actionState?: OemsLineActionState;
+  /** Set through `setContextMenuItems`; see `OrderLineContextMenuItem`. */
+  contextMenuItems?: readonly OrderLineContextMenuItem[];
   /** Adapter callbacks carried through render data for direct invocation */
   callbacks?: {
     onMove?: OemsPriceActionCallback;
@@ -1423,6 +1425,7 @@ export interface OrderLineRenderData {
     onTPMoveEnd?: OemsPriceActionCallback;
     onSLMoveEnd?: OemsPriceActionCallback;
     onCancel?: OemsActionCallback;
+    onContextMenuItemClick?: OrderLineContextMenuItemClickCallback;
   };
 }
 
@@ -1522,6 +1525,32 @@ export interface ExecutionLineRenderData {
 
 export type ExecutionMarkerShape = 'arrow' | 'caret';
 
+/**
+ * One entry in an order line's context menu: right-click on web, long-press on
+ * native. The menu opens only on a line with at least one item and a click
+ * callback, so a host decides per line - by order type, say - which lines get it.
+ */
+export interface OrderLineContextMenuItem {
+  /** Stable key handed back to `onContextMenuItemClick`. */
+  id: string;
+  text: string;
+  /** Defaults to true. A disabled item is shown but cannot be chosen. */
+  enabled?: boolean;
+}
+
+/**
+ * The anchor is where the menu opened, in the same space as
+ * `ContextMenuRenderContext`: page coordinates on web, chart coordinates on
+ * native. A host can open its own confirmation there.
+ */
+export interface OrderLineContextMenuItemClickEvent {
+  itemId: string;
+  anchorX: number;
+  anchorY: number;
+}
+
+export type OrderLineContextMenuItemClickCallback = (event: OrderLineContextMenuItemClickEvent) => void;
+
 // ============================================================================
 // TEALSTREET Extension Interfaces
 // Custom methods added via patches to TradingView library
@@ -1563,6 +1592,14 @@ export interface TealstreetOrderLineExtensions {
   onSLMove(callback: OemsPriceActionCallback): this;
   onTPMoveEnd(callback: OemsPriceActionCallback): this;
   onSLMoveEnd(callback: OemsPriceActionCallback): this;
+  /**
+   * Replace the line's context-menu items. An empty list removes the menu.
+   * Re-set them as the order changes; the adapter keeps its identity.
+   */
+  setContextMenuItems(items: readonly OrderLineContextMenuItem[]): this;
+  getContextMenuItems(): readonly OrderLineContextMenuItem[];
+  /** Register once; read the host's current order at call time. */
+  onContextMenuItemClick(callback: OrderLineContextMenuItemClickCallback): this;
 }
 
 /**
@@ -1625,6 +1662,7 @@ export interface OrderLineCallbacks {
   onSLMove: OemsPriceActionCallback | null;
   onTPMoveEnd: OemsPriceActionCallback | null;
   onSLMoveEnd: OemsPriceActionCallback | null;
+  onContextMenuItemClick: OrderLineContextMenuItemClickCallback | null;
 }
 
 /**

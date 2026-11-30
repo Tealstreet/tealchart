@@ -115,6 +115,38 @@ describe('native interaction shared values', () => {
     ]);
   });
 
+  // The long-press reads the flag on the UI thread; an equality that ignored it
+  // left a line that just gained its menu unable to open it.
+  it('refreshes rows when a line gains or loses its context menu', () => {
+    const orderDragZones = shared<NativeOrderDragZone[]>([]);
+    const actionZones = shared<NativeTradeLineActionZone[]>([]);
+    const rows = shared<NativeTradeLineRow[]>([]);
+    const baseGeometry = {
+      objectType: 'order',
+      objectId: 'order-1',
+      price: 100,
+      leftLineStartX: 10,
+      labelX: 20,
+      labelWidth: 60,
+      priceLabelX: 90,
+      priceLabelWidth: 50,
+      dragZone: null,
+      actionZones: [],
+    } as NativeTradeLineGeometry;
+
+    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [baseGeometry] });
+    syncNativeTradeLineInteractionGeometry({
+      orderDragZones,
+      actionZones,
+      rows,
+      geometries: [{ ...baseGeometry, contextMenu: true }],
+    });
+    expect(rows.value[0].contextMenu).toBe(true);
+
+    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [baseGeometry] });
+    expect(rows.value[0].contextMenu).toBeUndefined();
+  });
+
   it('refreshes action zones when bracket preview metadata changes', () => {
     const orderDragZones = shared<NativeOrderDragZone[]>([]);
     const actionZones = shared<NativeTradeLineActionZone[]>([]);

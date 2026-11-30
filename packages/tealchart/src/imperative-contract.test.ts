@@ -240,7 +240,13 @@ const TRADINGVIEW_BUNDLE_ORDER_EXTENSION_METHODS = [
 
 // Tealchart-only: the TradingView bundles have no bracket editability switch.
 const TEALSTREET_SERIALIZABLE_ORDER_METHODS = [...TRADINGVIEW_BUNDLE_ORDER_EXTENSION_METHODS, 'setBracketsEditable'];
-const TEALSTREET_ORDER_EXTENSION_METHODS = [...TEALSTREET_SERIALIZABLE_ORDER_METHODS, 'setPnlCalculator'].sort();
+// Tealchart-only: the order-line context menu (TEAL-41) has no TradingView counterpart.
+const TEALCHART_ORDER_CONTEXT_MENU_METHODS = ['setContextMenuItems', 'getContextMenuItems', 'onContextMenuItemClick'];
+const TEALSTREET_ORDER_EXTENSION_METHODS = [
+  ...TEALSTREET_SERIALIZABLE_ORDER_METHODS,
+  'setPnlCalculator',
+  ...TEALCHART_ORDER_CONTEXT_MENU_METHODS,
+].sort();
 
 const TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS = [
   'setPositionId',
@@ -678,6 +684,9 @@ describe('imperative chart API contract', () => {
       'onSLMove',
       'onTPMoveEnd',
       'onSLMoveEnd',
+      // Native arms the long-press only on rows whose line has a menu.
+      'setContextMenuItems',
+      'onContextMenuItemClick',
     ];
 
     for (const method of renderVisibleMethods) {

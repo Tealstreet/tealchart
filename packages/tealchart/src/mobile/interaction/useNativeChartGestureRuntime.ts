@@ -37,6 +37,7 @@ import {
   createNativeCrosshairPanGesture,
 } from './nativeCrosshairGestures';
 import { createNativeBracketDragGesture, createNativeOrderDragGesture } from './nativeOemsDragGestures';
+import { createNativeOrderLineContextMenuGesture } from './nativeOrderLineContextMenuGesture';
 import { createNativeOverlayActionTapGesture } from './nativeOverlayActionGestures';
 import { createNativeSelectedDrawingActionTapGesture } from './nativeSelectedDrawingActionGestures';
 import {
@@ -99,6 +100,7 @@ export interface NativeChartGestureRuntimeInput {
   onLeftToolRailToggleTap: () => void;
   onCanvasClick: Parameters<typeof createNativeCanvasTapGesture>[0]['onCanvasClick'];
   onContextMenuTap: Parameters<typeof createNativeCanvasTapGesture>[0]['onContextMenuTap'];
+  onOrderLineContextMenu?: Parameters<typeof createNativeOrderLineContextMenuGesture>[0]['onOpen'];
   onSelectTradeLine: Parameters<typeof createNativeCanvasTapGesture>[0]['onSelectTradeLine'];
   onClearTradeLineSelection: Parameters<typeof createNativeCanvasTapGesture>[0]['onClearTradeLineSelection'];
   onOverlayAction?: (command: unknown) => void;
@@ -197,6 +199,7 @@ export function useNativeChartGestureRuntime({
   onLeftToolRailToggleTap,
   onCanvasClick,
   onContextMenuTap,
+  onOrderLineContextMenu = () => undefined,
   onSelectTradeLine,
   onClearTradeLineSelection,
   onOverlayAction = () => undefined,
@@ -228,6 +231,7 @@ export function useNativeChartGestureRuntime({
   const stableBeginBracketMove = useLatestNativeCallback(beginBracketMove);
   const stableCommitOrderMove = useLatestNativeCallback(commitOrderMove);
   const stableBeginOrderMove = useLatestNativeCallback(beginOrderMove);
+  const stableOnOrderLineContextMenu = useLatestNativeCallback(onOrderLineContextMenu);
   const stableCommitPanViewport = useLatestNativeCallback(commitPanViewport);
   const stableCommitTradeLineAction = useLatestNativeCallback(commitTradeLineAction);
   const stableOnDrawingEditDragBegin = useLatestNativeCallback(onDrawingEditDragBegin);
@@ -525,6 +529,33 @@ export function useNativeChartGestureRuntime({
     tradeLineRows,
   ]);
 
+  const orderLineMenuTouchObjectId = useSharedValue('');
+  const orderLineContextMenuGesture = useMemo<GestureType>(() => {
+    return createNativeOrderLineContextMenuGesture({
+      controlZones,
+      frame: chartInteractionFrame,
+      menuTouchObjectId: orderLineMenuTouchObjectId,
+      onOpen: stableOnOrderLineContextMenu,
+      orderDragState,
+      resetViewVisible,
+      sharedViewport,
+      tradeLabelHeight,
+      tradeLineActionZones,
+      tradeLineRows,
+    });
+  }, [
+    chartInteractionFrame,
+    controlZones,
+    orderDragState,
+    orderLineMenuTouchObjectId,
+    resetViewVisible,
+    sharedViewport,
+    stableOnOrderLineContextMenu,
+    tradeLabelHeight,
+    tradeLineActionZones,
+    tradeLineRows,
+  ]);
+
   const chartAxisPinchGesture = useMemo<GestureType>(() => {
     return createNativeChartAxisPinchGesture({
       beginNativeViewportInteraction: stableBeginNativeViewportInteraction,
@@ -760,6 +791,7 @@ export function useNativeChartGestureRuntime({
         drawingEditDragGesture,
         leftToolRailToggleTapGesture,
         orderDragGesture,
+        orderLineContextMenuGesture,
         overlayActionTapGesture,
         paneMaximizeTapGesture,
         priceAxisResetTapGesture,
@@ -778,6 +810,7 @@ export function useNativeChartGestureRuntime({
       drawingEditDragGesture,
       leftToolRailToggleTapGesture,
       orderDragGesture,
+      orderLineContextMenuGesture,
       overlayActionTapGesture,
       paneMaximizeTapGesture,
       priceAxisResetTapGesture,

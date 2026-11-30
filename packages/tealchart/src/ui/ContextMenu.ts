@@ -31,6 +31,13 @@ export interface ContextMenuOptions {
   renderOptions?: Partial<RenderOptions>;
   overlayHost?: WebOverlayHostFactory;
   source?: HTMLElement;
+  /** Accessible name for the menu. */
+  ariaLabel?: string;
+  /**
+   * Move keyboard focus to the first enabled item on open and hand it back on
+   * close, so the menu can be driven from the keyboard straight away.
+   */
+  autoFocus?: boolean;
 }
 
 // ============================================================================
@@ -124,12 +131,14 @@ export class ContextMenu {
   private host?: WebOverlayHost;
   private environment?: WebOverlayEnvironment;
   private hostCleanup?: () => void;
+  private itemElements: HTMLDivElement[] = [];
+  private focusReturnTarget: HTMLElement | null = null;
 
   constructor(options: ContextMenuOptions) {
     this.options = options;
     this.el = this.createMenu();
     if (options.overlayHost) this.openHosted();
-    else { this.positionMenu(); this.attachEventListeners(); }
+    else { this.positionMenu(); this.attachEventListeners(); this.focusFirstItem(); }
   }
 
   // ============================================================================
@@ -145,7 +154,9 @@ export class ContextMenu {
     this.hostCleanup?.();
     this.host?.dispose();
     this.detachEventListeners();
+    const hadFocus = this.el.contains(this.el.ownerDocument.activeElement);
     this.el.remove();
+    if (hadFocus && this.focusReturnTarget?.isConnected) this.focusReturnTarget.focus({ preventScroll: true });
     this.options.onClose?.();
   }
 
@@ -162,12 +173,16 @@ export class ContextMenu {
 
   private createMenu(): HTMLDivElement {
     const menu = div({ style: styles.menu });
+    menu.setAttribute('role', 'menu');
+    menu.tabIndex = -1;
+    if (this.options.ariaLabel) menu.setAttribute('aria-label', this.options.ariaLabel);
     // Portaled to document.body, so theme it directly (can't inherit root vars).
     applyChromeThemeVars(menu, this.options.renderOptions);
     menu.addEventListener('mousedown', (event) => event.stopPropagation());
     menu.addEventListener('mouseup', (event) => event.stopPropagation());
     menu.addEventListener('click', (event) => event.stopPropagation());
     menu.addEventListener('contextmenu', (event) => event.stopPropagation());
+    menu.addEventListener('keydown', (event) => this.handleMenuKeyDown(event));
 
     for (const item of this.options.items) {
       if (item.text === '-' || item.text === 'divider') {
@@ -176,6 +191,7 @@ export class ContextMenu {
       }
 
       const menuItem = this.createMenuItem(item);
+      this.itemElements.push(menuItem);
       menu.appendChild(menuItem);
     }
 
@@ -210,11 +226,70 @@ export class ContextMenu {
           },
     });
 
+    menuItem.setAttribute('role', 'menuitem');
+    menuItem.tabIndex = -1;
+    if (isDisabled) menuItem.setAttribute('aria-disabled', 'true');
+    else {
+      menuItem.addEventListener('focus', () => Object.assign(menuItem.style, styles.menuItemHover));
+      menuItem.addEventListener('blur', () => { menuItem.style.backgroundColor = 'transparent'; });
+    }
+
     // Label
     const label = span({ text: item.text, style: styles.label });
     menuItem.appendChild(label);
 
     return menuItem;
+  }
+
+  // ============================================================================
+  // Private: Keyboard
+  // ============================================================================
+
+  private enabledItems(): HTMLDivElement[] {
+    return this.itemElements.filter((item) => item.getAttribute('aria-disabled') !== 'true');
+  }
+
+  private focusFirstItem(): void {
+    if (!this.options.autoFocus || this.closed) return;
+    const active = this.el.ownerDocument.activeElement;
+    this.focusReturnTarget = active instanceof HTMLElement && !this.el.contains(active) ? active : null;
+    (this.enabledItems()[0] ?? this.el).focus({ preventScroll: true });
+  }
+
+  /** Menu-pattern keys: arrows, Home and End move; Enter and Space choose; Tab leaves. */
+  private handleMenuKeyDown(event: KeyboardEvent): void {
+    const items = this.enabledItems();
+    const index = items.indexOf(event.target as HTMLDivElement);
+    const focusAt = (next: number) => {
+      if (items.length === 0) return;
+      items[(next + items.length) % items.length].focus({ preventScroll: true });
+    };
+    switch (event.key) {
+      case 'ArrowDown':
+        focusAt(index + 1);
+        break;
+      case 'ArrowUp':
+        focusAt(index < 0 ? -1 : index - 1);
+        break;
+      case 'Home':
+        focusAt(0);
+        break;
+      case 'End':
+        focusAt(-1);
+        break;
+      case 'Enter':
+      case ' ':
+        if (index < 0) return;
+        items[index].click();
+        break;
+      case 'Tab':
+        this.close();
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   // ============================================================================
@@ -250,6 +325,7 @@ export class ContextMenu {
         environment.portalRoot.append(this.el);
         this.positionMenu();
         host.setContent(this.el);
+        this.focusFirstItem();
         this.hostCleanup = host.subscribeInput((input) => {
           if (input.type === 'pointerdown' && !input.inside) this.close();
           if (input.type === 'keydown' && (input.event as KeyboardEvent).key === 'Escape' &&

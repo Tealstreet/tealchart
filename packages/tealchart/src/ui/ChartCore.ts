@@ -56,6 +56,11 @@ import {
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
 import { EventManager } from '../interaction/EventManager';
 import { getOemsOrderObjectId, getOemsPositionObjectId } from '../interaction/oemsLineState';
+import {
+  buildOrderLineContextMenuItems,
+  hasOrderLineContextMenu,
+  ORDER_LINE_CONTEXT_MENU_LABEL,
+} from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
 import { computePaneGeometry, computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
@@ -95,6 +100,7 @@ import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
+import { ContextMenu } from './ContextMenu';
 import { readDevicePixelRatio, watchDevicePixelRatio } from './devicePixelRatio';
 import { button, div, icons } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement, resolveFixedFloatingPosition } from './FloatingLayer';
@@ -356,6 +362,7 @@ export class ChartCore {
   private contextMenuHost?: WebOverlayHost;
   private contextMenuEnvironment?: WebOverlayEnvironment;
   private contextMenuHostCleanup?: () => void;
+  private orderLineContextMenu: { lineId: string; menu: ContextMenu } | null = null;
   // Bound handler for + button click — stored so it can be removed on dispose
   private plusButtonClickHandler: (e: MouseEvent) => void;
 
@@ -716,6 +723,7 @@ export class ChartCore {
       onMouseUp: () => this.options.onMouseUp?.(),
       onChartSurfaceClick: () => this.priceLineManager?.clearSelectedLine(),
       onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
+      onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
       onRender: () => this.scheduleRender(),
       onCrosshairRender: () => {
         // Called from within RAF (EventManager defers mousemove to RAF).
@@ -842,6 +850,9 @@ export class ChartCore {
   setOrderLines(lines: OrderLineRenderData[]): void {
     if (this.eventManager.getIsDragging() || this.priceLineManager?.isDragging()) return;
     this.tradingRuntime.setOrderLines(lines);
+    // An order that filled or went pending under its open menu takes the menu with it.
+    const menuLineId = this.orderLineContextMenu?.lineId;
+    if (menuLineId && !hasOrderLineContextMenu(this.findOrderLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
@@ -1283,6 +1294,7 @@ export class ChartCore {
     }
     this.chartContainer.removeEventListener('click', this.plusButtonClickHandler);
     this.closeContextMenu();
+    this.closeOrderLineContextMenu();
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
     this.priceLineManager?.dispose();
@@ -1459,6 +1471,7 @@ export class ChartCore {
     // Replacing a menu, not dismissing one - the crosshair this menu is
     // anchored to has to survive the swap.
     this.closeContextMenu({ retainCrosshair: true });
+    this.closeOrderLineContextMenu();
     if (!custom && items.length === 0) return;
 
     // Create menu
@@ -1545,6 +1558,48 @@ export class ChartCore {
       if (!this.contextMenu || !this.contextMenuCloseHandler) return;
       document.addEventListener('click', this.contextMenuCloseHandler);
     }, 0);
+  }
+
+  private findOrderLine(lineId: string): OrderLineRenderData | undefined {
+    return this.orderLines.find((line) => this.getOrderObjectId(line) === lineId);
+  }
+
+  /**
+   * Right-click on an order line with menu items opens that line's menu. A
+   * line without one falls through to the chart's menu, as it always did.
+   */
+  private handleOrderLineContextMenu(x: number, y: number, clientX: number, clientY: number): boolean {
+    const lineId = this.priceLineManager?.getOrderLineIdAtPoint(x, y);
+    const line = lineId ? this.findOrderLine(lineId) : undefined;
+    if (!lineId || !line || !hasOrderLineContextMenu(line)) return false;
+
+    this.closeContextMenu();
+    this.closeOrderLineContextMenu();
+    this.priceLineManager?.selectLine(lineId);
+    const items = buildOrderLineContextMenuItems(line, { anchorX: clientX, anchorY: clientY }, () =>
+      this.findOrderLine(lineId),
+    );
+    const menu = new ContextMenu({
+      items,
+      x: clientX,
+      y: clientY,
+      ariaLabel: ORDER_LINE_CONTEXT_MENU_LABEL,
+      autoFocus: true,
+      overlayHost: this.options.overlayHost,
+      renderOptions: this.options.renderOptions,
+      source: this.container,
+      onClose: () => {
+        if (this.orderLineContextMenu?.menu === menu) this.orderLineContextMenu = null;
+      },
+    });
+    this.orderLineContextMenu = { lineId, menu };
+    return true;
+  }
+
+  private closeOrderLineContextMenu(): void {
+    const open = this.orderLineContextMenu;
+    this.orderLineContextMenu = null;
+    open?.menu.close();
   }
 
   private mountHostedContextMenu(menu: HTMLDivElement, x: number, y: number, placement: 'default' | 'crosshairButton'): void {

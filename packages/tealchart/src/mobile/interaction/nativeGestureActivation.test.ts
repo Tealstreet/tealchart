@@ -260,6 +260,8 @@ describe('native gesture activation', () => {
     const chartPanGesture = { id: 'chartPanGesture' };
     const crosshairPanGesture = { id: 'crosshairPanGesture' };
     const drawingEditDragGesture = { id: 'drawingEditDragGesture' };
+    const orderDragGesture = { id: 'orderDragGesture' };
+    const orderLineContextMenuGesture = { id: 'orderLineContextMenuGesture' };
     const gesture = createNativeChartGesture({
       bracketDragGesture: { id: 'bracketDragGesture' },
       canvasTapGesture: { id: 'canvasTapGesture' },
@@ -269,7 +271,8 @@ describe('native gesture activation', () => {
       crosshairPanGesture,
       drawingEditDragGesture,
       leftToolRailToggleTapGesture: { id: 'leftToolRailToggleTapGesture' },
-      orderDragGesture: { id: 'orderDragGesture' },
+      orderDragGesture,
+      orderLineContextMenuGesture,
       overlayActionTapGesture: { id: 'overlayActionTapGesture' },
       paneMaximizeTapGesture: { id: 'paneMaximizeTapGesture' },
       priceAxisResetTapGesture: { id: 'priceAxisResetTapGesture' },
@@ -282,6 +285,9 @@ describe('native gesture activation', () => {
     const exclusive = gesture.gestures.find((candidate: { type?: string }) => candidate.type === 'Exclusive');
     expect(exclusive?.gestures).toEqual([drawingEditDragGesture, crosshairPanGesture, chartPanGesture]);
     expect(gesture.gestures).not.toContain(crosshairPanGesture);
+    // Simultaneous with the drag: a race would let a 2px jitter kill the menu.
+    expect(gesture.gestures).toContain(orderDragGesture);
+    expect(gesture.gestures).toContain(orderLineContextMenuGesture);
   });
 
   it('routes selected drawing drags only after the start point is accepted', () => {
