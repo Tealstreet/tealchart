@@ -382,4 +382,36 @@ describe('native market switch placement (AGT-416)', () => {
     const viewport = switchSymbol(atEdge());
     expect((viewport.endTime - quietMinutes[quietMinutes.length - 1]!.time) / MINUTE).toBeCloseTo(10, 6);
   });
+
+  // Review of #1570 (third BLOCK): a picked layout on another timeframe committed its
+  // window over the old timeframe's bars, and the switch then measured it in those bars.
+  // The window is queued for the layout's own timeframe, and a symbol switch in the gap
+  // keeps it.
+  const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 };
+  function pickLayout() {
+    const rendered = renderRuntime({ bars: [...minutes], interval: '1' });
+    act(() => {
+      rendered.result.current.applyNativeViewport(saved, { fitPriceToBars: true, windowInterval: '60' });
+    });
+    return rendered;
+  }
+
+  it('lands a picked layout on another timeframe at its saved window', () => {
+    const { result, rerender } = pickLayout();
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [...hours], interval: '60' }));
+
+    expect(result.current.viewport.endTime).toBe(saved.endTime);
+    expect((result.current.viewport.endTime - result.current.viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+  });
+
+  it("keeps a picked layout's window through a symbol switch before its bars land", () => {
+    const { result, rerender } = pickLayout();
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [], interval: '60', symbol: 'ETH-PERP' }));
+    act(() => rerender({ bars: [...hours], interval: '60', symbol: 'ETH-PERP' }));
+
+    expect(result.current.viewport.endTime).toBe(saved.endTime);
+    expect((result.current.viewport.endTime - result.current.viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+  });
 });

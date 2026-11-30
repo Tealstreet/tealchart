@@ -5108,6 +5108,54 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    // Review of #1570 (third BLOCK): a picked layout on another timeframe wrote its window
+    // into `_viewport` over the old timeframe's bars, so a switch made before its bars
+    // landed measured a 60h window in 1m bars: 3,600 bars in view. The layout's window is
+    // queued for its load, and a switch in that gap keeps it.
+    function pickLayoutThen(next: (widget: TealchartWidget, datafeed: MockDatafeed) => void, bars: Bar[]) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout(
+        { ...internals._getCurrentSettings(), interval: '60' as ResolutionString, viewport: saved },
+        [],
+        'picked',
+        'Picked',
+      );
+      next(widget, datafeed);
+      datafeed._getBarsCb?.(bars, {});
+      const viewport = internals._viewport!;
+      widget.remove();
+      return { saved, viewport };
+    }
+
+    it("keeps a picked layout's window through a symbol switch before its bars land", () => {
+      const { saved, viewport } = pickLayoutThen((widget, datafeed) => {
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        widget.setSymbol('ETHUSDT');
+        datafeed._resolveSymbolCb?.(eth);
+      }, hours);
+
+      expect(viewport.endTime).toBe(saved.endTime);
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+    });
+
+    it("keeps a picked layout's right edge and zoom through a timeframe switch before its bars land", () => {
+      const { saved, viewport } = pickLayoutThen((widget, datafeed) => {
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      }, minutes);
+
+      expect(viewport.endTime).toBe(saved.endTime);
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+    });
+
     it('turns auto scale back on for the new timeframe', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
