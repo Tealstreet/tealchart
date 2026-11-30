@@ -10,17 +10,17 @@
 
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Bar, Viewport, ViewScaleState } from '../types';
-import type { IntervalSwitchPlacement } from './liveEdge';
+import type { MarketSwitchPlacement } from './liveEdge';
 
 import { TealchartRenderer } from '../TealchartRenderer';
 import { AutoScaleManager } from './AutoScaleManager';
-import { createLiveEdgeViewScale, resolveIntervalSwitchViewScale } from './liveEdge';
+import { createLiveEdgeViewScale, resolveMarketSwitchViewScale } from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
 
 export class ViewportController {
   private _viewScale: ViewScaleState | null = null;
-  /** A timeframe switch waiting for the new interval's bars (AGT-416). */
-  private _intervalSwitch: IntervalSwitchPlacement | null = null;
+  /** A market switch waiting for the new market's bars (AGT-416). */
+  private _pendingSwitch: MarketSwitchPlacement | null = null;
   private _autoScaleManager = new AutoScaleManager();
 
   // ---------------------------------------------------------------------------
@@ -50,10 +50,10 @@ export class ViewportController {
     intervalMs: number,
     { cachedPreview = false }: { cachedPreview?: boolean } = {},
   ): Viewport {
-    if (this._intervalSwitch) {
-      this._viewScale = resolveIntervalSwitchViewScale(this._intervalSwitch, bars, intervalMs);
+    if (this._pendingSwitch) {
+      this._viewScale = resolveMarketSwitchViewScale(this._pendingSwitch, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
-      if (!cachedPreview) this._intervalSwitch = null;
+      if (!cachedPreview) this._pendingSwitch = null;
     }
     let vp: Viewport;
     if (this._viewScale) {
@@ -72,37 +72,26 @@ export class ViewportController {
    * lands at the newest bar with the fresh-load right padding and a fitted axis.
    */
   restoreAtLiveEdge(visibleBarCount: number): void {
-    this._intervalSwitch = null;
+    this._pendingSwitch = null;
     this._viewScale = createLiveEdgeViewScale(visibleBarCount);
   }
 
   /**
-   * Called before a timeframe switch with the placement `captureIntervalSwitchPlacement`
-   * took. A switch still waiting for its bars keeps ITS placement: the next one has no
-   * bars of its own to measure, and the old view scale counts the scroll position in
-   * the original interval's bars (AGT-147). Auto scale comes back, as on native.
+   * Called before any market change (symbol, timeframe or both) with the placement
+   * `captureMarketSwitchPlacement` took from what is on screen. Null means nothing was
+   * on screen to measure, so a switch still waiting for its bars keeps ITS placement;
+   * falling back to the view scale counted the scroll position in the original
+   * interval's bars (AGT-147). A hand-scaled axis belongs to the market and interval it
+   * was scaled on, so auto scale comes back for every pane.
    */
-  handleIntervalChange(placement: IntervalSwitchPlacement | null): void {
-    this._intervalSwitch ??= placement;
+  handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
+    this._pendingSwitch = placement ?? this._pendingSwitch;
     this._autoScaleManager.resetAll();
   }
 
-  /**
-   * Called when the chart switches to a different market.
-   *
-   * A manually scaled price axis is a statement about the prices of the market
-   * it was scaled on, so it must not survive the switch: auto-scale comes back
-   * for every pane and the next `handleBarsLoaded` refits prices to the bars
-   * that actually arrive. Without this, dragging the price axis once meant
-   * every later symbol inherited that market's range, which on a market priced
-   * far from it collapses the candles into an unreadable sliver.
-   *
-   * The captured viewScale is deliberately kept, so how far in the user was
-   * zoomed survives the switch. Only the price range is recomputed.
-   */
-  handleSymbolChange(): void {
-    this._intervalSwitch = null;
-    this._autoScaleManager.resetAll();
+  /** The next `handleBarsLoaded` lands at `placement`, auto scale untouched (a picked layout's window). */
+  placeNextLoad(placement: MarketSwitchPlacement): void {
+    this._pendingSwitch = placement;
   }
 
   /**

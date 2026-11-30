@@ -1,7 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../../core/historyBackfill';
 import type { Bar, Viewport, ViewScaleState } from '../../types';
-import type { IntervalSwitchPlacement } from '../../viewport/liveEdge';
+import type { MarketSwitchPlacement } from '../../viewport/liveEdge';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeChartProjection } from '../render/nativeProjection';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -25,13 +25,13 @@ import {
 } from '../../core/historyBackfill';
 import { TealchartRenderer } from '../../TealchartRenderer';
 import {
-  captureIntervalSwitchPlacement,
+  captureMarketSwitchPlacement,
   createCentredViewScale,
   followLiveEdge,
   isViewportAtLiveEdge,
-  resolveIntervalSwitchViewScale,
+  resolveMarketSwitchViewScale,
 } from '../../viewport/liveEdge';
-import { captureViewScale, intervalToMs, restoreViewport, withDefaultPricePadding } from '../../viewport/viewScale';
+import { intervalToMs, restoreViewport } from '../../viewport/viewScale';
 import { createNativeChartProjection } from '../render/nativeProjection';
 import { getNativeCandidateTimeWindow, nativeViewportCoversCandidateTimeWindow } from '../render/nativeTimeWindow';
 import {
@@ -131,15 +131,16 @@ function normalizeNativeViewport(viewport: Viewport | null, bars: readonly Bar[]
   return TealchartRenderer.calculateViewport([...bars]);
 }
 
-export interface NativeDataLoadViewScaleCapture {
+/**
+ * A data load waiting to frame its first bars: a market switch's placement, resolved
+ * against the new market's bars, or a cold launch's centred view scale (AGT-148).
+ */
+export type NativeDataLoadViewScaleCapture = {
   dataKey: string;
-  /** A timeframe switch: resolved against the new interval's bars (`resolveIntervalSwitchViewScale`). */
-  intervalSwitch?: IntervalSwitchPlacement;
   /** Re-anchored at the newest bar, so the restore is auto-owned and follows the market. */
   liveEdge: boolean;
   sourceBars: readonly Bar[];
-  viewScale: ViewScaleState;
-}
+} & ({ marketSwitch: MarketSwitchPlacement } | { viewScale: ViewScaleState });
 
 /**
  * The market the viewport belongs to. A venue switch under the same symbol
@@ -202,38 +203,28 @@ export function followNativeLiveEdge({
   return next && !nativeViewportsMatch(next, viewport) ? next : null;
 }
 
-export function captureNativeDataLoadViewScale({
+/**
+ * Any market change (symbol, timeframe or both, AGT-416) is placed from the window the
+ * user sees on the bars last drawn: the newest candle's offset at the live edge, else
+ * the rightmost visible time. Never the scroll position as a bar COUNT, which scales
+ * with the bar size: a 1m view 670 bars behind opened 670 HOURS back on 1h (AGT-147).
+ */
+export function captureNativeMarketSwitch({
   bars,
   dataKey,
   hasDataViewport,
   interval,
-  intervalSwitch = false,
-  resetPricePadding = false,
   viewport,
 }: {
   bars: readonly Bar[];
   dataKey: string;
   hasDataViewport: boolean;
   interval: string;
-  /**
-   * The new data is another timeframe (AGT-416): pivot on the newest candle at the live
-   * edge, else keep the rightmost visible time. The scroll position as a bar COUNT scales
-   * with the bar size: a 1m view 670 bars behind opened 670 HOURS back on 1h (AGT-147).
-   */
-  intervalSwitch?: boolean;
-  resetPricePadding?: boolean;
   viewport: Viewport;
 }): NativeDataLoadViewScaleCapture | null {
-  if (!hasDataViewport || bars.length === 0) return null;
-  const viewScale = captureViewScale(viewport, [...bars], intervalToMs(interval));
-  const placement = intervalSwitch ? captureIntervalSwitchPlacement(viewport, bars, intervalToMs(interval)) : null;
-  return {
-    dataKey,
-    ...(placement ? { intervalSwitch: placement } : {}),
-    liveEdge: placement?.rightEdge.kind === 'newest',
-    sourceBars: bars,
-    viewScale: resetPricePadding || placement ? withDefaultPricePadding(viewScale) : viewScale,
-  };
+  const placement = hasDataViewport ? captureMarketSwitchPlacement(viewport, bars, intervalToMs(interval)) : null;
+  if (!placement) return null;
+  return { dataKey, liveEdge: placement.rightEdge.kind === 'newest', marketSwitch: placement, sourceBars: bars };
 }
 
 export function restoreNativeDataLoadViewport({
@@ -250,9 +241,10 @@ export function restoreNativeDataLoadViewport({
   if (!pending || pending.dataKey !== dataKey || bars.length === 0) return null;
   if (Object.is(pending.sourceBars, bars)) return null;
   const intervalMs = intervalToMs(interval);
-  const viewScale = pending.intervalSwitch
-    ? resolveIntervalSwitchViewScale(pending.intervalSwitch, bars, intervalMs)
-    : pending.viewScale;
+  const viewScale =
+    'marketSwitch' in pending
+      ? resolveMarketSwitchViewScale(pending.marketSwitch, bars, intervalMs)
+      : pending.viewScale;
   return restoreViewport(viewScale, [...bars], intervalMs);
 }
 
@@ -523,13 +515,11 @@ export function useNativeViewportRuntime({
     }
 
     const sourceBars = loadedBarsRef.current.length > 0 ? loadedBarsRef.current : bars;
-    const capture = captureNativeDataLoadViewScale({
+    const capture = captureNativeMarketSwitch({
       bars: sourceBars,
       dataKey,
       hasDataViewport,
       interval: loadedBarsIntervalRef.current,
-      intervalSwitch: intervalChanged,
-      resetPricePadding: symbolChanged,
       // The settled window is what the user sees; the render candidate is overscanned,
       // and measuring it carried a wider zoom and the wrong right edge (AGT-416).
       viewport,

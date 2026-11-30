@@ -171,7 +171,8 @@ import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
-import { captureIntervalSwitchPlacement, followLiveEdge } from './viewport/liveEdge';
+import type { MarketSwitchPlacement } from './viewport/liveEdge';
+import { captureMarketSwitchPlacement, followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
 
@@ -295,6 +296,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   // the market you asked for", not "a request is in flight" — cached history
   // for the requested market is real data and must render at full strength.
   private _barsMarketKey: string | null = null;
+  /** The interval of the bars on screen, whichever market is requested (AGT-416). */
+  private _barsInterval: ResolutionString | null = null;
   private _wasLoadingBars = false;
   /** The value `_symbol` had when `_symbolInfo` was resolved. `ChartWidgetCore`
    *  carries the same field for the same reason: it is the only exact way to ask
@@ -856,6 +859,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     this._bars = normalizedBars;
     this._barsMarketKey = this._currentMarketKey();
+    this._barsInterval = this._interval;
     this._plots = [];
     this._drawings = [];
     this._viewport = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval), {
@@ -941,6 +945,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         // Atomic data transition: set all state before markDirty so it renders in one frame
         this._bars = normalizedBars;
         this._barsMarketKey = this._currentMarketKey();
+        this._barsInterval = this._interval;
 
         // Clear old plots — they belong to the old symbol/interval.
         // New visual outputs will arrive async via Tealscript callbacks.
@@ -1163,6 +1168,11 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._reportDatafeedRecovery('repair-start', gapEvent.reason);
       this._loadBars(false, this._barGapRepair);
     }
+  }
+
+  private _captureMarketSwitchPlacement(): MarketSwitchPlacement | null {
+    if (!this._viewport || !this._barsInterval) return null;
+    return captureMarketSwitchPlacement(this._viewport, this._bars, intervalToMs(this._barsInterval));
   }
 
   /**
@@ -2858,6 +2868,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._barSubscriptionGuid = null;
     }
 
+    // Measured on the bars still on screen, before the market changes under them (AGT-416).
+    if (options.reason !== 'reset') this._viewportController.handleMarketSwitch(this._captureMarketSwitchPlacement());
+
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
     this._hasMoreHistoricalData = true;
@@ -2871,22 +2884,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore?.settings.setKey('symbol', options.newSymbol);
     }
 
-    // A price axis the user scaled by hand belongs to the market it was scaled
-    // on. The zoom level carries over; the price range is refit on load.
-    if (options.reason === 'symbol') {
-      this._viewportController.handleSymbolChange();
-    }
-
     // Update interval if changed
     if (options.newInterval !== undefined) {
-      // Measured on the old interval's bars, before they go (AGT-416).
-      if (options.reason === 'interval') {
-        this._viewportController.handleIntervalChange(
-          this._viewport && this._barsAreForRequestedMarket()
-            ? captureIntervalSwitchPlacement(this._viewport, this._bars, intervalToMs(this._interval))
-            : null,
-        );
-      }
       this._interval = options.newInterval;
       this._ui?.setInterval(options.newInterval);
       // Sync interval to in-memory store (for auto-save via _getCurrentSettings)
@@ -4683,6 +4682,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       };
       this._viewport = vp;
       this._ui?.setViewport(vp);
+      // A load still on its way (the layout's own timeframe switch) lands on this
+      // window too, rather than on the placement the switch took from the old one.
+      if (this._isLoadingBars) {
+        this._viewportController.placeNextLoad({
+          rightEdge: { kind: 'time', time: vp.endTime },
+          visibleBarCount: (vp.endTime - vp.startTime) / intervalToMs(settings.interval || this._interval),
+        });
+      }
       if (this._chartStore) {
         this._chartStore.settings.setKey('viewport', settings.viewport);
       }

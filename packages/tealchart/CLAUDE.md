@@ -1023,30 +1023,45 @@ bars-changing path through this rule rather than adding another shift.
   where the follow rule correctly never engages. A layout the user picks still
   restores its absolute window. Native's cold launch is below (centred, AGT-148).
 
-## Timeframe switch, web + native (`captureIntervalSwitchPlacement`)
+## Market switch, web + native (`captureMarketSwitchPlacement`)
 
-Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`. A switch keeps
-the bar COUNT in view, so the bar spacing stays the same pixel width; no fit rule
-overrides it. At the live edge (newest bar in view) the newest candle is the pivot
-and keeps its offset from the right edge, measured in bars. Scrolled back, the
-rightmost visible TIME stays at the right edge. Recentring on the newest candle is
-the last resort: only when that time is more than one capped backfill
-(`MAX_HISTORY_BACKFILL_BAR_COUNT` bars) before the loaded page. The price axis is
-refit with auto-scale back on, and a live-edge landing stays auto-owned so it
-follows new bars.
+Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every
+market change: symbol, timeframe or both. The placement is measured from what is on
+SCREEN: the visible window, the newest bar drawn, and the interval those bars are
+on (web `_barsInterval`, native `loadedBarsIntervalRef`). It does not matter whether
+those bars are the requested market's.
 
-The placement is captured from the window the user SEES, on the old interval's
-bars, before they go. Native used to measure the overscanned render candidate,
-which carried a wider zoom. Web carried the scroll position as a bar count, so a
-1h view three bars back opened three MINUTES back on 1m, newest candle off the
-right edge. Native #1555 sent every switch to the live edge with default padding.
-Both are replaced. A second switch before the first one's bars land keeps the
-FIRST placement (`handleIntervalChange` never overwrites a pending one): nulling it
-fell back to the old view scale's bar-count offset, AGT-147 again. Native re-measures
-from the bars last drawn. Do not carry a manual price range or manual ownership across
-intervals (AGT-147). A symbol switch at the same interval still carries the scroll
-position. Regression tests: `nativeIntervalSwitchViewport.test.tsx` and
-`TealchartWidget.test.ts` -> "timeframe switch placement (AGT-416)".
+- **Bar spacing** keeps its pixel width, because the bar count in view is kept. No
+  fit rule overrides it.
+- **At the live edge** (newest bar in view), the intent is the newest candle's offset
+  from the right edge, in bar widths. That is the same pixel distance, on the new
+  market's newest candle.
+- **Scrolled back**, it is the rightmost visible TIME, kept at the right edge. The
+  scroll position is never carried as a count of bars.
+- **Recentring** on the newest candle is the last resort: only when that time is more
+  than one capped backfill (`MAX_HISTORY_BACKFILL_BAR_COUNT` bars) before the loaded
+  page.
+- **Auto scale** comes back on for every pane, and a live-edge landing stays
+  auto-owned.
+
+What each piece prevents (AGT-147 is the failure behind several of them):
+
+- **Bar-count carry:** a 1h view three bars back opened three MINUTES back on 1m. A
+  quieter market's older newest bar moved a scrolled-back window.
+- **Nothing on screen to measure:** `handleMarketSwitch(null)` keeps a switch still
+  waiting for its bars. Replacing it with null fell back to the old view scale, the
+  AGT-147 failure again: a symbol switch then a timeframe switch, or two timeframe
+  switches in a row.
+- **A fresh capture always wins,** so a pan after a failed load counts.
+- **A reset reload** during a switch consumes the pending placement. A picked layout
+  whose own timeframe switch is still loading lands on its saved window
+  (`placeNextLoad`).
+- **Native** measures the settled window, never the overscanned render candidate,
+  which carried a wider zoom.
+
+Do not carry a manual price range or manual ownership across a switch (AGT-147).
+Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`
+-> "timeframe switch placement (AGT-416)".
 
 ## Native first load centres the newest candle (AGT-104, AGT-148)
 

@@ -69,21 +69,23 @@ export function createCentredViewScale(visibleBarCount: number): ViewScaleState 
 }
 
 /**
- * Where a timeframe switch lands, captured from the old interval's visible window
- * (AGT-416). The bar count in view is kept, so the bar spacing in pixels is too.
- * At the live edge the newest candle is the pivot and keeps its offset from the
- * right edge; scrolled back, the rightmost visible TIME stays at the right edge.
+ * Where a market change (symbol, timeframe or both) lands, captured from what is on
+ * screen: the visible window, the newest bar drawn and the interval those bars are on,
+ * whichever market they belong to (AGT-416). The bar count in view is kept, so the
+ * bar spacing in pixels is too. At the live edge the intent is the newest candle's
+ * offset from the right edge, in bar widths, so the same pixels; scrolled back, the
+ * rightmost visible TIME. The scroll position is never carried as a count of bars.
  */
-export interface IntervalSwitchPlacement {
+export interface MarketSwitchPlacement {
   rightEdge: { kind: 'newest'; offsetBars: number } | { kind: 'time'; time: number };
   visibleBarCount: number;
 }
 
-export function captureIntervalSwitchPlacement(
+export function captureMarketSwitchPlacement(
   viewport: Viewport,
   bars: readonly Bar[],
   intervalMs: number,
-): IntervalSwitchPlacement | null {
+): MarketSwitchPlacement | null {
   const newest = bars[bars.length - 1];
   if (!newest || !(intervalMs > 0)) return null;
   return {
@@ -99,8 +101,8 @@ export function captureIntervalSwitchPlacement(
  * than one capped backfill before the loaded page is the one case that recentres
  * on the newest candle instead: the chart would sit empty while paging reached it.
  */
-export function resolveIntervalSwitchViewScale(
-  placement: IntervalSwitchPlacement,
+export function resolveMarketSwitchViewScale(
+  placement: MarketSwitchPlacement,
   bars: readonly Bar[],
   intervalMs: number,
 ): ViewScaleState {

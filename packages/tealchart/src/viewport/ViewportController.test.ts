@@ -160,10 +160,10 @@ describe('ViewportController.handleBarsLoaded', () => {
 });
 
 // ---------------------------------------------------------------------------
-// handleSymbolChange
+// handleMarketSwitch
 // ---------------------------------------------------------------------------
 
-describe('ViewportController.handleSymbolChange', () => {
+describe('ViewportController.handleMarketSwitch', () => {
   const intervalMs = 60_000;
 
   // makeBars ramps 10 a bar, which turns any "cheap" market into an expensive
@@ -199,7 +199,7 @@ describe('ViewportController.handleSymbolChange', () => {
     const { controller } = scaleByHandThenSwitch();
     const cheapBars = makeFlatBars(100, 3.27);
 
-    controller.handleSymbolChange();
+    controller.handleMarketSwitch(null);
     const result = controller.handleBarsLoaded(cheapBars, intervalMs);
 
     expect(controller.isAutoScale('main')).toBe(true);
@@ -212,14 +212,15 @@ describe('ViewportController.handleSymbolChange', () => {
     const { controller } = scaleByHandThenSwitch();
     const cheapBars = makeFlatBars(100, 3.27);
 
-    controller.handleSymbolChange();
+    controller.handleMarketSwitch(null);
     const result = controller.handleBarsLoaded(cheapBars, intervalMs);
 
     expect(result.endTime - result.startTime).toBeCloseTo(40 * intervalMs, 0);
   });
 
-  // An interval change is the same market, so a deliberate price scale stands.
-  it('is not applied on an interval change, which keeps the hand-scaled range', () => {
+  // A reload of the same market (no switch) keeps a deliberate price scale. A timeframe
+  // switch is a market switch since AGT-416 and turns auto scale back on, as native does.
+  it('is not applied on a reload of the same market, which keeps the hand-scaled range', () => {
     const { controller } = scaleByHandThenSwitch();
     const sameMarketBars = makeBars(100, { interval: intervalMs, basePrice: 50_000 });
 
