@@ -33,7 +33,7 @@ import {
   resolveUserDrawingObjectTreeSelectionDispatchAction,
 } from './drawings';
 import { DIRTY } from './rendering/RenderScheduler';
-import { clearChartStoreCache } from './state/chartState';
+import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadIntegration';
 
@@ -43,6 +43,8 @@ const setBarsCalls: Bar[][] = [];
 const setPlotsCalls: PlotOutput[][] = [];
 const setDrawingsCalls: DrawingOutput[][] = [];
 const updateBarCalls: Array<{ bar: Bar; bars: Bar[] }> = [];
+const setViewportCalls: Viewport[] = [];
+const viewportGestureActive = { value: false };
 const setUserDrawingStateCalls: UserDrawingState[] = [];
 const setRenderOptionsCalls: Array<unknown> = [];
 const setExecutionLinesCalls: Array<unknown> = [];
@@ -53,6 +55,7 @@ const widgetUiOptionsCalls: Array<{
   onUserDrawingToolSelect?: (tool: UserDrawingTool) => void;
   onUserDrawingUndo?: () => void;
   onUserDrawingRedo?: () => void;
+  onViewportChange?: (viewport: Viewport) => void;
 }> = [];
 
 class TealscriptTestWorker {
@@ -119,8 +122,14 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     setPaneLayout() {}
     setPaneYRanges() {}
     setActiveIndicators() {}
-    setViewport() {}
+    setViewport(viewport: Viewport) {
+      setViewportCalls.push(viewport);
+    }
+    isViewportGestureActive() {
+      return viewportGestureActive.value;
+    }
     setCanvasOpacity() {}
+    setCurrentLayout() {}
     updateBar(bar: Bar, bars: Bar[]) {
       updateBarCalls.push({ bar, bars: [...bars] });
     }
@@ -415,6 +424,8 @@ describe('TealchartWidget', () => {
     setPlotsCalls.length = 0;
     setDrawingsCalls.length = 0;
     updateBarCalls.length = 0;
+    setViewportCalls.length = 0;
+    viewportGestureActive.value = false;
     setUserDrawingStateCalls.length = 0;
     setRenderOptionsCalls.length = 0;
     setExecutionLinesCalls.length = 0;
@@ -4670,6 +4681,186 @@ describe('TealchartWidget', () => {
         expect(internals._viewport!.endTime).toBe(before.endTime);
         widget.remove();
       });
+    });
+  });
+
+  // AGT-416 (Sam, 2026-11-30): "In auto mode new candles should push old candles left
+  // (auto scale) including when backfetching." Web followed only a live tick: a cold
+  // start reopened the auto-saved layout's absolute window, hours behind the newest
+  // candle, so the follow rule never engaged; gap repair could add a newer bar
+  // without moving the view; and a tick during a drag snapped the chart back.
+  describe('live edge follow on every bars change (AGT-416)', () => {
+    type Internals = {
+      _bars: Bar[];
+      _viewport: Viewport | null;
+      _getCurrentSettings: () => ChartSettings;
+    };
+    const MINUTE = 60_000;
+    const T0 = Date.UTC(2026, 10, 30, 0, 0);
+    const bars300 = () => makeBars(300, T0, MINUTE);
+    const newest = (bars: Bar[]) => bars.at(-1)!.time;
+    const inView = (viewport: Viewport, time: number) => time >= viewport.startTime && time <= viewport.endTime;
+
+    async function coldStart(order: 'bars-first' | 'layout-first') {
+      const stale = { startTime: T0 + 40 * MINUTE, endTime: T0 + 100 * MINUTE, priceMin: 1, priceMax: 2 };
+      const seed = createWidget(createMockDatafeed(), { interval: '1' as ResolutionString });
+      let savedContent = '';
+      const adapter = {
+        saveChart: vi.fn(async (chart: { content: string }) => {
+          savedContent = chart.content;
+          return 'saved';
+        }),
+        getChartContent: vi.fn(async () => savedContent),
+        getAllCharts: async () => [],
+        removeChart: async () => undefined,
+      };
+      await saveTealchartLayout(
+        { ...(seed as unknown as Internals)._getCurrentSettings(), interval: '1' as ResolutionString, viewport: stale },
+        'Saved',
+        adapter,
+      );
+      seed.remove();
+      getChartStore('agt416').currentLayout.set({ layoutId: 'saved', layoutName: 'Saved' });
+
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, {
+        chartKey: 'agt416',
+        interval: '1' as ResolutionString,
+        save_load_adapter: adapter,
+        disable_default_layout_persistence: false,
+      });
+      const bars = bars300();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      const getBarsCb = datafeed._getBarsCb;
+      if (order === 'bars-first') getBarsCb?.(bars, {});
+      await vi.waitFor(() => expect(adapter.getChartContent).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (order === 'layout-first') getBarsCb?.(bars, {});
+      return { bars, datafeed, internals: widget as unknown as Internals, stale, widget };
+    }
+
+    it.each(['bars-first', 'layout-first'] as const)(
+      'opens a cold start at the newest candle with the saved zoom, then follows (%s)',
+      async (order) => {
+        const { bars, datafeed, internals, stale, widget } = await coldStart(order);
+        const viewport = internals._viewport!;
+        expect(inView(viewport, newest(bars))).toBe(true);
+        expect(viewport.endTime - viewport.startTime).toBeCloseTo(stale.endTime - stale.startTime, 0);
+
+        datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE });
+        expect(internals._viewport!.endTime).toBe(viewport.endTime + MINUTE);
+        widget.remove();
+        clearChartStoreCache();
+      },
+    );
+
+    it('restores a layout the user picks at its saved window', async () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, bars300());
+      const internals = widget as unknown as Internals & {
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: T0 + 40 * MINUTE, endTime: T0 + 100 * MINUTE, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout({ ...internals._getCurrentSettings(), viewport: saved }, [], 'picked', 'Picked');
+      expect(internals._viewport).toMatchObject({ startTime: saved.startTime, endTime: saved.endTime });
+      widget.remove();
+    });
+
+    async function withGapRepair(view: (bars: Bar[]) => Viewport) {
+      const { GapDetectionManager } =
+        await vi.importActual<typeof import('./GapDetectionManager')>('./GapDetectionManager');
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const history = bars300();
+      completeInit(datafeed, history);
+      const gap = new GapDetectionManager(() => {});
+      gap.setInterval(MINUTE);
+      gap.recordBar(newest(history));
+      const internals = widget as unknown as Internals & { _gapDetectionManager: InstanceType<typeof GapDetectionManager> };
+      internals._gapDetectionManager = gap;
+      internals._viewport = view(history);
+      return { datafeed, history, internals, widget };
+    }
+
+    it('follows gap-repair history that runs past the live bar', async () => {
+      const { datafeed, history, internals, widget } = await withGapRepair((bars) => ({
+        startTime: newest(bars) - 60 * MINUTE,
+        endTime: newest(bars) + 10 * MINUTE,
+        priceMin: 1,
+        priceMax: 2,
+      }));
+      const live = { ...history.at(-1)!, time: newest(history) + 5 * MINUTE };
+      datafeed._subscribeCb?.(live);
+      const afterLive = internals._viewport!;
+      expect(afterLive.endTime).toBe(newest(history) + 15 * MINUTE);
+
+      const repaired = makeBars(310, T0, MINUTE);
+      datafeed._getBarsCb?.(repaired, {});
+
+      expect(internals._bars.at(-1)!.time).toBe(newest(repaired));
+      expect(internals._viewport!.endTime).toBe(afterLive.endTime + (newest(repaired) - live.time));
+      widget.remove();
+    });
+
+    it('leaves a view scrolled into history alone when gap repair runs past the live bar', async () => {
+      const { datafeed, history, internals, widget } = await withGapRepair((bars) => ({
+        startTime: bars[10]!.time,
+        endTime: bars[70]!.time,
+        priceMin: 1,
+        priceMax: 2,
+      }));
+      const before = internals._viewport!;
+      datafeed._subscribeCb?.({ ...history.at(-1)!, time: newest(history) + 5 * MINUTE });
+      datafeed._getBarsCb?.(makeBars(310, T0, MINUTE), {});
+
+      expect(internals._viewport!.startTime).toBe(before.startTime);
+      expect(internals._viewport!.endTime).toBe(before.endTime);
+      widget.remove();
+    });
+
+    it('keeps a following view still while older bars are prepended, then follows the next bar', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const page = makeBars(300, T0 + 300 * MINUTE, MINUTE);
+      completeInit(datafeed, page);
+      const internals = widget as unknown as Internals & { _loadMoreBars: (direction: 'left') => void };
+      const before = internals._viewport!;
+
+      internals._loadMoreBars('left');
+      datafeed._getBarsCb?.(makeBars(300, T0, MINUTE), {});
+      expect(internals._bars).toHaveLength(600);
+      expect(internals._viewport!.startTime).toBe(before.startTime);
+      expect(internals._viewport!.endTime).toBe(before.endTime);
+
+      datafeed._subscribeCb?.({ ...page.at(-1)!, time: newest(page) + MINUTE });
+      expect(internals._viewport!.endTime).toBe(before.endTime + MINUTE);
+      widget.remove();
+    });
+
+    it('does not move the chart under a drag, and the release keeps where the user put it', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const bars = bars300();
+      completeInit(datafeed, bars);
+      const internals = widget as unknown as Internals;
+      viewportGestureActive.value = true;
+      setViewportCalls.length = 0;
+
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, high: bars.at(-1)!.high + 500 });
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE });
+      expect(setViewportCalls).toHaveLength(0);
+
+      const released = { ...internals._viewport!, startTime: internals._viewport!.startTime - 3 * MINUTE };
+      released.endTime -= 3 * MINUTE;
+      viewportGestureActive.value = false;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(released);
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE, close: bars.at(-1)!.close + 1 });
+      expect(internals._viewport!.startTime).toBe(released.startTime);
+
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + 2 * MINUTE });
+      expect(internals._viewport!.startTime).toBe(released.startTime + MINUTE);
+      widget.remove();
     });
   });
 

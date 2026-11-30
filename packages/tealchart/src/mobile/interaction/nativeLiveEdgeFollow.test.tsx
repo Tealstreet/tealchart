@@ -13,8 +13,8 @@ vi.mock('react-native-worklets', () => ({
 
 const INTERVAL_MS = 900_000;
 
-function makeBars(count: number): Bar[] {
-  return Array.from({ length: count }, (_, index) => ({
+function makeBars(count: number, first = 1): Bar[] {
+  return Array.from({ length: count - first + 1 }, (_, offset) => offset + first - 1).map((index) => ({
     time: (index + 1) * INTERVAL_MS,
     open: 100 + index,
     high: 102 + index,
@@ -122,5 +122,84 @@ describe('native live-edge follow in auto scale mode (AGT-156)', () => {
 
     expect(result.current.viewport.startTime).toBe(view.startTime);
     expect(result.current.viewport.endTime).toBe(view.endTime);
+  });
+});
+
+// AGT-416 (Sam, 2026-11-30): "In auto mode new candles should push old candles left
+// (auto scale) including when backfetching." Every way the bars change has to keep
+// a following view on the newest candle, and leave a view scrolled into history alone.
+describe('native live-edge follow on every bars change (AGT-416)', () => {
+  const following = { startTime: 31 * INTERVAL_MS, endTime: 43 * INTERVAL_MS, priceMin: 100, priceMax: 150 };
+
+  it('refits the axis when a tick carries the bar in progress out of a hand-placed view', () => {
+    const { result, rerender } = renderRuntime(makeBars(40), true);
+    panTo(result, following);
+
+    const ticked = makeBars(40);
+    ticked[39] = { ...ticked[39]!, high: 180, close: 179 };
+    rerender({ bars: ticked });
+
+    expect(result.current.viewport.startTime).toBe(following.startTime);
+    expect(result.current.viewport.priceMax).toBeGreaterThan(180);
+  });
+
+  it('keeps a following view still while older bars are prepended, then follows the next bar', () => {
+    const { result, rerender } = renderRuntime(makeBars(40, 20), true);
+    panTo(result, following);
+
+    rerender({ bars: makeBars(40) });
+    expect(result.current.viewport.startTime).toBe(following.startTime);
+    expect(result.current.viewport.endTime).toBe(following.endTime);
+
+    rerender({ bars: makeBars(41) });
+    expect(result.current.viewport.endTime).toBe(following.endTime + INTERVAL_MS);
+  });
+
+  it('keeps an auto-owned view still while older bars are prepended', () => {
+    const { result, rerender } = renderRuntime(makeBars(40, 20), true);
+    const before = result.current.viewport;
+
+    rerender({ bars: makeBars(40) });
+
+    expect(result.current.viewport.startTime).toBe(before.startTime);
+    expect(result.current.viewport.endTime).toBe(before.endTime);
+  });
+
+  it('moves once by the bars a resumed stream skipped, not again when the backfill lands', () => {
+    const { result, rerender } = renderRuntime(makeBars(40), true);
+    panTo(result, following);
+
+    const resumed = [...makeBars(40), makeBars(45)[44]!];
+    rerender({ bars: resumed });
+    expect(result.current.viewport.endTime).toBe(following.endTime + 5 * INTERVAL_MS);
+
+    rerender({ bars: makeBars(45) });
+    expect(result.current.viewport.startTime).toBe(following.startTime + 5 * INTERVAL_MS);
+    expect(result.current.viewport.endTime).toBe(following.endTime + 5 * INTERVAL_MS);
+  });
+
+  it('leaves a view scrolled into history alone through prepends, new bars and backfill', () => {
+    const { result, rerender } = renderRuntime(makeBars(40, 5), true);
+    const history = { startTime: 10 * INTERVAL_MS, endTime: 21 * INTERVAL_MS, priceMin: 100, priceMax: 150 };
+    panTo(result, history);
+
+    rerender({ bars: makeBars(40) });
+    rerender({ bars: [...makeBars(40), makeBars(44)[43]!] });
+    rerender({ bars: makeBars(44) });
+
+    expect(result.current.viewport.startTime).toBe(history.startTime);
+    expect(result.current.viewport.endTime).toBe(history.endTime);
+  });
+
+  it('follows after a pan is released the way the gesture releases it', () => {
+    const { result, rerender } = renderRuntime(makeBars(40), true);
+    act(() => {
+      result.current.beginNativeViewportInteraction();
+      result.current.commitPanViewport(following);
+    });
+
+    rerender({ bars: makeBars(41) });
+
+    expect(result.current.viewport.endTime).toBe(following.endTime + INTERVAL_MS);
   });
 });
