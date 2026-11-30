@@ -47,12 +47,12 @@ interface Props {
   interval: string;
 }
 
-function renderRuntime(initial: Props) {
-  const priceAutoScale = { active: shared(true), bars: shared([]) };
+function renderRuntime(initial: Props, autoScaleEnabled = true) {
+  const priceAutoScale = { active: shared(autoScaleEnabled), bars: shared([]) };
   const rendered = renderHook(
     (props: Props) =>
       useNativeViewportRuntime({
-        autoScaleEnabled: true,
+        autoScaleEnabled,
         bars: props.bars,
         barsMatchRequestedData: props.bars.length > 0,
         frame: { contentWidth: 300, dimensions: { width: 360, height: 400 } },
@@ -240,6 +240,64 @@ describe('native timeframe switch pivots on the newest candle or the visible tim
       expect(result.current.viewport.priceMax).toBeGreaterThanOrEqual(Math.max(...visible.map((bar) => bar.high)));
     },
   );
+
+  // Review of #1570: a second switch before the first one's bars arrive must carry the
+  // first placement through, not re-measure an interval nothing was drawn on.
+  const fiveMinutes = makeBars(700, 5 * MINUTE, 58_000, 60_000);
+  function chainedSwitch(view: Viewport) {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    panTo(result, view);
+    act(() => rerender({ bars: [], interval: '5' }));
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [...hours], interval: '60' }));
+    return result;
+  }
+
+  it('keeps the rightmost visible time through 1m -> 5m -> 60m before any bars land', () => {
+    const rightEdge = NOW - 200 * MINUTE;
+    const result = chainedSwitch({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+    expect(result.current.viewport.endTime).toBe(rightEdge);
+    expect(barsInView(result.current.viewport, HOUR)).toBeCloseTo(60, 6);
+  });
+
+  it('keeps the newest candle at its offset through 1m -> 5m -> 60m before any bars land', () => {
+    const newest = minutes[minutes.length - 1]!.time;
+    const result = chainedSwitch({
+      startTime: newest - 50 * MINUTE,
+      endTime: newest + 10 * MINUTE,
+      priceMin: 1,
+      priceMax: 2,
+    });
+
+    expect(barsInView(result.current.viewport, HOUR)).toBeCloseTo(60, 6);
+    expect(rightOffsetBars(result.current.viewport, [...hours], HOUR)).toBeCloseTo(10, 6);
+  });
+
+  it('keeps the first placement when the middle timeframe paints bars before the next switch', () => {
+    const rightEdge = NOW - 200 * MINUTE;
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    panTo(result, { startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+    act(() => rerender({ bars: [], interval: '5' }));
+    act(() => rerender({ bars: [...fiveMinutes], interval: '5' }));
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [...hours], interval: '60' }));
+
+    expect(result.current.viewport.endTime).toBe(rightEdge);
+  });
+
+  it('keeps a last-resort recentre following new bars with auto scale off', () => {
+    const { result, rerender } = renderRuntime({ bars: [...hours], interval: '60' }, false);
+    const rightEdge = NOW - 400 * HOUR;
+    panTo(result, { startTime: rightEdge - 60 * HOUR, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+    switchTo(rerender, [...minutes], '1');
+    const centred = result.current.viewport;
+
+    const next = { ...minutes[minutes.length - 1]!, time: NOW + MINUTE };
+    act(() => rerender({ bars: [...minutes, next], interval: '1' }));
+
+    expect(result.current.viewport.endTime).toBe(centred.endTime + MINUTE);
+  });
 
   it('recentres on the newest candle only when one backfill cannot reach the visible time', () => {
     const { result, rerender } = renderRuntime({ bars: [...hours], interval: '60' });

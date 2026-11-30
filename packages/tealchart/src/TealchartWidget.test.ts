@@ -56,6 +56,8 @@ const widgetUiOptionsCalls: Array<{
   onUserDrawingUndo?: () => void;
   onUserDrawingRedo?: () => void;
   onViewportChange?: (viewport: Viewport) => void;
+  onAutoScaleDisabled?: (paneId: string) => void;
+  isAutoScale?: (paneId: string) => boolean;
 }> = [];
 
 class TealscriptTestWorker {
@@ -4803,6 +4805,23 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    it('does not push the pre-drag window into the chart when gap repair lands under a drag', async () => {
+      const { datafeed, history, widget } = await withGapRepair((bars) => ({
+        startTime: newest(bars) - 60 * MINUTE,
+        endTime: newest(bars) + 10 * MINUTE,
+        priceMin: 1,
+        priceMax: 2,
+      }));
+      datafeed._subscribeCb?.({ ...history.at(-1)!, time: newest(history) + 5 * MINUTE });
+      viewportGestureActive.value = true;
+      setViewportCalls.length = 0;
+
+      datafeed._getBarsCb?.(makeBars(310, T0, MINUTE), {});
+
+      expect(setViewportCalls).toHaveLength(0);
+      widget.remove();
+    });
+
     it('leaves a view scrolled into history alone when gap repair runs past the live bar', async () => {
       const { datafeed, history, internals, widget } = await withGapRepair((bars) => ({
         startTime: bars[10]!.time,
@@ -4923,6 +4942,58 @@ describe('TealchartWidget', () => {
 
       expect(viewport.endTime).toBe(rightEdge);
       expect((viewport.endTime - viewport.startTime) / toMs).toBeCloseTo(60, 6);
+    });
+
+    // Review of #1570: a second switch before the first one's bars arrive replaced the
+    // pending placement with null, so the load restored the ORIGINAL interval's bar-count
+    // offset (AGT-147). The first placement has to survive a chained switch.
+    function chainedSwitch(view: Viewport) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(view);
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+      const viewport = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+      return viewport;
+    }
+
+    it('keeps the rightmost visible time through 1m -> 5m -> 60m before any bars land', () => {
+      const rightEdge = NOW - 200 * MINUTE;
+      const viewport = chainedSwitch({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+      expect(viewport.endTime).toBe(rightEdge);
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+    });
+
+    it('keeps the newest candle at its offset through 1m -> 5m -> 60m before any bars land', () => {
+      const newest = minutes.at(-1)!.time;
+      const viewport = chainedSwitch({
+        startTime: newest - 50 * MINUTE,
+        endTime: newest + 10 * MINUTE,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+      expect((viewport.endTime - hours.at(-1)!.time) / HOUR).toBeCloseTo(10, 6);
+    });
+
+    it('turns auto scale back on for the new timeframe', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hours);
+      widgetUiOptionsCalls.at(-1)!.onAutoScaleDisabled!('main');
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      expect(widgetUiOptionsCalls.at(-1)!.isAutoScale!('main')).toBe(true);
+      widget.remove();
     });
 
     it('recentres on the newest candle only when one backfill cannot reach the visible time', () => {

@@ -1408,6 +1408,22 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     expect(onViewportChangeInternal).not.toHaveBeenCalled();
   });
 
+  // AGT-416: a pinch moves the chart through the internal callback only, so its release
+  // must publish the settled window, or the widget's next write snaps the zoom back.
+  it.each([
+    ['both fingers lift', [] as number[]],
+    ['one finger stays down', [1]],
+  ])('publishes the pinched viewport when the pinch ends (%s)', (_, remaining) => {
+    const { container, touch, flush, onViewportChange } = setup();
+    dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+    dispatchTouchEvent(container, 'touchstart', [touch(80, 100), touch(180, 100, 2)], [touch(180, 100, 2)]);
+    dispatchTouchEvent(container, 'touchmove', [touch(60, 100), touch(200, 100, 2)]);
+    flush();
+    const still = remaining.map(() => touch(60, 100));
+    dispatchTouchEvent(container, 'touchend', still, still.length ? [touch(200, 100, 2)] : [touch(60, 100), touch(200, 100, 2)]);
+    expect(onViewportChange).toHaveBeenCalledOnce();
+  });
+
   it('does not mutate the chart after the browser owns a non-cancelable first move', () => {
     const { container, touch, flush, onViewportChangeInternal } = setup();
     dispatchTouchEvent(container, 'touchstart', [touch(100, 100)]);
