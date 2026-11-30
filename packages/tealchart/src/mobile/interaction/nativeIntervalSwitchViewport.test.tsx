@@ -388,6 +388,7 @@ describe('native market switch placement (AGT-416)', () => {
   // The window is queued for the layout's own timeframe, and a symbol switch in the gap
   // keeps it.
   const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 };
+  const fiveMinutesNow = makeBars(700, 5 * MINUTE, 58_000, 60_000);
   function pickLayout() {
     const rendered = renderRuntime({ bars: [...minutes], interval: '1' });
     act(() => {
@@ -443,5 +444,42 @@ describe('native market switch placement (AGT-416)', () => {
     act(() => rerender({ bars: [...hours], interval: '60' }));
 
     expect(result.current.viewport).toMatchObject({ startTime: far.startTime, endTime: far.endTime });
+  });
+
+  // Review of #1570 (fifth BLOCK): the pinned re-key kept the layout marker, so a window
+  // carried off its own timeframe stayed exempt from the recentre.
+  it('recentres a layout window carried to another timeframe that one backfill cannot reach', () => {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    act(() => {
+      result.current.applyNativeViewport(
+        { startTime: NOW - 2060 * HOUR, endTime: NOW - 2000 * HOUR, priceMin: 1, priceMax: 2 },
+        { fitPriceToBars: true, windowInterval: '60' },
+      );
+    });
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [], interval: '5' }));
+    act(() => rerender({ bars: [...fiveMinutesNow], interval: '5' }));
+
+    const viewport = result.current.viewport;
+    expect((viewport.endTime - viewport.startTime) / (5 * MINUTE)).toBeCloseTo(60, 6);
+    expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
+  });
+
+  // Review A on de2ea93d: native keeps the layout's auto scale off through a switch, so a
+  // pinned layout re-keyed to another symbol landed on the previous market's prices.
+  it("drops a pinned layout's saved price range when it is carried to another symbol", () => {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' }, false);
+    act(() => {
+      result.current.applyNativeViewport(
+        { ...saved, priceMin: 10, priceMax: 20 },
+        { autoScaleEnabled: false, fitPriceToBars: true, windowInterval: '60' },
+      );
+    });
+    act(() => rerender({ bars: [], interval: '60' }));
+    act(() => rerender({ bars: [], interval: '60', symbol: 'ETH-PERP' }));
+    act(() => rerender({ bars: [...hours], interval: '60', symbol: 'ETH-PERP' }));
+
+    expect(result.current.viewport.endTime).toBe(saved.endTime);
+    expect(result.current.viewport.priceMax).toBeGreaterThan(20);
   });
 });

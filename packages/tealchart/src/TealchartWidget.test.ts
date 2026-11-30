@@ -5261,6 +5261,51 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    // Review of #1570 (fifth BLOCK): a pinned layout window carried through a switch kept
+    // its layout marker, so it stayed exempt from the recentre off its own timeframe. A
+    // 60m layout 2,000h back opened 1m 120,000 bars back, paging ~80 requests to draw.
+    it('recentres a layout window carried to another timeframe that one backfill cannot reach', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      pickLayout(
+        widget,
+        { startTime: NOW - 2060 * HOUR, endTime: NOW - 2000 * HOUR, priceMin: 1, priceMax: 2 },
+        { interval: '60' as ResolutionString },
+      );
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      const viewport = (widget as unknown as Internals)._viewport!;
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+      expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
+      widget.remove();
+    });
+
+    // Review A on de2ea93d: unpinning on a live load was untested. Left pinned, every
+    // later switch ignored what is on screen.
+    it('measures the next switch from the screen once a picked layout has landed', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      pickLayout(
+        widget,
+        { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 },
+        { interval: '60' as ResolutionString },
+      );
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+      const panned = { startTime: NOW - 40 * HOUR, endTime: NOW - 20 * HOUR, priceMin: 1, priceMax: 2 };
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(panned);
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(2000, MINUTE), {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(panned.endTime);
+      widget.remove();
+    });
+
     // Review A on 38a6d100 found these two guards untested: dropping either passed the suite.
     it('keeps the pending placement through an empty response and the next switch', () => {
       const datafeed = createMockDatafeed();
