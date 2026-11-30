@@ -2,6 +2,12 @@
 export { TealchartApi, getTealchartApiLineRenderSnapshot } from '../TealchartApi';
 export type { TealchartApiLineRenderSnapshot } from '../TealchartApi';
 export { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
+export {
+  buildOrderLineContextMenuItems,
+  getOrderLineContextMenuItems,
+  hasOrderLineContextMenu,
+  ORDER_LINE_CONTEXT_MENU_LABEL,
+} from '../interaction/orderLineContextMenu';
 export type { OemsTradingRuntimeOptions } from '../interaction/OemsTradingRuntime';
 export { PriceLineManager } from '../interaction/PriceLineManager';
 export type { PriceLineManagerOptions } from '../interaction/PriceLineManager';
@@ -15,6 +21,8 @@ export { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingP
 export { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 export { WebCanvasContext } from '../rendering/WebCanvasContext';
 export type {
+  OrderLineContextMenuItem,
+  OrderLineContextMenuItemClickEvent,
   OrderLineRenderData,
   PositionLineRenderData,
   ExecutionLineRenderData,

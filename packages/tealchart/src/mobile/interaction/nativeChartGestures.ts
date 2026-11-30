@@ -14,6 +14,7 @@ interface NativeChartGestureInput {
   drawingEditDragGesture: GestureType;
   leftToolRailToggleTapGesture: GestureType;
   orderDragGesture: GestureType;
+  orderLineContextMenuGesture: GestureType;
   overlayActionTapGesture: GestureType;
   paneMaximizeTapGesture: GestureType;
   priceAxisResetTapGesture: GestureType;
@@ -33,6 +34,7 @@ export function createNativeChartGesture({
   drawingEditDragGesture,
   leftToolRailToggleTapGesture,
   orderDragGesture,
+  orderLineContextMenuGesture,
   overlayActionTapGesture,
   paneMaximizeTapGesture,
   priceAxisResetTapGesture,
@@ -50,6 +52,8 @@ export function createNativeChartGesture({
     selectedDrawingActionTapGesture,
     overlayActionTapGesture,
     orderDragGesture,
+    // Beside the drag, not racing it: see createNativeOrderLineContextMenuGesture.
+    orderLineContextMenuGesture,
     leftToolRailToggleTapGesture,
     chartAxisPinchGesture,
     crosshairLongPressGesture,

@@ -48,6 +48,11 @@ export interface EventManagerCallbacks {
   onMouseUp?: () => void;
   /** Called on context menu (right-click or long-press) */
   onContextMenu?: (x: number, y: number, price: number, time: number) => void;
+  /**
+   * Offered a right-click first, at the raw (unsnapped) container point plus
+   * its client point. Returning true claims it and suppresses `onContextMenu`.
+   */
+  onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
   onChartSurfaceClick?: () => void;
   /** Called when render is needed */
@@ -1706,6 +1711,7 @@ export class EventManager {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
+    if (this.callbacks.onTradingLineContextMenu?.(x, y, e.clientX, e.clientY)) return;
     this.emitContextMenuForPoint(x, y);
   }
 

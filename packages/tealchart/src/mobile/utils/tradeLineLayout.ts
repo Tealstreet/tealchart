@@ -2,6 +2,7 @@ import type { ChartLabelButton, ChartLabelSegment, OrderLineRenderData, Position
 import type { ChartDimensions } from './coordinates';
 
 import { getOemsOrderObjectId, getOemsPositionObjectId } from '../../interaction/oemsLineState';
+import { hasOrderLineContextMenu } from '../../interaction/orderLineContextMenu';
 import { computeTradingLineLabelMinX, MOBILE_CHART_CHROME_METRICS } from '../../layout/chartGeometry';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
 import {
@@ -73,6 +74,8 @@ export interface NativeTradeLineRow {
   price: number;
   x1?: number;
   x2?: number;
+  /** A long-press here opens the order line's context menu. Label body only. */
+  contextMenu?: true;
 }
 
 export interface NativeTradeLineSegmentGeometry extends ChartLabelSegment {
@@ -112,6 +115,8 @@ export interface NativeTradeLineGeometry {
   bracketConnector: NativeTradeLineBracketConnector | null;
   dragZone: NativeOrderDragZone | null;
   actionZones: NativeTradeLineActionZone[];
+  /** The line has context-menu items; see `hasOrderLineContextMenu`. */
+  contextMenu?: true;
 }
 
 export interface NativeTradeLineBracketConnector {
@@ -770,6 +775,7 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
           }
         : null,
     actionZones,
+    ...(isOrderLineRenderData(line) && hasOrderLineContextMenu(line) ? { contextMenu: true as const } : {}),
   };
 }
 
@@ -807,12 +813,20 @@ export function createNativeOrderDragZones(geometries: readonly NativeTradeLineG
 export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGeometry[]): NativeTradeLineRow[] {
   return geometries.flatMap((geometry) => {
     const rows: NativeTradeLineRow[] = [];
-    const push = (x1: number, x2: number) => {
+    const push = (x1: number, x2: number, contextMenu?: true) => {
       if (x2 <= x1) return;
-      rows.push({ objectType: geometry.objectType, objectId: geometry.objectId, price: geometry.price, x1, x2 });
+      rows.push({
+        objectType: geometry.objectType,
+        objectId: geometry.objectId,
+        price: geometry.price,
+        x1,
+        x2,
+        ...(contextMenu ? { contextMenu } : {}),
+      });
     };
 
-    push(geometry.labelX, geometry.labelX + geometry.labelWidth);
+    // The axis tag sits under the price-scale drag, so only the label opens the menu.
+    push(geometry.labelX, geometry.labelX + geometry.labelWidth, geometry.contextMenu);
     push(geometry.priceLabelX, geometry.priceLabelX + geometry.priceLabelWidth);
 
     return rows;

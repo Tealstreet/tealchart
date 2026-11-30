@@ -33,6 +33,7 @@ interface EventManagerCallbackProbe {
   onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }) => void;
   isOverInteractiveElement?: (x: number, y: number) => boolean;
   isOverCrosshairChrome?: (x: number, y: number) => boolean;
+  onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
 }
 
 const eventManagerInstances = vi.hoisted(
@@ -2746,4 +2747,126 @@ describe('ChartCore crosshair lands on the candle body centre', () => {
       core.dispose();
     },
   );
+});
+
+describe('ChartCore order-line context menu', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    eventManagerInstances.length = 0;
+    stubCanvasContext();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('devicePixelRatio', 1);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    clearChartStoreCache();
+    document.body.innerHTML = '';
+  });
+
+  async function setup(line: OrderLineRenderData, onOrderCancel?: () => Promise<void>) {
+    const { ChartCore } = await import('./ChartCore');
+    const onContextMenu = vi.fn(() => []);
+    const core = new ChartCore({ container, width: 800, height: 600, onContextMenu, onOrderCancel });
+    core.setBars(makeBars(5));
+    core.setOrderLines([line]);
+    core.paint(DIRTY.FULL);
+    const manager = (core as unknown as {
+      priceLineManager: { getOrderLineIdAtPoint(x: number, y: number): string | null };
+    }).priceLineManager;
+    // The first point along the line's row, found the way a pointer would.
+    let point: { x: number; y: number } | null = null;
+    for (let y = 0; y < 600 && !point; y += 1) {
+      for (let x = 0; x < 800 && !point; x += 4) {
+        if (manager.getOrderLineIdAtPoint(x, y) === line.id) point = { x, y };
+      }
+    }
+    const callbacks = eventManagerInstances.at(-1)!.callbacks;
+    return { callbacks, core, onContextMenu, point: point! };
+  }
+
+  const openMenu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Order actions"]');
+
+  it('opens the line menu on right-click and reports the chosen item with the page anchor', async () => {
+    const onContextMenuItemClick = vi.fn();
+    const { callbacks, core, point } = await setup(
+      makeOrderLine({
+        contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+        callbacks: { onContextMenuItemClick },
+      }),
+    );
+    expect(point).not.toBeNull();
+
+    expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 312, 208)).toBe(true);
+    const menu = openMenu();
+    expect(menu).not.toBeNull();
+    const item = menu!.querySelector<HTMLElement>('[role="menuitem"]')!;
+    expect(item.textContent).toBe('Chase this order');
+    expect(document.activeElement).toBe(item);
+
+    item.click();
+    expect(onContextMenuItemClick).toHaveBeenCalledWith({ itemId: 'chase', anchorX: 312, anchorY: 208 });
+    expect(openMenu()).toBeNull();
+    core.dispose();
+  });
+
+  it('leaves a line without menu items to the chart menu', async () => {
+    const { callbacks, core, point } = await setup(makeOrderLine());
+    expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 312, 208)).toBe(false);
+    expect(openMenu()).toBeNull();
+    core.dispose();
+  });
+
+  it('leaves a point off every line to the chart menu', async () => {
+    const { callbacks, core } = await setup(
+      makeOrderLine({
+        contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+        callbacks: { onContextMenuItemClick: vi.fn() },
+      }),
+    );
+    expect(callbacks.onTradingLineContextMenu?.(400, 2, 400, 2)).toBe(false);
+    core.dispose();
+  });
+
+  it('closes the menu when its order leaves the chart, and on dispose', async () => {
+    const line = makeOrderLine({
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+      callbacks: { onContextMenuItemClick: vi.fn() },
+    });
+    const { callbacks, core, point } = await setup(line);
+
+    callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10);
+    expect(openMenu()).not.toBeNull();
+    core.setOrderLines([]);
+    expect(openMenu()).toBeNull();
+
+    core.setOrderLines([line]);
+    callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10);
+    expect(openMenu()).not.toBeNull();
+    core.dispose();
+    expect(openMenu()).toBeNull();
+  });
+
+  it('does not open, and closes an open menu, while a cancel on the order is in flight', async () => {
+    const line = makeOrderLine({
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+      callbacks: { onContextMenuItemClick: vi.fn() },
+    });
+    const { callbacks, core, point } = await setup(line, () => new Promise<void>(() => {}));
+    callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10);
+    expect(openMenu()).not.toBeNull();
+
+    (core as unknown as { handleOrderCancel(id: string): void }).handleOrderCancel('order-1');
+    core.setOrderLines([{ ...line }]);
+    expect(openMenu()).toBeNull();
+    expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10)).toBe(false);
+    expect(openMenu()).toBeNull();
+    core.dispose();
+  });
 });

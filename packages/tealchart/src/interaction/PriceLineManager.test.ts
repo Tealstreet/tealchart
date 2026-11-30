@@ -1182,3 +1182,44 @@ describe('PriceLineManager trade line draw order', () => {
     stage.destroy();
   });
 });
+
+describe('PriceLineManager order-line context-menu hit test', () => {
+  function withStage(run: (manager: PriceLineManager) => void): void {
+    stubCanvasContext();
+    const container = createContainer();
+    const stage = new Konva.Stage({ container, width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+    });
+    try {
+      run(manager);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  }
+
+  it('finds the order line on its row and nothing away from it', () => {
+    withStage((manager) => {
+      manager.update([makeOrderBound(100)]);
+      expect(manager.getOrderLineIdAtPoint(300, 100)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(300, 300)).toBeNull();
+    });
+  });
+
+  it('answers with nothing where a position owns the point, as hover would', () => {
+    withStage((manager) => {
+      manager.update([makeOrderBound(100), makePositionBound(104)]);
+      expect(manager.updateHoverAt(300, 104)).toBe('passive');
+      expect(manager.getOrderLineIdAtPoint(300, 104)).toBeNull();
+      expect(manager.getOrderLineIdAtPoint(300, 98)).toBe('order-1');
+    });
+  });
+});

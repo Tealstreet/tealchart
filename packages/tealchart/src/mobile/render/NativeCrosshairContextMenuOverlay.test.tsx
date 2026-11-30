@@ -103,6 +103,35 @@ describe('NativeCrosshairContextMenuOverlay', () => {
     expect(pressables[2].props.disabled).toBe(true);
     expect(pressables[2].props.accessibilityState).toEqual({ disabled: true });
   });
+
+  it('names an order line menu for screen readers and reads each item by its text', () => {
+    const overlay = NativeCrosshairContextMenuOverlayImpl({
+      backgroundColor: '#131722',
+      dimensions: { width: 390, height: 480 },
+      menu: {
+        accessibilityLabel: 'Order actions',
+        anchorX: 120,
+        anchorY: 100,
+        items: [{ position: 'top', text: 'Chase this order', click: vi.fn() }],
+        orderLineId: 'order_1',
+      },
+      onClose: vi.fn(),
+      renderOptions: { gridColor: '#363a45' },
+      textColor: '#d1d4dc',
+    });
+    const menu = collectElementsByType(overlay, View)[0].props as Record<string, unknown>;
+    expect(menu).toEqual(
+      expect.objectContaining({
+        accessibilityLabel: 'Order actions',
+        accessibilityRole: 'menu',
+        accessibilityViewIsModal: true,
+      }),
+    );
+    const item = collectElementsByType(overlay, Pressable)[1].props as Record<string, unknown>;
+    expect(item).toEqual(
+      expect.objectContaining({ accessibilityLabel: 'Chase this order', accessibilityRole: 'menuitem' }),
+    );
+  });
 });
 
 describe('NativeCrosshairContextMenuOverlay host content', () => {

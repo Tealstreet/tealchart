@@ -436,6 +436,18 @@ export class PriceLineManager {
     return hoveredLineId ? 'passive' : null;
   }
 
+  /**
+   * The order line whose row is under a chart point, for the order-line context
+   * menu. Same rows and same tie-break as hover, so the line that lifts under
+   * the pointer is the one the menu opens for.
+   */
+  getOrderLineIdAtPoint(x: number, y: number): string | null {
+    const lineId = this.findTradingLineAtPoint(x, y);
+    if (!lineId) return null;
+    // A position drawn over the order owns the point, as it does for hover.
+    return this.labelBounds.some((bound) => bound.lineId === lineId && bound.type === 'order') ? lineId : null;
+  }
+
   clearHover(): void {
     if (this.hoveredLineIds.size === 0) return;
     this.hoveredLineIds.clear();

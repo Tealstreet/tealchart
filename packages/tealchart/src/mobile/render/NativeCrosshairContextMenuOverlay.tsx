@@ -22,6 +22,10 @@ export interface NativeCrosshairContextMenuState {
   anchorX: number;
   anchorY: number;
   items: ContextMenuItem[];
+  /** Read as the menu's name by screen readers. */
+  accessibilityLabel?: string;
+  /** Set when the menu belongs to an order line rather than the crosshair. */
+  orderLineId?: string;
   /** Set instead of `items` when the host renders the menu itself. */
   content?: ReactNode;
   contentHeight?: number;
@@ -161,8 +165,8 @@ export function NativeCrosshairContextMenuOverlayImpl({
       })
     : null;
 
-  const stopPropagation = (event: GestureResponderEvent) => {
-    event.stopPropagation?.();
+  const stopPropagation = (event: GestureResponderEvent | undefined) => {
+    event?.stopPropagation?.();
   };
 
   return (
@@ -188,6 +192,13 @@ export function NativeCrosshairContextMenuOverlayImpl({
             : undefined
         }
         onStartShouldSetResponder={() => true}
+        {...(menu.content
+          ? {}
+          : {
+              accessibilityLabel: menu.accessibilityLabel,
+              accessibilityRole: 'menu' as const,
+              accessibilityViewIsModal: true,
+            })}
       >
         {menu.content}
 
@@ -196,6 +207,7 @@ export function NativeCrosshairContextMenuOverlayImpl({
           return (
             <Pressable
               key={`${item.text}-${index}`}
+              accessibilityLabel={item.text}
               accessibilityRole="menuitem"
               accessibilityState={{ disabled: !enabled }}
               disabled={!enabled}

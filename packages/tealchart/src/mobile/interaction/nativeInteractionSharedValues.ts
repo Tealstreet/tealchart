@@ -57,7 +57,8 @@ function areNativeTradeLineRowsEqual(left: readonly NativeTradeLineRow[], right:
       row.objectId === other.objectId &&
       row.price === other.price &&
       row.x1 === other.x1 &&
-      row.x2 === other.x2
+      row.x2 === other.x2 &&
+      row.contextMenu === other.contextMenu
     );
   });
 }

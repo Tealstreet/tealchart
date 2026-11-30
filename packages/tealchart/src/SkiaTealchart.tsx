@@ -90,6 +90,11 @@ import {
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
+import {
+  buildOrderLineContextMenuItems,
+  hasOrderLineContextMenu,
+  ORDER_LINE_CONTEXT_MENU_LABEL,
+} from './interaction/orderLineContextMenu';
 import { isNativeGestureControlPoint } from './mobile/interaction/nativeGestureControlZones';
 import {
   createNativePaneGeometrySignature,
@@ -1441,7 +1446,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     [activeContextMenu, closeNativeContextMenu, contextMenuViewportHeight, contextMenuViewportWidth, renderContextMenu],
   );
   useEffect(() => {
-    if (!activeContextMenu && !renderContextMenu) setNativeContextMenu(null);
+    // An order line's menu does not depend on the chart's menu callbacks.
+    if (!activeContextMenu && !renderContextMenu) {
+      setNativeContextMenu((current) => (current?.orderLineId ? current : null));
+    }
   }, [activeContextMenu, renderContextMenu]);
   const clearNativeResetViewButtonTimer = useCallback(() => {
     if (nativeResetViewButtonTimerRef.current) {
@@ -1921,6 +1929,34 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     orderDragState,
     pricePrecision: nativePricePrecision,
   });
+  const latestNativeOrderLinesRef = useRef(lineSnapshot.orderLines);
+  latestNativeOrderLinesRef.current = lineSnapshot.orderLines;
+  const findNativeOrderLine = useCallback(
+    (objectId: string) => latestNativeOrderLinesRef.current.find((line) => getOrderObjectId(line) === objectId),
+    [],
+  );
+  const handleNativeOrderLineContextMenu = useCallback(
+    (objectId: string, anchorX: number, anchorY: number) => {
+      const line = findNativeOrderLine(objectId);
+      if (!line || !hasOrderLineContextMenu(line)) return;
+      const items = buildOrderLineContextMenuItems(line, { anchorX, anchorY }, () => findNativeOrderLine(objectId));
+      setNativeSelectedTradeLine({ objectType: 'order', objectId });
+      setNativeContextMenu({
+        accessibilityLabel: ORDER_LINE_CONTEXT_MENU_LABEL,
+        anchorX,
+        anchorY,
+        items,
+        orderLineId: objectId,
+      });
+    },
+    [findNativeOrderLine],
+  );
+  // An order that filled or went pending under its open menu takes the menu with it.
+  useEffect(() => {
+    const orderLineId = nativeContextMenu?.orderLineId;
+    if (orderLineId && !hasOrderLineContextMenu(findNativeOrderLine(orderLineId))) setNativeContextMenu(null);
+  }, [findNativeOrderLine, lineSnapshot.orderLines, nativeContextMenu?.orderLineId]);
+
   useEffect(() => {
     if (!nativeSelectedTradeLine) return;
     const stillPresent =
@@ -2358,6 +2394,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onLeftToolRailToggleTap: toggleLeftToolRailCollapsed,
     onCanvasClick: handleNativeCanvasClick,
     onContextMenuTap: handleNativeContextMenuTap,
+    onOrderLineContextMenu: handleNativeOrderLineContextMenu,
     onSelectTradeLine: handleNativeSelectTradeLine,
     onClearTradeLineSelection: handleNativeClearTradeLineSelection,
     onOverlayAction: handleNativeOverlayAction,

@@ -1532,3 +1532,44 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     expect(listener).toHaveBeenCalledWith('touchmove', expect.any(Function), { capture: true, passive: false });
   });
 });
+
+describe('EventManager trading-line context menu', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function rightClick(container: HTMLElement, clientX: number, clientY: number) {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY });
+    container.dispatchEvent(event);
+    return event;
+  }
+
+  it('offers the raw point first and suppresses the chart menu when a line claims it', () => {
+    const container = createContainer();
+    const onContextMenu = vi.fn();
+    const onTradingLineContextMenu = vi.fn(() => true);
+    // A snap that moves the point proves the line sees where the pointer really is.
+    const manager = new EventManager(
+      container,
+      createCallbacks({ onContextMenu, onTradingLineContextMenu, snapCrosshairPoint: (x) => ({ x, y: 999 }) }),
+    );
+
+    expect(rightClick(container, 120, 240).defaultPrevented).toBe(true);
+    expect(onTradingLineContextMenu).toHaveBeenCalledWith(120, 240, 120, 240);
+    expect(onContextMenu).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('falls through to the chart menu when no line claims it', () => {
+    const container = createContainer();
+    const onContextMenu = vi.fn();
+    const manager = new EventManager(
+      container,
+      createCallbacks({ onContextMenu, onTradingLineContextMenu: () => false }),
+    );
+
+    rightClick(container, 120, 240);
+    expect(onContextMenu).toHaveBeenCalledTimes(1);
+    manager.dispose();
+  });
+});

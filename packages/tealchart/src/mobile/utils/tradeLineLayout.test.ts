@@ -774,6 +774,40 @@ describe('native trade line layout', () => {
       { objectId: 'position-b', objectType: 'position', price: 101, x1: 336, x2: 386 },
     ]);
   });
+
+  it('arms the context-menu long-press on the label of an order with menu items only', () => {
+    const withMenu = createOrderLine({
+      id: 'order-a',
+      price: 100,
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+      callbacks: { onContextMenuItemClick: () => undefined },
+    });
+    const pending = createOrderLine({
+      id: 'order-b',
+      price: 90,
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+      callbacks: { onContextMenuItemClick: () => undefined },
+      actionState: { kind: 'cancel', isPending: true, isAwaitingCallback: true, isAwaitingConfirmation: false },
+    });
+    const noCallback = createOrderLine({
+      id: 'order-c',
+      price: 80,
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+    });
+    const geometries = buildNativeTradeLineGeometries([withMenu, pending, noCallback], [], {
+      dimensions,
+      pricePrecision: 0.1,
+      textWidth: measureText,
+      smallTextWidth: measureText,
+      positiveColor: '#12c48b',
+      negativeColor: '#ff4d67',
+    });
+
+    const menuRows = createNativeTradeLineRows(geometries).filter((row) => row.contextMenu);
+    expect(menuRows).toEqual([
+      expect.objectContaining({ objectId: 'order-a', x1: geometries[0].labelX }),
+    ]);
+  });
 });
 
 describe('native trade line draw order', () => {
