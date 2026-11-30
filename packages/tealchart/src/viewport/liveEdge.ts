@@ -14,6 +14,7 @@
 
 import type { Bar, Viewport, ViewScaleState } from '../types';
 
+import { MAX_HISTORY_BACKFILL_BAR_COUNT } from '../core/historyBackfill';
 import { DEFAULT_VIEW_SCALE_PRICE_PADDING } from './viewScale';
 
 /** `TealchartRenderer.calculateViewport`'s empty space after the last candle, as a share of the bars' span. */
@@ -55,4 +56,61 @@ export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState
     pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
     pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
   };
+}
+
+/** `visibleBarCount` candles with the newest at the horizontal centre and a fitted axis (AGT-104). */
+export function createCentredViewScale(visibleBarCount: number): ViewScaleState {
+  return {
+    visibleBarCount,
+    rightOffsetBars: visibleBarCount / 2,
+    pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
+    pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
+  };
+}
+
+/**
+ * Where a timeframe switch lands, captured from the old interval's visible window
+ * (AGT-416). The bar count in view is kept, so the bar spacing in pixels is too.
+ * At the live edge the newest candle is the pivot and keeps its offset from the
+ * right edge; scrolled back, the rightmost visible TIME stays at the right edge.
+ */
+export interface IntervalSwitchPlacement {
+  rightEdge: { kind: 'newest'; offsetBars: number } | { kind: 'time'; time: number };
+  visibleBarCount: number;
+}
+
+export function captureIntervalSwitchPlacement(
+  viewport: Viewport,
+  bars: readonly Bar[],
+  intervalMs: number,
+): IntervalSwitchPlacement | null {
+  const newest = bars[bars.length - 1];
+  if (!newest || !(intervalMs > 0)) return null;
+  return {
+    rightEdge: isViewportAtLiveEdge(viewport, bars)
+      ? { kind: 'newest', offsetBars: (viewport.endTime - newest.time) / intervalMs }
+      : { kind: 'time', time: viewport.endTime },
+    visibleBarCount: (viewport.endTime - viewport.startTime) / intervalMs,
+  };
+}
+
+/**
+ * The view scale the new interval's bars restore from. A scrolled-back time more
+ * than one capped backfill before the loaded page is the one case that recentres
+ * on the newest candle instead: the chart would sit empty while paging reached it.
+ */
+export function resolveIntervalSwitchViewScale(
+  placement: IntervalSwitchPlacement,
+  bars: readonly Bar[],
+  intervalMs: number,
+): ViewScaleState {
+  const { rightEdge, visibleBarCount } = placement;
+  const centred = createCentredViewScale(visibleBarCount);
+  if (rightEdge.kind === 'newest') return { ...centred, rightOffsetBars: rightEdge.offsetBars };
+  const newest = bars[bars.length - 1];
+  const earliest = bars[0];
+  if (!newest || !earliest || rightEdge.time < earliest.time - MAX_HISTORY_BACKFILL_BAR_COUNT * intervalMs) {
+    return centred;
+  }
+  return { ...centred, rightOffsetBars: (rightEdge.time - newest.time) / intervalMs };
 }

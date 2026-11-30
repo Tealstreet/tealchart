@@ -86,6 +86,10 @@ function expectLiveEdgeFit(viewport: Viewport, bars: Bar[]) {
   const latest = bars[bars.length - 1]!;
   expect(viewport.startTime).toBeLessThanOrEqual(latest.time);
   expect(viewport.endTime).toBeGreaterThanOrEqual(latest.time);
+  expectFittedWindow(viewport, bars);
+}
+
+function expectFittedWindow(viewport: Viewport, bars: Bar[]) {
   const visible = bars.filter((bar) => bar.time >= viewport.startTime && bar.time <= viewport.endTime);
   expect(visible.length).toBeGreaterThan(1);
   const low = Math.min(...visible.map((bar) => bar.low));
@@ -100,7 +104,11 @@ function expectLiveEdgeFit(viewport: Viewport, bars: Bar[]) {
 // AGT-147: a timeframe switch carried the old scroll position as a BAR COUNT and the
 // old price padding, so a 1m view ~670 bars behind live opened 670 hours back on 1h,
 // with no candles in the window and an axis fitted to the whole history (negative on HL).
-describe('native interval switch lands at the live edge (AGT-147)', () => {
+// #1555 fixed that by landing every switch at the live edge. AGT-416 (Sam, 2026-11-30)
+// replaced that rule: a view scrolled back keeps its rightmost visible TIME, so these
+// cases now assert that window, with the same AGT-147 guards (candles in view, axis
+// fitted, a hand-dragged axis not carried). The follow case starts at the live edge.
+describe('native interval switch from a stale window (AGT-147)', () => {
   const oneMinute = makeBars(700, MINUTE, 55_000, 60_100);
   const oneHour = makeBars(720, HOUR, 90_000, 60_100);
   // The stale 1m window from a restored layout: 05:00-06:40Z while the live bar is 16:40Z.
@@ -111,7 +119,7 @@ describe('native interval switch lands at the live edge (AGT-147)', () => {
     priceMax: 56_500,
   };
 
-  it('opens the new interval at the live edge with candles in view and a fitted axis', () => {
+  it('opens the new interval at the same rightmost time with candles in view and a fitted axis', () => {
     const { result, rerender } = renderRuntime({ bars: oneMinute, interval: '1' });
     act(() => {
       result.current.applyNativeViewport(staleWindow);
@@ -120,7 +128,8 @@ describe('native interval switch lands at the live edge (AGT-147)', () => {
     act(() => rerender({ bars: [], interval: '60' }));
     act(() => rerender({ bars: oneHour, interval: '60' }));
 
-    expectLiveEdgeFit(result.current.viewport, oneHour);
+    expect(result.current.viewport.endTime).toBe(staleWindow.endTime);
+    expectFittedWindow(result.current.viewport, oneHour);
   });
 
   it('does not carry a hand-dragged price axis into the new interval', () => {
@@ -134,7 +143,7 @@ describe('native interval switch lands at the live edge (AGT-147)', () => {
     act(() => rerender({ bars: oneHour, interval: '60' }));
 
     expect(result.current.viewport.priceMin).toBeGreaterThan(0);
-    expectLiveEdgeFit(result.current.viewport, oneHour);
+    expectFittedWindow(result.current.viewport, oneHour);
   });
 
   it('keeps the zoom: the same number of candles stays in view', () => {
@@ -150,10 +159,10 @@ describe('native interval switch lands at the live edge (AGT-147)', () => {
     expect(span / HOUR).toBeCloseTo((staleWindow.endTime - staleWindow.startTime) / MINUTE, 4);
   });
 
-  it('keeps following new bars after the switch instead of freezing on the restored window', () => {
+  it('keeps following new bars after a switch from the live edge instead of freezing on the restored window', () => {
     const { result, rerender } = renderRuntime({ bars: oneMinute, interval: '1' });
     act(() => {
-      result.current.applyNativeViewport(staleWindow);
+      result.current.applyNativeViewport({ ...staleWindow, startTime: NOW - 90 * MINUTE, endTime: NOW + 10 * MINUTE });
     });
     act(() => rerender({ bars: [], interval: '60' }));
     act(() => rerender({ bars: oneHour, interval: '60' }));
@@ -164,5 +173,83 @@ describe('native interval switch lands at the live edge (AGT-147)', () => {
 
     expect(result.current.viewport.endTime).toBeCloseTo(before.endTime + HOUR, 3);
     expect(result.current.viewport.priceMax).toBeGreaterThanOrEqual(61_000);
+  });
+});
+
+// AGT-416 (Sam, 2026-11-30): switching to a LOWER timeframe pushed the newest candle off
+// screen. A timeframe switch keeps the bar spacing (candles in view) and:
+// - at the live edge, pivots on the newest candle: it keeps its offset from the right edge;
+// - scrolled back, keeps the rightmost visible TIME at the right edge;
+// - recentres on the newest candle only when one capped backfill cannot reach that time.
+describe('native timeframe switch pivots on the newest candle or the visible time (AGT-416)', () => {
+  const hours = makeBars(720, HOUR, 50_000, 60_000);
+  const minutes = makeBars(700, MINUTE, 59_000, 60_000);
+
+  function panTo(result: ReturnType<typeof renderRuntime>['result'], viewport: Viewport) {
+    act(() => {
+      result.current.beginNativeViewportInteraction();
+      result.current.commitPanViewport(viewport);
+      result.current.cancelNativeViewportInteraction();
+    });
+  }
+
+  function switchTo(rerender: ReturnType<typeof renderRuntime>['rerender'], bars: Bar[], interval: string) {
+    act(() => rerender({ bars: [], interval }));
+    act(() => rerender({ bars, interval }));
+  }
+
+  const barsInView = (viewport: Viewport, intervalMs: number) => (viewport.endTime - viewport.startTime) / intervalMs;
+  const rightOffsetBars = (viewport: Viewport, bars: Bar[], intervalMs: number) =>
+    (viewport.endTime - bars[bars.length - 1]!.time) / intervalMs;
+
+  it.each([
+    ['higher to lower', hours, '60', HOUR, minutes, '1', MINUTE],
+    ['lower to higher', minutes, '1', MINUTE, hours, '60', HOUR],
+  ] as const)(
+    'keeps the newest candle at its offset from the right edge (%s)',
+    (_, from, fromInterval, fromMs, to, toInterval, toMs) => {
+      const { result, rerender } = renderRuntime({ bars: [...from], interval: fromInterval });
+      const newest = from[from.length - 1]!.time;
+      panTo(result, { startTime: newest - 50 * fromMs, endTime: newest + 10 * fromMs, priceMin: 1, priceMax: 2 });
+
+      switchTo(rerender, [...to], toInterval);
+
+      expect(barsInView(result.current.viewport, toMs)).toBeCloseTo(60, 6);
+      expect(rightOffsetBars(result.current.viewport, [...to], toMs)).toBeCloseTo(10, 6);
+      expectLiveEdgeFit(result.current.viewport, [...to]);
+    },
+  );
+
+  it.each([
+    ['higher to lower', hours, '60', HOUR, minutes, '1', MINUTE],
+    ['lower to higher', minutes, '1', MINUTE, hours, '60', HOUR],
+  ] as const)(
+    'keeps the rightmost visible time at the right edge when scrolled back (%s)',
+    (_, from, fromInterval, fromMs, to, toInterval, toMs) => {
+      const { result, rerender } = renderRuntime({ bars: [...from], interval: fromInterval });
+      const rightEdge = NOW - 3 * HOUR;
+      panTo(result, { startTime: rightEdge - 60 * fromMs, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+      switchTo(rerender, [...to], toInterval);
+
+      expect(result.current.viewport.endTime).toBe(rightEdge);
+      expect(barsInView(result.current.viewport, toMs)).toBeCloseTo(60, 6);
+      const visible = to.filter((bar) => bar.time >= result.current.viewport.startTime && bar.time <= rightEdge);
+      expect(visible.length).toBeGreaterThan(1);
+      expect(result.current.viewport.priceMin).toBeLessThanOrEqual(Math.min(...visible.map((bar) => bar.low)));
+      expect(result.current.viewport.priceMax).toBeGreaterThanOrEqual(Math.max(...visible.map((bar) => bar.high)));
+    },
+  );
+
+  it('recentres on the newest candle only when one backfill cannot reach the visible time', () => {
+    const { result, rerender } = renderRuntime({ bars: [...hours], interval: '60' });
+    const rightEdge = NOW - 400 * HOUR;
+    panTo(result, { startTime: rightEdge - 60 * HOUR, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+    switchTo(rerender, [...minutes], '1');
+
+    const viewport = result.current.viewport;
+    expect(barsInView(viewport, MINUTE)).toBeCloseTo(60, 6);
+    expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
   });
 });

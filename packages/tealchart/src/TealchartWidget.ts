@@ -171,7 +171,7 @@ import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
-import { followLiveEdge } from './viewport/liveEdge';
+import { captureIntervalSwitchPlacement, followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
 
@@ -858,7 +858,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._barsMarketKey = this._currentMarketKey();
     this._plots = [];
     this._drawings = [];
-    this._viewport = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval));
+    this._viewport = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval), {
+      cachedPreview: true,
+    });
     this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
     this._scheduler.markDirty(DIRTY.DATA_LOAD);
     this._tealScriptManager?.setBars(normalizedBars);
@@ -2873,6 +2875,14 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Update interval if changed
     if (options.newInterval !== undefined) {
+      // Measured on the old interval's bars, before they go (AGT-416).
+      if (options.reason === 'interval') {
+        this._viewportController.handleIntervalChange(
+          this._viewport && this._barsAreForRequestedMarket()
+            ? captureIntervalSwitchPlacement(this._viewport, this._bars, intervalToMs(this._interval))
+            : null,
+        );
+      }
       this._interval = options.newInterval;
       this._ui?.setInterval(options.newInterval);
       // Sync interval to in-memory store (for auto-save via _getCurrentSettings)

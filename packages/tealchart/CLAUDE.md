@@ -1021,18 +1021,27 @@ bars-changing path through this rule rather than adding another shift.
   where the follow rule correctly never engages. A layout the user picks still
   restores its absolute window. Native's cold launch is below (centred, AGT-148).
 
-## Native interval switch (`withNativeLiveEdgeViewScale`)
+## Timeframe switch, web + native (`captureIntervalSwitchPlacement`)
 
-A timeframe switch keeps the ZOOM (candles in view) and nothing else: it lands at
-the newest bar with the default right padding, refits the price axis with
-auto-scale back on, and the restored window stays auto-owned so it follows new
-bars. The view scale's `rightOffsetBars` is a bar COUNT, so carrying it scaled
-with the bar size: a 1m view 670 bars behind live (a stale restored layout)
-opened 670 hours back on 1h with no loaded bars in view, and the restore fitted
-the carried price padding to the whole history, a negative axis on Hyperliquid
-(AGT-147). Do not carry the scroll position, a manual price range or manual
-ownership across intervals. A symbol switch at the same interval still carries the
-scroll position. `nativeIntervalSwitchViewport.test.tsx` is the regression test.
+Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`. A switch keeps
+the bar COUNT in view, so the bar spacing stays the same pixel width; no fit rule
+overrides it. At the live edge (newest bar in view) the newest candle is the pivot
+and keeps its offset from the right edge, measured in bars. Scrolled back, the
+rightmost visible TIME stays at the right edge. Recentring on the newest candle is
+the last resort: only when that time is more than one capped backfill
+(`MAX_HISTORY_BACKFILL_BAR_COUNT` bars) before the loaded page. The price axis is
+refit with auto-scale back on, and a live-edge landing stays auto-owned so it
+follows new bars.
+
+The placement is captured from the window the user SEES, on the old interval's
+bars, before they go. Native used to measure the overscanned render candidate,
+which carried a wider zoom. Web carried the scroll position as a bar count, so a
+1h view three bars back opened three MINUTES back on 1m, newest candle off the
+right edge. Native #1555 sent every switch to the live edge with default padding.
+Both are replaced. Do not carry a manual price range or manual ownership across
+intervals (AGT-147). A symbol switch at the same interval still carries the scroll
+position. Regression tests: `nativeIntervalSwitchViewport.test.tsx` and
+`TealchartWidget.test.ts` -> "timeframe switch placement (AGT-416)".
 
 ## Native first load centres the newest candle (AGT-104, AGT-148)
 

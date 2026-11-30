@@ -10,14 +10,17 @@
 
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Bar, Viewport, ViewScaleState } from '../types';
+import type { IntervalSwitchPlacement } from './liveEdge';
 
 import { TealchartRenderer } from '../TealchartRenderer';
 import { AutoScaleManager } from './AutoScaleManager';
-import { createLiveEdgeViewScale } from './liveEdge';
+import { createLiveEdgeViewScale, resolveIntervalSwitchViewScale } from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
 
 export class ViewportController {
   private _viewScale: ViewScaleState | null = null;
+  /** A timeframe switch waiting for the new interval's bars (AGT-416). */
+  private _intervalSwitch: IntervalSwitchPlacement | null = null;
   private _autoScaleManager = new AutoScaleManager();
 
   // ---------------------------------------------------------------------------
@@ -42,7 +45,16 @@ export class ViewportController {
    * If a viewScale exists, restores the viewport from it; otherwise calculates
    * a default viewport (first load). Then applies auto-scale and captures state.
    */
-  handleBarsLoaded(bars: Bar[], intervalMs: number): Viewport {
+  handleBarsLoaded(
+    bars: Bar[],
+    intervalMs: number,
+    { cachedPreview = false }: { cachedPreview?: boolean } = {},
+  ): Viewport {
+    if (this._intervalSwitch) {
+      this._viewScale = resolveIntervalSwitchViewScale(this._intervalSwitch, bars, intervalMs);
+      // A cached preview is replaced by the live page, which must resolve again.
+      if (!cachedPreview) this._intervalSwitch = null;
+    }
     let vp: Viewport;
     if (this._viewScale) {
       vp = restoreViewport(this._viewScale, bars, intervalMs);
@@ -60,7 +72,13 @@ export class ViewportController {
    * lands at the newest bar with the fresh-load right padding and a fitted axis.
    */
   restoreAtLiveEdge(visibleBarCount: number): void {
+    this._intervalSwitch = null;
     this._viewScale = createLiveEdgeViewScale(visibleBarCount);
+  }
+
+  /** Called before a timeframe switch with the placement `captureIntervalSwitchPlacement` took. */
+  handleIntervalChange(placement: IntervalSwitchPlacement | null): void {
+    this._intervalSwitch = placement;
   }
 
   /**
@@ -77,6 +95,7 @@ export class ViewportController {
    * zoomed survives the switch. Only the price range is recomputed.
    */
   handleSymbolChange(): void {
+    this._intervalSwitch = null;
     this._autoScaleManager.resetAll();
   }
 

@@ -1,6 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../../core/historyBackfill';
 import type { Bar, Viewport, ViewScaleState } from '../../types';
+import type { IntervalSwitchPlacement } from '../../viewport/liveEdge';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeChartProjection } from '../render/nativeProjection';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -23,14 +24,14 @@ import {
   resolveViewportHistoryBackfillHint,
 } from '../../core/historyBackfill';
 import { TealchartRenderer } from '../../TealchartRenderer';
-import { createLiveEdgeViewScale, followLiveEdge, isViewportAtLiveEdge } from '../../viewport/liveEdge';
 import {
-  captureViewScale,
-  DEFAULT_VIEW_SCALE_PRICE_PADDING,
-  intervalToMs,
-  restoreViewport,
-  withDefaultPricePadding,
-} from '../../viewport/viewScale';
+  captureIntervalSwitchPlacement,
+  createCentredViewScale,
+  followLiveEdge,
+  isViewportAtLiveEdge,
+  resolveIntervalSwitchViewScale,
+} from '../../viewport/liveEdge';
+import { captureViewScale, intervalToMs, restoreViewport, withDefaultPricePadding } from '../../viewport/viewScale';
 import { createNativeChartProjection } from '../render/nativeProjection';
 import { getNativeCandidateTimeWindow, nativeViewportCoversCandidateTimeWindow } from '../render/nativeTimeWindow';
 import {
@@ -132,22 +133,12 @@ function normalizeNativeViewport(viewport: Viewport | null, bars: readonly Bar[]
 
 export interface NativeDataLoadViewScaleCapture {
   dataKey: string;
+  /** A timeframe switch: resolved against the new interval's bars (`resolveIntervalSwitchViewScale`). */
+  intervalSwitch?: IntervalSwitchPlacement;
   /** Re-anchored at the newest bar, so the restore is auto-owned and follows the market. */
   liveEdge: boolean;
   sourceBars: readonly Bar[];
   viewScale: ViewScaleState;
-}
-
-/**
- * Keep the zoom (candles in view) and drop the scroll position and price fit.
- *
- * `rightOffsetBars` is a bar COUNT, so carried to another interval it scales with
- * the bar size: a 1m view 670 bars behind live opened 670 HOURS back on 1h, where
- * no bars were loaded, and the restore then fitted the carried padding to the
- * whole history (AGT-147).
- */
-export function withNativeLiveEdgeViewScale(viewScale: ViewScaleState): ViewScaleState {
-  return createLiveEdgeViewScale(viewScale.visibleBarCount);
 }
 
 /**
@@ -177,16 +168,6 @@ export function shouldResetNativeViewScalePricePadding({
   previousSymbol: string;
 }): boolean {
   return previousSymbol !== nextSymbol;
-}
-
-/** `visibleBarCount` candles with the newest at the horizontal centre and a fitted axis (AGT-104). */
-export function createNativeCentredViewScale(visibleBarCount: number): ViewScaleState {
-  return withDefaultPricePadding({
-    visibleBarCount,
-    rightOffsetBars: visibleBarCount / 2,
-    pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
-    pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
-  });
 }
 
 /**
@@ -226,29 +207,32 @@ export function captureNativeDataLoadViewScale({
   dataKey,
   hasDataViewport,
   interval,
+  intervalSwitch = false,
   resetPricePadding = false,
-  resetToLiveEdge = false,
   viewport,
 }: {
   bars: readonly Bar[];
   dataKey: string;
   hasDataViewport: boolean;
   interval: string;
+  /**
+   * The new data is another timeframe (AGT-416): pivot on the newest candle at the live
+   * edge, else keep the rightmost visible time. The scroll position as a bar COUNT scales
+   * with the bar size: a 1m view 670 bars behind opened 670 HOURS back on 1h (AGT-147).
+   */
+  intervalSwitch?: boolean;
   resetPricePadding?: boolean;
-  resetToLiveEdge?: boolean;
   viewport: Viewport;
 }): NativeDataLoadViewScaleCapture | null {
   if (!hasDataViewport || bars.length === 0) return null;
   const viewScale = captureViewScale(viewport, [...bars], intervalToMs(interval));
+  const placement = intervalSwitch ? captureIntervalSwitchPlacement(viewport, bars, intervalToMs(interval)) : null;
   return {
     dataKey,
-    liveEdge: resetToLiveEdge,
+    ...(placement ? { intervalSwitch: placement } : {}),
+    liveEdge: placement?.rightEdge.kind === 'newest',
     sourceBars: bars,
-    viewScale: resetToLiveEdge
-      ? withNativeLiveEdgeViewScale(viewScale)
-      : resetPricePadding
-        ? withDefaultPricePadding(viewScale)
-        : viewScale,
+    viewScale: resetPricePadding || placement ? withDefaultPricePadding(viewScale) : viewScale,
   };
 }
 
@@ -265,7 +249,11 @@ export function restoreNativeDataLoadViewport({
 }): Viewport | null {
   if (!pending || pending.dataKey !== dataKey || bars.length === 0) return null;
   if (Object.is(pending.sourceBars, bars)) return null;
-  return restoreViewport(pending.viewScale, [...bars], intervalToMs(interval));
+  const intervalMs = intervalToMs(interval);
+  const viewScale = pending.intervalSwitch
+    ? resolveIntervalSwitchViewScale(pending.intervalSwitch, bars, intervalMs)
+    : pending.viewScale;
+  return restoreViewport(viewScale, [...bars], intervalMs);
 }
 
 export function resolveNativeRenderViewport({
@@ -396,7 +384,7 @@ export function useNativeViewportRuntime({
     if (!autoViewport || viewportBars.length === 0) return autoViewport;
     const intervalMs = intervalToMs(interval) || 1;
     return restoreViewport(
-      createNativeCentredViewScale((autoViewport.endTime - autoViewport.startTime) / intervalMs),
+      createCentredViewScale((autoViewport.endTime - autoViewport.startTime) / intervalMs),
       [...viewportBars],
       intervalMs,
     );
@@ -540,9 +528,11 @@ export function useNativeViewportRuntime({
       dataKey,
       hasDataViewport,
       interval: loadedBarsIntervalRef.current,
+      intervalSwitch: intervalChanged,
       resetPricePadding: symbolChanged,
-      resetToLiveEdge: intervalChanged,
-      viewport: candidateViewportRef.current ?? viewport,
+      // The settled window is what the user sees; the render candidate is overscanned,
+      // and measuring it carried a wider zoom and the wrong right edge (AGT-416).
+      viewport,
     });
     setPendingDataLoadViewScale(capture);
 
@@ -903,7 +893,7 @@ export function useNativeViewportRuntime({
           dataKey: createNativeViewportDataKey(symbol, centreNewestBar.interval),
           liveEdge: true,
           sourceBars: NATIVE_LAYOUT_RESTORE_SOURCE_BARS,
-          viewScale: createNativeCentredViewScale(
+          viewScale: createCentredViewScale(
             (nextViewport.endTime - nextViewport.startTime) / (intervalToMs(centreNewestBar.interval) || 1),
           ),
         });
