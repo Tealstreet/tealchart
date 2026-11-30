@@ -37,6 +37,13 @@ describe('order line context menu adapter API', () => {
     expect(line.getContextMenuItems()).toEqual([{ id: 'chase', text: 'Chase this order' }]);
   });
 
+  it('freezes the stored items, so a retained item cannot be re-labelled or re-keyed', async () => {
+    const { line } = await createLine();
+    line.setContextMenuItems([{ id: 'chase', text: 'Chase this order' }]);
+    const [item] = line.getContextMenuItems();
+    expect(Object.isFrozen(item)).toBe(true);
+  });
+
   it('keeps one items array across reads, so native snapshot reuse sees no change', async () => {
     const { line } = await createLine();
     line.setContextMenuItems([{ id: 'chase', text: 'Chase this order' }]);

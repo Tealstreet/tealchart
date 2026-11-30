@@ -1222,4 +1222,24 @@ describe('PriceLineManager order-line context-menu hit test', () => {
       expect(manager.getOrderLineIdAtPoint(300, 98)).toBe('order-1');
     });
   });
+
+  it('ignores a right or middle press on an order line, leaving it to the menu', () => {
+    withStage((manager) => {
+      const onOrderCancel = vi.fn();
+      (manager as unknown as { options: { onOrderCancel: typeof onOrderCancel } }).options.onOrderCancel = onOrderCancel;
+      const bound = makeOrderBound(100);
+      bound.chartLabel!.buttons = [{ type: 'cancel', icon: '×', iconColor: '#fff', backgroundColor: '#000' } as never];
+      manager.update([bound]);
+      const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('order-1')!;
+      const hitRects = group.find((node: Konva.Node) => node instanceof Konva.Rect && node.listening()) as Konva.Rect[];
+      const press = (button: number) =>
+        hitRects.forEach((rect) => rect.fire('mousedown', { evt: new MouseEvent('mousedown', { button }) }));
+
+      press(2);
+      press(1);
+      expect(onOrderCancel).not.toHaveBeenCalled();
+      press(0);
+      expect(onOrderCancel).toHaveBeenCalledWith('order-1');
+    });
+  });
 });

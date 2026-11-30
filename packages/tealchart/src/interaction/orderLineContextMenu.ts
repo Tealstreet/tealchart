@@ -31,15 +31,16 @@ export function buildOrderLineContextMenuItems(
   anchor: { anchorX: number; anchorY: number },
   resolveLine: () => OrderLineRenderData | null | undefined,
 ): ContextMenuItem[] {
-  return getOrderLineContextMenuItems(line).map((item) => ({
+  return getOrderLineContextMenuItems(line).map(({ id: itemId, text, enabled }) => ({
     position: 'top',
-    text: item.text,
-    enabled: item.enabled !== false,
+    text,
+    enabled: enabled !== false,
+    // The id is captured with the row it labels; a row never reports another item's id.
     click: () => {
       const current = resolveLine();
-      const currentItem = getOrderLineContextMenuItems(current).find((candidate) => candidate.id === item.id);
+      const currentItem = getOrderLineContextMenuItems(current).find((candidate) => candidate.id === itemId);
       if (!current || !currentItem || currentItem.enabled === false) return;
-      current.callbacks?.onContextMenuItemClick?.({ itemId: item.id, ...anchor });
+      current.callbacks?.onContextMenuItemClick?.({ itemId, ...anchor });
     },
   }));
 }

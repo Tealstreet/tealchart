@@ -529,10 +529,12 @@ export function useNativeChartGestureRuntime({
     tradeLineRows,
   ]);
 
+  const orderLineMenuTouchObjectId = useSharedValue('');
   const orderLineContextMenuGesture = useMemo<GestureType>(() => {
     return createNativeOrderLineContextMenuGesture({
       controlZones,
       frame: chartInteractionFrame,
+      menuTouchObjectId: orderLineMenuTouchObjectId,
       onOpen: stableOnOrderLineContextMenu,
       orderDragState,
       resetViewVisible,
@@ -545,6 +547,7 @@ export function useNativeChartGestureRuntime({
     chartInteractionFrame,
     controlZones,
     orderDragState,
+    orderLineMenuTouchObjectId,
     resetViewVisible,
     sharedViewport,
     stableOnOrderLineContextMenu,

@@ -74,6 +74,7 @@ function setup({
   const tradeLineActionZones = shared(actionZones);
   const gesture = createNativeOrderLineContextMenuGesture({
     frame,
+    menuTouchObjectId: shared(''),
     onOpen,
     orderDragState,
     sharedViewport: viewport,
@@ -162,6 +163,20 @@ describe('native order-line context menu long-press', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('opens nothing when another order took the spot during the hold', () => {
+    const { gesture, onOpen, tradeLineRows } = setup();
+    gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    tradeLineRows.value = [{ objectType: 'order', objectId: 'order-2', price, x1: 40, x2: 120, contextMenu: true }];
+    gesture.handlers.onStart({ x: 60, y: centerY });
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // The next press on the new order is its own.
+    gesture.handlers.onFinalize();
+    gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    gesture.handlers.onStart({ x: 60, y: centerY });
+    expect(onOpen).toHaveBeenCalledWith('order-2', 60, centerY);
+  });
+
   it('retires the drag the same touch armed, so moving after the menu opens cannot move the order', () => {
     const { gesture: menuGesture, onOpen, orderDragState, tradeLineActionZones, tradeLineRows } = setup();
     const beginOrderMove = vi.fn();
@@ -224,6 +239,7 @@ describe('native order-line context menu long-press', () => {
   it('is disabled without a frame', () => {
     const gesture = createNativeOrderLineContextMenuGesture({
       frame: null,
+      menuTouchObjectId: shared(''),
       onOpen: vi.fn(),
       orderDragState: createOrderDragState(),
       sharedViewport: viewport,

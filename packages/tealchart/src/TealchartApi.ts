@@ -1362,8 +1362,8 @@ export class TealchartApi {
 
       // TEALSTREET: Context menu (right-click / long-press)
       setContextMenuItems(items: readonly OrderLineContextMenuItem[]) {
-        // Copied, so a host mutating its array cannot change an open menu's rows.
-        data.contextMenuItems = items.map((item) => ({ ...item }));
+        // Frozen copies, so a host mutating its array or items cannot change an open menu's rows.
+        data.contextMenuItems = items.map((item) => Object.freeze({ ...item }));
         notifyChange();
         return this;
       },

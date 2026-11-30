@@ -54,6 +54,8 @@ export function findNativeOrderLineContextMenuRow({
 export interface NativeOrderLineContextMenuGestureInput {
   controlZones?: readonly NativeGestureControlZone[];
   frame: NativeChartFrame | null;
+  /** The order the press began on; activation must still find that same order. */
+  menuTouchObjectId: SharedValue<string>;
   onOpen: (objectId: string, anchorX: number, anchorY: number) => void;
   orderDragState: NativeOrderDragInteractionState;
   resetViewVisible?: SharedValue<boolean>;
@@ -74,6 +76,7 @@ export interface NativeOrderLineContextMenuGestureInput {
 export function createNativeOrderLineContextMenuGesture({
   controlZones = [],
   frame,
+  menuTouchObjectId,
   onOpen,
   orderDragState,
   resetViewVisible,
@@ -102,14 +105,20 @@ export function createNativeOrderLineContextMenuGesture({
     .maxDistance(NATIVE_TAP_MAX_DISTANCE)
     .onTouchesDown((event, stateManager) => {
       const touch = event.allTouches[0];
-      if (event.allTouches.length !== 1 || !touch || !findRow(touch.x, touch.y)) stateManager.fail();
+      const row = event.allTouches.length === 1 && touch ? findRow(touch.x, touch.y) : null;
+      menuTouchObjectId.value = row?.objectId ?? '';
+      if (!row) stateManager.fail();
     })
     .onStart((event) => {
       const row = findRow(event.x, event.y);
-      if (!row) return;
+      // An order that left during the hold may have another under the finger now.
+      if (!row || row.objectId !== menuTouchObjectId.value) return;
       if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
         clearNativeOrderDragState(orderDragState);
       }
       runOnJS(onOpen)(row.objectId, event.x, event.y);
+    })
+    .onFinalize(() => {
+      menuTouchObjectId.value = '';
     });
 }

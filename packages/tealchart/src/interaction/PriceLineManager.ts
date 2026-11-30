@@ -126,6 +126,15 @@ const ACTION_ICON_STROKE_WIDTH = 2;
  */
 const TRADE_LINE_BASE_DRAW_TIER: Record<string, number> = { order: 1, position: 2 };
 
+/**
+ * A right or middle press belongs to a menu - the chart's, or an order line's
+ * own - never to a line's buttons or drags. Mousedown with any button used to
+ * cancel an order from a right-click on its ✕.
+ */
+function isSecondaryMousePress(evt: Event | undefined): boolean {
+  return typeof MouseEvent !== 'undefined' && evt instanceof MouseEvent && evt.button !== 0;
+}
+
 function baseDrawRank(bound: PriceLineLabelBounds): number {
   const tier = bound.fixed ? 3 : (TRADE_LINE_BASE_DRAW_TIER[bound.type ?? 'price'] ?? 0);
   return (bound.floatingLabel ? 10 : 0) + tier;
@@ -1076,6 +1085,7 @@ export class PriceLineManager {
       this.getStagePointerPosition(hitRect)?.y ?? hitRect.getAbsolutePosition().y + BRACKET_LINE_HIT_HEIGHT / 2;
 
     hitRect.on('mousedown touchstart', (e) => {
+      if (isSecondaryMousePress(e.evt)) return;
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
       if (!draggableParent()) return;
       this.selectLine(bracketOf.lineId);
@@ -1351,6 +1361,7 @@ export class PriceLineManager {
       // retires the adapter on an amend, a venue that echoes a different shape -
       // left the line un-draggable until the action timed out.
       dragRect.on('mousedown touchstart', (e) => {
+        if (isSecondaryMousePress(e.evt)) return;
         if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'down')) return;
         const currentBound = this.getCurrentBound(group, bound);
         if (currentBound.actionState?.isAwaitingCallback) return;
@@ -1605,6 +1616,7 @@ export class PriceLineManager {
           const startCenterX = originalX + buttonWidth / 2;
 
           hitRect.on('mousedown touchstart', (e) => {
+            if (isSecondaryMousePress(e.evt)) return;
             if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
             const currentBound = this.getCurrentBound(group, bound);
             if (currentBound.actionState?.isAwaitingCallback) return;
@@ -1768,6 +1780,7 @@ export class PriceLineManager {
           hitRect.setAttr('tealchartCursor', 'pointer');
 
           hitRect.on('mousedown touchstart', (e) => {
+            if (isSecondaryMousePress(e.evt)) return;
             if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
             e.cancelBubble = true;
             const currentBound = this.getCurrentBound(group, bound);
@@ -1802,6 +1815,7 @@ export class PriceLineManager {
           hitRect.setAttr('tealchartCursor', 'pointer');
 
           hitRect.on('mousedown touchstart', (e) => {
+            if (isSecondaryMousePress(e.evt)) return;
             if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
             e.cancelBubble = true;
             const currentBound = this.getCurrentBound(group, bound);
