@@ -1,4 +1,5 @@
 import type { SharedValue } from 'react-native-reanimated';
+import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
@@ -55,7 +56,7 @@ export interface NativeCanvasTapGestureInput {
   drawingSelectionEnabled: boolean;
   frame: NativeChartFrame | null;
   hasContextMenu: boolean;
-  intervalMs: number;
+  barSlotGrid: BarSlotGrid;
   /** A plain chart click over the price pane - the native `mouse_down`/`mouse_up`. */
   onCanvasClick: (time: number, price: number) => void;
   onContextMenuTap: (time: number, price: number, anchorX: number, anchorY: number) => void;
@@ -92,7 +93,7 @@ export function createNativeCanvasTapGesture({
   drawingSelectionEnabled,
   frame,
   hasContextMenu,
-  intervalMs,
+  barSlotGrid,
   onCanvasClick,
   onContextMenuTap,
   onDrawingPlacementTap,
@@ -116,7 +117,7 @@ export function createNativeCanvasTapGesture({
   const clickAt = (x: number, y: number) => {
     'worklet';
     if (!isNativeCrosshairOverMainPane(frame, y)) return;
-    const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, intervalMs);
+    const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, barSlotGrid);
     const price = snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision);
     runOnJS(onCanvasClick)(time, price);
   };
@@ -182,7 +183,7 @@ export function createNativeCanvasTapGesture({
       }
       if (outcome.kind === 'crosshairContextMenu') {
         // The menu opens at the crosshair, not at the finger.
-        const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshair.x.value, intervalMs);
+        const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshair.x.value, barSlotGrid);
         const price = snapPriceToTick(nativeCrosshairYToPrice(crosshair.y.value, sharedViewport, frame), pricePrecision);
         const snappedY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
         const layout = resolveNativeCrosshairContextMenuButtonLayout(

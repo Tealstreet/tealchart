@@ -2,6 +2,7 @@ import type { MutableRefObject } from 'react';
 import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { SharedValue } from 'react-native-reanimated';
 import type { UserDrawingAnchor, UserDrawingRenderEntry } from '../../drawings';
+import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { Bar, OrderLineRenderData, PositionLineRenderData, RenderOptions } from '../../types';
 import type { NativeCrosshairSharedValues } from '../interaction/nativeCrosshair';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
@@ -51,7 +52,7 @@ export interface NativeChartCanvasLayersProps {
   gridColor: string;
   hasDataViewport: boolean;
   hasContextMenu: boolean;
-  intervalMs: number;
+  barSlotGrid: BarSlotGrid;
   indicatorPaneInfo: Readonly<Record<string, NativeIndicatorPaneInfo>>;
   indicatorPlots: readonly PlotOutput[];
   indicatorDrawings?: readonly DrawingOutput[];
@@ -107,7 +108,7 @@ export function NativeChartCanvasLayersImpl({
   gridColor,
   hasDataViewport,
   hasContextMenu,
-  intervalMs,
+  barSlotGrid,
   indicatorPaneInfo,
   indicatorPlots,
   indicatorDrawings = [],
@@ -301,7 +302,7 @@ export function NativeChartCanvasLayersImpl({
             crosshair={crosshair}
             frame={frame}
             hasContextMenu={hasContextMenu}
-            intervalMs={intervalMs}
+            barSlotGrid={barSlotGrid}
             options={options}
             paneRangeOverrides={paneRangeOverrides}
             pricePrecision={pricePrecision}

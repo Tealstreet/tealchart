@@ -3450,8 +3450,7 @@ export class TealchartRenderer {
    * Used for crosshair time display and event emission
    */
   publicXToTime(x: number, viewport: Viewport): number {
-    const chartWidth = this.options.width - this.margins.left - this.margins.right;
-    return this.xToTime(x, viewport, chartWidth);
+    return this.xToTime(x, viewport, this.getTimeContentWidth());
   }
 
   /**
@@ -3459,8 +3458,21 @@ export class TealchartRenderer {
    * Used by interaction code that needs the same bar-center projection as candles.
    */
   publicTimeToX(time: number, viewport: Viewport): number {
-    const chartWidth = this.options.width - this.margins.left - this.margins.right;
-    return this.timeToX(time, viewport, chartWidth);
+    return this.barCentreX(time, viewport);
+  }
+
+  /**
+   * The time axis spans the plot AND the price axis: candles extend under it.
+   * Excluding the axis here put the crosshair a growing fraction of its width
+   * left of each candle centre towards the right edge (AGT-417).
+   */
+  private getTimeContentWidth(): number {
+    return this.options.width - this.margins.left;
+  }
+
+  /** Where the bar opening at `time` is centred: its wick, its body and the crosshair snapped to it. */
+  private barCentreX(time: number, viewport: Viewport): number {
+    return this.timeToX(time, viewport, this.getTimeContentWidth());
   }
 
   /**
@@ -5073,9 +5085,9 @@ export class TealchartRenderer {
     plots?: PlotOutput[],
     timeContentOverscanPx = 0,
   ): void {
-    const { ctx, options, margins } = this;
+    const { ctx, options } = this;
     // Use extended width that goes under the price axis for transparency effect
-    const chartWidth = options.width - margins.left;
+    const chartWidth = this.getTimeContentWidth();
     if (chartWidth <= 0) return;
 
     // Calculate candle width
@@ -5096,7 +5108,7 @@ export class TealchartRenderer {
     for (const [barIndex, bar] of bars.entries()) {
       if (bar.time < minVisibleTime || bar.time > maxVisibleTime) continue;
 
-      const x = this.timeToX(bar.time, viewport, chartWidth);
+      const x = this.barCentreX(bar.time, viewport);
       const isUp = bar.close >= bar.open;
       const color =
         this.resolveBarColorOverride(plots, barIndex, bars.length) ?? (isUp ? options.upColor : options.downColor);

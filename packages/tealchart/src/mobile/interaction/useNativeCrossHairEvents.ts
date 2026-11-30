@@ -1,3 +1,4 @@
+import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
@@ -21,7 +22,7 @@ const NATIVE_CROSS_HAIR_EMIT_MS = 50;
 interface UseNativeCrossHairEventsInput {
   crosshair: NativeCrosshairSharedValues;
   frame: NativeChartFrame | null;
-  intervalMs: number;
+  barSlotGrid: BarSlotGrid;
   onCrossHairMoved: (time: number, price: number) => void;
   pricePrecision: number;
   sharedViewport: NativeViewportSharedValues;
@@ -35,7 +36,7 @@ interface UseNativeCrossHairEventsInput {
 export function useNativeCrossHairEvents({
   crosshair,
   frame,
-  intervalMs,
+  barSlotGrid,
   onCrossHairMoved,
   pricePrecision,
   sharedViewport,
@@ -61,7 +62,7 @@ export function useNativeCrossHairEvents({
       const y = crosshair.y.value;
       if (!isNativeCrosshairOverMainPane(frame, y)) return null;
       return {
-        time: resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshair.x.value, intervalMs),
+        time: resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshair.x.value, barSlotGrid),
         price: snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision),
       };
     },
@@ -70,6 +71,6 @@ export function useNativeCrossHairEvents({
       if (previous && previous.time === next.time && previous.price === next.price) return;
       runOnJS(pushCrossHair)(next.time, next.price);
     },
-    [crosshair, frame, intervalMs, pricePrecision, pushCrossHair, sharedViewport],
+    [crosshair, frame, barSlotGrid, pricePrecision, pushCrossHair, sharedViewport],
   );
 }

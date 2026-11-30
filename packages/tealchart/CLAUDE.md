@@ -71,6 +71,17 @@ Time-anchored labels are culled before searching history. Price labels need no
 candle lookup; above/below-bar labels use a lower-bound binary timestamp search
 on sorted bars, preserving the first match when timestamps repeat.
 
+**The vertical crosshair snaps to a candle's body centre (AGT-417).** Web and
+native both snap through `snapTimeToBarSlot` in `interaction/crosshairSnap.ts`,
+whose `BarSlotGrid` is anchored on a loaded bar: weekly bars open on Mondays and
+month bars on the 1st, so rounding to epoch multiples of the interval misses
+them. The snapped time is projected by the candle's own function
+(`TealchartRenderer.barCentreX`, native `sharedTimeToNativeX`). On web the time
+axis spans `width - margins.left`, under the price axis; projecting the
+crosshair over the narrower plot drifted it left of the candles towards the
+right edge. `ChartCore.test.ts` and `nativeCrosshairCandleCentre.test.ts` pin
+both across bar spacings, devicePixelRatios and fractional scroll.
+
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native
 formatter uses supplied chart `pricePrecision` for this format before pane-range

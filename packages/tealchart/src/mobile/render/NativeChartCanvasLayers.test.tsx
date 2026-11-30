@@ -5,6 +5,7 @@ import type { NativeChartCanvasLayersProps } from './NativeChartCanvasLayers';
 import { Group, matchFont } from '@shopify/react-native-skia';
 import { describe, expect, it } from 'vitest';
 
+import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
 import { NativeChartCanvasLayersImpl } from './NativeChartCanvasLayers';
 import { NativeChartChromeLayer } from './NativeChartChromeLayer';
@@ -78,7 +79,7 @@ describe('NativeChartCanvasLayers', () => {
       gridColor: '#222831',
       hasDataViewport,
       hasContextMenu: false,
-      intervalMs: 60_000,
+      barSlotGrid: createBarSlotGrid('1'),
       indicatorPaneInfo: {},
       indicatorPlots: [],
       indicatorTotalBarCount: 0,

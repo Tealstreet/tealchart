@@ -15,6 +15,7 @@ import type {
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { createNativeLeftToolRailLayout, resolveNativeLeftToolRailToggleHitRect } from '../utils/leftToolRailLayout';
 import { createNativeChartGesture } from './nativeChartGestures';
@@ -2059,7 +2060,9 @@ describe('canvas tap vs pane maximize double tap', () => {
 
   it('reports a plain canvas tap over the price pane as a chart click', () => {
     const onCanvasClick = vi.fn();
-    const canvasGesture = createNativeCanvasTapGesture(canvasTapInput({ intervalMs: 60_000, onCanvasClick })) as any;
+    const canvasGesture = createNativeCanvasTapGesture(
+      canvasTapInput({ barSlotGrid: createBarSlotGrid('1'), onCanvasClick }),
+    ) as any;
 
     canvasGesture.handlers.onEnd({ x: 150, y: 60 }, true);
 
@@ -2071,7 +2074,9 @@ describe('canvas tap vs pane maximize double tap', () => {
 
   it('does not report a tap outside the price pane as a chart click', () => {
     const onCanvasClick = vi.fn();
-    const canvasGesture = createNativeCanvasTapGesture(canvasTapInput({ intervalMs: 60_000, onCanvasClick })) as any;
+    const canvasGesture = createNativeCanvasTapGesture(
+      canvasTapInput({ barSlotGrid: createBarSlotGrid('1'), onCanvasClick }),
+    ) as any;
 
     canvasGesture.handlers.onEnd({ x: 150, y: 150 }, true);
 

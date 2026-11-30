@@ -53,7 +53,7 @@ import {
   resolveUserDrawingMagnetInputPoint,
   resolveUserDrawingPlacementConstraint,
 } from '../drawings';
-import { snapPriceToTick, snapTimeToInterval } from '../interaction/crosshairSnap';
+import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
 import { EventManager } from '../interaction/EventManager';
 import { getOemsOrderObjectId, getOemsPositionObjectId } from '../interaction/oemsLineState';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
@@ -1702,8 +1702,8 @@ export class ChartCore {
     if (!viewport) return { x, y };
 
     const layout = this.getUnifiedLayout();
-    const intervalMs = intervalToMs(this.options.interval ?? '60');
-    const snappedTime = snapTimeToInterval(this.renderer.publicXToTime(x, viewport), intervalMs);
+    const barSlotGrid = createBarSlotGrid(this.options.interval ?? '60', this.bars.at(-1)?.time);
+    const snappedTime = snapTimeToBarSlot(this.renderer.publicXToTime(x, viewport), barSlotGrid);
     const snappedX = this.renderer.publicTimeToX(snappedTime, viewport);
     const panes = computePaneGeometry({
       paneLayout: layout,

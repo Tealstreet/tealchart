@@ -4,6 +4,7 @@ import type { NativeViewportSharedValues } from '../render/nativeSharedViewport'
 
 import { describe, expect, it } from 'vitest';
 
+import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { createNativePriceAxisLane, NATIVE_PRICE_AXIS_TAG_PADDING_X } from '../utils/nativePriceAxisLane';
 import {
@@ -157,8 +158,8 @@ describe('native crosshair context menu geometry', () => {
   it('snaps crosshair time and x to the active interval', () => {
     const viewport = sharedViewport({ startTime: 0, endTime: 10 * 60_000, priceMin: 62_000, priceMax: 64_000 });
     const rawX = frame.contentLeft + frame.contentWidth * 0.36;
-    const time = resolveNativeCrosshairSnappedTime(frame, viewport, rawX, 60_000);
-    const snappedX = resolveNativeCrosshairSnappedX(frame, viewport, rawX, 60_000);
+    const time = resolveNativeCrosshairSnappedTime(frame, viewport, rawX, createBarSlotGrid('1'));
+    const snappedX = resolveNativeCrosshairSnappedX(frame, viewport, rawX, createBarSlotGrid('1'));
 
     expect(time).toBe(4 * 60_000);
     expect(nativeCrosshairXToTime(snappedX, viewport, frame)).toBe(time);

@@ -1,4 +1,5 @@
 import type { SharedValue } from 'react-native-reanimated';
+import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { RenderOptions } from '../../types';
 import type { NativeCrosshairSharedValues } from '../interaction/nativeCrosshair';
 import type { NativeChartFrame } from './nativeChartFrame';
@@ -41,7 +42,7 @@ export interface NativeCrosshairLayerProps {
   crosshair: NativeCrosshairSharedValues;
   frame: NativeChartFrame;
   hasContextMenu: boolean;
-  intervalMs: number;
+  barSlotGrid: BarSlotGrid;
   options: RenderOptions;
   paneRangeOverrides?: SharedValue<NativePaneRangeOverrides>;
   pricePrecision: number;
@@ -53,7 +54,7 @@ export function NativeCrosshairLayerImpl({
   crosshair,
   frame,
   hasContextMenu,
-  intervalMs,
+  barSlotGrid,
   options,
   paneRangeOverrides,
   pricePrecision,
@@ -64,7 +65,7 @@ export function NativeCrosshairLayerImpl({
   const textColor = options.backgroundColor ?? '#131722';
   const opacity = useDerivedValue(() => (crosshair.visible.value ? 1 : 0));
   const snappedX = useDerivedValue(() =>
-    resolveNativeCrosshairSnappedX(frame, sharedViewport, crosshair.x.value, intervalMs),
+    resolveNativeCrosshairSnappedX(frame, sharedViewport, crosshair.x.value, barSlotGrid),
   );
   const snappedY = useDerivedValue(() =>
     resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision),
