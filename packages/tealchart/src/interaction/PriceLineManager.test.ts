@@ -1223,23 +1223,105 @@ describe('PriceLineManager order-line context-menu hit test', () => {
     });
   });
 
-  it('ignores a right or middle press on an order line, leaving it to the menu', () => {
-    withStage((manager) => {
-      const onOrderCancel = vi.fn();
-      (manager as unknown as { options: { onOrderCancel: typeof onOrderCancel } }).options.onOrderCancel = onOrderCancel;
-      const bound = makeOrderBound(100);
-      bound.chartLabel!.buttons = [{ type: 'cancel', icon: '×', iconColor: '#fff', backgroundColor: '#000' } as never];
-      manager.update([bound]);
-      const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('order-1')!;
-      const hitRects = group.find((node: Konva.Node) => node instanceof Konva.Rect && node.listening()) as Konva.Rect[];
-      const press = (button: number) =>
-        hitRects.forEach((rect) => rect.fire('mousedown', { evt: new MouseEvent('mousedown', { button }) }));
+  // Every guarded surface: the cancel and reverse/close buttons ACT on mousedown,
+  // and the order body, TP/SL chips and bracket band call startDrag directly,
+  // which bypasses Konva's own left-button-only drag default.
+  describe('a right or middle press is left to the menu', () => {
+    const button = (type: 'cancel' | 'reverse' | 'close', icon: string) =>
+      ({ type, icon, backgroundColor: '#000', iconColor: '#fff', borderColor: '#000' }) as never;
+    const surfaces = {
+      'order body and cancel button': {
+        lineId: 'order-1',
+        bounds: (): PriceLineLabelBounds[] => {
+          const order = { ...makeOrderBound(100), draggable: true };
+          order.chartLabel = { ...order.chartLabel!, buttons: [button('cancel', '×')] };
+          return [order];
+        },
+        acts: ['onOrderCancel'],
+        drags: true,
+      },
+      'position reverse, close and TP/SL chips': {
+        lineId: 'position-1',
+        bounds: (): PriceLineLabelBounds[] => {
+          const position = makePositionBound(300);
+          position.chartLabel!.buttons = [button('reverse', '↩'), button('close', '×'), ...position.chartLabel!.buttons!];
+          return [position];
+        },
+        acts: ['onPositionReverse', 'onPositionClose'],
+        drags: true,
+      },
+      'editable bracket band': {
+        lineId: 'order-1-tp',
+        bounds: (): PriceLineLabelBounds[] => [
+          { ...makeOrderBound(100), bracketsEditable: true },
+          {
+            lineId: 'order-1-tp',
+            price: 200,
+            originalY: 200,
+            adjustedY: 200,
+            width: 60,
+            height: 18,
+            color: '#12c48b',
+            label: { primaryText: '200', textColor: '#ffffff' },
+            lineStyle: 'dashed',
+            type: 'price',
+            draggable: true,
+            bracketOf: { lineId: 'order-1', bracketType: 'tp' },
+          },
+        ],
+        acts: [] as string[],
+        drags: true,
+      },
+    };
 
-      press(2);
-      press(1);
-      expect(onOrderCancel).not.toHaveBeenCalled();
-      press(0);
-      expect(onOrderCancel).toHaveBeenCalledWith('order-1');
+    function setup(surface: (typeof surfaces)[keyof typeof surfaces]) {
+      stubCanvasContext();
+      const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+      const layer = new Konva.Layer();
+      stage.add(layer);
+      const actions = { onOrderCancel: vi.fn(), onPositionReverse: vi.fn(), onPositionClose: vi.fn() };
+      const manager = new PriceLineManager({
+        layer,
+        width: 800,
+        height: 600,
+        margins: { top: 0, right: 80, bottom: 0, left: 0 },
+        priceToY: (price) => price,
+        yToPrice: (y) => y,
+        ...actions,
+      });
+      manager.update(surface.bounds());
+      const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get(surface.lineId)!;
+      const rects = group.find((node: Konva.Node) => node instanceof Konva.Rect && node.listening()) as Konva.Rect[];
+      const startDrag = vi.spyOn(Konva.Node.prototype, 'startDrag').mockImplementation(() => undefined);
+      const fire = (type: string, evt: Event) => rects.forEach((rect) => rect.fire(type, { evt }));
+      const dispose = () => {
+        startDrag.mockRestore();
+        manager.dispose();
+        stage.destroy();
+      };
+      return { actions, dispose, fire, rects, startDrag };
+    }
+
+    it.each(Object.entries(surfaces))('%s: no drag and no action', (_name, surface) => {
+      const { actions, dispose, fire, rects, startDrag } = setup(surface);
+      expect(rects.length).toBeGreaterThan(0);
+      fire('mousedown', new MouseEvent('mousedown', { button: 2 }));
+      fire('mousedown', new MouseEvent('mousedown', { button: 1 }));
+      expect(startDrag).not.toHaveBeenCalled();
+      for (const action of Object.values(actions)) expect(action).not.toHaveBeenCalled();
+      dispose();
+    });
+
+    it.each(Object.entries(surfaces))('%s: a primary press and a touch still act', (_name, surface) => {
+      for (const evt of [new MouseEvent('mousedown', { button: 0 }), new Event('touchstart')]) {
+        const { actions, dispose, fire, startDrag } = setup(surface);
+        fire(evt.type, evt);
+        if (surface.drags) expect(startDrag, evt.type).toHaveBeenCalled();
+        for (const action of surface.acts) {
+          expect(actions[action as keyof typeof actions], `${evt.type} ${action}`).toHaveBeenCalled();
+        }
+        dispose();
+      }
     });
   });
 });
