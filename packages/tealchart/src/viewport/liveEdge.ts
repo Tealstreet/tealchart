@@ -78,9 +78,10 @@ export function createCentredViewScale(visibleBarCount: number): ViewScaleState 
  */
 export interface MarketSwitchPlacement {
   /**
-   * A window the user picked (a layout): restored where it was saved, never recentred,
-   * since its history is requested. `savedPrice` is its price range, applied only while
-   * auto scale is off and dropped by any later market switch (AGT-147).
+   * A window the user picked (a layout), on the market and timeframe it was saved on:
+   * restored where it was saved, never recentred, since its history is requested.
+   * `savedPrice` is its price range, applied only while auto scale is off. Any later
+   * market switch drops the whole marker (`withoutLayout`).
    */
   layout?: { savedPrice?: { max: number; min: number } };
   rightEdge: { kind: 'newest'; offsetBars: number } | { kind: 'time'; time: number };
@@ -112,9 +113,13 @@ export function applyLayoutSavedPrice(
     : viewport;
 }
 
-/** The same placement after a market change: another market's saved price range never carries over. */
-export function withoutLayoutSavedPrice(placement: MarketSwitchPlacement): MarketSwitchPlacement {
-  return placement.layout ? { ...placement, layout: {} } : placement;
+/**
+ * The same window carried to another market or timeframe: an ordinary placement. Its saved
+ * price range belongs to the layout's market (AGT-147), and the recentre exemption to the
+ * layout's timeframe: a 60m layout 2,000h back carried to 1m opened 120,000 bars back.
+ */
+export function withoutLayout({ layout: _layout, ...placement }: MarketSwitchPlacement): MarketSwitchPlacement {
+  return placement;
 }
 
 export function captureMarketSwitchPlacement(

@@ -32,7 +32,7 @@ import {
   followLiveEdge,
   isViewportAtLiveEdge,
   resolveMarketSwitchViewScale,
-  withoutLayoutSavedPrice,
+  withoutLayout,
 } from '../../viewport/liveEdge';
 import { intervalToMs, restoreViewport } from '../../viewport/viewScale';
 import { createNativeChartProjection } from '../render/nativeProjection';
@@ -529,7 +529,7 @@ export function useNativeViewportRuntime({
           ? {
               ...pendingDataLoadViewScale,
               dataKey,
-              marketSwitch: withoutLayoutSavedPrice(pendingDataLoadViewScale.marketSwitch),
+              marketSwitch: withoutLayout(pendingDataLoadViewScale.marketSwitch),
             }
           : { ...pendingDataLoadViewScale, dataKey },
       );

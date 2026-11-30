@@ -18,7 +18,7 @@ import {
   applyLayoutSavedPrice,
   createLiveEdgeViewScale,
   resolveMarketSwitchViewScale,
-  withoutLayoutSavedPrice,
+  withoutLayout,
 } from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
 
@@ -98,7 +98,7 @@ export class ViewportController {
    */
   handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
     if (!this._pendingSwitchPinned) this._pendingSwitch = placement ?? this._pendingSwitch;
-    else if (this._pendingSwitch) this._pendingSwitch = withoutLayoutSavedPrice(this._pendingSwitch);
+    else if (this._pendingSwitch) this._pendingSwitch = withoutLayout(this._pendingSwitch);
     this._autoScaleManager.resetAll();
   }
 
