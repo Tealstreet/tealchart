@@ -1,0 +1,158 @@
+/**
+ * Live-edge follow — the one rule web (TealchartWidget) and native
+ * (useNativeViewportRuntime) apply to every change of the bars in view.
+ *
+ * A view is FOLLOWING when the newest bar it was last drawn against is inside its
+ * time window. When the newest bar advances (a rollover, a resumed stream that
+ * skipped bars, a backfill that runs past the live bar), a following view shifts
+ * by exactly that advance: the zoom is kept and the newest candle keeps its x, so
+ * older candles move left. Anything else — older bars prepended, a tick to the bar
+ * in progress, a view scrolled into history — leaves the window where it is.
+ *
+ * No DOM, React, or Skia dependencies — keep this module pure.
+ */
+
+import type { Bar, Viewport, ViewScaleState } from '../types';
+
+import { MAX_HISTORY_BACKFILL_BAR_COUNT } from '../core/historyBackfill';
+import { DEFAULT_VIEW_SCALE_PRICE_PADDING } from './viewScale';
+
+/** `TealchartRenderer.calculateViewport`'s empty space after the last candle, as a share of the bars' span. */
+export const LIVE_EDGE_RIGHT_PADDING = 0.15;
+
+export function isTimeInViewport(viewport: Viewport | null, time: number | undefined): boolean {
+  return Boolean(viewport && time !== undefined && time >= viewport.startTime && time <= viewport.endTime);
+}
+
+/** The newest bar is inside the window: the view is following the market. */
+export function isViewportAtLiveEdge(viewport: Viewport | null, bars: readonly Bar[]): boolean {
+  return isTimeInViewport(viewport, bars[bars.length - 1]?.time);
+}
+
+/**
+ * The window a following view moves to when the newest bar goes from
+ * `previousNewestTime` to `newestTime`, or null when it stays put. The caller
+ * refits the price axis in auto scale mode.
+ */
+export function followLiveEdge(
+  viewport: Viewport,
+  previousNewestTime: number | undefined,
+  newestTime: number | undefined,
+): Viewport | null {
+  if (previousNewestTime === undefined || newestTime === undefined || newestTime <= previousNewestTime) return null;
+  if (!isTimeInViewport(viewport, previousNewestTime)) return null;
+  const shift = newestTime - previousNewestTime;
+  return { ...viewport, startTime: viewport.startTime + shift, endTime: viewport.endTime + shift };
+}
+
+/**
+ * `visibleBarCount` candles ending at the newest bar with the fresh-load right
+ * padding and a fitted axis. A restore that keeps only the zoom lands here.
+ */
+export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState {
+  return {
+    visibleBarCount,
+    rightOffsetBars: (visibleBarCount * LIVE_EDGE_RIGHT_PADDING) / (1 + LIVE_EDGE_RIGHT_PADDING),
+    pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
+    pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
+  };
+}
+
+/** `visibleBarCount` candles with the newest at the horizontal centre and a fitted axis (AGT-104). */
+export function createCentredViewScale(visibleBarCount: number): ViewScaleState {
+  return {
+    visibleBarCount,
+    rightOffsetBars: visibleBarCount / 2,
+    pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
+    pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
+  };
+}
+
+/**
+ * Where a market change (symbol, timeframe or both) lands, captured from what is on
+ * screen: the visible window, the newest bar drawn and the interval those bars are on,
+ * whichever market they belong to (AGT-416). The bar count in view is kept, so the
+ * bar spacing in pixels is too. At the live edge the intent is the newest candle's
+ * offset from the right edge, in bar widths, so the same pixels; scrolled back, the
+ * rightmost visible TIME. The scroll position is never carried as a count of bars.
+ */
+export interface MarketSwitchPlacement {
+  /**
+   * A window the user picked (a layout), on the market and timeframe it was saved on:
+   * restored where it was saved, never recentred, since its history is requested.
+   * `savedPrice` is its price range, applied only while auto scale is off. Any later
+   * market switch drops the whole marker (`withoutLayout`).
+   */
+  layout?: { savedPrice?: { max: number; min: number } };
+  rightEdge: { kind: 'newest'; offsetBars: number } | { kind: 'time'; time: number };
+  visibleBarCount: number;
+}
+
+/** A picked layout's window, queued for the load of the timeframe it was saved on. */
+export function createLayoutPlacement(
+  viewport: Viewport,
+  intervalMs: number,
+  { keepPrice }: { keepPrice: boolean },
+): MarketSwitchPlacement {
+  return {
+    layout: keepPrice ? { savedPrice: { max: viewport.priceMax, min: viewport.priceMin } } : {},
+    rightEdge: { kind: 'time', time: viewport.endTime },
+    visibleBarCount: (viewport.endTime - viewport.startTime) / (intervalMs || 1),
+  };
+}
+
+/** The viewport a restore landed on, with a picked layout's saved price range when auto scale is off. */
+export function applyLayoutSavedPrice(
+  viewport: Viewport,
+  placement: MarketSwitchPlacement | null,
+  autoScaleEnabled: boolean,
+): Viewport {
+  const savedPrice = placement?.layout?.savedPrice;
+  return savedPrice && !autoScaleEnabled
+    ? { ...viewport, priceMin: savedPrice.min, priceMax: savedPrice.max }
+    : viewport;
+}
+
+/**
+ * The same window carried to another market or timeframe: an ordinary placement. Its saved
+ * price range belongs to the layout's market (AGT-147), and the recentre exemption to the
+ * layout's timeframe: a 60m layout 2,000h back carried to 1m opened 120,000 bars back.
+ */
+export function withoutLayout({ layout: _layout, ...placement }: MarketSwitchPlacement): MarketSwitchPlacement {
+  return placement;
+}
+
+export function captureMarketSwitchPlacement(
+  viewport: Viewport,
+  bars: readonly Bar[],
+  intervalMs: number,
+): MarketSwitchPlacement | null {
+  const newest = bars[bars.length - 1];
+  if (!newest || !(intervalMs > 0)) return null;
+  return {
+    rightEdge: isViewportAtLiveEdge(viewport, bars)
+      ? { kind: 'newest', offsetBars: (viewport.endTime - newest.time) / intervalMs }
+      : { kind: 'time', time: viewport.endTime },
+    visibleBarCount: (viewport.endTime - viewport.startTime) / intervalMs,
+  };
+}
+
+/**
+ * The view scale the new interval's bars restore from. A scrolled-back time more
+ * than one capped backfill before the loaded page is the one case that recentres
+ * on the newest candle instead: the chart would sit empty while paging reached it.
+ */
+export function resolveMarketSwitchViewScale(
+  placement: MarketSwitchPlacement,
+  bars: readonly Bar[],
+  intervalMs: number,
+): ViewScaleState {
+  const { rightEdge, visibleBarCount } = placement;
+  const centred = createCentredViewScale(visibleBarCount);
+  if (rightEdge.kind === 'newest') return { ...centred, rightOffsetBars: rightEdge.offsetBars };
+  const newest = bars[bars.length - 1];
+  const earliest = bars[0];
+  if (!newest || !earliest) return centred;
+  if (!placement.layout && rightEdge.time < earliest.time - MAX_HISTORY_BACKFILL_BAR_COUNT * intervalMs) return centred;
+  return { ...centred, rightOffsetBars: (rightEdge.time - newest.time) / intervalMs };
+}

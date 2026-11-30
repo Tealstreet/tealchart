@@ -33,7 +33,7 @@ import {
   resolveUserDrawingObjectTreeSelectionDispatchAction,
 } from './drawings';
 import { DIRTY } from './rendering/RenderScheduler';
-import { clearChartStoreCache } from './state/chartState';
+import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadIntegration';
 
@@ -43,6 +43,8 @@ const setBarsCalls: Bar[][] = [];
 const setPlotsCalls: PlotOutput[][] = [];
 const setDrawingsCalls: DrawingOutput[][] = [];
 const updateBarCalls: Array<{ bar: Bar; bars: Bar[] }> = [];
+const setViewportCalls: Viewport[] = [];
+const viewportGestureActive = { value: false };
 const setUserDrawingStateCalls: UserDrawingState[] = [];
 const setRenderOptionsCalls: Array<unknown> = [];
 const setExecutionLinesCalls: Array<unknown> = [];
@@ -53,6 +55,9 @@ const widgetUiOptionsCalls: Array<{
   onUserDrawingToolSelect?: (tool: UserDrawingTool) => void;
   onUserDrawingUndo?: () => void;
   onUserDrawingRedo?: () => void;
+  onViewportChange?: (viewport: Viewport) => void;
+  onAutoScaleDisabled?: (paneId: string) => void;
+  isAutoScale?: (paneId: string) => boolean;
 }> = [];
 
 class TealscriptTestWorker {
@@ -119,8 +124,14 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     setPaneLayout() {}
     setPaneYRanges() {}
     setActiveIndicators() {}
-    setViewport() {}
+    setViewport(viewport: Viewport) {
+      setViewportCalls.push(viewport);
+    }
+    isViewportGestureActive() {
+      return viewportGestureActive.value;
+    }
     setCanvasOpacity() {}
+    setCurrentLayout() {}
     updateBar(bar: Bar, bars: Bar[]) {
       updateBarCalls.push({ bar, bars: [...bars] });
     }
@@ -415,6 +426,8 @@ describe('TealchartWidget', () => {
     setPlotsCalls.length = 0;
     setDrawingsCalls.length = 0;
     updateBarCalls.length = 0;
+    setViewportCalls.length = 0;
+    viewportGestureActive.value = false;
     setUserDrawingStateCalls.length = 0;
     setRenderOptionsCalls.length = 0;
     setExecutionLinesCalls.length = 0;
@@ -4670,6 +4683,709 @@ describe('TealchartWidget', () => {
         expect(internals._viewport!.endTime).toBe(before.endTime);
         widget.remove();
       });
+    });
+  });
+
+  // AGT-416 (Sam, 2026-11-30): "In auto mode new candles should push old candles left
+  // (auto scale) including when backfetching." Web followed only a live tick: a cold
+  // start reopened the auto-saved layout's absolute window, hours behind the newest
+  // candle, so the follow rule never engaged; gap repair could add a newer bar
+  // without moving the view; and a tick during a drag snapped the chart back.
+  describe('live edge follow on every bars change (AGT-416)', () => {
+    type Internals = {
+      _bars: Bar[];
+      _viewport: Viewport | null;
+      _getCurrentSettings: () => ChartSettings;
+    };
+    const MINUTE = 60_000;
+    const T0 = Date.UTC(2026, 10, 30, 0, 0);
+    const bars300 = () => makeBars(300, T0, MINUTE);
+    const newest = (bars: Bar[]) => bars.at(-1)!.time;
+    const inView = (viewport: Viewport, time: number) => time >= viewport.startTime && time <= viewport.endTime;
+
+    async function coldStart(order: 'bars-first' | 'layout-first') {
+      const stale = { startTime: T0 + 40 * MINUTE, endTime: T0 + 100 * MINUTE, priceMin: 1, priceMax: 2 };
+      const seed = createWidget(createMockDatafeed(), { interval: '1' as ResolutionString });
+      let savedContent = '';
+      const adapter = {
+        saveChart: vi.fn(async (chart: { content: string }) => {
+          savedContent = chart.content;
+          return 'saved';
+        }),
+        getChartContent: vi.fn(async () => savedContent),
+        getAllCharts: async () => [],
+        removeChart: async () => undefined,
+      };
+      await saveTealchartLayout(
+        { ...(seed as unknown as Internals)._getCurrentSettings(), interval: '1' as ResolutionString, viewport: stale },
+        'Saved',
+        adapter,
+      );
+      seed.remove();
+      getChartStore('agt416').currentLayout.set({ layoutId: 'saved', layoutName: 'Saved' });
+
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, {
+        chartKey: 'agt416',
+        interval: '1' as ResolutionString,
+        save_load_adapter: adapter,
+        disable_default_layout_persistence: false,
+      });
+      const bars = bars300();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      const getBarsCb = datafeed._getBarsCb;
+      if (order === 'bars-first') getBarsCb?.(bars, {});
+      await vi.waitFor(() => expect(adapter.getChartContent).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (order === 'layout-first') getBarsCb?.(bars, {});
+      return { bars, datafeed, internals: widget as unknown as Internals, stale, widget };
+    }
+
+    it.each(['bars-first', 'layout-first'] as const)(
+      'opens a cold start at the newest candle with the saved zoom, then follows (%s)',
+      async (order) => {
+        const { bars, datafeed, internals, stale, widget } = await coldStart(order);
+        const viewport = internals._viewport!;
+        expect(inView(viewport, newest(bars))).toBe(true);
+        expect(viewport.endTime - viewport.startTime).toBeCloseTo(stale.endTime - stale.startTime, 0);
+
+        datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE });
+        expect(internals._viewport!.endTime).toBe(viewport.endTime + MINUTE);
+        widget.remove();
+        clearChartStoreCache();
+      },
+    );
+
+    it('restores a layout the user picks at its saved window', async () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, bars300());
+      const internals = widget as unknown as Internals & {
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: T0 + 40 * MINUTE, endTime: T0 + 100 * MINUTE, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout({ ...internals._getCurrentSettings(), viewport: saved }, [], 'picked', 'Picked');
+      expect(internals._viewport).toMatchObject({ startTime: saved.startTime, endTime: saved.endTime });
+      widget.remove();
+    });
+
+    async function withGapRepair(view: (bars: Bar[]) => Viewport) {
+      const { GapDetectionManager } =
+        await vi.importActual<typeof import('./GapDetectionManager')>('./GapDetectionManager');
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const history = bars300();
+      completeInit(datafeed, history);
+      const gap = new GapDetectionManager(() => {});
+      gap.setInterval(MINUTE);
+      gap.recordBar(newest(history));
+      const internals = widget as unknown as Internals & { _gapDetectionManager: InstanceType<typeof GapDetectionManager> };
+      internals._gapDetectionManager = gap;
+      internals._viewport = view(history);
+      return { datafeed, history, internals, widget };
+    }
+
+    it('follows gap-repair history that runs past the live bar', async () => {
+      const { datafeed, history, internals, widget } = await withGapRepair((bars) => ({
+        startTime: newest(bars) - 60 * MINUTE,
+        endTime: newest(bars) + 10 * MINUTE,
+        priceMin: 1,
+        priceMax: 2,
+      }));
+      const live = { ...history.at(-1)!, time: newest(history) + 5 * MINUTE };
+      datafeed._subscribeCb?.(live);
+      const afterLive = internals._viewport!;
+      expect(afterLive.endTime).toBe(newest(history) + 15 * MINUTE);
+
+      const repaired = makeBars(310, T0, MINUTE);
+      datafeed._getBarsCb?.(repaired, {});
+
+      expect(internals._bars.at(-1)!.time).toBe(newest(repaired));
+      expect(internals._viewport!.endTime).toBe(afterLive.endTime + (newest(repaired) - live.time));
+      widget.remove();
+    });
+
+    it('does not push the pre-drag window into the chart when gap repair lands under a drag', async () => {
+      const { datafeed, history, widget } = await withGapRepair((bars) => ({
+        startTime: newest(bars) - 60 * MINUTE,
+        endTime: newest(bars) + 10 * MINUTE,
+        priceMin: 1,
+        priceMax: 2,
+      }));
+      datafeed._subscribeCb?.({ ...history.at(-1)!, time: newest(history) + 5 * MINUTE });
+      viewportGestureActive.value = true;
+      setViewportCalls.length = 0;
+
+      datafeed._getBarsCb?.(makeBars(310, T0, MINUTE), {});
+
+      expect(setViewportCalls).toHaveLength(0);
+      widget.remove();
+    });
+
+    it('leaves a view scrolled into history alone when gap repair runs past the live bar', async () => {
+      const { datafeed, history, internals, widget } = await withGapRepair((bars) => ({
+        startTime: bars[10]!.time,
+        endTime: bars[70]!.time,
+        priceMin: 1,
+        priceMax: 2,
+      }));
+      const before = internals._viewport!;
+      datafeed._subscribeCb?.({ ...history.at(-1)!, time: newest(history) + 5 * MINUTE });
+      datafeed._getBarsCb?.(makeBars(310, T0, MINUTE), {});
+
+      expect(internals._viewport!.startTime).toBe(before.startTime);
+      expect(internals._viewport!.endTime).toBe(before.endTime);
+      widget.remove();
+    });
+
+    it('keeps a following view still while older bars are prepended, then follows the next bar', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const page = makeBars(300, T0 + 300 * MINUTE, MINUTE);
+      completeInit(datafeed, page);
+      const internals = widget as unknown as Internals & { _loadMoreBars: (direction: 'left') => void };
+      const before = internals._viewport!;
+
+      internals._loadMoreBars('left');
+      datafeed._getBarsCb?.(makeBars(300, T0, MINUTE), {});
+      expect(internals._bars).toHaveLength(600);
+      expect(internals._viewport!.startTime).toBe(before.startTime);
+      expect(internals._viewport!.endTime).toBe(before.endTime);
+
+      datafeed._subscribeCb?.({ ...page.at(-1)!, time: newest(page) + MINUTE });
+      expect(internals._viewport!.endTime).toBe(before.endTime + MINUTE);
+      widget.remove();
+    });
+
+    it('does not move the chart under a drag, and the release keeps where the user put it', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const bars = bars300();
+      completeInit(datafeed, bars);
+      const internals = widget as unknown as Internals;
+      viewportGestureActive.value = true;
+      setViewportCalls.length = 0;
+
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, high: bars.at(-1)!.high + 500 });
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE });
+      expect(setViewportCalls).toHaveLength(0);
+
+      const released = { ...internals._viewport!, startTime: internals._viewport!.startTime - 3 * MINUTE };
+      released.endTime -= 3 * MINUTE;
+      viewportGestureActive.value = false;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(released);
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE, close: bars.at(-1)!.close + 1 });
+      expect(internals._viewport!.startTime).toBe(released.startTime);
+
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + 2 * MINUTE });
+      expect(internals._viewport!.startTime).toBe(released.startTime + MINUTE);
+      widget.remove();
+    });
+  });
+
+  // AGT-416 (Sam, 2026-11-30): switching to a LOWER timeframe pushed the newest candle
+  // off screen. A timeframe switch keeps the bar spacing (candles in view) and pivots
+  // on the newest candle at the live edge, or keeps the rightmost visible TIME when
+  // scrolled back; recentring is the last resort, when one backfill cannot reach it.
+  describe('timeframe switch placement (AGT-416)', () => {
+    const MINUTE = 60_000;
+    const HOUR = 60 * MINUTE;
+    const NOW = Date.UTC(2026, 10, 30, 16, 0);
+    const endingNow = (count: number, intervalMs: number) => makeBars(count, NOW - (count - 1) * intervalMs, intervalMs);
+    const hours = endingNow(720, HOUR);
+    const minutes = endingNow(700, MINUTE);
+    type Internals = { _viewport: Viewport | null };
+
+    function switchFrom(
+      from: { bars: Bar[]; interval: string },
+      to: { bars: Bar[]; interval: string },
+      view: Viewport,
+    ) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: from.interval as ResolutionString });
+      completeInit(datafeed, from.bars);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(view);
+      widget.chart().setResolution(to.interval as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(to.bars, {});
+      const viewport = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+      return viewport;
+    }
+
+    const cases = [
+      ['higher to lower', { bars: hours, interval: '60' }, HOUR, { bars: minutes, interval: '1' }, MINUTE],
+      ['lower to higher', { bars: minutes, interval: '1' }, MINUTE, { bars: hours, interval: '60' }, HOUR],
+    ] as const;
+
+    it.each(cases)('keeps the newest candle at its offset from the right edge (%s)', (_, from, fromMs, to, toMs) => {
+      const newest = from.bars.at(-1)!.time;
+      const viewport = switchFrom(from, to, {
+        startTime: newest - 50 * fromMs,
+        endTime: newest + 10 * fromMs,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect((viewport.endTime - viewport.startTime) / toMs).toBeCloseTo(60, 6);
+      expect((viewport.endTime - to.bars.at(-1)!.time) / toMs).toBeCloseTo(10, 6);
+    });
+
+    it.each(cases)('keeps the rightmost visible time at the right edge when scrolled back (%s)', (_, from, fromMs, to, toMs) => {
+      const rightEdge = NOW - 3 * HOUR;
+      const viewport = switchFrom(from, to, {
+        startTime: rightEdge - 60 * fromMs,
+        endTime: rightEdge,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect(viewport.endTime).toBe(rightEdge);
+      expect((viewport.endTime - viewport.startTime) / toMs).toBeCloseTo(60, 6);
+    });
+
+    // Review of #1570: a second switch before the first one's bars arrive replaced the
+    // pending placement with null, so the load restored the ORIGINAL interval's bar-count
+    // offset (AGT-147). The first placement has to survive a chained switch.
+    function chainedSwitch(view: Viewport) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(view);
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+      const viewport = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+      return viewport;
+    }
+
+    it('keeps the rightmost visible time through 1m -> 5m -> 60m before any bars land', () => {
+      const rightEdge = NOW - 200 * MINUTE;
+      const viewport = chainedSwitch({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+      expect(viewport.endTime).toBe(rightEdge);
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+    });
+
+    it('keeps the newest candle at its offset through 1m -> 5m -> 60m before any bars land', () => {
+      const newest = minutes.at(-1)!.time;
+      const viewport = chainedSwitch({
+        startTime: newest - 50 * MINUTE,
+        endTime: newest + 10 * MINUTE,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+      expect((viewport.endTime - hours.at(-1)!.time) / HOUR).toBeCloseTo(10, 6);
+    });
+
+    // Review of #1570 (second BLOCK): a symbol switch then a timeframe switch, before the
+    // symbol's bars land, measured nothing (the BTC bars on screen were not the requested
+    // market) and restored the 1m bar-count offset on 60m. Every market change, symbol,
+    // timeframe or both, is placed from what is on screen: an anchor time when scrolled
+    // back, the newest candle's offset at the live edge. Never a scroll count in bars.
+    const eth = { ...defaultSymbolInfo, name: 'ETHUSDT', full_name: 'ETHUSDT' };
+
+    function symbolThenTimeframe(view: Viewport) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(view);
+      widget.setSymbol('ETHUSDT');
+      datafeed._resolveSymbolCb?.(eth);
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(eth);
+      datafeed._getBarsCb?.(hours, {});
+      const viewport = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+      return viewport;
+    }
+
+    it('keeps the rightmost visible time through a symbol then a timeframe switch before any bars land', () => {
+      const rightEdge = NOW - 200 * MINUTE;
+      const viewport = symbolThenTimeframe({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+      expect(viewport.endTime).toBe(rightEdge);
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+    });
+
+    it('keeps the newest candle at its offset through a symbol then a timeframe switch', () => {
+      const newest = minutes.at(-1)!.time;
+      const viewport = symbolThenTimeframe({ startTime: newest - 50 * MINUTE, endTime: newest + 10 * MINUTE, priceMin: 1, priceMax: 2 });
+
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+      expect((viewport.endTime - hours.at(-1)!.time) / HOUR).toBeCloseTo(10, 6);
+    });
+
+    // A quieter market's newest bar is older: an offset counted from it moves the window.
+    const quietMinutes = makeBars(700, NOW - 30 * MINUTE - 699 * MINUTE, MINUTE);
+
+    function switchSymbol(view: Viewport) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(view);
+      widget.setSymbol('ETHUSDT');
+      datafeed._resolveSymbolCb?.(eth);
+      datafeed._getBarsCb?.(quietMinutes, {});
+      const viewport = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+      return viewport;
+    }
+
+    it('keeps the rightmost visible time on a symbol switch while scrolled back', () => {
+      const rightEdge = NOW - 200 * MINUTE;
+      const viewport = switchSymbol({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+
+      expect(viewport.endTime).toBe(rightEdge);
+    });
+
+    it("follows the new symbol's newest candle on a symbol switch at the live edge", () => {
+      const newest = minutes.at(-1)!.time;
+      const viewport = switchSymbol({ startTime: newest - 50 * MINUTE, endTime: newest + 10 * MINUTE, priceMin: 1, priceMax: 2 });
+
+      expect((viewport.endTime - quietMinutes.at(-1)!.time) / MINUTE).toBeCloseTo(10, 6);
+    });
+
+    it('keeps the placement when a reset reloads during a switch', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const rightEdge = NOW - 200 * MINUTE;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(rightEdge);
+      widget.remove();
+    });
+
+    it('re-measures from the bars still on screen after a switch whose load failed', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const rightEdge = NOW - 200 * MINUTE;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('history unavailable');
+      const moved = rightEdge - 30 * MINUTE;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: moved - 60 * MINUTE, endTime: moved, priceMin: 1, priceMax: 2 });
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(moved);
+      widget.remove();
+    });
+
+    it('restores a picked layout on another timeframe at its saved window', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: NOW - 300 * HOUR, endTime: NOW - 240 * HOUR, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout(
+        { ...internals._getCurrentSettings(), interval: '60' as ResolutionString, viewport: saved },
+        [],
+        'picked',
+        'Picked',
+      );
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect(internals._viewport).toMatchObject({ startTime: saved.startTime, endTime: saved.endTime });
+      widget.remove();
+    });
+
+    // Review of #1570 (third BLOCK): a picked layout on another timeframe wrote its window
+    // into `_viewport` over the old timeframe's bars, so a switch made before its bars
+    // landed measured a 60h window in 1m bars: 3,600 bars in view. The layout's window is
+    // queued for its load, and a switch in that gap keeps it.
+    function pickLayoutThen(next: (widget: TealchartWidget, datafeed: MockDatafeed) => void, bars: Bar[]) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout(
+        { ...internals._getCurrentSettings(), interval: '60' as ResolutionString, viewport: saved },
+        [],
+        'picked',
+        'Picked',
+      );
+      next(widget, datafeed);
+      datafeed._getBarsCb?.(bars, {});
+      const viewport = internals._viewport!;
+      widget.remove();
+      return { saved, viewport };
+    }
+
+    it("keeps a picked layout's window through a symbol switch before its bars land", () => {
+      const { saved, viewport } = pickLayoutThen((widget, datafeed) => {
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        widget.setSymbol('ETHUSDT');
+        datafeed._resolveSymbolCb?.(eth);
+      }, hours);
+
+      expect(viewport.endTime).toBe(saved.endTime);
+      expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+    });
+
+    it("keeps a picked layout's right edge and zoom through a timeframe switch before its bars land", () => {
+      const { saved, viewport } = pickLayoutThen((widget, datafeed) => {
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      }, minutes);
+
+      expect(viewport.endTime).toBe(saved.endTime);
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+    });
+
+    // Review of #1570 (fourth BLOCK): after a failed load no load is in flight, but the
+    // bars on screen are still the previous timeframe's. A picked layout on the new one
+    // was written over them, and the next switch measured its 60h window in 1m bars.
+    it("queues a picked layout's window while the bars on screen are another timeframe's", () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('history unavailable');
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 };
+      internals._handleLoadLayout(
+        { ...internals._getCurrentSettings(), interval: '60' as ResolutionString, viewport: saved },
+        [],
+        'picked',
+        'Picked',
+      );
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(700, 5 * MINUTE), {});
+
+      const viewport = internals._viewport!;
+      expect(viewport.endTime).toBe(saved.endTime);
+      expect((viewport.endTime - viewport.startTime) / (5 * MINUTE)).toBeCloseTo(60, 6);
+      widget.remove();
+    });
+
+    // CodeRabbit on 4f4acc4f: a queued picked layout lost its saved price range (auto
+    // scale off), fell into the 1,500-bar market-switch recentre, and outlived a newer
+    // layout applied directly.
+    function pickLayout(widget: TealchartWidget, saved: Viewport, overrides: Partial<ChartSettings> = {}) {
+      const internals = widget as unknown as Internals & {
+        _getCurrentSettings: () => ChartSettings;
+        _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      };
+      internals._handleLoadLayout({ ...internals._getCurrentSettings(), viewport: saved, ...overrides }, [], 'p', 'P');
+    }
+
+    it('lands a queued picked layout with auto scale off on its saved price range', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const saved = { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 10, priceMax: 20 };
+      pickLayout(widget, saved, { interval: '60' as ResolutionString, autoScale: false });
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport).toMatchObject(saved);
+      widget.remove();
+    });
+
+    it('restores a queued picked layout far back in history at its saved window, never recentred', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const saved = { startTime: NOW - 3060 * HOUR, endTime: NOW - 3000 * HOUR, priceMin: 1, priceMax: 2 };
+      pickLayout(widget, saved, { interval: '60' as ResolutionString });
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport).toMatchObject({ startTime: saved.startTime, endTime: saved.endTime });
+      widget.remove();
+    });
+
+    it('lets a layout applied directly replace an older queued one', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      pickLayout(widget, { startTime: NOW - 9 * HOUR, endTime: NOW - 8 * HOUR, priceMin: 1, priceMax: 2 });
+      datafeed._getBarsErrCb?.('history unavailable');
+      const later = { startTime: NOW - 4 * HOUR, endTime: NOW - 3 * HOUR, priceMin: 1, priceMax: 2 };
+      pickLayout(widget, later);
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(700, 5 * MINUTE), {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(later.endTime);
+      widget.remove();
+    });
+
+    it('refits auto scale when a history prepend fills the visible window', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const T = NOW - 1000 * MINUTE;
+      completeInit(datafeed, makeBars(300, T + 300 * MINUTE, MINUTE));
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: T + 50 * MINUTE, endTime: T + 110 * MINUTE, priceMin: 1, priceMax: 2 });
+      const internals = widget as unknown as Internals & { _loadMoreBars: (direction: 'left') => void };
+      internals._loadMoreBars('left');
+      const older = makeBars(300, T, MINUTE);
+      datafeed._getBarsCb?.(older, {});
+
+      const inView = older.filter((bar) => bar.time >= T + 50 * MINUTE && bar.time <= T + 110 * MINUTE);
+      const viewport = internals._viewport!;
+      expect(viewport.startTime).toBe(T + 50 * MINUTE);
+      expect(viewport.priceMin).toBeLessThanOrEqual(Math.min(...inView.map((bar) => bar.low)));
+      expect(viewport.priceMax).toBeGreaterThanOrEqual(Math.max(...inView.map((bar) => bar.high)));
+      widget.remove();
+    });
+
+    // Review of #1570 (fifth BLOCK): a pinned layout window carried through a switch kept
+    // its layout marker, so it stayed exempt from the recentre off its own timeframe. A
+    // 60m layout 2,000h back opened 1m 120,000 bars back, paging ~80 requests to draw.
+    it('recentres a layout window carried to another timeframe that one backfill cannot reach', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      pickLayout(
+        widget,
+        { startTime: NOW - 2060 * HOUR, endTime: NOW - 2000 * HOUR, priceMin: 1, priceMax: 2 },
+        { interval: '60' as ResolutionString },
+      );
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      const viewport = (widget as unknown as Internals)._viewport!;
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+      expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
+      widget.remove();
+    });
+
+    // Review A on de2ea93d: unpinning on a live load was untested. Left pinned, every
+    // later switch ignored what is on screen.
+    it('measures the next switch from the screen once a picked layout has landed', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      pickLayout(
+        widget,
+        { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 },
+        { interval: '60' as ResolutionString },
+      );
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+      const panned = { startTime: NOW - 40 * HOUR, endTime: NOW - 20 * HOUR, priceMin: 1, priceMax: 2 };
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(panned);
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(2000, MINUTE), {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(panned.endTime);
+      widget.remove();
+    });
+
+    // CodeRabbit on 7b22494f: after a picked layout's load fails, a pan is the user's
+    // newer intent. The pin kept the layout window and threw the pan away on the next switch.
+    it('lets a pan after a failed layout load win the next switch', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      pickLayout(
+        widget,
+        { startTime: NOW - 70 * HOUR, endTime: NOW - 10 * HOUR, priceMin: 1, priceMax: 2 },
+        { interval: '60' as ResolutionString },
+      );
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('history unavailable');
+      const panned = { startTime: NOW - 300 * MINUTE, endTime: NOW - 240 * MINUTE, priceMin: 1, priceMax: 2 };
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(panned);
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(700, 5 * MINUTE), {});
+
+      const viewport = (widget as unknown as Internals)._viewport!;
+      expect(viewport.endTime).toBe(panned.endTime);
+      expect((viewport.endTime - viewport.startTime) / (5 * MINUTE)).toBeCloseTo(60, 6);
+      widget.remove();
+    });
+
+    // Review A on 38a6d100 found these two guards untested: dropping either passed the suite.
+    it('keeps the pending placement through an empty response and the next switch', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const rightEdge = NOW - 200 * MINUTE;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.([], {});
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(rightEdge);
+      widget.remove();
+    });
+
+    it('keeps a hand-scaled price axis through a reset reload', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widgetUiOptionsCalls.at(-1)!.onAutoScaleDisabled!('main');
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      expect(widgetUiOptionsCalls.at(-1)!.isAutoScale!('main')).toBe(false);
+      widget.remove();
+    });
+
+    it('turns auto scale back on for the new timeframe', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hours);
+      widgetUiOptionsCalls.at(-1)!.onAutoScaleDisabled!('main');
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      expect(widgetUiOptionsCalls.at(-1)!.isAutoScale!('main')).toBe(true);
+      widget.remove();
+    });
+
+    it('recentres on the newest candle only when one backfill cannot reach the visible time', () => {
+      const rightEdge = NOW - 400 * HOUR;
+      const viewport = switchFrom({ bars: hours, interval: '60' }, { bars: minutes, interval: '1' }, {
+        startTime: rightEdge - 60 * HOUR,
+        endTime: rightEdge,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+      expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
     });
   });
 

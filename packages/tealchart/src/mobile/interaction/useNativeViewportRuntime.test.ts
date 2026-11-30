@@ -2,15 +2,16 @@ import type { Viewport } from '../../types';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { createNativeAutoScaleBars } from './nativeAutoScale';
 import {
-  captureNativeDataLoadViewScale,
+  captureNativeMarketSwitch,
   createNativeViewportDataKey,
-  nativeViewportMarket,
+  followNativeLiveEdge,
   NATIVE_EMPTY_RENDER_VIEWPORT,
+  nativeViewportMarket,
   resolveNativeHistoryBackfillHint,
   resolveNativeRenderViewport,
   resolveNativeSharedViewportSyncTarget,
-  restoreNativeAutoOwnedViewportAcrossBars,
   restoreNativeDataLoadViewport,
   shouldRebaseNativeCandidateViewport,
   shouldResetNativeViewScalePricePadding,
@@ -101,12 +102,12 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMax: 160,
     };
 
-    const next = restoreNativeAutoOwnedViewportAcrossBars({
+    const next = followNativeLiveEdge({
+      autoOwned: true,
+      autoScaleBars: createNativeAutoScaleBars(bars),
       autoScaleEnabled: true,
       bars,
-      interval: '1',
       previousBars,
-      previousInterval: '1',
       viewport,
     });
 
@@ -129,12 +130,12 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMax: 160,
     };
 
-    const next = restoreNativeAutoOwnedViewportAcrossBars({
+    const next = followNativeLiveEdge({
+      autoOwned: true,
+      autoScaleBars: createNativeAutoScaleBars(bars),
       autoScaleEnabled: true,
       bars,
-      interval: '1',
       previousBars,
-      previousInterval: '1',
       viewport,
     });
 
@@ -285,7 +286,7 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMin: 140,
       priceMax: 200,
     };
-    const pending = captureNativeDataLoadViewScale({
+    const pending = captureNativeMarketSwitch({
       bars: oneMinuteBars,
       dataKey: nextDataKey,
       hasDataViewport: true,
@@ -308,7 +309,7 @@ describe('useNativeViewportRuntime helpers', () => {
   it('does not restore against the stale source bars still visible during a failed reload', () => {
     const sourceBars = makeBars(120, 60_000);
     const dataKey = createNativeViewportDataKey('ETH-USD', '15');
-    const pending = captureNativeDataLoadViewScale({
+    const pending = captureNativeMarketSwitch({
       bars: sourceBars,
       dataKey,
       hasDataViewport: true,
@@ -341,7 +342,7 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMin: 140,
       priceMax: 220,
     };
-    const pending = captureNativeDataLoadViewScale({
+    const pending = captureNativeMarketSwitch({
       bars: fifteenMinuteBars,
       dataKey: nextDataKey,
       hasDataViewport: true,
@@ -361,14 +362,16 @@ describe('useNativeViewportRuntime helpers', () => {
   });
 
   // This helper only answers for a symbol switch. An interval switch drops the price fit
-  // and the scroll position anyway, via `withNativeLiveEdgeViewScale` (AGT-147).
+  // and re-places the window through `resolveMarketSwitchViewScale` (AGT-147, AGT-416).
   it('drops the captured price fit on a symbol switch', () => {
     expect(shouldResetNativeViewScalePricePadding({ nextSymbol: 'DOGE-USDC', previousSymbol: 'BTC-USD' })).toBe(true);
     expect(shouldResetNativeViewScalePricePadding({ nextSymbol: 'BTC-USD', previousSymbol: 'BTC-USD' })).toBe(false);
   });
 
   // Native only auto-scales inside a gesture, so unlike web nothing corrects a
-  // restored price range afterwards - it has to be neutralised at capture.
+  // restored price range afterwards - it has to be neutralised at capture. Since
+  // AGT-416 every market switch captures a placement with no price fit at all, so
+  // the old carried-padding comparison (and its `resetPricePadding` flag) is gone.
   it('refits a hand-scaled price axis to the new market while keeping the zoom', () => {
     const expensiveBars = makeBarsAtPrice(120, 60_000, 50_000);
     const cheapBars = makeBarsAtPrice(120, 60_000, 3.27);
@@ -381,43 +384,24 @@ describe('useNativeViewportRuntime helpers', () => {
       priceMax: 200_000,
     };
 
-    const carried = restoreNativeDataLoadViewport({
-      bars: cheapBars,
-      dataKey,
-      interval: '1',
-      pending: captureNativeDataLoadViewScale({
-        bars: expensiveBars,
-        dataKey,
-        hasDataViewport: true,
-        interval: '1',
-        viewport: handScaled,
-      }),
-    });
     const refit = restoreNativeDataLoadViewport({
       bars: cheapBars,
       dataKey,
       interval: '1',
-      pending: captureNativeDataLoadViewScale({
+      pending: captureNativeMarketSwitch({
         bars: expensiveBars,
         dataKey,
         hasDataViewport: true,
         interval: '1',
-        resetPricePadding: true,
         viewport: handScaled,
       }),
     });
 
-    expect(carried).not.toBeNull();
     expect(refit).not.toBeNull();
-
-    // How much of the axis the candles actually get. Carrying the padding over
-    // rebuilds the same squashed axis on a market that never trades near it.
+    // How much of the axis the candles actually get.
     const candleFill = (vp: Viewport) => (3.27 * 1.01 - 3.27 * 0.99) / (vp.priceMax - vp.priceMin);
-    expect(candleFill(carried!)).toBeLessThan(0.02);
     expect(candleFill(refit!)).toBeGreaterThan(0.5);
-
-    // Same zoom either way - only the price fit differs.
-    expect(refit!.endTime - refit!.startTime).toBe(carried!.endTime - carried!.startTime);
+    expect(refit!.endTime - refit!.startTime).toBe(handScaled.endTime - handScaled.startTime);
   });
 });
 

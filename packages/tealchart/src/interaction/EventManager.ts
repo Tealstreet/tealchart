@@ -408,6 +408,11 @@ export class EventManager {
     return this.state.isDragging;
   }
 
+  /** A drag or pinch is moving the chart, so the widget must not write the viewport under it. */
+  isViewportGestureActive(): boolean {
+    return this.state.isDragging || this.pinchStartViewport !== null;
+  }
+
   /**
    * Cursor intent owned by the active gesture. While this returns a cursor,
    * hover/crosshair layers must not override it.
@@ -1595,6 +1600,12 @@ export class EventManager {
       this.state.dragStartPaneHeight = 0;
       this.state.dragStartAnchorPrice = null;
       this.state.draggedDivider = null;
+    }
+
+    // A pinch zooms through the internal callback only; its release publishes the result
+    // so the widget's next write does not snap the zoom back (AGT-416).
+    if (e.touches.length < 2 && this.pinchStartViewport) {
+      this.callbacks.onViewportChange?.(this.callbacks.getViewport());
     }
 
     // Reset pinch state when going from 2 to 1 touch

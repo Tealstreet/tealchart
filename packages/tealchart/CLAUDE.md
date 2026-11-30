@@ -995,34 +995,97 @@ or any other placement (a layout restore) ends it. A view scrolled into history
 IS recentred: the earlier rule (follow for 150 s only if the newest bar was in
 view at the background edge, #1552) left those stranded and was replaced.
 
-## Native rollover follow (`useNativeViewportRuntime`)
+## Live-edge follow, web + native (`viewport/liveEdge.ts`)
 
-An auto-owned native view (no manual viewport, no gesture) keeps its offset from
-the newest bar. So does a hand-placed one in auto scale mode while the newest
-candle is in view (AGT-156): `followNativeLiveEdgeByNewBars` shifts it by exactly
-the time the newest bar advanced, so the newest candle keeps its x, and refits
-the axis. Auto scale off, or newest candle out of view (scrolled into history),
-and the view stays put. Web does the same in `TealchartWidget._handleNewBar`. It must follow in the SAME render that brings the new bars:
-the bars the settled window belongs to are state (`autoFollow`), and a changed
-`bars` updates the window during render, so React re-runs the render before
-committing and no commit pairs the new bars with the old window. It used to
-follow from a layout effect, which committed one frame of the old range at every
-rollover (AGT-90). The shared viewport is written in that commit's layout phase.
-`nativeRolloverViewport.test.tsx` records each commit and fails on the old shape.
-A new market's first bars only rebase; the data-load restore frames them.
+ONE rule, applied to every change of the bars in view (AGT-156, AGT-416). A view
+is following when the newest bar it was last drawn against is inside its window.
+When the newest bar advances (rollover, a resumed stream that skipped bars, gap
+repair or a backfill that runs past the live bar), `followLiveEdge` shifts it by
+exactly that advance: the zoom stays and the newest candle keeps its x. Prepends,
+ticks to the bar in progress and views scrolled into history leave the window
+alone. In auto scale mode the axis refits on EVERY bars change, ticks included.
+A hand-placed view follows only in auto scale mode; a native auto-owned view is
+the chart's own placement and always follows.
 
-## Native interval switch (`withNativeLiveEdgeViewScale`)
+The earlier fixes held one path each, and that is why they kept regressing: web
+followed only inside `_handleNewBar`, and native refitted a hand-placed view only
+when a new bar printed. So a gap repair newer than the live bar never moved the
+web view, and a native live candle ran off the plot within its bar. Route a new
+bars-changing path through this rule rather than adding another shift.
 
-A timeframe switch keeps the ZOOM (candles in view) and nothing else: it lands at
-the newest bar with the default right padding, refits the price axis with
-auto-scale back on, and the restored window stays auto-owned so it follows new
-bars. The view scale's `rightOffsetBars` is a bar COUNT, so carrying it scaled
-with the bar size: a 1m view 670 bars behind live (a stale restored layout)
-opened 670 hours back on 1h with no loaded bars in view, and the restore fitted
-the carried price padding to the whole history, a negative axis on Hyperliquid
-(AGT-147). Do not carry the scroll position, a manual price range or manual
-ownership across intervals. A symbol switch at the same interval still carries the
-scroll position. `nativeIntervalSwitchViewport.test.tsx` is the regression test.
+- **Web** (`TealchartWidget._followLiveEdge`): `_liveEdgeBarTime` is the newest
+  bar the window was carried to, reset on each data load and re-based by
+  `onViewportChange` (the user placed the window). Nothing writes the viewport
+  under a drag or pinch (`isViewportGestureActive`), the data-load render included.
+  The widget's copy is the pre-gesture window, and pushing it snapped the chart
+  back on every tick. A history prepend refits through it too: the window stays,
+  and bars landing inside it refit the axis. A pinch moves the chart through the internal callback only,
+  so its release publishes the settled window through `onViewportChange`.
+- **Native** (`followNativeLiveEdge`): runs in the SAME render that brings the
+  bars. The bars the settled window belongs to are state (`autoFollow`), and a
+  changed `bars` updates the window during render, so React re-runs the render
+  before committing and no commit pairs new bars with the old window. A layout
+  effect committed one frame of the old range at every rollover (AGT-90).
+  `nativeRolloverViewport.test.tsx` records each commit and fails on that shape.
+  A new market's first bars only rebase; the data-load restore frames them.
+- **Web cold start**: `_loadLayoutFromAdapter` passes `{ coldStart: true }`, and
+  the auto-saved layout keeps only its zoom (`ViewportController.restoreAtLiveEdge`),
+  measured at the layout's interval. It lands at the newest bar with the
+  fresh-load right padding. The absolute window reopened hours behind the market,
+  where the follow rule correctly never engages. A layout the user picks still
+  restores its absolute window. Native's cold launch is below (centred, AGT-148).
+
+## Market switch, web + native (`captureMarketSwitchPlacement`)
+
+Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every
+market change: symbol, timeframe or both. The placement is measured from what is on
+SCREEN: the visible window, the newest bar drawn, and the interval those bars are
+on (web `_barsInterval`, native `loadedBarsIntervalRef`). It does not matter whether
+those bars are the requested market's.
+
+- **Bar spacing** keeps its pixel width, because the bar count in view is kept. No
+  fit rule overrides it.
+- **At the live edge** (newest bar in view), the intent is the newest candle's offset
+  from the right edge, in bar widths. That is the same pixel distance, on the new
+  market's newest candle.
+- **Scrolled back**, it is the rightmost visible TIME, kept at the right edge. The
+  scroll position is never carried as a count of bars.
+- **Recentring** on the newest candle is the last resort: only when that time is more
+  than one capped backfill (`MAX_HISTORY_BACKFILL_BAR_COUNT` bars) before the loaded
+  page.
+- **Auto scale** comes back on for every pane, and a live-edge landing stays
+  auto-owned.
+
+What each piece prevents (AGT-147 is the failure behind several of them):
+
+- **Bar-count carry:** a 1h view three bars back opened three MINUTES back on 1m. A
+  quieter market's older newest bar moved a scrolled-back window.
+- **Nothing on screen to measure:** `handleMarketSwitch(null)` keeps a switch still
+  waiting for its bars. Replacing it with null fell back to the old view scale, the
+  AGT-147 failure again: a symbol switch then a timeframe switch, or two timeframe
+  switches in a row.
+- **A fresh capture always wins,** so a pan after a failed load counts.
+- **A reset reload** during a switch consumes the pending placement.
+- **A picked layout whose bars are not on screen** (its timeframe is loading, or a
+  load failed and left the previous one's) is queued for the next load (web
+  `placeNextLoad`, native `windowInterval`) and pinned. It is never written over bars
+  it does not describe, where a switch measured it in them: a 60h window in 1m bars
+  is 3,600 bars in view. A pinned placement survives a symbol or timeframe switch
+  before it lands. On its own market and timeframe, a layout placement
+  (`createLayoutPlacement`) is never recentred, and keeps its saved price range while
+  auto scale is off. Any later market switch drops the whole layout marker
+  (`withoutLayout`). Keeping the recentre exemption across a switch opened a 60m
+  layout 2,000h back on 1m 120,000 bars back. A pan or zoom releases the pin
+  (web `handleUserPlacement`, native `commitPanViewport`): after a failed layout
+  load, the user's gesture is the newer intent, and the next switch measures it. A layout applied to the bars on screen clears a queued one.
+  The invariant: web `_viewport` and the native settled window always describe the
+  bars on screen.
+- **Native** measures the settled window, never the overscanned render candidate,
+  which carried a wider zoom.
+
+Do not carry a manual price range or manual ownership across a switch (AGT-147).
+Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`
+-> "timeframe switch placement (AGT-416)".
 
 ## Native first load centres the newest candle (AGT-104, AGT-148)
 

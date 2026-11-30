@@ -10,13 +10,24 @@
 
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Bar, Viewport, ViewScaleState } from '../types';
+import type { MarketSwitchPlacement } from './liveEdge';
 
 import { TealchartRenderer } from '../TealchartRenderer';
 import { AutoScaleManager } from './AutoScaleManager';
+import {
+  applyLayoutSavedPrice,
+  createLiveEdgeViewScale,
+  resolveMarketSwitchViewScale,
+  withoutLayout,
+} from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
 
 export class ViewportController {
   private _viewScale: ViewScaleState | null = null;
+  /** A market switch waiting for the new market's bars (AGT-416). */
+  private _pendingSwitch: MarketSwitchPlacement | null = null;
+  /** The pending placement is a window the user picked (a layout), which no switch re-measures. */
+  private _pendingSwitchPinned = false;
   private _autoScaleManager = new AutoScaleManager();
 
   // ---------------------------------------------------------------------------
@@ -41,7 +52,20 @@ export class ViewportController {
    * If a viewScale exists, restores the viewport from it; otherwise calculates
    * a default viewport (first load). Then applies auto-scale and captures state.
    */
-  handleBarsLoaded(bars: Bar[], intervalMs: number): Viewport {
+  handleBarsLoaded(
+    bars: Bar[],
+    intervalMs: number,
+    { cachedPreview = false }: { cachedPreview?: boolean } = {},
+  ): Viewport {
+    const pending = this._pendingSwitch;
+    if (pending) {
+      this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
+      // A cached preview is replaced by the live page, which must resolve again.
+      if (!cachedPreview) {
+        this._pendingSwitch = null;
+        this._pendingSwitchPinned = false;
+      }
+    }
     let vp: Viewport;
     if (this._viewScale) {
       vp = restoreViewport(this._viewScale, bars, intervalMs);
@@ -49,26 +73,58 @@ export class ViewportController {
       vp = TealchartRenderer.calculateViewport(bars);
     }
 
-    vp = this._autoScaleManager.applyToViewport(vp, bars);
+    vp = applyLayoutSavedPrice(this._autoScaleManager.applyToViewport(vp, bars), pending, this.isAutoScale('main'));
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
   }
 
   /**
-   * Called when the chart switches to a different market.
-   *
-   * A manually scaled price axis is a statement about the prices of the market
-   * it was scaled on, so it must not survive the switch: auto-scale comes back
-   * for every pane and the next `handleBarsLoaded` refits prices to the bars
-   * that actually arrive. Without this, dragging the price axis once meant
-   * every later symbol inherited that market's range, which on a market priced
-   * far from it collapses the candles into an unreadable sliver.
-   *
-   * The captured viewScale is deliberately kept, so how far in the user was
-   * zoomed survives the switch. Only the price range is recomputed.
+   * Keep `visibleBarCount` candles and nothing else: the next `handleBarsLoaded`
+   * lands at the newest bar with the fresh-load right padding and a fitted axis.
    */
-  handleSymbolChange(): void {
+  restoreAtLiveEdge(visibleBarCount: number): void {
+    this._pendingSwitch = null;
+    this._pendingSwitchPinned = false;
+    this._viewScale = createLiveEdgeViewScale(visibleBarCount);
+  }
+
+  /**
+   * Called before any market change (symbol, timeframe or both) with the placement
+   * `captureMarketSwitchPlacement` took from what is on screen. Null means nothing was
+   * on screen to measure, so a switch still waiting for its bars keeps ITS placement;
+   * falling back to the view scale counted the scroll position in the original
+   * interval's bars (AGT-147). A hand-scaled axis belongs to the market and interval it
+   * was scaled on, so auto scale comes back for every pane.
+   */
+  handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
+    const carried = this._pendingSwitch && withoutLayout(this._pendingSwitch);
+    this._pendingSwitch = this._pendingSwitchPinned ? carried : (placement ?? carried);
     this._autoScaleManager.resetAll();
+  }
+
+  /**
+   * The user panned or zoomed the bars on screen: a newer intent than a picked layout
+   * still waiting for its bars (its load may have failed), so the next switch measures
+   * the screen. The queued window still lands if its own load does.
+   */
+  handleUserPlacement(): void {
+    this._pendingSwitchPinned = false;
+  }
+
+  /**
+   * The next `handleBarsLoaded` lands at a picked layout's window, auto scale untouched.
+   * Pinned: a switch made before that load lands keeps it, because what is on screen is
+   * still the previous view, not the window the user asked for.
+   */
+  placeNextLoad(placement: MarketSwitchPlacement): void {
+    this._pendingSwitch = placement;
+    this._pendingSwitchPinned = true;
+  }
+
+  /** A window applied to the bars on screen now replaces any queued placement. */
+  clearPendingPlacement(): void {
+    this._pendingSwitch = null;
+    this._pendingSwitchPinned = false;
   }
 
   /**

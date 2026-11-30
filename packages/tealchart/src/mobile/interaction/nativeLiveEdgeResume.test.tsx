@@ -5,11 +5,8 @@ import { act, renderHook } from '@testing-library/react';
 import { AppState } from 'react-native';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  centreNativeViewportOnNewestBar,
-  isNativeViewportAtLiveEdge,
-  NATIVE_REFOCUS_RECENTRE_WINDOW_MS,
-} from './nativeLiveEdgeResume';
+import { isViewportAtLiveEdge } from '../../viewport/liveEdge';
+import { centreNativeViewportOnNewestBar, NATIVE_REFOCUS_RECENTRE_WINDOW_MS } from './nativeLiveEdgeResume';
 import { useNativeViewportRuntime } from './useNativeViewportRuntime';
 
 vi.mock('react-native-worklets', () => ({
@@ -92,8 +89,8 @@ describe('native refocus recentre (AGT-104)', () => {
   it('detects whether the newest bar is in view', () => {
     const bars = makeBars(10);
     const view = { startTime: 5 * INTERVAL_MS, endTime: 11 * INTERVAL_MS, priceMin: 0, priceMax: 1 };
-    expect(isNativeViewportAtLiveEdge(view, bars)).toBe(true);
-    expect(isNativeViewportAtLiveEdge({ ...view, endTime: 9 * INTERVAL_MS }, bars)).toBe(false);
+    expect(isViewportAtLiveEdge(view, bars)).toBe(true);
+    expect(isViewportAtLiveEdge({ ...view, endTime: 9 * INTERVAL_MS }, bars)).toBe(false);
   });
 
   it('centres the newest bar keeping the width', () => {
