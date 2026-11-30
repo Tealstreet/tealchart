@@ -1053,9 +1053,13 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   AGT-147 failure again: a symbol switch then a timeframe switch, or two timeframe
   switches in a row.
 - **A fresh capture always wins,** so a pan after a failed load counts.
-- **A reset reload** during a switch consumes the pending placement. A picked layout
-  whose own timeframe switch is still loading lands on its saved window
-  (`placeNextLoad`).
+- **A reset reload** during a switch consumes the pending placement.
+- **A picked layout whose timeframe load is still in flight** is queued for that load
+  (web `placeNextLoad`, native `windowInterval`) and pinned. It is never written over
+  the old timeframe's bars, where a switch in the gap measured it in them: a 60h
+  window in 1m bars is 3,600 bars in view. A pinned placement survives a symbol or
+  timeframe switch before it lands. The invariant: web `_viewport` and the native
+  settled window always describe the bars on screen.
 - **Native** measures the settled window, never the overscanned render candidate,
   which carried a wider zoom.
 

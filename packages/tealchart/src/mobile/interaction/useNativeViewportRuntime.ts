@@ -92,6 +92,13 @@ export interface NativeApplyViewportOptions {
   fitPriceToBars?: boolean;
   /** Internal: the deferral giving up, so the fit must not defer again. */
   neverDeferPriceFit?: boolean;
+  /**
+   * The interval the window was saved on (a picked layout). When the bars on screen are
+   * on another one, the layout's own timeframe switch is still loading: the window waits
+   * for that interval's first bars instead of being committed over bars it does not
+   * describe, where the switch measured it in them (AGT-416).
+   */
+  windowInterval?: string;
 }
 
 export interface NativeViewportRuntime {
@@ -139,6 +146,8 @@ export type NativeDataLoadViewScaleCapture = {
   dataKey: string;
   /** Re-anchored at the newest bar, so the restore is auto-owned and follows the market. */
   liveEdge: boolean;
+  /** A window the user picked (a layout): a market change before it lands re-keys it, never re-measures. */
+  pinned?: boolean;
   sourceBars: readonly Bar[];
 } & ({ marketSwitch: MarketSwitchPlacement } | { viewScale: ViewScaleState });
 
@@ -503,6 +512,15 @@ export function useNativeViewportRuntime({
       priceAutoScale.active.value = autoScaleEnabled;
     } else {
       setViewportOwnership(cancelNativeViewportOwnership(viewportOwnershipRef.current));
+    }
+
+    // A picked layout still waiting for its bars keeps its window through this change.
+    if (pendingDataLoadViewScale?.pinned && pendingDataLoadViewScale.dataKey !== dataKey) {
+      setPendingDataLoadViewScale({ ...pendingDataLoadViewScale, dataKey });
+      previousDataKeyRef.current = dataKey;
+      previousSymbolRef.current = symbol;
+      previousIntervalRef.current = interval;
+      return;
     }
 
     // A cold-launch layout restore already queued for this market and interval
@@ -889,6 +907,28 @@ export function useNativeViewportRuntime({
           viewScale: createCentredViewScale(
             (nextViewport.endTime - nextViewport.startTime) / (intervalToMs(centreNewestBar.interval) || 1),
           ),
+        });
+        return true;
+      }
+      const windowInterval = options.windowInterval;
+      if (windowInterval && windowInterval !== loadedBarsIntervalRef.current) {
+        pendingRestorePriceFitRef.current = null;
+        resetNativeViewportGestureActiveFlags({
+          panActive,
+          pinchActive,
+          priceScaleActive,
+          timeScaleActive,
+          viewportGestureOwner,
+        });
+        setPendingDataLoadViewScale({
+          dataKey: createNativeViewportDataKey(symbol, windowInterval),
+          liveEdge: false,
+          marketSwitch: {
+            rightEdge: { kind: 'time', time: nextViewport.endTime },
+            visibleBarCount: (nextViewport.endTime - nextViewport.startTime) / (intervalToMs(windowInterval) || 1),
+          },
+          pinned: true,
+          sourceBars: NATIVE_LAYOUT_RESTORE_SOURCE_BARS,
         });
         return true;
       }

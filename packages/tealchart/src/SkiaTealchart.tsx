@@ -1561,6 +1561,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           // window is hours stale by then (AGT-104, AGT-148). A layout picked later
           // restores where it was left.
           centreNewestBar: coldLaunch ? { interval: settings.interval || interval } : undefined,
+          windowInterval: settings.interval || interval,
           // The store has not applied the layout's own auto-scale yet, so the
           // restore has to carry it rather than read the previous chart's.
           autoScaleEnabled: settings.autoScale !== false,

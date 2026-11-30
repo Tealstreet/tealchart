@@ -21,6 +21,8 @@ export class ViewportController {
   private _viewScale: ViewScaleState | null = null;
   /** A market switch waiting for the new market's bars (AGT-416). */
   private _pendingSwitch: MarketSwitchPlacement | null = null;
+  /** The pending placement is a window the user picked (a layout), which no switch re-measures. */
+  private _pendingSwitchPinned = false;
   private _autoScaleManager = new AutoScaleManager();
 
   // ---------------------------------------------------------------------------
@@ -53,7 +55,10 @@ export class ViewportController {
     if (this._pendingSwitch) {
       this._viewScale = resolveMarketSwitchViewScale(this._pendingSwitch, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
-      if (!cachedPreview) this._pendingSwitch = null;
+      if (!cachedPreview) {
+        this._pendingSwitch = null;
+        this._pendingSwitchPinned = false;
+      }
     }
     let vp: Viewport;
     if (this._viewScale) {
@@ -73,6 +78,7 @@ export class ViewportController {
    */
   restoreAtLiveEdge(visibleBarCount: number): void {
     this._pendingSwitch = null;
+    this._pendingSwitchPinned = false;
     this._viewScale = createLiveEdgeViewScale(visibleBarCount);
   }
 
@@ -85,13 +91,18 @@ export class ViewportController {
    * was scaled on, so auto scale comes back for every pane.
    */
   handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
-    this._pendingSwitch = placement ?? this._pendingSwitch;
+    if (!this._pendingSwitchPinned) this._pendingSwitch = placement ?? this._pendingSwitch;
     this._autoScaleManager.resetAll();
   }
 
-  /** The next `handleBarsLoaded` lands at `placement`, auto scale untouched (a picked layout's window). */
+  /**
+   * The next `handleBarsLoaded` lands at a picked layout's window, auto scale untouched.
+   * Pinned: a switch made before that load lands keeps it, because what is on screen is
+   * still the previous view, not the window the user asked for.
+   */
   placeNextLoad(placement: MarketSwitchPlacement): void {
     this._pendingSwitch = placement;
+    this._pendingSwitchPinned = true;
   }
 
   /**

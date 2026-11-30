@@ -5156,6 +5156,37 @@ describe('TealchartWidget', () => {
       expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
     });
 
+    // Review A on 38a6d100 found these two guards untested: dropping either passed the suite.
+    it('keeps the pending placement through an empty response and the next switch', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      const rightEdge = NOW - 200 * MINUTE;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: rightEdge - 60 * MINUTE, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+      widget.chart().setResolution('5' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.([], {});
+      widget.chart().setResolution('60' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(hours, {});
+
+      expect((widget as unknown as Internals)._viewport!.endTime).toBe(rightEdge);
+      widget.remove();
+    });
+
+    it('keeps a hand-scaled price axis through a reset reload', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      completeInit(datafeed, minutes);
+      widgetUiOptionsCalls.at(-1)!.onAutoScaleDisabled!('main');
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      expect(widgetUiOptionsCalls.at(-1)!.isAutoScale!('main')).toBe(false);
+      widget.remove();
+    });
+
     it('turns auto scale back on for the new timeframe', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });

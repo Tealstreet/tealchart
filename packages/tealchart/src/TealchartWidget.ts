@@ -4673,29 +4673,30 @@ export class TealchartWidget implements ITealchartWebWidget {
         this._requestHistoryForViewport();
       }
     } else if (settings.viewport) {
-      // Apply viewport if saved (after symbol/interval change triggers bar load)
       const vp = {
         startTime: settings.viewport.startTime,
         endTime: settings.viewport.endTime,
         priceMin: settings.viewport.priceMin,
         priceMax: settings.viewport.priceMax,
       };
-      this._viewport = vp;
-      this._ui?.setViewport(vp);
-      // A load still on its way (the layout's own timeframe switch) lands on this
-      // window too, rather than on the placement the switch took from the old one.
+      if (this._chartStore) {
+        this._chartStore.settings.setKey('viewport', settings.viewport);
+      }
       if (this._isLoadingBars) {
+        // The layout's own timeframe switch (or another load) is on its way. Its window
+        // belongs to those bars: written into `_viewport` now, it sat over the old
+        // timeframe's bars, and a switch in the gap measured it in them (60x the zoom).
         this._viewportController.placeNextLoad({
           rightEdge: { kind: 'time', time: vp.endTime },
           visibleBarCount: (vp.endTime - vp.startTime) / intervalToMs(settings.interval || this._interval),
         });
+      } else {
+        this._viewport = vp;
+        this._ui?.setViewport(vp);
+        // A saved layout carries absolute times rather than a bar count, so it can
+        // outrun the loaded page by even more than a restored view scale does.
+        this._requestHistoryForViewport();
       }
-      if (this._chartStore) {
-        this._chartStore.settings.setKey('viewport', settings.viewport);
-      }
-      // A saved layout carries absolute times rather than a bar count, so it can
-      // outrun the loaded page by even more than a restored view scale does.
-      this._requestHistoryForViewport();
     }
 
     // Re-render to reflect the loaded layout
