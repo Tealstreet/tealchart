@@ -775,7 +775,7 @@ describe('native trade line layout', () => {
     ]);
   });
 
-  it('arms the context-menu long-press on the label of an order with menu items only', () => {
+  it('arms the context-menu long-press on an order with menu items only, across its whole line', () => {
     const withMenu = createOrderLine({
       id: 'order-a',
       price: 100,
@@ -804,9 +804,18 @@ describe('native trade line layout', () => {
     });
 
     const menuRows = createNativeTradeLineRows(geometries).filter((row) => row.contextMenu);
+    // Taps and drags keep the label box; the long-press reads the line from its start to the axis tag.
     expect(menuRows).toEqual([
-      expect.objectContaining({ objectId: 'order-a', x1: geometries[0].labelX }),
+      expect.objectContaining({
+        objectId: 'order-a',
+        x1: geometries[0].labelX,
+        x2: geometries[0].labelX + geometries[0].labelWidth,
+        contextMenuX1: geometries[0].leftLineStartX,
+        contextMenuX2: geometries[0].rightLineEndX,
+      }),
     ]);
+    expect(geometries[0].leftLineStartX).toBeLessThan(geometries[0].labelX);
+    expect(geometries[0].rightLineEndX).toBeGreaterThan(geometries[0].labelX + geometries[0].labelWidth);
   });
 });
 
