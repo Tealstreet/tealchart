@@ -14,7 +14,12 @@ import type { MarketSwitchPlacement } from './liveEdge';
 
 import { TealchartRenderer } from '../TealchartRenderer';
 import { AutoScaleManager } from './AutoScaleManager';
-import { createLiveEdgeViewScale, resolveMarketSwitchViewScale } from './liveEdge';
+import {
+  applyLayoutSavedPrice,
+  createLiveEdgeViewScale,
+  resolveMarketSwitchViewScale,
+  withoutLayoutSavedPrice,
+} from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
 
 export class ViewportController {
@@ -52,8 +57,9 @@ export class ViewportController {
     intervalMs: number,
     { cachedPreview = false }: { cachedPreview?: boolean } = {},
   ): Viewport {
-    if (this._pendingSwitch) {
-      this._viewScale = resolveMarketSwitchViewScale(this._pendingSwitch, bars, intervalMs);
+    const pending = this._pendingSwitch;
+    if (pending) {
+      this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
       if (!cachedPreview) {
         this._pendingSwitch = null;
@@ -67,7 +73,7 @@ export class ViewportController {
       vp = TealchartRenderer.calculateViewport(bars);
     }
 
-    vp = this._autoScaleManager.applyToViewport(vp, bars);
+    vp = applyLayoutSavedPrice(this._autoScaleManager.applyToViewport(vp, bars), pending, this.isAutoScale('main'));
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
   }
@@ -92,6 +98,7 @@ export class ViewportController {
    */
   handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
     if (!this._pendingSwitchPinned) this._pendingSwitch = placement ?? this._pendingSwitch;
+    else if (this._pendingSwitch) this._pendingSwitch = withoutLayoutSavedPrice(this._pendingSwitch);
     this._autoScaleManager.resetAll();
   }
 
@@ -103,6 +110,12 @@ export class ViewportController {
   placeNextLoad(placement: MarketSwitchPlacement): void {
     this._pendingSwitch = placement;
     this._pendingSwitchPinned = true;
+  }
+
+  /** A window applied to the bars on screen now replaces any queued placement. */
+  clearPendingPlacement(): void {
+    this._pendingSwitch = null;
+    this._pendingSwitchPinned = false;
   }
 
   /**

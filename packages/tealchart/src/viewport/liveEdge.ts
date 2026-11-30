@@ -77,8 +77,44 @@ export function createCentredViewScale(visibleBarCount: number): ViewScaleState 
  * rightmost visible TIME. The scroll position is never carried as a count of bars.
  */
 export interface MarketSwitchPlacement {
+  /**
+   * A window the user picked (a layout): restored where it was saved, never recentred,
+   * since its history is requested. `savedPrice` is its price range, applied only while
+   * auto scale is off and dropped by any later market switch (AGT-147).
+   */
+  layout?: { savedPrice?: { max: number; min: number } };
   rightEdge: { kind: 'newest'; offsetBars: number } | { kind: 'time'; time: number };
   visibleBarCount: number;
+}
+
+/** A picked layout's window, queued for the load of the timeframe it was saved on. */
+export function createLayoutPlacement(
+  viewport: Viewport,
+  intervalMs: number,
+  { keepPrice }: { keepPrice: boolean },
+): MarketSwitchPlacement {
+  return {
+    layout: keepPrice ? { savedPrice: { max: viewport.priceMax, min: viewport.priceMin } } : {},
+    rightEdge: { kind: 'time', time: viewport.endTime },
+    visibleBarCount: (viewport.endTime - viewport.startTime) / (intervalMs || 1),
+  };
+}
+
+/** The viewport a restore landed on, with a picked layout's saved price range when auto scale is off. */
+export function applyLayoutSavedPrice(
+  viewport: Viewport,
+  placement: MarketSwitchPlacement | null,
+  autoScaleEnabled: boolean,
+): Viewport {
+  const savedPrice = placement?.layout?.savedPrice;
+  return savedPrice && !autoScaleEnabled
+    ? { ...viewport, priceMin: savedPrice.min, priceMax: savedPrice.max }
+    : viewport;
+}
+
+/** The same placement after a market change: another market's saved price range never carries over. */
+export function withoutLayoutSavedPrice(placement: MarketSwitchPlacement): MarketSwitchPlacement {
+  return placement.layout ? { ...placement, layout: {} } : placement;
 }
 
 export function captureMarketSwitchPlacement(
@@ -111,8 +147,7 @@ export function resolveMarketSwitchViewScale(
   if (rightEdge.kind === 'newest') return { ...centred, rightOffsetBars: rightEdge.offsetBars };
   const newest = bars[bars.length - 1];
   const earliest = bars[0];
-  if (!newest || !earliest || rightEdge.time < earliest.time - MAX_HISTORY_BACKFILL_BAR_COUNT * intervalMs) {
-    return centred;
-  }
+  if (!newest || !earliest) return centred;
+  if (!placement.layout && rightEdge.time < earliest.time - MAX_HISTORY_BACKFILL_BAR_COUNT * intervalMs) return centred;
   return { ...centred, rightOffsetBars: (rightEdge.time - newest.time) / intervalMs };
 }

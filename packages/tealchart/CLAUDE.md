@@ -1007,7 +1007,8 @@ bars-changing path through this rule rather than adding another shift.
   `onViewportChange` (the user placed the window). Nothing writes the viewport
   under a drag or pinch (`isViewportGestureActive`), the data-load render included.
   The widget's copy is the pre-gesture window, and pushing it snapped the chart
-  back on every tick. A pinch moves the chart through the internal callback only,
+  back on every tick. A history prepend refits through it too: the window stays,
+  and bars landing inside it refit the axis. A pinch moves the chart through the internal callback only,
   so its release publishes the settled window through `onViewportChange`.
 - **Native** (`followNativeLiveEdge`): runs in the SAME render that brings the
   bars. The bars the settled window belongs to are state (`autoFollow`), and a
@@ -1054,12 +1055,16 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   switches in a row.
 - **A fresh capture always wins,** so a pan after a failed load counts.
 - **A reset reload** during a switch consumes the pending placement.
-- **A picked layout whose timeframe load is still in flight** is queued for that load
-  (web `placeNextLoad`, native `windowInterval`) and pinned. It is never written over
-  the old timeframe's bars, where a switch in the gap measured it in them: a 60h
-  window in 1m bars is 3,600 bars in view. A pinned placement survives a symbol or
-  timeframe switch before it lands. The invariant: web `_viewport` and the native
-  settled window always describe the bars on screen.
+- **A picked layout whose bars are not on screen** (its timeframe is loading, or a
+  load failed and left the previous one's) is queued for the next load (web
+  `placeNextLoad`, native `windowInterval`) and pinned. It is never written over bars
+  it does not describe, where a switch measured it in them: a 60h window in 1m bars
+  is 3,600 bars in view. A pinned placement survives a symbol or timeframe switch
+  before it lands. A layout placement (`createLayoutPlacement`) is never recentred,
+  and keeps its saved price range while auto scale is off. Any later market switch
+  drops that range. A layout applied to the bars on screen clears a queued one.
+  The invariant: web `_viewport` and the native settled window always describe the
+  bars on screen.
 - **Native** measures the settled window, never the overscanned render candidate,
   which carried a wider zoom.
 

@@ -172,7 +172,7 @@ import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
 import type { MarketSwitchPlacement } from './viewport/liveEdge';
-import { captureMarketSwitchPlacement, followLiveEdge } from './viewport/liveEdge';
+import { captureMarketSwitchPlacement, createLayoutPlacement, followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
 
@@ -1293,6 +1293,8 @@ export class TealchartWidget implements ITealchartWebWidget {
           // chart with no active indicator (manager present, no scripts) never
           // repaints after scrollback, so its callback never fires.
           this._scheduler.markDirty(DIRTY.BARS);
+          // The window stays put; bars that land inside it refit the axis (AGT-416).
+          this._followLiveEdge();
         }
         const continued = this._loadNextLeftHistoryBackfill(hint, previousEarliestBarTime);
         // A warm-up hands studies its bars once, at the end, not per page.
@@ -4682,15 +4684,18 @@ export class TealchartWidget implements ITealchartWebWidget {
       if (this._chartStore) {
         this._chartStore.settings.setKey('viewport', settings.viewport);
       }
-      if (this._isLoadingBars) {
-        // The layout's own timeframe switch (or another load) is on its way. Its window
-        // belongs to those bars: written into `_viewport` now, it sat over the old
-        // timeframe's bars, and a switch in the gap measured it in them (60x the zoom).
-        this._viewportController.placeNextLoad({
-          rightEdge: { kind: 'time', time: vp.endTime },
-          visibleBarCount: (vp.endTime - vp.startTime) / intervalToMs(settings.interval || this._interval),
-        });
+      if (this._isLoadingBars || !this._barsAreForRequestedMarket()) {
+        // The bars on screen are not the layout's (its timeframe is loading, or a load
+        // failed and left the previous timeframe's). Its window belongs to the next load:
+        // written into `_viewport` now, it sat over bars it does not describe, and a
+        // switch measured it in them (60x the zoom).
+        this._viewportController.placeNextLoad(
+          createLayoutPlacement(vp, intervalToMs(settings.interval || this._interval), {
+            keepPrice: settings.autoScale === false,
+          }),
+        );
       } else {
+        this._viewportController.clearPendingPlacement();
         this._viewport = vp;
         this._ui?.setViewport(vp);
         // A saved layout carries absolute times rather than a bar count, so it can

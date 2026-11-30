@@ -25,11 +25,14 @@ import {
 } from '../../core/historyBackfill';
 import { TealchartRenderer } from '../../TealchartRenderer';
 import {
+  applyLayoutSavedPrice,
   captureMarketSwitchPlacement,
   createCentredViewScale,
+  createLayoutPlacement,
   followLiveEdge,
   isViewportAtLiveEdge,
   resolveMarketSwitchViewScale,
+  withoutLayoutSavedPrice,
 } from '../../viewport/liveEdge';
 import { intervalToMs, restoreViewport } from '../../viewport/viewScale';
 import { createNativeChartProjection } from '../render/nativeProjection';
@@ -237,11 +240,13 @@ export function captureNativeMarketSwitch({
 }
 
 export function restoreNativeDataLoadViewport({
+  autoScaleEnabled = true,
   bars,
   dataKey,
   interval,
   pending,
 }: {
+  autoScaleEnabled?: boolean;
   bars: readonly Bar[];
   dataKey: string;
   interval: string;
@@ -250,11 +255,13 @@ export function restoreNativeDataLoadViewport({
   if (!pending || pending.dataKey !== dataKey || bars.length === 0) return null;
   if (Object.is(pending.sourceBars, bars)) return null;
   const intervalMs = intervalToMs(interval);
-  const viewScale =
-    'marketSwitch' in pending
-      ? resolveMarketSwitchViewScale(pending.marketSwitch, bars, intervalMs)
-      : pending.viewScale;
-  return restoreViewport(viewScale, [...bars], intervalMs);
+  if (!('marketSwitch' in pending)) return restoreViewport(pending.viewScale, [...bars], intervalMs);
+  const viewScale = resolveMarketSwitchViewScale(pending.marketSwitch, bars, intervalMs);
+  return applyLayoutSavedPrice(
+    restoreViewport(viewScale, [...bars], intervalMs),
+    pending.marketSwitch,
+    autoScaleEnabled,
+  );
 }
 
 export function resolveNativeRenderViewport({
@@ -393,12 +400,13 @@ export function useNativeViewportRuntime({
   const pendingDataLoadViewport = useMemo(
     () =>
       restoreNativeDataLoadViewport({
+        autoScaleEnabled,
         bars: viewportBars,
         dataKey,
         interval,
         pending: pendingDataLoadViewScale,
       }),
-    [dataKey, interval, pendingDataLoadViewScale, viewportBars],
+    [autoScaleEnabled, dataKey, interval, pendingDataLoadViewScale, viewportBars],
   );
 
   const autoScaleBars = useMemo(() => createNativeAutoScaleBars(viewportBars), [viewportBars]);
@@ -516,7 +524,15 @@ export function useNativeViewportRuntime({
 
     // A picked layout still waiting for its bars keeps its window through this change.
     if (pendingDataLoadViewScale?.pinned && pendingDataLoadViewScale.dataKey !== dataKey) {
-      setPendingDataLoadViewScale({ ...pendingDataLoadViewScale, dataKey });
+      setPendingDataLoadViewScale(
+        'marketSwitch' in pendingDataLoadViewScale
+          ? {
+              ...pendingDataLoadViewScale,
+              dataKey,
+              marketSwitch: withoutLayoutSavedPrice(pendingDataLoadViewScale.marketSwitch),
+            }
+          : { ...pendingDataLoadViewScale, dataKey },
+      );
       previousDataKeyRef.current = dataKey;
       previousSymbolRef.current = symbol;
       previousIntervalRef.current = interval;
@@ -923,10 +939,9 @@ export function useNativeViewportRuntime({
         setPendingDataLoadViewScale({
           dataKey: createNativeViewportDataKey(symbol, windowInterval),
           liveEdge: false,
-          marketSwitch: {
-            rightEdge: { kind: 'time', time: nextViewport.endTime },
-            visibleBarCount: (nextViewport.endTime - nextViewport.startTime) / (intervalToMs(windowInterval) || 1),
-          },
+          marketSwitch: createLayoutPlacement(nextViewport, intervalToMs(windowInterval), {
+            keepPrice: options.autoScaleEnabled === false,
+          }),
           pinned: true,
           sourceBars: NATIVE_LAYOUT_RESTORE_SOURCE_BARS,
         });
