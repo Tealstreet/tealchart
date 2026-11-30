@@ -1064,7 +1064,9 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   (`createLayoutPlacement`) is never recentred, and keeps its saved price range while
   auto scale is off. Any later market switch drops the whole layout marker
   (`withoutLayout`). Keeping the recentre exemption across a switch opened a 60m
-  layout 2,000h back on 1m 120,000 bars back. A layout applied to the bars on screen clears a queued one.
+  layout 2,000h back on 1m 120,000 bars back. A pan or zoom releases the pin
+  (web `handleUserPlacement`, native `commitPanViewport`): after a failed layout
+  load, the user's gesture is the newer intent, and the next switch measures it. A layout applied to the bars on screen clears a queued one.
   The invariant: web `_viewport` and the native settled window always describe the
   bars on screen.
 - **Native** measures the settled window, never the overscanned render candidate,

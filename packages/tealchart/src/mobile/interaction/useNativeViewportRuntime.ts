@@ -838,6 +838,10 @@ export function useNativeViewportRuntime({
       const shouldRebase = shouldRebaseNativeCandidateViewport(candidateBefore, nextViewport);
       const hint = resolveNativeHistoryBackfillHint(nextViewport);
       setViewportOwnership(commitNativeViewportOwnership(viewportOwnershipRef.current, nextViewport));
+      // A gesture is a newer intent than a picked layout still waiting for its bars (its
+      // load may have failed): the next switch measures the screen. The window still
+      // lands if its own bars do.
+      setPendingDataLoadViewScale((pending) => (pending?.pinned ? { ...pending, pinned: false } : pending));
       candidateViewportRef.current = shouldRebase ? nextViewport : candidateBefore;
       setCandidateViewport(shouldRebase ? nextViewport : candidateBefore);
       setSettledViewport(nextViewport);

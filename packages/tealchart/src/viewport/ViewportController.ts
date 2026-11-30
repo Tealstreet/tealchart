@@ -97,9 +97,18 @@ export class ViewportController {
    * was scaled on, so auto scale comes back for every pane.
    */
   handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
-    if (!this._pendingSwitchPinned) this._pendingSwitch = placement ?? this._pendingSwitch;
-    else if (this._pendingSwitch) this._pendingSwitch = withoutLayout(this._pendingSwitch);
+    const carried = this._pendingSwitch && withoutLayout(this._pendingSwitch);
+    this._pendingSwitch = this._pendingSwitchPinned ? carried : (placement ?? carried);
     this._autoScaleManager.resetAll();
+  }
+
+  /**
+   * The user panned or zoomed the bars on screen: a newer intent than a picked layout
+   * still waiting for its bars (its load may have failed), so the next switch measures
+   * the screen. The queued window still lands if its own load does.
+   */
+  handleUserPlacement(): void {
+    this._pendingSwitchPinned = false;
   }
 
   /**

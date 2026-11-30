@@ -1691,6 +1691,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         this._viewport = fitted;
         // The user placed this window against the bars on screen now (AGT-416).
         this._liveEdgeBarTime = this._bars.at(-1)?.time;
+        this._viewportController.handleUserPlacement();
         if (fitted.priceMin !== viewport.priceMin || fitted.priceMax !== viewport.priceMax) {
           this._ui?.setViewport(fitted);
         }
@@ -3357,6 +3358,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       intervalToMs(this._interval),
     );
     this._viewport = fitted;
+    this._viewportController.handleUserPlacement();
     this._ui?.setViewport(fitted);
     this._scheduler.markDirty(DIRTY.VIEWPORT);
   }
