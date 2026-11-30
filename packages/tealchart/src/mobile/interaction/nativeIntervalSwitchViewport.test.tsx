@@ -45,6 +45,7 @@ function shared<T>(value: T) {
 interface Props {
   bars: Bar[];
   interval: string;
+  symbol?: string;
 }
 
 function renderRuntime(initial: Props, autoScaleEnabled = true) {
@@ -73,7 +74,7 @@ function renderRuntime(initial: Props, autoScaleEnabled = true) {
         priceAutoScale,
         priceScaleActive: shared(false),
         sharedViewport: { startTime: shared(0), endTime: shared(1), priceMin: shared(0), priceMax: shared(1) },
-        symbol: 'BTC-PERP',
+        symbol: props.symbol ?? 'BTC-PERP',
         timeScaleActive: shared(false),
         viewportSyncEpoch: shared(0),
       } as unknown as NativeViewportRuntimeInput),
@@ -309,5 +310,76 @@ describe('native timeframe switch pivots on the newest candle or the visible tim
     const viewport = result.current.viewport;
     expect(barsInView(viewport, MINUTE)).toBeCloseTo(60, 6);
     expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
+  });
+});
+
+// Review of #1570 (second BLOCK): every market change, symbol, timeframe or both, is
+// placed from what is on screen: an anchor time when scrolled back, the newest candle's
+// offset at the live edge. A symbol switch counted the scroll position in bars, which a
+// quieter market (older newest bar) turns into a different time.
+describe('native market switch placement (AGT-416)', () => {
+  const minutes = makeBars(700, MINUTE, 59_000, 60_000);
+  const hours = makeBars(720, HOUR, 50_000, 60_000);
+  const quietMinutes = makeBars(700, MINUTE, 3_000, 3_100).map((bar) => ({ ...bar, time: bar.time - 30 * MINUTE }));
+
+  function panTo(result: ReturnType<typeof renderRuntime>['result'], viewport: Viewport) {
+    act(() => {
+      result.current.beginNativeViewportInteraction();
+      result.current.commitPanViewport(viewport);
+      result.current.cancelNativeViewportInteraction();
+    });
+  }
+
+  const scrolledBack = (rightEdge: number) => ({
+    startTime: rightEdge - 60 * MINUTE,
+    endTime: rightEdge,
+    priceMin: 1,
+    priceMax: 2,
+  });
+  const atEdge = () => {
+    const newest = minutes[minutes.length - 1]!.time;
+    return { startTime: newest - 50 * MINUTE, endTime: newest + 10 * MINUTE, priceMin: 1, priceMax: 2 };
+  };
+
+  function symbolThenTimeframe(view: Viewport) {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    panTo(result, view);
+    act(() => rerender({ bars: [], interval: '1', symbol: 'ETH-PERP' }));
+    act(() => rerender({ bars: [], interval: '60', symbol: 'ETH-PERP' }));
+    act(() => rerender({ bars: [...hours], interval: '60', symbol: 'ETH-PERP' }));
+    return result.current.viewport;
+  }
+
+  it('keeps the rightmost visible time through a symbol then a timeframe switch before any bars land', () => {
+    const rightEdge = NOW - 200 * MINUTE;
+    const viewport = symbolThenTimeframe(scrolledBack(rightEdge));
+
+    expect(viewport.endTime).toBe(rightEdge);
+    expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+  });
+
+  it('keeps the newest candle at its offset through a symbol then a timeframe switch', () => {
+    const viewport = symbolThenTimeframe(atEdge());
+
+    expect((viewport.endTime - viewport.startTime) / HOUR).toBeCloseTo(60, 6);
+    expect((viewport.endTime - hours[hours.length - 1]!.time) / HOUR).toBeCloseTo(10, 6);
+  });
+
+  function switchSymbol(view: Viewport) {
+    const { result, rerender } = renderRuntime({ bars: [...minutes], interval: '1' });
+    panTo(result, view);
+    act(() => rerender({ bars: [], interval: '1', symbol: 'ETH-PERP' }));
+    act(() => rerender({ bars: [...quietMinutes], interval: '1', symbol: 'ETH-PERP' }));
+    return result.current.viewport;
+  }
+
+  it('keeps the rightmost visible time on a symbol switch while scrolled back', () => {
+    const rightEdge = NOW - 200 * MINUTE;
+    expect(switchSymbol(scrolledBack(rightEdge)).endTime).toBe(rightEdge);
+  });
+
+  it("follows the new symbol's newest candle on a symbol switch at the live edge", () => {
+    const viewport = switchSymbol(atEdge());
+    expect((viewport.endTime - quietMinutes[quietMinutes.length - 1]!.time) / MINUTE).toBeCloseTo(10, 6);
   });
 });
