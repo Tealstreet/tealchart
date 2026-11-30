@@ -4864,6 +4864,81 @@ describe('TealchartWidget', () => {
     });
   });
 
+  // AGT-416 (Sam, 2026-11-30): switching to a LOWER timeframe pushed the newest candle
+  // off screen. A timeframe switch keeps the bar spacing (candles in view) and pivots
+  // on the newest candle at the live edge, or keeps the rightmost visible TIME when
+  // scrolled back; recentring is the last resort, when one backfill cannot reach it.
+  describe('timeframe switch placement (AGT-416)', () => {
+    const MINUTE = 60_000;
+    const HOUR = 60 * MINUTE;
+    const NOW = Date.UTC(2026, 10, 30, 16, 0);
+    const endingNow = (count: number, intervalMs: number) => makeBars(count, NOW - (count - 1) * intervalMs, intervalMs);
+    const hours = endingNow(720, HOUR);
+    const minutes = endingNow(700, MINUTE);
+    type Internals = { _viewport: Viewport | null };
+
+    function switchFrom(
+      from: { bars: Bar[]; interval: string },
+      to: { bars: Bar[]; interval: string },
+      view: Viewport,
+    ) {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: from.interval as ResolutionString });
+      completeInit(datafeed, from.bars);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!(view);
+      widget.chart().setResolution(to.interval as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(to.bars, {});
+      const viewport = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+      return viewport;
+    }
+
+    const cases = [
+      ['higher to lower', { bars: hours, interval: '60' }, HOUR, { bars: minutes, interval: '1' }, MINUTE],
+      ['lower to higher', { bars: minutes, interval: '1' }, MINUTE, { bars: hours, interval: '60' }, HOUR],
+    ] as const;
+
+    it.each(cases)('keeps the newest candle at its offset from the right edge (%s)', (_, from, fromMs, to, toMs) => {
+      const newest = from.bars.at(-1)!.time;
+      const viewport = switchFrom(from, to, {
+        startTime: newest - 50 * fromMs,
+        endTime: newest + 10 * fromMs,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect((viewport.endTime - viewport.startTime) / toMs).toBeCloseTo(60, 6);
+      expect((viewport.endTime - to.bars.at(-1)!.time) / toMs).toBeCloseTo(10, 6);
+    });
+
+    it.each(cases)('keeps the rightmost visible time at the right edge when scrolled back (%s)', (_, from, fromMs, to, toMs) => {
+      const rightEdge = NOW - 3 * HOUR;
+      const viewport = switchFrom(from, to, {
+        startTime: rightEdge - 60 * fromMs,
+        endTime: rightEdge,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect(viewport.endTime).toBe(rightEdge);
+      expect((viewport.endTime - viewport.startTime) / toMs).toBeCloseTo(60, 6);
+    });
+
+    it('recentres on the newest candle only when one backfill cannot reach the visible time', () => {
+      const rightEdge = NOW - 400 * HOUR;
+      const viewport = switchFrom({ bars: hours, interval: '60' }, { bars: minutes, interval: '1' }, {
+        startTime: rightEdge - 60 * HOUR,
+        endTime: rightEdge,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+      expect((viewport.startTime + viewport.endTime) / 2).toBe(NOW);
+    });
+  });
+
   // ============================================================================
   // Interval Switching
   // ============================================================================
