@@ -76,9 +76,15 @@ export class ViewportController {
     this._viewScale = createLiveEdgeViewScale(visibleBarCount);
   }
 
-  /** Called before a timeframe switch with the placement `captureIntervalSwitchPlacement` took. */
+  /**
+   * Called before a timeframe switch with the placement `captureIntervalSwitchPlacement`
+   * took. A switch still waiting for its bars keeps ITS placement: the next one has no
+   * bars of its own to measure, and the old view scale counts the scroll position in
+   * the original interval's bars (AGT-147). Auto scale comes back, as on native.
+   */
   handleIntervalChange(placement: IntervalSwitchPlacement | null): void {
-    this._intervalSwitch = placement;
+    this._intervalSwitch ??= placement;
+    this._autoScaleManager.resetAll();
   }
 
   /**

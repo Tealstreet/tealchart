@@ -1005,8 +1005,10 @@ bars-changing path through this rule rather than adding another shift.
 - **Web** (`TealchartWidget._followLiveEdge`): `_liveEdgeBarTime` is the newest
   bar the window was carried to, reset on each data load and re-based by
   `onViewportChange` (the user placed the window). Nothing writes the viewport
-  under a drag or pinch (`isViewportGestureActive`). The widget's copy is the
-  pre-gesture window, and pushing it snapped the chart back on every tick.
+  under a drag or pinch (`isViewportGestureActive`), the data-load render included.
+  The widget's copy is the pre-gesture window, and pushing it snapped the chart
+  back on every tick. A pinch moves the chart through the internal callback only,
+  so its release publishes the settled window through `onViewportChange`.
 - **Native** (`followNativeLiveEdge`): runs in the SAME render that brings the
   bars. The bars the settled window belongs to are state (`autoFollow`), and a
   changed `bars` updates the window during render, so React re-runs the render
@@ -1038,7 +1040,10 @@ bars, before they go. Native used to measure the overscanned render candidate,
 which carried a wider zoom. Web carried the scroll position as a bar count, so a
 1h view three bars back opened three MINUTES back on 1m, newest candle off the
 right edge. Native #1555 sent every switch to the live edge with default padding.
-Both are replaced. Do not carry a manual price range or manual ownership across
+Both are replaced. A second switch before the first one's bars land keeps the
+FIRST placement (`handleIntervalChange` never overwrites a pending one): nulling it
+fell back to the old view scale's bar-count offset, AGT-147 again. Native re-measures
+from the bars last drawn. Do not carry a manual price range or manual ownership across
 intervals (AGT-147). A symbol switch at the same interval still carries the scroll
 position. Regression tests: `nativeIntervalSwitchViewport.test.tsx` and
 `TealchartWidget.test.ts` -> "timeframe switch placement (AGT-416)".

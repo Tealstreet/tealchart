@@ -1166,6 +1166,14 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   /**
+   * Under a drag or pinch the widget's copy is the pre-gesture window, and the
+   * chart owns the live one until the release publishes it (AGT-416).
+   */
+  private _pushViewportToUi(): void {
+    if (this._viewport && !this._ui?.isViewportGestureActive()) this._ui?.setViewport(this._viewport);
+  }
+
+  /**
    * AGT-416: the live-edge rule (`viewport/liveEdge.ts`) for every change to the
    * bars in view, not only a live tick. In auto scale mode a following view shifts
    * by the newest bar's advance and the axis refits. Never under a drag or pinch:
@@ -1852,9 +1860,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       }
       this._plots = nextPlots;
       this._drawings = nextDrawings;
-      if (this._viewport) {
-        this._ui.setViewport(this._viewport);
-      }
+      this._pushViewportToUi();
       this._ui.setBars(this._bars);
       this._ui.setPlots(nextPlots);
       this._ui.setDrawings(nextDrawings);
@@ -1865,9 +1871,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Viewport changed (pan/zoom)
     if (dirty & DIRTY.VIEWPORT) {
-      if (this._viewport) {
-        this._ui.setViewport(this._viewport);
-      }
+      this._pushViewportToUi();
     }
 
     // Bars changed (historical data prepend)

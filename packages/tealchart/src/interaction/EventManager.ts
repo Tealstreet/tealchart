@@ -1602,6 +1602,12 @@ export class EventManager {
       this.state.draggedDivider = null;
     }
 
+    // A pinch zooms through the internal callback only; its release publishes the result
+    // so the widget's next write does not snap the zoom back (AGT-416).
+    if (e.touches.length < 2 && this.pinchStartViewport) {
+      this.callbacks.onViewportChange?.(this.callbacks.getViewport());
+    }
+
     // Reset pinch state when going from 2 to 1 touch
     if (e.touches.length === 1) {
       this.pinchStartDistance = 0;

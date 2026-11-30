@@ -578,7 +578,10 @@ export function useNativeViewportRuntime({
   useLayoutEffect(() => {
     if (!pendingDataLoadViewport) return;
 
-    const restoredAtLiveEdge = pendingDataLoadViewScale?.liveEdge === true;
+    // A window that lands showing the newest candle (a live-edge pivot, or a timeframe
+    // switch's last-resort recentre) is the chart's placement, not the user's.
+    const restoredAtLiveEdge =
+      pendingDataLoadViewScale?.liveEdge === true || isViewportAtLiveEdge(pendingDataLoadViewport, bars);
     setPendingDataLoadViewScale(null);
     loadedBarsRef.current = bars;
     loadedBarsIntervalRef.current = loadedBarsInterval;
