@@ -489,6 +489,24 @@ describe('a hold that drifts, beside the order drag', () => {
     f.gesture.handlers.onStart({ x: 60, y: centerY });
     expect(f.onOpen).toHaveBeenCalledTimes(1);
   });
+
+  // Review B on #1573 at 425f0b29: a recognized hold whose line moved or lost its menu mid-press
+  // returned before retiring the drag, so the lift committed the drift as an amend.
+  it.each([
+    ['moved', () => lineRow({ price: price + 500 })],
+    ['lost its menu', () => lineRow({ contextMenu: undefined })],
+  ] as const)('never amends when the line %s during a drifting hold', (_change, changed) => {
+    const f = withDrag();
+    const manager = f.down();
+    f.move(manager, 9);
+    expect(manager.failed).toBe(false);
+    f.tradeLineRows.value = [changed()];
+    f.gesture.handlers.onStart({ x: 60, y: centerY + 9 });
+    expect(f.onOpen).not.toHaveBeenCalled();
+    expect(f.orderDragState.active.value).toBe(false);
+    f.lift(9);
+    expect(f.commitOrderMove).not.toHaveBeenCalled();
+  });
 });
 
 describe('native order-line menu double-tap (TEAL-62)', () => {

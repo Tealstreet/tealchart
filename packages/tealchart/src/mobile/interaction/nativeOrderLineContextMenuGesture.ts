@@ -172,12 +172,14 @@ export function createNativeOrderLineContextMenuGesture({
       }
     })
     .onStart((event) => {
-      const row = findRow(event.x, event.y);
-      // An order that left during the hold may have another under the finger now.
-      if (!row || row.objectId !== menuTouchObjectId.value) return;
+      // Retire the drag before the live line is re-read: a hold whose line moved or lost
+      // its menu mid-press opens nothing, and its drift must not become an amend on lift.
       if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
         clearNativeOrderDragState(orderDragState);
       }
+      const row = findRow(event.x, event.y);
+      // An order that left during the hold may have another under the finger now.
+      if (!row || row.objectId !== menuTouchObjectId.value) return;
       // One open per touch, so the host's feedback (a haptic) fires once.
       menuTouchObjectId.value = '';
       runOnJS(onOpen)(row.objectId, event.x, event.y);
