@@ -1,8 +1,9 @@
 # Chart loader (TEAL-78)
 
-One loading placeholder for every tealchart host: a faint skeleton (price and
-time axes, grid, nine candles drawing in left to right) in the chart's own
-theme colours. `tealchartLoaderModel.ts` owns the geometry, colours, clock and
+One loading placeholder for every tealchart host: a faint monochrome skeleton
+(price and time axes, grid, nine candles drawing in left to right) in the
+chart's own text tokens. Candles use `tertiaryTextColor`, never buy/sell
+colours, so it reads as a neutral loader in light and dark themes. `tealchartLoaderModel.ts` owns the geometry, colours, clock and
 show/hide rule; `TealchartLoader` (web, SVG + CSS) and `NativeTealchartLoader`
 (React Native views + `Animated`) only paint it. Change the look in the model so
 the two cannot drift.

@@ -35,7 +35,6 @@ const CANDLE_SHAPES: ReadonlyArray<{ open: number; close: number; high: number; 
 
 export interface TealchartLoaderCandle {
   index: number;
-  up: boolean;
   body: { x: number; y: number; width: number; height: number };
   wick: { x: number; y1: number; y2: number };
 }
@@ -65,7 +64,6 @@ function buildLayout(): TealchartLoaderLayout {
     const bottom = plotY(Math.min(shape.open, shape.close));
     return {
       index,
-      up: shape.close >= shape.open,
       body: { x: centre - CANDLE_BODY_WIDTH / 2, y: top, width: CANDLE_BODY_WIDTH, height: Math.max(1, bottom - top) },
       wick: { x: centre, y1: plotY(shape.high), y2: plotY(shape.low) },
     };
@@ -138,18 +136,19 @@ export function tealchartLoaderKeyframes(index: number): TealchartLoaderKeyframe
 export interface TealchartLoaderColors {
   axis: string;
   grid: string;
-  up: string;
-  down: string;
+  candle: string;
   text: string;
 }
 
-/** Faint versions of the chart's own colours, so light and dark both read as a ghost of the chart. */
+/**
+ * Monochrome, from the chart's own text tokens, so the skeleton reads as a
+ * neutral loader (not buy/sell colour) and follows light and dark themes.
+ */
 export function resolveTealchartLoaderColors(theme: ChartChromeTheme): TealchartLoaderColors {
   return {
     axis: withChromeAlpha(theme.textColor, 0.22),
     grid: withChromeAlpha(theme.textColor, 0.08),
-    up: withChromeAlpha(theme.buyColor, 0.5),
-    down: withChromeAlpha(theme.sellColor, 0.5),
+    candle: theme.tertiaryTextColor,
     text: theme.mutedTextColor,
   };
 }

@@ -75,14 +75,20 @@ describe('resolveTealchartLoaderTheme', () => {
 
     expect(dark.axis).not.toBe(light.axis);
     for (const colors of [dark, light]) {
-      for (const color of [colors.axis, colors.grid, colors.up, colors.down]) expect(color).toMatch(/^rgba\(/);
+      for (const color of [colors.axis, colors.grid, colors.candle]) expect(color).toMatch(/^rgba\(/);
     }
   });
 
   it('prefers a resolved chrome theme over render options', () => {
     const chromeTheme = resolveChartChromeTheme({ upColor: '#00ff00', downColor: '#ff0000', textColor: '#ffffff' });
     const colors = resolveTealchartLoaderTheme({ chromeTheme, renderOptions: { upColor: '#0000ff' } });
-    expect(colors.up).toBe('rgba(0, 255, 0, 0.5)');
-    expect(colors.down).toBe('rgba(255, 0, 0, 0.5)');
+    expect(colors.candle).toBe('rgba(255, 255, 255, 0.55)');
+  });
+
+  it('paints candles in the muted text colour, never the buy or sell colour', () => {
+    const chromeTheme = resolveChartChromeTheme({ upColor: '#00ff00', downColor: '#ff0000', textColor: '#ffffff' });
+    const colors = resolveTealchartLoaderTheme({ chromeTheme });
+    expect(colors.candle).toBe(chromeTheme.tertiaryTextColor);
+    expect(Object.values(colors).join(' ')).not.toMatch(/0, 255, 0|255, 0, 0/);
   });
 });

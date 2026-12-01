@@ -54,9 +54,9 @@ const containerStyle: CSSProperties = {
 };
 
 /**
- * Tealchart's loading placeholder for web hosts: a faint skeleton chart in the
- * chart's own colours. An overlay only; it gates nothing, so the first real
- * render is never held behind it. `errorMessage` replaces it on failure.
+ * Tealchart's loading placeholder for web hosts: a faint monochrome skeleton
+ * chart in the chart's muted text colour. An overlay only; it gates nothing, so
+ * the first real render is never held behind it. `errorMessage` replaces it on failure.
  */
 export function TealchartLoader({ chromeTheme, className, errorMessage, renderOptions, style }: TealchartLoaderProps) {
   const colors = useMemo(
@@ -96,7 +96,6 @@ export function TealchartLoader({ chromeTheme, className, errorMessage, renderOp
           <line key={`axis-${index}`} {...line} stroke={colors.axis} strokeLinecap="round" strokeWidth={0.75} />
         ))}
         {candles.map((candle) => {
-          const color = candle.up ? colors.up : colors.down;
           return (
             <g
               className={`${CLASS}__candle`}
@@ -105,14 +104,14 @@ export function TealchartLoader({ chromeTheme, className, errorMessage, renderOp
               style={{ animationDelay: `${tealchartLoaderKeyframes(candle.index).delayMs}ms` }}
             >
               <line
-                stroke={color}
+                stroke={colors.candle}
                 strokeWidth={0.75}
                 x1={candle.wick.x}
                 x2={candle.wick.x}
                 y1={candle.wick.y1}
                 y2={candle.wick.y2}
               />
-              <rect fill={color} rx={0.75} {...candle.body} />
+              <rect fill={colors.candle} rx={0.75} {...candle.body} />
             </g>
           );
         })}
