@@ -16,6 +16,9 @@ const captured = vi.hoisted(() => ({
   /** The latest real gesture and the input it was built from: rows, frame and viewport as rendered. */
   gesture: null as null | { handlers: Record<string, (...args: unknown[]) => void> },
   doubleTap: null as null | { handlers: Record<string, (...args: unknown[]) => void> },
+  /** The real order drag the chart composed beside the long-press, and its shared drag state. */
+  drag: null as null | { handlers: Record<string, (...args: unknown[]) => void> },
+  dragState: null as null | { activePrice: { value: number }; activeObjectId: { value: string } },
   input: null as
     | null
     | Parameters<
@@ -41,6 +44,18 @@ vi.mock('./interaction/nativeOrderLineContextMenuGesture', async (original) => {
     ) => {
       const gesture = actual.createNativeOrderLineMenuDoubleTapGesture(input);
       captured.doubleTap = gesture as unknown as typeof captured.doubleTap;
+      return gesture;
+    },
+  };
+});
+vi.mock('./interaction/nativeOemsDragGestures', async (original) => {
+  const actual = await original<typeof import('./interaction/nativeOemsDragGestures')>();
+  return {
+    ...actual,
+    createNativeOrderDragGesture: (input: Parameters<typeof actual.createNativeOrderDragGesture>[0]) => {
+      const gesture = actual.createNativeOrderDragGesture(input);
+      captured.drag = gesture as unknown as typeof captured.drag;
+      captured.dragState = input.orderDragState as unknown as typeof captured.dragState;
       return gesture;
     },
   };
@@ -320,5 +335,97 @@ it('opens the menu from a drifting hold and from a double-tap, each heard once',
   doubleTap.onFinalize();
   expect(screen.getByRole('button', { name: 'Chase this order' })).toBeTruthy();
   expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(2);
+  line.remove();
+});
+
+// Review B on #1573: through the chart's own order drag and OEMS move runtime, not the menu
+// callbacks alone. A held press whose drag preview moved past the commit distance opens the menu
+// and never reaches the host's onMove; an 11 pt drag reaches it once, as before.
+it('a held label press opens the menu and never amends; an 11 pt drag amends once', async () => {
+  const ref = React.createRef<SkiaTealchartHandle>();
+  const onOrderLineContextMenuOpen = vi.fn();
+  render(
+    <SkiaTealchart
+      ref={ref}
+      chartKey="teal-62-amend"
+      symbol="BTCUSDT"
+      interval="1"
+      width={400}
+      height={700}
+      hideLegend
+      showTopBar={false}
+      datafeed={feed()}
+      onOrderLineContextMenuOpen={onOrderLineContextMenuOpen}
+    />,
+  );
+  await waitFor(() => expect(captured.onOpen).not.toBeNull());
+  const onMove = vi.fn();
+  const line = await act(async () => {
+    const created = await ref.current!.activeChart().createOrderLine();
+    created.setPrice(59_950).setQuantity('1').setText('Limit').setEditable(true).setCancellable(true);
+    created.setContextMenuItems([{ id: 'chase', text: 'Chase this order' }]);
+    created
+      .onMove(onMove)
+      .onCancel(() => undefined)
+      .onContextMenuItemClick(() => undefined);
+    return created;
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const { sharedPriceToNativeLineY } = await import('./interaction/nativeTradeLineHitTest');
+  const input = captured.input!;
+  const label = input.tradeLineRows.value.find((row) => row.contextMenu)!;
+  const y = sharedPriceToNativeLineY(label.price, input.sharedViewport, input.frame!);
+  // The label's left end: inside the drag zone, clear of the cancel button.
+  const x = label.x1! + 4;
+  const at = (dy: number) => ({ changedTouches: [{ x, y: y + dy }], allTouches: [{ x, y: y + dy }] });
+  const manager = () => ({
+    failed: false,
+    fail() {
+      this.failed = true;
+    },
+  });
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  // Held, drifting 9 pt: the drag preview moves, then the hold opens the menu at its threshold.
+  const drag = captured.drag!.handlers;
+  const hold = captured.gesture!.handlers;
+  const dragTouch = manager();
+  drag.onTouchesDown(at(0), dragTouch);
+  expect(dragTouch.failed).toBe(false);
+  const holdTouch = manager();
+  hold.onTouchesDown(at(0), holdTouch);
+  act(() => drag.onBegin({ x, y }));
+  drag.onUpdate({ translationY: 9 });
+  hold.onTouchesMove(at(9), holdTouch);
+  expect(captured.dragState!.activeObjectId.value).not.toBe('');
+  expect(captured.dragState!.activePrice.value).not.toBe(label.price);
+  expect(holdTouch.failed).toBe(false);
+  act(() => hold.onStart({ x, y: y + 9 }));
+  expect(await screen.findByRole('button', { name: 'Chase this order' })).toBeTruthy();
+  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
+  // Snapped back; the finger keeps moving and lifts well past the commit distance.
+  expect(captured.dragState!.activeObjectId.value).toBe('');
+  drag.onUpdate({ translationY: 30 });
+  act(() => drag.onEnd({ translationX: 0, translationY: 30 }));
+  drag.onFinalize({}, true);
+  hold.onFinalize();
+  await settle();
+  expect(onMove).not.toHaveBeenCalled();
+
+  // An 11 pt drag: the hold fails before its threshold, and the drag amends once.
+  const dragAgain = manager();
+  drag.onTouchesDown(at(0), dragAgain);
+  const holdAgain = manager();
+  hold.onTouchesDown(at(0), holdAgain);
+  act(() => drag.onBegin({ x, y }));
+  drag.onUpdate({ translationY: 11 });
+  hold.onTouchesMove(at(11), holdAgain);
+  expect(holdAgain.failed).toBe(true);
+  act(() => drag.onEnd({ translationX: 0, translationY: 11 }));
+  drag.onFinalize({}, true);
+  hold.onFinalize();
+  await settle();
+  expect(onMove).toHaveBeenCalledTimes(1);
+  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
   line.remove();
 });

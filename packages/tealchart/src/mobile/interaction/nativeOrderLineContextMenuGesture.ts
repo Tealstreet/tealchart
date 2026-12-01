@@ -192,7 +192,13 @@ export interface NativeOrderLineMenuDoubleTapGestureInput {
   frame: NativeChartFrame | null;
   /** The order the first tap landed on; the second must land on the same one. */
   doubleTapObjectId: SharedValue<string>;
+  /** Where the current tap went down: each tap's own travel is measured from it. */
+  doubleTapStartX: SharedValue<number>;
+  doubleTapStartY: SharedValue<number>;
+  /** Shared with the order drag, which never commits on the line named here. */
+  menuTapClaim: SharedValue<string>;
   onOpen: (objectId: string, anchorX: number, anchorY: number) => void;
+  orderDragState: NativeOrderDragInteractionState;
   resetViewVisible?: SharedValue<boolean>;
   sharedViewport: NativeViewportSharedValues;
   tradeLabelHeight: number;
@@ -205,17 +211,26 @@ export interface NativeOrderLineMenuDoubleTapGestureInput {
  *
  * It runs beside the single tap rather than delaying it: the first tap still
  * selects the line or toggles the crosshair at once, and the second completes
- * this. Each tap may travel at most `NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL`,
- * the distance the order drag commits from, so neither tap of a double-tap that
- * succeeds can have amended the order: its drag ends below the commit and is
- * retired by the drag gesture itself. It arms only on a menu line, where the
+ * this. Each tap may travel at most `NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL`
+ * from its OWN touch-down (`maxDistance` runs from the first tap's, in RNGH).
+ *
+ * That alone does not stop an amend: the pan restarts its translation where it
+ * activates, so a tap that wobbles within 5 pt can still report more. So while
+ * the touches are a candidate, the line is claimed (`menuTapClaim`) and the
+ * order drag refuses to commit on it; the claim drops the moment the candidate
+ * fails, so a real drag - which travels further - commits as before. On open
+ * the touch's drag is retired too, for an `onEnd` that runs after this one. It arms only on a menu line, where the
  * pane-maximize double-tap stands down.
  */
 export function createNativeOrderLineMenuDoubleTapGesture({
   controlZones = [],
   frame,
   doubleTapObjectId,
+  doubleTapStartX,
+  doubleTapStartY,
+  menuTapClaim,
   onOpen,
+  orderDragState,
   resetViewVisible,
   sharedViewport,
   tradeLabelHeight,
@@ -244,18 +259,37 @@ export function createNativeOrderLineMenuDoubleTapGesture({
       const touch = event.allTouches[0];
       const row = event.allTouches.length === 1 && touch ? findRow(touch.x, touch.y) : null;
       if (!row || (doubleTapObjectId.value !== '' && doubleTapObjectId.value !== row.objectId)) {
+        menuTapClaim.value = '';
         stateManager.fail();
         return;
       }
       doubleTapObjectId.value = row.objectId;
+      doubleTapStartX.value = touch!.x;
+      doubleTapStartY.value = touch!.y;
+      menuTapClaim.value = row.objectId;
+    })
+    .onTouchesMove((event, stateManager) => {
+      const touch = event.allTouches[0];
+      if (!touch) return;
+      const dx = touch.x - doubleTapStartX.value;
+      const dy = touch.y - doubleTapStartY.value;
+      if (Math.sqrt(dx * dx + dy * dy) > NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL) {
+        // No longer a tap: the drag it may be is the user's, and commits as before.
+        menuTapClaim.value = '';
+        stateManager.fail();
+      }
     })
     .onEnd((event, success) => {
       if (!success) return;
       const row = findRow(event.x, event.y);
       if (!row || row.objectId !== doubleTapObjectId.value) return;
+      if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
+        clearNativeOrderDragState(orderDragState);
+      }
       runOnJS(onOpen)(row.objectId, event.x, event.y);
     })
     .onFinalize(() => {
       doubleTapObjectId.value = '';
+      menuTapClaim.value = '';
     });
 }

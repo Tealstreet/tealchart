@@ -74,6 +74,12 @@ export interface NativeOrderDragGestureInput {
   frame: NativeChartFrame | null;
   orderDragState: NativeOrderDragInteractionState;
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
+  /**
+   * The order line a menu double-tap is still a candidate on (TEAL-62), '' when none. While it
+   * names this drag's order, the drag never commits: a tap's wobble can carry the pan's
+   * translation, which restarts at activation, past the commit distance.
+   */
+  menuTapClaim?: SharedValue<string>;
   sharedViewport: NativeViewportSharedValues;
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
@@ -89,6 +95,7 @@ export function createNativeOrderDragGesture({
   frame,
   orderDragState,
   orderDragZones,
+  menuTapClaim,
   sharedViewport,
   tradeLabelHeight,
   tradeLineActionZones,
@@ -194,7 +201,7 @@ export function createNativeOrderDragGesture({
         return;
       }
       const payload = getNativeOrderDragCommit(orderDragState, event.translationY);
-      if (!payload) {
+      if (!payload || (menuTapClaim && menuTapClaim.value !== '' && menuTapClaim.value === payload.objectId)) {
         clearNativeOrderDragState(orderDragState);
         return;
       }

@@ -134,12 +134,29 @@ const cancelZone: NativeTradeLineActionZone = {
 };
 
 describe('native order-line context menu long-press', () => {
-  it('holds for the platform long-press, with room for sideways drift', () => {
+  // Review A (P2): the numbers themselves, not the exports compared with themselves.
+  it('holds for 500 ms, with 24 pt for sideways drift and 10 pt vertical', () => {
     const { gesture } = setup();
-    expect(gesture.config.minDuration).toBe(NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS);
-    expect(gesture.config.maxDistance).toBe(NATIVE_ORDER_LINE_MENU_MAX_TRAVEL);
-    // UIKit's long-press allowableMovement; the vertical limit is enforced on each move.
+    expect(gesture.config.minDuration).toBe(500);
+    expect(gesture.config.maxDistance).toBe(24);
+    expect(NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS).toBe(500);
+    expect(NATIVE_ORDER_LINE_MENU_MAX_TRAVEL).toBe(24);
     expect(NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL).toBe(10);
+  });
+
+  it('holds at exactly 10 pt of vertical drift and fails just past it, either way', () => {
+    for (const [dy, fails] of [
+      [10, false],
+      [-10, false],
+      [10.01, true],
+      [-10.01, true],
+    ] as const) {
+      const { gesture } = setup();
+      const manager = stateManager();
+      gesture.handlers.onTouchesDown(touch(60, centerY), manager);
+      gesture.handlers.onTouchesMove(touch(60, centerY + dy), manager);
+      expect(manager.failed, String(dy)).toBe(fails);
+    }
   });
 
   // Sam's rule: a long-press acts when the hold threshold is reached, finger still down, never on release.
@@ -480,16 +497,44 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
     const orderDragState = createOrderDragState();
     const tradeLineRows = shared(rows);
     const tradeLineActionZones = shared<NativeTradeLineActionZone[]>([]);
+    const menuTapClaim = shared('');
     const gesture = createNativeOrderLineMenuDoubleTapGesture({
       frame,
       doubleTapObjectId: shared(''),
+      doubleTapStartX: shared(0),
+      doubleTapStartY: shared(0),
+      menuTapClaim,
       onOpen,
+      orderDragState,
       sharedViewport: viewport,
       tradeLabelHeight: 18,
       tradeLineActionZones,
       tradeLineRows,
     }) as any;
-    return { gesture, onOpen, orderDragState, tradeLineRows, tradeLineActionZones };
+    const commitOrderMove = vi.fn();
+    // The real order drag on the same label, sharing the claim as the runtime wires it.
+    const drag = createNativeOrderDragGesture({
+      beginOrderMove: vi.fn(),
+      commitOrderMove,
+      frame,
+      orderDragState,
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 100 }]),
+      menuTapClaim,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones,
+      tradeLineRows,
+    }) as any;
+    return {
+      gesture,
+      onOpen,
+      orderDragState,
+      tradeLineRows,
+      tradeLineActionZones,
+      drag,
+      commitOrderMove,
+      menuTapClaim,
+    };
   };
   const tapTwice = (gesture: any, x: number, y: number) => {
     const first = stateManager();
@@ -499,28 +544,32 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
     return { failed: first.failed || second.failed };
   };
 
-  it('is two taps, each held to the drag commit distance', () => {
+  it('is two taps, each held to the drag commit distance of 5 pt', () => {
     const { gesture } = doubleTapSetup();
     expect(gesture.config.numberOfTaps).toBe(2);
-    expect(gesture.config.maxDistance).toBe(NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL);
+    expect(gesture.config.maxDistance).toBe(5);
+    expect(NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL).toBe(5);
     expect(NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL).toBe(NATIVE_BRACKET_DRAG_THRESHOLD);
+  });
+
+  it('keeps a tap at exactly 5 pt from its own touch-down and fails one just past it', () => {
+    for (const [dy, fails] of [
+      [5, false],
+      [5.01, true],
+    ] as const) {
+      const { gesture, menuTapClaim } = doubleTapSetup();
+      const manager = stateManager();
+      gesture.handlers.onTouchesDown(touch(60, centerY), manager);
+      gesture.handlers.onTouchesMove(touch(60, centerY + dy), manager);
+      expect(manager.failed, String(dy)).toBe(fails);
+      expect(menuTapClaim.value, String(dy)).toBe(fails ? '' : 'order-1');
+    }
   });
 
   it('opens the menu once on the label or the line, with no amend and no drag left behind', () => {
     for (const x of [60, 150]) {
       const f = doubleTapSetup();
-      const commitOrderMove = vi.fn();
-      const drag = createNativeOrderDragGesture({
-        beginOrderMove: vi.fn(),
-        commitOrderMove,
-        frame,
-        orderDragState: f.orderDragState,
-        orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 100 }]),
-        sharedViewport: viewport,
-        tradeLabelHeight: 18,
-        tradeLineActionZones: f.tradeLineActionZones,
-        tradeLineRows: f.tradeLineRows,
-      }) as any;
+      const { drag, commitOrderMove } = f;
       // Each tap arms the drag on the label; a tap moves less than it commits from.
       drag.handlers.onTouchesDown(touch(x, centerY), stateManager());
       drag.handlers.onBegin({ x, y: centerY });
@@ -549,6 +598,98 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
     const second = stateManager();
     two.gesture.handlers.onTouchesDown(touch(60, centerY + 30), second);
     expect(second.failed).toBe(true);
+  });
+
+  // CodeRabbit on #1573: RNGH's maxDistance runs from the FIRST tap's touch-down, so a second tap
+  // landing off it could travel up to twice the commit distance. Each tap is measured from its own.
+  it("fails a tap that travels past the drag's commit distance from its own touch-down", () => {
+    const f = doubleTapSetup();
+    f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    f.gesture.handlers.onTouchesMove(touch(60, centerY + 4), stateManager());
+    // The second tap lands 4 pt above the first and travels 6 pt down: 2 pt from the first start.
+    const second = stateManager();
+    f.gesture.handlers.onTouchesDown(touch(60, centerY - 4), second);
+    f.gesture.handlers.onTouchesMove(touch(60, centerY + 2), second);
+    expect(second.failed).toBe(true);
+
+    const within = doubleTapSetup();
+    const tap = stateManager();
+    within.gesture.handlers.onTouchesDown(touch(60, centerY), tap);
+    within.gesture.handlers.onTouchesMove(touch(63, centerY + 4), tap);
+    expect(tap.failed).toBe(false);
+  });
+
+  // Review A on #1573 (P1): the pan restarts its translation where it activates, so a tap that stays
+  // within 5 pt of its own touch-down can still report more and commit. While the touches are a
+  // candidate the line is claimed and the drag refuses to commit, in either callback order.
+  describe('a wobbling tap that carries the pan past the commit distance', () => {
+    /** A tap at `centerY`: up 5 (the pan activates 2 pt in), then down to 4.9 below. */
+    const wobble = (f: ReturnType<typeof doubleTapSetup>, manager: ReturnType<typeof stateManager>) => {
+      f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
+      f.gesture.handlers.onTouchesDown(touch(60, centerY), manager);
+      f.drag.handlers.onBegin({ x: 60, y: centerY });
+      f.gesture.handlers.onTouchesMove(touch(60, centerY - 5), manager);
+      // Translation restarts at activation (2 pt up), so 4.9 below the touch-down is 6.9 of travel.
+      f.drag.handlers.onUpdate({ translationY: 6.9 });
+      f.gesture.handlers.onTouchesMove(touch(60, centerY + 4.9), manager);
+      expect(manager.failed).toBe(false);
+    };
+    const secondTapOpens = (f: ReturnType<typeof doubleTapSetup>, order: 'dragFirst' | 'tapFirst') => {
+      const second = stateManager();
+      wobble(f, second);
+      const dragEnd = () => {
+        f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 });
+        f.drag.handlers.onFinalize({}, true);
+      };
+      const tapEnd = () => {
+        f.gesture.handlers.onEnd({ x: 60, y: centerY + 4.9 }, true);
+        f.gesture.handlers.onFinalize();
+      };
+      if (order === 'dragFirst') {
+        dragEnd();
+        tapEnd();
+      } else {
+        tapEnd();
+        dragEnd();
+      }
+    };
+
+    it.each(['dragFirst', 'tapFirst'] as const)('opens the menu and never amends (%s)', (order) => {
+      const f = doubleTapSetup();
+      // The first tap: a still one.
+      f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
+      f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+      f.drag.handlers.onBegin({ x: 60, y: centerY });
+      f.drag.handlers.onFinalize({}, false);
+      secondTapOpens(f, order);
+      expect(f.onOpen).toHaveBeenCalledTimes(1);
+      expect(f.commitOrderMove).not.toHaveBeenCalled();
+      expect(f.menuTapClaim.value).toBe('');
+    });
+
+    it('never amends from a wobbling first tap either, while the double-tap waits', () => {
+      const f = doubleTapSetup();
+      wobble(f, stateManager());
+      f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 });
+      f.drag.handlers.onFinalize({}, true);
+      expect(f.commitOrderMove).not.toHaveBeenCalled();
+    });
+
+    it('lets a real drag after a tap commit: it travels past the tap bound and drops the claim', () => {
+      const f = doubleTapSetup();
+      f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+      const second = stateManager();
+      f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
+      f.gesture.handlers.onTouchesDown(touch(60, centerY), second);
+      f.drag.handlers.onBegin({ x: 60, y: centerY });
+      f.gesture.handlers.onTouchesMove(touch(60, centerY + 20), second);
+      expect(second.failed).toBe(true);
+      expect(f.menuTapClaim.value).toBe('');
+      f.drag.handlers.onUpdate({ translationY: 20 });
+      f.drag.handlers.onEnd({ translationX: 0, translationY: 20 });
+      expect(f.commitOrderMove).toHaveBeenCalledTimes(1);
+      expect(f.onOpen).not.toHaveBeenCalled();
+    });
   });
 
   it('opens nothing when the second tap ends on another order than the taps began on', () => {
