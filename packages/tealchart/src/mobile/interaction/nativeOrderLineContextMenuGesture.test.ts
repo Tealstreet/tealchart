@@ -85,6 +85,34 @@ function setup({
   return { gesture, onOpen, orderDragState, tradeLineActionZones, tradeLineRows };
 }
 
+/** A menu line: label at 40-120, the line itself from 20 to 170. */
+function lineRow(overrides: Partial<NativeTradeLineRow> = {}): NativeTradeLineRow {
+  return {
+    objectType: 'order',
+    objectId: 'order-1',
+    price,
+    x1: 40,
+    x2: 120,
+    contextMenu: true,
+    contextMenuX1: 20,
+    contextMenuX2: 170,
+    ...overrides,
+  };
+}
+
+function hitAt(rows: NativeTradeLineRow[], x: number, y: number) {
+  return findNativeOrderLineContextMenuRow({
+    frame,
+    controlZones: [],
+    rows,
+    sharedViewport: viewport,
+    tradeLabelHeight: 18,
+    tradeLineActionZones: [],
+    x,
+    y,
+  });
+}
+
 const cancelZone: NativeTradeLineActionZone = {
   objectType: 'order',
   objectId: 'order-1',
@@ -107,6 +135,18 @@ describe('native order-line context menu long-press', () => {
     expect(gesture.config.maxDistance).toBe(NATIVE_TAP_MAX_DISTANCE);
   });
 
+  // Sam's rule: a long-press acts when the hold threshold is reached, finger still down, never on release.
+  it('opens at activation, with the finger still down, and has nothing that waits for the lift', () => {
+    const { gesture, onOpen } = setup();
+    gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    gesture.handlers.onStart({ x: 60, y: centerY });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(gesture.handlers.onEnd).toBeUndefined();
+    expect(gesture.handlers.onTouchesUp).toBeUndefined();
+    gesture.handlers.onFinalize();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
   it('opens the menu for a long-press on a limit line label, at the press point', () => {
     const { gesture, onOpen } = setup();
     const accepted = stateManager();
@@ -117,7 +157,7 @@ describe('native order-line context menu long-press', () => {
     expect(onOpen).toHaveBeenCalledWith('order-1', 60, centerY);
   });
 
-  it('never arms on a line without menu items, on a position, off the label, or on the cancel button', () => {
+  it('never arms on a line without menu items, on a position, off the line, or on the cancel button', () => {
     const cases: { rows?: NativeTradeLineRow[]; actionZones?: NativeTradeLineActionZone[]; x: number; y: number }[] = [
       { rows: [{ objectType: 'order', objectId: 'order-1', price, x1: 40, x2: 120 }], x: 60, y: centerY },
       {
@@ -128,6 +168,26 @@ describe('native order-line context menu long-press', () => {
       { x: 160, y: centerY },
       { x: 60, y: centerY + 40 },
       { actionZones: [cancelZone], x: 110, y: centerY },
+      // Past the line's span, and off its band.
+      { rows: [lineRow()], x: 175, y: centerY },
+      { rows: [lineRow()], x: 140, y: centerY + 20 },
+      // A position's label, or the order's own axis tag, owns the point over the dashes.
+      {
+        rows: [lineRow(), { objectType: 'position', objectId: 'pos-1', price, x1: 130, x2: 150 }],
+        x: 140,
+        y: centerY,
+      },
+      { rows: [lineRow(), { objectType: 'order', objectId: 'order-1', price, x1: 150, x2: 170 }], x: 160, y: centerY },
+      // Only an order's line has a menu, whatever a row claims.
+      { rows: [lineRow({ objectType: 'position' })], x: 140, y: centerY },
+      // Below the main pane: a line at its bottom edge is not under a finger on the time axis.
+      {
+        rows: [lineRow({ price: 64_000 - (2_000 * (frame.mainPane.height - 4)) / frame.mainPane.height })],
+        x: 140,
+        y: frame.mainPane.top + frame.mainPane.height + 10,
+      },
+      // A line priced just above the main pane is not under a finger at the pane's top edge.
+      { rows: [lineRow({ price: 64_000 + (2_000 * 4) / frame.mainPane.height })], x: 140, y: frame.mainPane.top + 2 },
     ];
     for (const { rows, actionZones, x, y } of cases) {
       const { gesture, onOpen } = setup({ rows, actionZones });
@@ -137,6 +197,27 @@ describe('native order-line context menu long-press', () => {
       gesture.handlers.onStart({ x, y });
       expect(onOpen).not.toHaveBeenCalled();
     }
+  });
+
+  // TEAL-41 live bug: a long-press on the line itself did nothing; only the label box opened it.
+  it('opens the menu for a long-press anywhere on the line, not only its label', () => {
+    for (const x of [24, 130, 160]) {
+      const { gesture, onOpen } = setup({ rows: [lineRow()] });
+      const manager = stateManager();
+      gesture.handlers.onTouchesDown(touch(x, centerY + 6), manager);
+      expect(manager.failed, String(x)).toBe(false);
+      gesture.handlers.onStart({ x, y: centerY + 6 });
+      expect(onOpen).toHaveBeenCalledWith('order-1', x, centerY + 6);
+    }
+  });
+
+  it('picks the nearest line where two bands overlap, and the one drawn on top on a tie', () => {
+    const near = 64_000 - ((centerY + 10 - frame.mainPane.top) / frame.mainPane.height) * 2_000;
+    const rows = [lineRow({ objectId: 'order-far' }), lineRow({ objectId: 'order-near', price: near })];
+    expect(hitAt(rows, 140, centerY + 8)?.objectId).toBe('order-near');
+    expect(hitAt(rows, 140, centerY + 1)?.objectId).toBe('order-far');
+    const tie = [lineRow({ objectId: 'order-under' }), lineRow({ objectId: 'order-over' })];
+    expect(hitAt(tie, 140, centerY)?.objectId).toBe('order-over');
   });
 
   it('fails a second finger, so a pinch over a label never opens the menu', () => {

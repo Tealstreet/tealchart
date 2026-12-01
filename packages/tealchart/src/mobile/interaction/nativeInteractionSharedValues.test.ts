@@ -147,6 +147,43 @@ describe('native interaction shared values', () => {
     expect(rows.value[0].contextMenu).toBeUndefined();
   });
 
+  it("refreshes a menu line's long-press span when only the line's ends move", () => {
+    const orderDragZones = shared<NativeOrderDragZone[]>([]);
+    const actionZones = shared<NativeTradeLineActionZone[]>([]);
+    const rows = shared<NativeTradeLineRow[]>([]);
+    const geometry = {
+      objectType: 'order',
+      objectId: 'order-1',
+      price: 100,
+      leftLineStartX: 10,
+      rightLineEndX: 85,
+      labelX: 20,
+      labelWidth: 60,
+      priceLabelX: 90,
+      priceLabelWidth: 50,
+      dragZone: null,
+      actionZones: [],
+      contextMenu: true,
+    } as NativeTradeLineGeometry;
+
+    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [geometry] });
+    // The left tool rail opening moves where the line starts; the label stays put.
+    syncNativeTradeLineInteractionGeometry({
+      orderDragZones,
+      actionZones,
+      rows,
+      geometries: [{ ...geometry, leftLineStartX: 15 }],
+    });
+    expect(rows.value[0].contextMenuX1).toBe(15);
+    syncNativeTradeLineInteractionGeometry({
+      orderDragZones,
+      actionZones,
+      rows,
+      geometries: [{ ...geometry, leftLineStartX: 15, rightLineEndX: 84 }],
+    });
+    expect(rows.value[0].contextMenuX2).toBe(84);
+  });
+
   it('refreshes action zones when bracket preview metadata changes', () => {
     const orderDragZones = shared<NativeOrderDragZone[]>([]);
     const actionZones = shared<NativeTradeLineActionZone[]>([]);

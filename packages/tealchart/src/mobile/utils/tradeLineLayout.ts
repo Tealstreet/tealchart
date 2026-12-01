@@ -74,8 +74,14 @@ export interface NativeTradeLineRow {
   price: number;
   x1?: number;
   x2?: number;
-  /** A long-press here opens the order line's context menu. Label body only. */
+  /** This row's order line has a context menu, opened by a long-press anywhere on the line. */
   contextMenu?: true;
+  /**
+   * The whole line the menu's long-press accepts, label included, as web's right-click does.
+   * Only that long-press reads it: taps and pans keep `x1`/`x2`, the label box.
+   */
+  contextMenuX1?: number;
+  contextMenuX2?: number;
 }
 
 export interface NativeTradeLineSegmentGeometry extends ChartLabelSegment {
@@ -821,11 +827,17 @@ export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGe
         price: geometry.price,
         x1,
         x2,
-        ...(contextMenu ? { contextMenu } : {}),
+        ...(contextMenu
+          ? {
+              contextMenu,
+              contextMenuX1: Math.min(geometry.leftLineStartX, x1),
+              contextMenuX2: Math.max(geometry.rightLineEndX, x2),
+            }
+          : {}),
       });
     };
 
-    // The axis tag sits under the price-scale drag, so only the label opens the menu.
+    // The axis tag sits under the price-scale drag, so it never opens the menu; the line does.
     push(geometry.labelX, geometry.labelX + geometry.labelWidth, geometry.contextMenu);
     push(geometry.priceLabelX, geometry.priceLabelX + geometry.priceLabelWidth);
 
