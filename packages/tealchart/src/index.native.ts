@@ -82,6 +82,16 @@ export type { BuiltinIndicator } from './indicators';
 // React Native Skia component
 export { SkiaTealchart } from './SkiaTealchart';
 export type { SkiaTealchartHandle, SkiaTealchartProps } from './SkiaTealchart';
+// Loading placeholder: the native chart shows it during its own first load, and
+// a host can show the same one before the chart mounts.
+export { NativeTealchartLoader } from './loader/NativeTealchartLoader';
+export type { NativeTealchartLoaderProps } from './loader/NativeTealchartLoader';
+export {
+  TEALCHART_LOADER_LABEL,
+  resolveTealchartLoaderPhase,
+  resolveTealchartLoaderTheme,
+} from './loader/tealchartLoaderModel';
+export type { TealchartLoaderPhase, TealchartLoaderThemeInput } from './loader/tealchartLoaderModel';
 export { TealscriptWebViewWorkerBridge, useTealscriptWebViewWorkerBridge } from './mobile/TealscriptWebViewWorkerHost';
 export {
   parseTealscriptWebViewBridgeMessage,
