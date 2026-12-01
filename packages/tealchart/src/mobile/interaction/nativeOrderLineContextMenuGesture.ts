@@ -10,8 +10,11 @@ import { runOnJS } from 'react-native-worklets';
 
 import { isNativeYInMainPane } from '../render/nativeSharedViewport';
 import { isNativeReservedControlPoint } from './nativeGestureControlZones';
-import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
-import { clearNativeOrderDragState, hasNativeOrderTouchState } from './nativeOemsDragState';
+import {
+  clearNativeOrderDragState,
+  hasNativeOrderTouchState,
+  NATIVE_BRACKET_DRAG_THRESHOLD,
+} from './nativeOemsDragState';
 import {
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
@@ -21,6 +24,21 @@ import {
 
 /** The platform's usual hold; well under the crosshair's 2s long-press. */
 export const NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS = 500;
+/**
+ * Vertical travel a held finger may drift and still open the menu (TEAL-62). UIKit's long-press
+ * `allowableMovement` defaults to 10 pt and Android's touch slop is about 8 dp: a resting fingertip
+ * drifts a few points over half a second, while a drag crosses 10 pt within a few frames. Vertical
+ * only, because the order drag is vertical; the old 8 pt in any direction almost never held.
+ * Mobile's shared hold helper (TEAL-63) should reuse these numbers.
+ */
+export const NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL = 10;
+/** Sideways drift moves no order, so it gets more room; past this the press is a pan, not a hold. */
+export const NATIVE_ORDER_LINE_MENU_MAX_TRAVEL = 24;
+/**
+ * A double-tap's taps may travel no further than the drag commits from, so a double-tap that opens
+ * the menu cannot also have moved the order (`getNativeOrderDragCommit` refuses under it).
+ */
+export const NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL = NATIVE_BRACKET_DRAG_THRESHOLD;
 
 export interface NativeOrderLineContextMenuHitInput {
   controlZones: readonly NativeGestureControlZone[];
@@ -87,6 +105,8 @@ export interface NativeOrderLineContextMenuGestureInput {
   frame: NativeChartFrame | null;
   /** The order the press began on; activation must still find that same order. */
   menuTouchObjectId: SharedValue<string>;
+  /** Where the press began, for its vertical drift. */
+  menuTouchStartY: SharedValue<number>;
   onOpen: (objectId: string, anchorX: number, anchorY: number) => void;
   orderDragState: NativeOrderDragInteractionState;
   resetViewVisible?: SharedValue<boolean>;
@@ -97,17 +117,21 @@ export interface NativeOrderLineContextMenuGestureInput {
 }
 
 /**
- * Long-press on an order line's label opens its context menu.
+ * Long-press on an order line, label or line, opens its context menu.
  *
- * It runs beside the order drag rather than racing it. A finger that travels
- * past the tap distance fails the long-press, so a drag is untouched; a finger
- * that holds still opens the menu, and that same touch's drag is retired on the
- * spot - nothing it does after the menu appears can move the order.
+ * It runs beside the order drag rather than racing it: the drag still starts at
+ * once, so a deliberate small drag feels instant. Vertical drift past
+ * `NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL` before the hold completes fails the
+ * long-press and the press is an ordinary drag. A hold within it opens the menu
+ * at the threshold, finger still down, and retires that touch's drag on the
+ * spot: the line snaps back, and nothing the finger does afterwards can amend
+ * the order (`getNativeOrderDragCommit` needs an active drag).
  */
 export function createNativeOrderLineContextMenuGesture({
   controlZones = [],
   frame,
   menuTouchObjectId,
+  menuTouchStartY,
   onOpen,
   orderDragState,
   resetViewVisible,
@@ -133,12 +157,19 @@ export function createNativeOrderLineContextMenuGesture({
   };
   return Gesture.LongPress()
     .minDuration(NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS)
-    .maxDistance(NATIVE_TAP_MAX_DISTANCE)
+    .maxDistance(NATIVE_ORDER_LINE_MENU_MAX_TRAVEL)
     .onTouchesDown((event, stateManager) => {
       const touch = event.allTouches[0];
       const row = event.allTouches.length === 1 && touch ? findRow(touch.x, touch.y) : null;
       menuTouchObjectId.value = row?.objectId ?? '';
+      if (touch) menuTouchStartY.value = touch.y;
       if (!row) stateManager.fail();
+    })
+    .onTouchesMove((event, stateManager) => {
+      const touch = event.allTouches[0];
+      if (touch && Math.abs(touch.y - menuTouchStartY.value) > NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL) {
+        stateManager.fail();
+      }
     })
     .onStart((event) => {
       const row = findRow(event.x, event.y);
@@ -147,9 +178,84 @@ export function createNativeOrderLineContextMenuGesture({
       if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
         clearNativeOrderDragState(orderDragState);
       }
+      // One open per touch, so the host's feedback (a haptic) fires once.
+      menuTouchObjectId.value = '';
       runOnJS(onOpen)(row.objectId, event.x, event.y);
     })
     .onFinalize(() => {
       menuTouchObjectId.value = '';
+    });
+}
+
+export interface NativeOrderLineMenuDoubleTapGestureInput {
+  controlZones?: readonly NativeGestureControlZone[];
+  frame: NativeChartFrame | null;
+  /** The order the first tap landed on; the second must land on the same one. */
+  doubleTapObjectId: SharedValue<string>;
+  onOpen: (objectId: string, anchorX: number, anchorY: number) => void;
+  resetViewVisible?: SharedValue<boolean>;
+  sharedViewport: NativeViewportSharedValues;
+  tradeLabelHeight: number;
+  tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
+  tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+}
+
+/**
+ * A double-tap on an order line, label or line, opens the same menu (TEAL-62).
+ *
+ * It runs beside the single tap rather than delaying it: the first tap still
+ * selects the line or toggles the crosshair at once, and the second completes
+ * this. Each tap may travel at most `NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL`,
+ * the distance the order drag commits from, so neither tap of a double-tap that
+ * succeeds can have amended the order: its drag ends below the commit and is
+ * retired by the drag gesture itself. It arms only on a menu line, where the
+ * pane-maximize double-tap stands down.
+ */
+export function createNativeOrderLineMenuDoubleTapGesture({
+  controlZones = [],
+  frame,
+  doubleTapObjectId,
+  onOpen,
+  resetViewVisible,
+  sharedViewport,
+  tradeLabelHeight,
+  tradeLineActionZones,
+  tradeLineRows,
+}: NativeOrderLineMenuDoubleTapGestureInput) {
+  if (!frame) return Gesture.Tap().enabled(false);
+  const findRow = (x: number, y: number) => {
+    'worklet';
+    return findNativeOrderLineContextMenuRow({
+      controlZones,
+      frame,
+      resetViewVisible,
+      rows: tradeLineRows.value,
+      sharedViewport,
+      tradeLabelHeight,
+      tradeLineActionZones: tradeLineActionZones.value,
+      x,
+      y,
+    });
+  };
+  return Gesture.Tap()
+    .numberOfTaps(2)
+    .maxDistance(NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL)
+    .onTouchesDown((event, stateManager) => {
+      const touch = event.allTouches[0];
+      const row = event.allTouches.length === 1 && touch ? findRow(touch.x, touch.y) : null;
+      if (!row || (doubleTapObjectId.value !== '' && doubleTapObjectId.value !== row.objectId)) {
+        stateManager.fail();
+        return;
+      }
+      doubleTapObjectId.value = row.objectId;
+    })
+    .onEnd((event, success) => {
+      if (!success) return;
+      const row = findRow(event.x, event.y);
+      if (!row || row.objectId !== doubleTapObjectId.value) return;
+      runOnJS(onOpen)(row.objectId, event.x, event.y);
+    })
+    .onFinalize(() => {
+      doubleTapObjectId.value = '';
     });
 }

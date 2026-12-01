@@ -262,6 +262,7 @@ describe('native gesture activation', () => {
     const drawingEditDragGesture = { id: 'drawingEditDragGesture' };
     const orderDragGesture = { id: 'orderDragGesture' };
     const orderLineContextMenuGesture = { id: 'orderLineContextMenuGesture' };
+    const orderLineMenuDoubleTapGesture = { id: 'orderLineMenuDoubleTapGesture' };
     const gesture = createNativeChartGesture({
       bracketDragGesture: { id: 'bracketDragGesture' },
       canvasTapGesture: { id: 'canvasTapGesture' },
@@ -273,6 +274,7 @@ describe('native gesture activation', () => {
       leftToolRailToggleTapGesture: { id: 'leftToolRailToggleTapGesture' },
       orderDragGesture,
       orderLineContextMenuGesture,
+      orderLineMenuDoubleTapGesture,
       overlayActionTapGesture: { id: 'overlayActionTapGesture' },
       paneMaximizeTapGesture: { id: 'paneMaximizeTapGesture' },
       priceAxisResetTapGesture: { id: 'priceAxisResetTapGesture' },
@@ -288,6 +290,8 @@ describe('native gesture activation', () => {
     // Simultaneous with the drag: a race would let a 2px jitter kill the menu.
     expect(gesture.gestures).toContain(orderDragGesture);
     expect(gesture.gestures).toContain(orderLineContextMenuGesture);
+    // Beside the single tap, which still acts at once (TEAL-62).
+    expect(gesture.gestures).toContain(orderLineMenuDoubleTapGesture);
   });
 
   it('routes selected drawing drags only after the start point is accepted', () => {
@@ -731,6 +735,45 @@ describe('native gesture activation', () => {
     gesture.handlers.onEnd({ x: multiPaneFrame.contentLeft + 10, y: 60 }, false);
 
     expect(onTogglePaneMaximize).not.toHaveBeenCalled();
+  });
+
+  // TEAL-62: a double-tap on an order line with a menu opens the menu; the pane keeps every other.
+  it("stands down on an order line's menu band, and arms just off it", () => {
+    const lineY = 70;
+    const linePrice = 64_000 - ((lineY - multiPaneFrame.mainPane.top) / multiPaneFrame.mainPane.height) * 2_000;
+    const row = {
+      objectType: 'order' as const,
+      objectId: 'order-1',
+      price: linePrice,
+      x1: 30,
+      x2: 60,
+      contextMenu: true as const,
+      contextMenuX1: 25,
+      contextMenuX2: 160,
+    };
+    const onTheLine = mockStateManager();
+    createNativePaneMaximizeTapGesture(paneMaximizeInput({ tradeLineRows: shared([row]) })).handlers.onTouchesDown(
+      { changedTouches: [{ x: 120, y: lineY }], allTouches: [{ x: 120, y: lineY }] },
+      onTheLine,
+    );
+    expect(onTheLine.failed).toBe(true);
+
+    const withoutMenu = mockStateManager();
+    createNativePaneMaximizeTapGesture(
+      paneMaximizeInput({ tradeLineRows: shared([{ ...row, contextMenu: undefined }]) }),
+    ).handlers.onTouchesDown(
+      { changedTouches: [{ x: 120, y: lineY }], allTouches: [{ x: 120, y: lineY }] },
+      withoutMenu,
+    );
+    expect(withoutMenu.failed).toBe(false);
+
+    const offTheLine = mockStateManager();
+    createNativePaneMaximizeTapGesture(paneMaximizeInput({ tradeLineRows: shared([row]) })).handlers.onTouchesDown(
+      // Main pane, clear of the line's band.
+      { changedTouches: [{ x: 120, y: 108 }], allTouches: [{ x: 120, y: 108 }] },
+      offTheLine,
+    );
+    expect(offTheLine.failed).toBe(false);
   });
 
   it('stays disabled on a single-pane chart so the crosshair keeps its taps', () => {

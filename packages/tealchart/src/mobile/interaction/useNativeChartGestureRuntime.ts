@@ -37,7 +37,10 @@ import {
   createNativeCrosshairPanGesture,
 } from './nativeCrosshairGestures';
 import { createNativeBracketDragGesture, createNativeOrderDragGesture } from './nativeOemsDragGestures';
-import { createNativeOrderLineContextMenuGesture } from './nativeOrderLineContextMenuGesture';
+import {
+  createNativeOrderLineContextMenuGesture,
+  createNativeOrderLineMenuDoubleTapGesture,
+} from './nativeOrderLineContextMenuGesture';
 import { createNativeOverlayActionTapGesture } from './nativeOverlayActionGestures';
 import { createNativeSelectedDrawingActionTapGesture } from './nativeSelectedDrawingActionGestures';
 import {
@@ -530,11 +533,13 @@ export function useNativeChartGestureRuntime({
   ]);
 
   const orderLineMenuTouchObjectId = useSharedValue('');
+  const orderLineMenuTouchStartY = useSharedValue(0);
   const orderLineContextMenuGesture = useMemo<GestureType>(() => {
     return createNativeOrderLineContextMenuGesture({
       controlZones,
       frame: chartInteractionFrame,
       menuTouchObjectId: orderLineMenuTouchObjectId,
+      menuTouchStartY: orderLineMenuTouchStartY,
       onOpen: stableOnOrderLineContextMenu,
       orderDragState,
       resetViewVisible,
@@ -548,6 +553,32 @@ export function useNativeChartGestureRuntime({
     controlZones,
     orderDragState,
     orderLineMenuTouchObjectId,
+    orderLineMenuTouchStartY,
+    resetViewVisible,
+    sharedViewport,
+    stableOnOrderLineContextMenu,
+    tradeLabelHeight,
+    tradeLineActionZones,
+    tradeLineRows,
+  ]);
+
+  const orderLineMenuDoubleTapObjectId = useSharedValue('');
+  const orderLineMenuDoubleTapGesture = useMemo<GestureType>(() => {
+    return createNativeOrderLineMenuDoubleTapGesture({
+      controlZones,
+      frame: chartInteractionFrame,
+      doubleTapObjectId: orderLineMenuDoubleTapObjectId,
+      onOpen: stableOnOrderLineContextMenu,
+      resetViewVisible,
+      sharedViewport,
+      tradeLabelHeight,
+      tradeLineActionZones,
+      tradeLineRows,
+    });
+  }, [
+    chartInteractionFrame,
+    controlZones,
+    orderLineMenuDoubleTapObjectId,
     resetViewVisible,
     sharedViewport,
     stableOnOrderLineContextMenu,
@@ -792,6 +823,7 @@ export function useNativeChartGestureRuntime({
         leftToolRailToggleTapGesture,
         orderDragGesture,
         orderLineContextMenuGesture,
+        orderLineMenuDoubleTapGesture,
         overlayActionTapGesture,
         paneMaximizeTapGesture,
         priceAxisResetTapGesture,
@@ -811,6 +843,7 @@ export function useNativeChartGestureRuntime({
       leftToolRailToggleTapGesture,
       orderDragGesture,
       orderLineContextMenuGesture,
+      orderLineMenuDoubleTapGesture,
       overlayActionTapGesture,
       paneMaximizeTapGesture,
       priceAxisResetTapGesture,

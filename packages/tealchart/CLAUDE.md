@@ -1310,9 +1310,15 @@ claimed by `EventManager.onTradingLineContextMenu` before the chart menu, hit
 through `PriceLineManager.getOrderLineIdAtPoint`, shown by the keyboard-driven
 `ContextMenu`; a line without items still gets the chart menu. Native: a 500ms
 long-press anywhere on the line (`row.contextMenuX1..X2`, label included, as
-web's row hit rect) runs simultaneously with the order drag; moving past tap
-distance fails it, and opening it retires that touch's drag so the order cannot
-move afterwards. Taps and drags still hit the label box only; a label, price
+web's row hit rect) runs simultaneously with the order drag, which still starts
+at once. Only vertical drift past 10 pt (`NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL`,
+UIKit's `allowableMovement`) fails it, with 24 pt sideways; the old 8 pt in any
+direction almost never held, so a hold read as a drag (TEAL-62). Opening it
+retires that touch's drag: the line snaps back and nothing can amend afterwards.
+A double-tap on the same hit area opens the same menu beside the single tap,
+which still acts at once; its taps are held to the drag's 5 pt commit distance,
+so a double-tap never amends, and the pane-maximize double-tap stands down on a
+menu line. Taps and drags still hit the label box only; a label, price
 tag or action button under the finger keeps the point. Only the label opening
 it was a live bug: a finger lands on the line, and nothing happened. It opens at
 activation (`onStart`, 500ms, finger still down), never on release, and only

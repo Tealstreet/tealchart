@@ -6,12 +6,16 @@ import type { NativeOrderDragInteractionState } from './nativeOemsDragState';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
-import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
 import { createNativeOrderDragGesture } from './nativeOemsDragGestures';
+import { NATIVE_BRACKET_DRAG_THRESHOLD } from './nativeOemsDragState';
 import {
   createNativeOrderLineContextMenuGesture,
+  createNativeOrderLineMenuDoubleTapGesture,
   findNativeOrderLineContextMenuRow,
   NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS,
+  NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL,
+  NATIVE_ORDER_LINE_MENU_MAX_TRAVEL,
+  NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL,
 } from './nativeOrderLineContextMenuGesture';
 
 vi.mock('react-native-worklets', () => ({
@@ -75,6 +79,7 @@ function setup({
   const gesture = createNativeOrderLineContextMenuGesture({
     frame,
     menuTouchObjectId: shared(''),
+    menuTouchStartY: shared(0),
     onOpen,
     orderDragState,
     sharedViewport: viewport,
@@ -129,10 +134,12 @@ const cancelZone: NativeTradeLineActionZone = {
 };
 
 describe('native order-line context menu long-press', () => {
-  it('holds for the platform long-press and tolerates only tap-sized movement', () => {
+  it('holds for the platform long-press, with room for sideways drift', () => {
     const { gesture } = setup();
     expect(gesture.config.minDuration).toBe(NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS);
-    expect(gesture.config.maxDistance).toBe(NATIVE_TAP_MAX_DISTANCE);
+    expect(gesture.config.maxDistance).toBe(NATIVE_ORDER_LINE_MENU_MAX_TRAVEL);
+    // UIKit's long-press allowableMovement; the vertical limit is enforced on each move.
+    expect(NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL).toBe(10);
   });
 
   // Sam's rule: a long-press acts when the hold threshold is reached, finger still down, never on release.
@@ -344,5 +351,219 @@ describe('native order-line context menu long-press', () => {
         y: centerY,
       }),
     ).toBeNull();
+  });
+});
+
+// TEAL-62: a held finger drifts. The drag starts at once; the hold still wins inside 10 pt of
+// vertical drift, and a menu never amends. A real drag amends exactly as before.
+describe('a hold that drifts, beside the order drag', () => {
+  const dragTouchSequence = () => ({ sequence: expect.any(Number), startedAt: expect.any(Number) });
+  const withDrag = () => {
+    const menu = setup();
+    const commitOrderMove = vi.fn();
+    const drag = createNativeOrderDragGesture({
+      beginOrderMove: vi.fn(),
+      commitOrderMove,
+      frame,
+      orderDragState: menu.orderDragState,
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 100 }]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: menu.tradeLineActionZones,
+      tradeLineRows: menu.tradeLineRows,
+    }) as any;
+    const down = () => {
+      drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
+      const manager = stateManager();
+      menu.gesture.handlers.onTouchesDown(touch(60, centerY), manager);
+      drag.handlers.onBegin({ x: 60, y: centerY });
+      return manager;
+    };
+    /** The finger, `dy` points from where it went down; the drag follows it. */
+    const move = (manager: ReturnType<typeof stateManager>, dy: number, dx = 0) => {
+      menu.gesture.handlers.onTouchesMove(touch(60 + dx, centerY + dy), manager);
+      drag.handlers.onUpdate({ translationY: dy });
+    };
+    const lift = (dy: number) => {
+      drag.handlers.onEnd({ translationX: 0, translationY: dy });
+      drag.handlers.onFinalize({}, true);
+      menu.gesture.handlers.onFinalize();
+    };
+    return { ...menu, drag, commitOrderMove, down, move, lift };
+  };
+
+  it('opens the menu after 9 pt of vertical drift, snaps the line back and sends no amend', () => {
+    const f = withDrag();
+    const manager = f.down();
+    f.move(manager, 9);
+    // The preview moved past the drag's own commit distance: a real 1-tick move, were it a drag.
+    expect(9).toBeGreaterThan(NATIVE_BRACKET_DRAG_THRESHOLD);
+    expect(f.orderDragState.activePrice.value).not.toBe(price);
+    expect(manager.failed).toBe(false);
+
+    f.gesture.handlers.onStart({ x: 60, y: centerY + 9 });
+    expect(f.onOpen).toHaveBeenCalledTimes(1);
+    expect(f.orderDragState.active.value).toBe(false);
+    expect(f.orderDragState.activeObjectId.value).toBe('');
+
+    f.move(manager, 9);
+    f.lift(9);
+    expect(f.commitOrderMove).not.toHaveBeenCalled();
+  });
+
+  it('fails the hold past 10 pt of vertical drift, and the drag amends as before', () => {
+    const f = withDrag();
+    const manager = f.down();
+    f.move(manager, 11);
+    expect(manager.failed).toBe(true);
+    f.lift(11);
+    expect(f.onOpen).not.toHaveBeenCalled();
+    expect(f.commitOrderMove).toHaveBeenCalledTimes(1);
+    expect(f.commitOrderMove).toHaveBeenCalledWith('order-1', expect.any(Number), dragTouchSequence());
+    expect(f.commitOrderMove.mock.calls[0][1]).not.toBe(price);
+  });
+
+  it('rides out jitter under the threshold, then opens the menu with no amend', () => {
+    const f = withDrag();
+    const manager = f.down();
+    for (const dy of [3, -6, 7, -9, 10, -4]) f.move(manager, dy);
+    expect(manager.failed).toBe(false);
+    f.gesture.handlers.onStart({ x: 60, y: centerY - 4 });
+    expect(f.onOpen).toHaveBeenCalledTimes(1);
+    f.lift(-4);
+    expect(f.commitOrderMove).not.toHaveBeenCalled();
+  });
+
+  it('a slow drag that crosses the threshold at 400 ms is a drag', () => {
+    const f = withDrag();
+    const manager = f.down();
+    for (const dy of [2, 4, 6, 8, 10]) f.move(manager, dy);
+    expect(manager.failed).toBe(false);
+    f.move(manager, 12);
+    expect(manager.failed).toBe(true);
+    for (const dy of [20, 30]) f.move(manager, dy);
+    f.lift(30);
+    expect(f.onOpen).not.toHaveBeenCalled();
+    expect(f.commitOrderMove).toHaveBeenCalledTimes(1);
+  });
+
+  it('a release at 300 ms with sub-threshold movement is an ordinary drag end, no menu', () => {
+    const f = withDrag();
+    const manager = f.down();
+    f.move(manager, 8);
+    // The hold never reached its threshold, so onStart never runs.
+    f.lift(8);
+    expect(manager.failed).toBe(false);
+    expect(f.onOpen).not.toHaveBeenCalled();
+    expect(f.commitOrderMove).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores sideways drift within the hold, which moves no order', () => {
+    const f = withDrag();
+    const manager = f.down();
+    f.move(manager, 0, 20);
+    expect(manager.failed).toBe(false);
+  });
+
+  it('opens once per touch, so the host feedback fires once', () => {
+    const f = withDrag();
+    f.down();
+    f.gesture.handlers.onStart({ x: 60, y: centerY });
+    f.gesture.handlers.onStart({ x: 60, y: centerY });
+    expect(f.onOpen).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('native order-line menu double-tap (TEAL-62)', () => {
+  const doubleTapSetup = (rows: NativeTradeLineRow[] = [lineRow()]) => {
+    const onOpen = vi.fn();
+    const orderDragState = createOrderDragState();
+    const tradeLineRows = shared(rows);
+    const tradeLineActionZones = shared<NativeTradeLineActionZone[]>([]);
+    const gesture = createNativeOrderLineMenuDoubleTapGesture({
+      frame,
+      doubleTapObjectId: shared(''),
+      onOpen,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones,
+      tradeLineRows,
+    }) as any;
+    return { gesture, onOpen, orderDragState, tradeLineRows, tradeLineActionZones };
+  };
+  const tapTwice = (gesture: any, x: number, y: number) => {
+    const first = stateManager();
+    gesture.handlers.onTouchesDown(touch(x, y), first);
+    const second = stateManager();
+    if (!first.failed) gesture.handlers.onTouchesDown(touch(x, y), second);
+    return { failed: first.failed || second.failed };
+  };
+
+  it('is two taps, each held to the drag commit distance', () => {
+    const { gesture } = doubleTapSetup();
+    expect(gesture.config.numberOfTaps).toBe(2);
+    expect(gesture.config.maxDistance).toBe(NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL);
+    expect(NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL).toBe(NATIVE_BRACKET_DRAG_THRESHOLD);
+  });
+
+  it('opens the menu once on the label or the line, with no amend and no drag left behind', () => {
+    for (const x of [60, 150]) {
+      const f = doubleTapSetup();
+      const commitOrderMove = vi.fn();
+      const drag = createNativeOrderDragGesture({
+        beginOrderMove: vi.fn(),
+        commitOrderMove,
+        frame,
+        orderDragState: f.orderDragState,
+        orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 100 }]),
+        sharedViewport: viewport,
+        tradeLabelHeight: 18,
+        tradeLineActionZones: f.tradeLineActionZones,
+        tradeLineRows: f.tradeLineRows,
+      }) as any;
+      // Each tap arms the drag on the label; a tap moves less than it commits from.
+      drag.handlers.onTouchesDown(touch(x, centerY), stateManager());
+      drag.handlers.onBegin({ x, y: centerY });
+      drag.handlers.onFinalize({}, false);
+      expect(tapTwice(f.gesture, x, centerY).failed).toBe(false);
+      drag.handlers.onTouchesDown(touch(x, centerY), stateManager());
+      drag.handlers.onBegin({ x, y: centerY });
+      f.gesture.handlers.onEnd({ x, y: centerY }, true);
+      drag.handlers.onEnd({ translationX: 0, translationY: NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL });
+      drag.handlers.onFinalize({}, true);
+      f.gesture.handlers.onFinalize();
+      expect(f.onOpen).toHaveBeenCalledTimes(1);
+      expect(f.onOpen).toHaveBeenCalledWith('order-1', x, centerY);
+      expect(commitOrderMove).not.toHaveBeenCalled();
+      expect(f.orderDragState.activeObjectId.value).toBe('');
+    }
+  });
+
+  it('arms nowhere else: off a line, on a line without menu items, or across two orders', () => {
+    expect(tapTwice(doubleTapSetup().gesture, 140, centerY + 40).failed).toBe(true);
+    expect(tapTwice(doubleTapSetup([lineRow({ contextMenu: undefined })]).gesture, 60, centerY).failed).toBe(true);
+
+    const near = 64_000 - ((centerY + 30 - frame.mainPane.top) / frame.mainPane.height) * 2_000;
+    const two = doubleTapSetup([lineRow(), lineRow({ objectId: 'order-2', price: near })]);
+    two.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    const second = stateManager();
+    two.gesture.handlers.onTouchesDown(touch(60, centerY + 30), second);
+    expect(second.failed).toBe(true);
+  });
+
+  it('opens nothing when the second tap ends on another order than the taps began on', () => {
+    const near = 64_000 - ((centerY + 30 - frame.mainPane.top) / frame.mainPane.height) * 2_000;
+    const f = doubleTapSetup([lineRow(), lineRow({ objectId: 'order-2', price: near })]);
+    expect(tapTwice(f.gesture, 60, centerY).failed).toBe(false);
+    f.gesture.handlers.onEnd({ x: 60, y: centerY + 30 }, true);
+    expect(f.onOpen).not.toHaveBeenCalled();
+  });
+
+  it('opens nothing when the line lost its menu between the taps', () => {
+    const f = doubleTapSetup();
+    expect(tapTwice(f.gesture, 60, centerY).failed).toBe(false);
+    f.tradeLineRows.value = [lineRow({ contextMenu: undefined })];
+    f.gesture.handlers.onEnd({ x: 60, y: centerY }, true);
+    expect(f.onOpen).not.toHaveBeenCalled();
   });
 });

@@ -15,6 +15,7 @@ const captured = vi.hoisted(() => ({
   onOpen: null as null | ((objectId: string, anchorX: number, anchorY: number) => void),
   /** The latest real gesture and the input it was built from: rows, frame and viewport as rendered. */
   gesture: null as null | { handlers: Record<string, (...args: unknown[]) => void> },
+  doubleTap: null as null | { handlers: Record<string, (...args: unknown[]) => void> },
   input: null as
     | null
     | Parameters<
@@ -33,6 +34,13 @@ vi.mock('./interaction/nativeOrderLineContextMenuGesture', async (original) => {
       captured.input = input;
       const gesture = actual.createNativeOrderLineContextMenuGesture(input);
       captured.gesture = gesture as unknown as typeof captured.gesture;
+      return gesture;
+    },
+    createNativeOrderLineMenuDoubleTapGesture: (
+      input: Parameters<typeof actual.createNativeOrderLineMenuDoubleTapGesture>[0],
+    ) => {
+      const gesture = actual.createNativeOrderLineMenuDoubleTapGesture(input);
+      captured.doubleTap = gesture as unknown as typeof captured.doubleTap;
       return gesture;
     },
   };
@@ -242,6 +250,75 @@ it('opens the menu for a long-press on the line itself, as well as its label', a
   act(() => void line.setContextMenuItems([]));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   act(() => captured.onOpen!(label.objectId, label.x1! + 4, y));
+  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(2);
+  line.remove();
+});
+
+// TEAL-62: the hold survives a drifting finger, and a double-tap opens the same menu. Both through
+// the real hit-test and handlers of the full chart; the host hears each open once.
+it('opens the menu from a drifting hold and from a double-tap, each heard once', async () => {
+  const ref = React.createRef<SkiaTealchartHandle>();
+  const onOrderLineContextMenuOpen = vi.fn();
+  render(
+    <SkiaTealchart
+      ref={ref}
+      chartKey="teal-62"
+      symbol="BTCUSDT"
+      interval="1"
+      width={400}
+      height={700}
+      hideLegend
+      showTopBar={false}
+      datafeed={feed()}
+      onOrderLineContextMenuOpen={onOrderLineContextMenuOpen}
+    />,
+  );
+  await waitFor(() => expect(captured.onOpen).not.toBeNull());
+  const line = await act(async () => {
+    const created = await ref.current!.activeChart().createOrderLine();
+    created.setPrice(59_950).setQuantity('1').setText('Limit').setEditable(true).setCancellable(true);
+    created.setContextMenuItems([{ id: 'chase', text: 'Chase this order' }]);
+    created
+      .onMove(() => undefined)
+      .onCancel(() => undefined)
+      .onContextMenuItemClick(() => undefined);
+    return created;
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const { sharedPriceToNativeLineY } = await import('./interaction/nativeTradeLineHitTest');
+  const input = captured.input!;
+  const label = input.tradeLineRows.value.find((row) => row.contextMenu)!;
+  const y = sharedPriceToNativeLineY(label.price, input.sharedViewport, input.frame!);
+  const x = (label.contextMenuX1! + label.x1!) / 2;
+  const manager = () => ({
+    failed: false,
+    fail() {
+      this.failed = true;
+    },
+  });
+
+  // A hold that drifts 9 pt down and back before the threshold.
+  const hold = captured.gesture!.handlers;
+  const holdManager = manager();
+  hold.onTouchesDown({ changedTouches: [{ x, y }], allTouches: [{ x, y }] }, holdManager);
+  for (const dy of [4, 9, 2])
+    hold.onTouchesMove({ changedTouches: [{ x, y: y + dy }], allTouches: [{ x, y: y + dy }] }, holdManager);
+  expect(holdManager.failed).toBe(false);
+  act(() => hold.onStart({ x, y: y + 2 }));
+  hold.onFinalize();
+  expect(await screen.findByRole('button', { name: 'Chase this order' })).toBeTruthy();
+  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
+
+  // A double-tap on the line.
+  const doubleTap = captured.doubleTap!.handlers;
+  for (let tap = 0; tap < 2; tap += 1) {
+    const tapManager = manager();
+    doubleTap.onTouchesDown({ changedTouches: [{ x, y }], allTouches: [{ x, y }] }, tapManager);
+    expect(tapManager.failed).toBe(false);
+  }
+  act(() => doubleTap.onEnd({ x, y }, true));
+  doubleTap.onFinalize();
+  expect(screen.getByRole('button', { name: 'Chase this order' })).toBeTruthy();
   expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(2);
   line.remove();
 });
