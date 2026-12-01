@@ -2,7 +2,7 @@ import React from 'react';
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { AccessibilityInfo, Animated } from 'react-native';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NativeTealchartLoader } from './NativeTealchartLoader';
 import { TEALCHART_LOADER_LAYOUT } from './tealchartLoaderModel';
@@ -50,6 +50,21 @@ describe('NativeTealchartLoader', () => {
 
     act(() => accessibility.setReduceMotion(true));
     expect(running().size).toBe(0);
+  });
+
+  it('keeps a reduced-motion change that lands before the initial query answers', async () => {
+    let answer: (enabled: boolean) => void = () => {};
+    const query = vi
+      .spyOn(accessibility, 'isReduceMotionEnabled')
+      .mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)));
+    render(<NativeTealchartLoader />);
+
+    act(() => accessibility.setReduceMotion(true));
+    await act(async () => answer(false));
+
+    expect(running().size).toBe(0);
+    expect(screen.getByTestId('tealchart-loader-candle-0').getAttribute('data-style')).toContain('"opacity":1');
+    query.mockRestore();
   });
 
   it('is replaced by the error message, and stops animating', async () => {

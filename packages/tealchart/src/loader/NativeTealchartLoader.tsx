@@ -30,14 +30,18 @@ function useReduceMotion(): boolean | undefined {
   const [reduceMotion, setReduceMotion] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     let live = true;
+    // A change event is newer than the initial query, so the query's answer
+    // (or failure) must not overwrite it once one has arrived.
+    let changed = false;
     AccessibilityInfo.isReduceMotionEnabled()
       .then((enabled) => {
-        if (live) setReduceMotion(enabled);
+        if (live && !changed) setReduceMotion(enabled);
       })
       .catch(() => {
-        if (live) setReduceMotion(false);
+        if (live && !changed) setReduceMotion(false);
       });
     const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled: boolean) => {
+      changed = true;
       setReduceMotion(enabled);
     });
     return () => {
