@@ -19,7 +19,7 @@ import type {
   UserDrawingTrendLineExtend,
   UserDrawingZOrderAction,
 } from '../drawings';
-import type { BuiltinIndicator } from '../indicators/builtinIndicators';
+import type { BuiltinIndicator, IndicatorCategory } from '../indicators/builtinIndicators';
 import type { DrawingDragEventOptions } from '../interaction/EventManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
@@ -43,8 +43,9 @@ import type {
 } from '../types';
 import type { IndicatorPaneInfo } from './ChartCore';
 import type { ActiveIndicator } from './ChartLegend';
-import type { LayoutSelectorCallbacks } from './LayoutSelector';
+import type { CustomIndicatorEditorActions } from './IndicatorsModal';
 import type { IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
+import type { LayoutSelectorCallbacks } from './LayoutSelector';
 import type { WebOverlayHostFactory } from './OverlayHost';
 
 import {
@@ -70,8 +71,8 @@ import {
   resolveLeftToolRailMetrics,
   WEB_CHART_CHROME_METRICS,
 } from '../layout/chartGeometry';
-import { getChartStore } from '../state/chartState';
 import { getIndicatorOutputReadouts, resolveIndicatorReadoutSourceIndex } from '../rendering/indicatorOutputReadouts';
+import { getChartStore } from '../state/chartState';
 import { DEFAULT_MARGINS, TIME_AXIS_HEIGHT } from '../types';
 import { AnalysisSelector } from './AnalysisSelector';
 import { ChartCore } from './ChartCore';
@@ -80,13 +81,10 @@ import { ChartSettingsModal } from './ChartSettingsModal';
 import { ChartTopBar } from './ChartTopBar';
 import { applyChromeThemeVars } from './chromeTheme';
 import { div, icons, span } from './dom';
-import { IndicatorPaneLegend } from './IndicatorPaneLegend';
 import { IndicatorDataWindow } from './IndicatorOutputReadouts';
+import { IndicatorPaneLegend } from './IndicatorPaneLegend';
 import { IndicatorSettingsModal } from './IndicatorSettingsModal';
-import type { IndicatorCategory } from '../indicators/builtinIndicators';
-
 import { IndicatorsModal } from './IndicatorsModal';
-import type { CustomIndicatorEditorActions } from './IndicatorsModal';
 
 function resolveUserDrawingTextDecorationLine(style: { textUnderline?: boolean; textLineThrough?: boolean }): string {
   if (style.textUnderline && style.textLineThrough) return 'underline line-through';
@@ -153,6 +151,10 @@ export interface TealchartWidgetUIOptions {
   onSettingsIndicator?: (indicatorId: string) => void;
   /** Callback when indicator is removed */
   onRemoveIndicator?: (indicatorId: string) => void;
+  /** Whether volume bars are currently shown */
+  showVolume?: boolean;
+  /** Callback when volume visibility is toggled */
+  onToggleVolume?: () => void;
   /** Get study input definitions */
   getStudyInputDefinitions?: (studyId: string) => InputDefinition[];
   getStudySourceOptions?: (studyId: string) => { value: string; label: string }[];
@@ -476,6 +478,8 @@ export class TealchartWidgetUI {
       onToggleIndicator: options.onToggleIndicator,
       onSettingsIndicator: (indicatorId) => this.openIndicatorSettings(indicatorId),
       onRemoveIndicator: options.onRemoveIndicator,
+      showVolume: options.showVolume,
+      onToggleVolume: options.onToggleVolume,
     });
     // Use mount() instead of getElement() to trigger onMount/render
     this.legend.mount(this.chartArea);
@@ -766,17 +770,29 @@ export class TealchartWidgetUI {
     const bars = this.chartCore?.getBars() ?? [];
     this.readoutSourceIndex = resolveIndicatorReadoutSourceIndex(bars, this.readoutTime);
     const readouts = getIndicatorOutputReadouts({
-      plots: this.chartCore?.getPlots() ?? [], totalBarCount: bars.length, sourceIndex: this.readoutSourceIndex,
-      indicatorPaneInfo: this.currentIndicatorPaneInfo, pricePrecision: this.options.renderOptions?.pricePrecision,
+      plots: this.chartCore?.getPlots() ?? [],
+      totalBarCount: bars.length,
+      sourceIndex: this.readoutSourceIndex,
+      indicatorPaneInfo: this.currentIndicatorPaneInfo,
+      pricePrecision: this.options.renderOptions?.pricePrecision,
     });
-    if (readouts.length === this.indicatorReadouts.length && readouts.every((entry, index) => {
-      const previous = this.indicatorReadouts[index];
-      return entry.plotId === previous.plotId && entry.scriptId === previous.scriptId
-        && entry.title === previous.title && entry.color === previous.color
-        && entry.statusLine === previous.statusLine && entry.dataWindow === previous.dataWindow
-        && entry.values.length === previous.values.length
-        && entry.values.every((value, valueIndex) => value === previous.values[valueIndex]);
-    })) return;
+    if (
+      readouts.length === this.indicatorReadouts.length &&
+      readouts.every((entry, index) => {
+        const previous = this.indicatorReadouts[index];
+        return (
+          entry.plotId === previous.plotId &&
+          entry.scriptId === previous.scriptId &&
+          entry.title === previous.title &&
+          entry.color === previous.color &&
+          entry.statusLine === previous.statusLine &&
+          entry.dataWindow === previous.dataWindow &&
+          entry.values.length === previous.values.length &&
+          entry.values.every((value, valueIndex) => value === previous.values[valueIndex])
+        );
+      })
+    )
+      return;
     this.indicatorReadouts = readouts;
     this.legend?.setPlotReadouts(this.indicatorReadouts);
     for (const legend of this.indicatorPaneLegends.values()) legend.setPlotReadouts(this.indicatorReadouts);
@@ -1129,6 +1145,9 @@ export class TealchartWidgetUI {
     this.topBar?.setRenderOptions(this.options.renderOptions);
     this.chartCore?.setRenderOptions(options);
     this.legend?.setPricePrecision(this.options.renderOptions.pricePrecision);
+    if ('showVolume' in options) {
+      this.legend?.setShowVolume(Boolean(this.options.renderOptions.showVolume));
+    }
     this.refreshIndicatorReadouts();
   }
 

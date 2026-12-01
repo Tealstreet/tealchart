@@ -1,9 +1,8 @@
+import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
-
-import type { ChartChromeMetrics } from '../layout/chartGeometry';
 
 import {
   computeTopLeftLegendRect,
@@ -13,8 +12,8 @@ import {
   WEB_CHART_CHROME_METRICS,
 } from '../layout/chartGeometry';
 import { formatPriceWithPrecision } from '../state/chartState';
-import { safeToFixed } from '../utils/safeNumber';
 import { formatPriceByMagnitude } from '../utils/priceFormatters';
+import { safeToFixed } from '../utils/safeNumber';
 import { Component } from './Component';
 import { button, div, icons, span } from './dom';
 import { createIndicatorStatusValues, updateIndicatorStatusValues } from './IndicatorOutputReadouts';
@@ -59,6 +58,10 @@ export interface ChartLegendOptions extends ComponentOptions {
   onToggleIndicator?: (indicatorId: string) => void;
   onSettingsIndicator?: (indicatorId: string) => void;
   onRemoveIndicator?: (indicatorId: string) => void;
+  /** Whether volume bars are currently shown */
+  showVolume?: boolean;
+  /** Callback when volume visibility is toggled */
+  onToggleVolume?: () => void;
 }
 
 interface ChartLegendState {
@@ -282,6 +285,11 @@ export class ChartLegend extends Component<ChartLegendState> {
 
   private plotReadouts: readonly IndicatorOutputReadout[] = [];
 
+  // Cached volume row elements for efficient toggle updates
+  private volumeRow: HTMLElement | null = null;
+  private volumeActions: HTMLElement | null = null;
+  private volumeEyeBtn: HTMLElement | null = null;
+
   constructor(options: ChartLegendOptions) {
     super('div', {
       latestBar: null,
@@ -330,6 +338,12 @@ export class ChartLegend extends Component<ChartLegendState> {
     if (avoidLeftTools === Boolean(this.options.avoidLeftTools)) return;
     this.options.avoidLeftTools = avoidLeftTools;
     this.applyPosition();
+  }
+
+  setShowVolume(showVolume: boolean): void {
+    if (showVolume === Boolean(this.options.showVolume)) return;
+    this.options.showVolume = showVolume;
+    this.updateVolumeRow();
   }
 
   setChromeMetrics(chromeMetrics: ChartChromeMetrics): void {
@@ -540,23 +554,26 @@ export class ChartLegend extends Component<ChartLegendState> {
       const isUp = bar.close >= bar.open;
 
       // Create OHLC items and cache the value elements for fast updates
-      const { container: openContainer, valueEl: openEl, textNode: openText } = this.createOHLCItemWithRef(
-        'O',
-        this.formatPrice(bar.open),
-      );
-      const { container: highContainer, valueEl: highEl, textNode: highText } = this.createOHLCItemWithRef(
-        'H',
-        this.formatPrice(bar.high),
-      );
-      const { container: lowContainer, valueEl: lowEl, textNode: lowText } = this.createOHLCItemWithRef(
-        'L',
-        this.formatPrice(bar.low),
-      );
-      const { container: closeContainer, valueEl: closeEl, textNode: closeText } = this.createOHLCItemWithRef(
-        'C',
-        this.formatPrice(bar.close),
-        isUp,
-      );
+      const {
+        container: openContainer,
+        valueEl: openEl,
+        textNode: openText,
+      } = this.createOHLCItemWithRef('O', this.formatPrice(bar.open));
+      const {
+        container: highContainer,
+        valueEl: highEl,
+        textNode: highText,
+      } = this.createOHLCItemWithRef('H', this.formatPrice(bar.high));
+      const {
+        container: lowContainer,
+        valueEl: lowEl,
+        textNode: lowText,
+      } = this.createOHLCItemWithRef('L', this.formatPrice(bar.low));
+      const {
+        container: closeContainer,
+        valueEl: closeEl,
+        textNode: closeText,
+      } = this.createOHLCItemWithRef('C', this.formatPrice(bar.close), isUp);
 
       ohlcGroup.appendChild(openContainer);
       ohlcGroup.appendChild(highContainer);
@@ -599,9 +616,68 @@ export class ChartLegend extends Component<ChartLegendState> {
 
     this.el.appendChild(mainRow);
 
+    // Volume row (eye toggle only, no settings/trash)
+    if (this.options.onToggleVolume) {
+      this.el.appendChild(this.createVolumeRow());
+    }
+
     // Note: Indicator list is rendered separately via updateIndicatorList()
     // which is called from setIndicators() when indicators change.
     // This avoids re-rendering the indicator list on every bar update.
+  }
+
+  private createVolumeRow(): HTMLElement {
+    const isVisible = this.options.showVolume !== false;
+
+    const row = div({
+      style: {
+        ...styles.indicatorRow,
+        opacity: isVisible ? '1' : '0.5',
+      },
+    });
+
+    row.appendChild(span({ text: 'Vol', style: styles.indicatorName }));
+
+    const actions = div({
+      style: {
+        ...styles.indicatorActions,
+        opacity: '0',
+      },
+    });
+
+    const eyeBtn = this.createIconButton(
+      isVisible ? icons.eye(14) : icons.eyeOff(14),
+      isVisible ? 'Hide volume' : 'Show volume',
+      () => this.options.onToggleVolume?.(),
+    );
+    actions.appendChild(eyeBtn);
+    row.appendChild(actions);
+
+    row.addEventListener('mouseenter', () => {
+      actions.style.opacity = '1';
+    });
+    row.addEventListener('mouseleave', () => {
+      actions.style.opacity = '0';
+    });
+
+    this.volumeRow = row;
+    this.volumeActions = actions;
+    this.volumeEyeBtn = eyeBtn;
+
+    return row;
+  }
+
+  private updateVolumeRow(): void {
+    if (!this.volumeRow || !this.volumeEyeBtn) return;
+    const isVisible = this.options.showVolume !== false;
+    this.volumeRow.style.opacity = isVisible ? '1' : '0.5';
+    const newBtn = this.createIconButton(
+      isVisible ? icons.eye(14) : icons.eyeOff(14),
+      isVisible ? 'Hide volume' : 'Show volume',
+      () => this.options.onToggleVolume?.(),
+    );
+    this.volumeEyeBtn.replaceWith(newBtn);
+    this.volumeEyeBtn = newBtn;
   }
 
   private createOHLCItem(label: string, value: string, isUp?: boolean): HTMLElement {
