@@ -6,6 +6,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
+import { clearChartStoreCache } from '../state/chartState';
 
 // TEAL-78: the native chart shows tealchart's loader while its first history is
 // in flight, drops it on the first drawn bars, and shows the failure notice in
@@ -41,6 +42,7 @@ vi.mock('./TealscriptWebViewWorkerHost', () => ({
 
 afterEach(() => {
   cleanup();
+  clearChartStoreCache();
   drawn.frames.length = 0;
 });
 
