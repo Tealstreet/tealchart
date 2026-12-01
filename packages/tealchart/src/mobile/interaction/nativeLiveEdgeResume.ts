@@ -1,5 +1,7 @@
 import type { Bar, Viewport } from '../../types';
 
+import { DEFAULT_LIVE_EDGE_RIGHT_MARGIN, resolveLiveEdgeRightMargin } from '../../viewport/liveEdge';
+
 /**
  * How long after a return to the foreground the chart keeps checking whether the
  * newest bar is off screen. It covers the live-gap backfill's retry budget
@@ -7,10 +9,15 @@ import type { Bar, Viewport } from '../../types';
  */
 export const NATIVE_REFOCUS_RECENTRE_WINDOW_MS = 150_000;
 
-/** The same width with the newest bar at its horizontal centre; null with no bars. */
-export function centreNativeViewportOnNewestBar(viewport: Viewport, bars: readonly Bar[]): Viewport | null {
+/** The same width with the newest bar `rightMargin` of it from the right edge; null with no bars. */
+export function placeNativeViewportOnNewestBar(
+  viewport: Viewport,
+  bars: readonly Bar[],
+  rightMargin: number = DEFAULT_LIVE_EDGE_RIGHT_MARGIN,
+): Viewport | null {
   const last = bars[bars.length - 1];
   if (!last) return null;
-  const halfSpan = (viewport.endTime - viewport.startTime) / 2;
-  return { ...viewport, startTime: last.time - halfSpan, endTime: last.time + halfSpan };
+  const span = viewport.endTime - viewport.startTime;
+  const endTime = last.time + span * resolveLiveEdgeRightMargin(rightMargin);
+  return { ...viewport, startTime: endTime - span, endTime };
 }

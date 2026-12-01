@@ -300,6 +300,12 @@ export interface SkiaTealchartProps {
   onUserDrawingStateChange?: (state: UserDrawingState) => void;
   realtimeUpdateThrottleMs?: number;
   resizeFreeze?: boolean;
+  /**
+   * Share of the plot left empty right of the newest candle when the chart places it:
+   * first load, a return from the background, a cold launch's layout. 0.5 (centred)
+   * when unset; clamped to [0, 0.9] (TEAL-145).
+   */
+  liveEdgeRightMargin?: number;
 }
 
 function resolveNativeContextMenuRenderResult(
@@ -343,6 +349,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onUserDrawingStateChange,
     realtimeUpdateThrottleMs,
     resizeFreeze = false,
+    liveEdgeRightMargin,
     chartKey: propChartKey,
     uiPreferencesStorage,
     save_load_adapter,
@@ -1258,6 +1265,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     frame,
     interval,
     isLoading,
+    liveEdgeRightMargin,
     loadedBarsInterval,
     onRequestMoreBars: requestMoreBars,
     onViewportChange: handleNativeViewportChangeForLayout,

@@ -58,11 +58,28 @@ export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState
   };
 }
 
-/** `visibleBarCount` candles with the newest at the horizontal centre and a fitted axis (AGT-104). */
-export function createCentredViewScale(visibleBarCount: number): ViewScaleState {
+/**
+ * Share of the plot left empty right of the newest candle when the chart places it
+ * (first load, refocus, last-resort recentre). Centred by default (AGT-104); a host
+ * can shrink it (TEAL-145).
+ */
+export const DEFAULT_LIVE_EDGE_RIGHT_MARGIN = 0.5;
+const MAX_LIVE_EDGE_RIGHT_MARGIN = 0.9;
+
+/** A host's margin clamped to [0, 0.9]; anything not a finite number is the default. */
+export function resolveLiveEdgeRightMargin(rightMargin: number | undefined): number {
+  if (rightMargin === undefined || !Number.isFinite(rightMargin)) return DEFAULT_LIVE_EDGE_RIGHT_MARGIN;
+  return Math.min(MAX_LIVE_EDGE_RIGHT_MARGIN, Math.max(0, rightMargin));
+}
+
+/** `visibleBarCount` candles with the newest `rightMargin` of the width from the right edge and a fitted axis. */
+export function createNewestCandleViewScale(
+  visibleBarCount: number,
+  rightMargin: number = DEFAULT_LIVE_EDGE_RIGHT_MARGIN,
+): ViewScaleState {
   return {
     visibleBarCount,
-    rightOffsetBars: visibleBarCount / 2,
+    rightOffsetBars: visibleBarCount * resolveLiveEdgeRightMargin(rightMargin),
     pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
     pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
   };
@@ -146,9 +163,10 @@ export function resolveMarketSwitchViewScale(
   placement: MarketSwitchPlacement,
   bars: readonly Bar[],
   intervalMs: number,
+  rightMargin: number = DEFAULT_LIVE_EDGE_RIGHT_MARGIN,
 ): ViewScaleState {
   const { rightEdge, visibleBarCount } = placement;
-  const centred = createCentredViewScale(visibleBarCount);
+  const centred = createNewestCandleViewScale(visibleBarCount, rightMargin);
   if (rightEdge.kind === 'newest') return { ...centred, rightOffsetBars: rightEdge.offsetBars };
   const newest = bars[bars.length - 1];
   const earliest = bars[0];

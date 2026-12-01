@@ -45,6 +45,7 @@ function shared<T>(value: T) {
 interface Props {
   bars: Bar[];
   interval: string;
+  liveEdgeRightMargin?: number;
 }
 
 function renderRuntime(initial: Props) {
@@ -57,6 +58,7 @@ function renderRuntime(initial: Props) {
         frame: { contentWidth: 300, dimensions: { width: 360, height: 400 } },
         interval: props.interval,
         isLoading: false,
+        liveEdgeRightMargin: props.liveEdgeRightMargin,
         loadedBarsInterval: props.interval,
         onViewportChange: vi.fn(),
         onRequestMoreBars: vi.fn(),
@@ -228,5 +230,43 @@ describe('native first load centres the newest candle (AGT-104, AGT-148)', () =>
 
     expect(result.current.viewport.startTime).toBe(historyWindow.startTime);
     expect(result.current.viewport.endTime).toBe(historyWindow.endTime);
+  });
+});
+
+// TEAL-145: a tester found the centred first load left too much empty chart on a
+// phone. The host can move the newest candle toward the right edge; centred stays
+// the default.
+describe('native placement honours liveEdgeRightMargin (TEAL-145)', () => {
+  const liveBars = makeBars(1_300, NOW, 54_000, 60_100);
+  const newest = liveBars[liveBars.length - 1]!.time;
+  const rightShare = (viewport: Viewport) => (viewport.endTime - newest) / (viewport.endTime - viewport.startTime);
+
+  it('opens with the newest candle at the margin', () => {
+    const { result, rerender } = renderRuntime({ bars: [], interval: '1', liveEdgeRightMargin: 0.15 });
+    act(() => rerender({ bars: liveBars, interval: '1', liveEdgeRightMargin: 0.15 }));
+
+    expect(rightShare(result.current.viewport)).toBeCloseTo(0.15, 3);
+  });
+
+  it('places a cold-launch layout at the margin, keeping its zoom', () => {
+    const { result } = renderRuntime({ bars: liveBars, interval: '1', liveEdgeRightMargin: 0.1 });
+    const savedWindow: Viewport = { startTime: NOW - 10 * HOUR, endTime: NOW - 8 * HOUR, priceMin: 1, priceMax: 2 };
+    act(() => {
+      result.current.applyNativeViewport(savedWindow, {
+        autoScaleEnabled: true,
+        centreNewestBar: { interval: '1' },
+        fitPriceToBars: true,
+      });
+    });
+
+    expect(rightShare(result.current.viewport)).toBeCloseTo(0.1, 3);
+    expect(result.current.viewport.endTime - result.current.viewport.startTime).toBeCloseTo(2 * HOUR, 3);
+  });
+
+  it('falls back to centred for a margin that is not a number', () => {
+    const { result, rerender } = renderRuntime({ bars: [], interval: '1', liveEdgeRightMargin: Number.NaN });
+    act(() => rerender({ bars: liveBars, interval: '1', liveEdgeRightMargin: Number.NaN }));
+
+    expect(rightShare(result.current.viewport)).toBeCloseTo(0.5, 3);
   });
 });
