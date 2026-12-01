@@ -1,26 +1,30 @@
 /**
  * The chart loader's look, shared by the web (`TealchartLoader`) and native
- * (`NativeTealchartLoader`) painters so both draw the same skeleton on the same
+ * (`NativeTealchartLoader`) painters so both draw the same candles on the same
  * clock. Pure data: no DOM, no React Native, no timers.
  *
- * The skeleton is a faint price axis, time axis and grid with a short run of
- * candles that draw in left to right, hold, and fade out left to right.
+ * The loader is a short run of candles, with no axes or grid, that draw in
+ * left to right, hold, and fade out left to right.
  */
 
 import type { ChartChromeTheme } from '../chromeTheme';
 import type { RenderOptions } from '../types';
 
-import { resolveChartChromeTheme, withChromeAlpha } from '../chromeTheme';
+import { resolveChartChromeTheme } from '../chromeTheme';
 
 export const TEALCHART_LOADER_LABEL = 'Loading chart';
 
-/** Skeleton coordinates are in this box; painters scale it to fit. */
-export const TEALCHART_LOADER_VIEWBOX = { width: 120, height: 64 } as const;
+/** Candle coordinates are in this box; painters scale it to fit. */
+export const TEALCHART_LOADER_VIEWBOX = { width: 100, height: 36 } as const;
 
-const PLOT = { left: 6, right: 104, top: 6, bottom: 54 } as const;
+/** Rendered width of the view box: a share of the host, capped in px. */
+export const TEALCHART_LOADER_SIZE = { widthPercent: 32, maxWidth: 160 } as const;
+
+const PLOT_TOP = 2;
+const PLOT_BOTTOM = TEALCHART_LOADER_VIEWBOX.height - 2;
 const CANDLE_BODY_WIDTH = 6;
 
-/** Normalised OHLC (0 = plot bottom, 1 = plot top) for a gentle climb. */
+/** Relative OHLC for a gentle climb; the layout stretches it to fill the plot. */
 const CANDLE_SHAPES: ReadonlyArray<{ open: number; close: number; high: number; low: number }> = [
   { open: 0.3, close: 0.42, high: 0.48, low: 0.24 },
   { open: 0.42, close: 0.36, high: 0.46, low: 0.3 },
@@ -39,27 +43,22 @@ export interface TealchartLoaderCandle {
   wick: { x: number; y1: number; y2: number };
 }
 
-export interface TealchartLoaderLine {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
 export interface TealchartLoaderLayout {
-  axes: TealchartLoaderLine[];
-  grid: TealchartLoaderLine[];
   candles: TealchartLoaderCandle[];
 }
 
+// The wicks' full range spans the plot, so the candles sit centred in the view box.
+const LOWEST = Math.min(...CANDLE_SHAPES.map((shape) => shape.low));
+const HIGHEST = Math.max(...CANDLE_SHAPES.map((shape) => shape.high));
+
 function plotY(value: number): number {
-  return PLOT.bottom - value * (PLOT.bottom - PLOT.top);
+  return PLOT_BOTTOM - ((value - LOWEST) / (HIGHEST - LOWEST)) * (PLOT_BOTTOM - PLOT_TOP);
 }
 
 function buildLayout(): TealchartLoaderLayout {
-  const step = (PLOT.right - PLOT.left) / CANDLE_SHAPES.length;
+  const step = TEALCHART_LOADER_VIEWBOX.width / CANDLE_SHAPES.length;
   const candles = CANDLE_SHAPES.map((shape, index) => {
-    const centre = PLOT.left + step * (index + 0.5);
+    const centre = step * (index + 0.5);
     const top = plotY(Math.max(shape.open, shape.close));
     const bottom = plotY(Math.min(shape.open, shape.close));
     return {
@@ -68,16 +67,7 @@ function buildLayout(): TealchartLoaderLayout {
       wick: { x: centre, y1: plotY(shape.high), y2: plotY(shape.low) },
     };
   });
-  const priceAxisX = PLOT.right + 4;
-  const timeAxisY = PLOT.bottom + 4;
-  return {
-    axes: [
-      { x1: PLOT.left, y1: timeAxisY, x2: priceAxisX, y2: timeAxisY },
-      { x1: priceAxisX, y1: PLOT.top, x2: priceAxisX, y2: timeAxisY },
-    ],
-    grid: [0.25, 0.5, 0.75].map((level) => ({ x1: PLOT.left, y1: plotY(level), x2: PLOT.right, y2: plotY(level) })),
-    candles,
-  };
+  return { candles };
 }
 
 export const TEALCHART_LOADER_LAYOUT: TealchartLoaderLayout = buildLayout();
@@ -134,20 +124,16 @@ export function tealchartLoaderKeyframes(index: number): TealchartLoaderKeyframe
 }
 
 export interface TealchartLoaderColors {
-  axis: string;
-  grid: string;
   candle: string;
   text: string;
 }
 
 /**
- * Monochrome, from the chart's own text tokens, so the skeleton reads as a
+ * Monochrome, from the chart's own text tokens, so the candles reads as a
  * neutral loader (not buy/sell colour) and follows light and dark themes.
  */
 export function resolveTealchartLoaderColors(theme: ChartChromeTheme): TealchartLoaderColors {
   return {
-    axis: withChromeAlpha(theme.textColor, 0.22),
-    grid: withChromeAlpha(theme.textColor, 0.08),
     candle: theme.tertiaryTextColor,
     text: theme.mutedTextColor,
   };
