@@ -27,8 +27,8 @@ import { TealchartRenderer } from '../../TealchartRenderer';
 import {
   applyLayoutSavedPrice,
   captureMarketSwitchPlacement,
-  createCentredViewScale,
   createLayoutPlacement,
+  createNewestCandleViewScale,
   followLiveEdge,
   isViewportAtLiveEdge,
   resolveMarketSwitchViewScale,
@@ -43,7 +43,7 @@ import {
   fitNativeRestoredViewportPrice,
   getNativeVisibleBarsBoundingBox,
 } from './nativeAutoScale';
-import { centreNativeViewportOnNewestBar, NATIVE_REFOCUS_RECENTRE_WINDOW_MS } from './nativeLiveEdgeResume';
+import { NATIVE_REFOCUS_RECENTRE_WINDOW_MS, placeNativeViewportOnNewestBar } from './nativeLiveEdgeResume';
 import { resetNativeViewportGestureActiveFlags, syncNativeViewportGestureMetrics } from './nativeViewportGestureState';
 import {
   applyNativeViewportSync,
@@ -68,6 +68,8 @@ export interface NativeViewportRuntimeInput {
   interval: string;
   isLoading: boolean;
   loadedBarsInterval: string;
+  /** Share of the plot right of the newest candle wherever the chart places it; centred when unset (TEAL-145). */
+  liveEdgeRightMargin?: number;
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   onViewportChange?: (viewport: Viewport) => void;
   panActive: SharedValue<boolean>;
@@ -86,8 +88,8 @@ export interface NativeViewportRuntimeInput {
 export interface NativeApplyViewportOptions {
   /**
    * A cold launch's layout (AGT-104, AGT-148): keep only the saved zoom, measured
-   * in bars at the layout's own interval, and open centred on the newest bar,
-   * auto-owned. A stale saved window never wins over the newest candle.
+   * in bars at the layout's own interval, and open on the newest bar (centred unless
+   * `liveEdgeRightMargin` says otherwise), auto-owned. A stale saved window never wins over the newest candle.
    */
   centreNewestBar?: { interval: string };
   /** The layout's own auto-scale setting, which the store has not applied yet during a restore. */
@@ -245,18 +247,20 @@ export function restoreNativeDataLoadViewport({
   dataKey,
   interval,
   pending,
+  rightMargin,
 }: {
   autoScaleEnabled?: boolean;
   bars: readonly Bar[];
   dataKey: string;
   interval: string;
   pending: NativeDataLoadViewScaleCapture | null;
+  rightMargin?: number;
 }): Viewport | null {
   if (!pending || pending.dataKey !== dataKey || bars.length === 0) return null;
   if (Object.is(pending.sourceBars, bars)) return null;
   const intervalMs = intervalToMs(interval);
   if (!('marketSwitch' in pending)) return restoreViewport(pending.viewScale, [...bars], intervalMs);
-  const viewScale = resolveMarketSwitchViewScale(pending.marketSwitch, bars, intervalMs);
+  const viewScale = resolveMarketSwitchViewScale(pending.marketSwitch, bars, intervalMs, rightMargin);
   return applyLayoutSavedPrice(
     restoreViewport(viewScale, [...bars], intervalMs),
     pending.marketSwitch,
@@ -328,6 +332,7 @@ export function useNativeViewportRuntime({
   interval,
   isLoading,
   loadedBarsInterval,
+  liveEdgeRightMargin,
   onRequestMoreBars,
   onViewportChange,
   panActive,
@@ -386,17 +391,17 @@ export function useNativeViewportRuntime({
   );
   const viewportBars = barsMatchRequestedData ? bars : EMPTY_NATIVE_VIEWPORT_BARS;
   const autoViewport = useMemo(() => normalizeNativeViewport(null, viewportBars), [viewportBars]);
-  // A first load opens on the default zoom with the newest candle centred (AGT-104).
+  // A first load opens on the default zoom with the newest candle placed (AGT-104, TEAL-145).
   // `autoViewport` stays the reset target.
   const firstLoadViewport = useMemo(() => {
     if (!autoViewport || viewportBars.length === 0) return autoViewport;
     const intervalMs = intervalToMs(interval) || 1;
     return restoreViewport(
-      createCentredViewScale((autoViewport.endTime - autoViewport.startTime) / intervalMs),
+      createNewestCandleViewScale((autoViewport.endTime - autoViewport.startTime) / intervalMs, liveEdgeRightMargin),
       [...viewportBars],
       intervalMs,
     );
-  }, [autoViewport, interval, viewportBars]);
+  }, [autoViewport, interval, liveEdgeRightMargin, viewportBars]);
   const pendingDataLoadViewport = useMemo(
     () =>
       restoreNativeDataLoadViewport({
@@ -405,8 +410,9 @@ export function useNativeViewportRuntime({
         dataKey,
         interval,
         pending: pendingDataLoadViewScale,
+        rightMargin: liveEdgeRightMargin,
       }),
-    [autoScaleEnabled, dataKey, interval, pendingDataLoadViewScale, viewportBars],
+    [autoScaleEnabled, dataKey, interval, liveEdgeRightMargin, pendingDataLoadViewScale, viewportBars],
   );
 
   const autoScaleBars = useMemo(() => createNativeAutoScaleBars(viewportBars), [viewportBars]);
@@ -924,8 +930,9 @@ export function useNativeViewportRuntime({
           dataKey: createNativeViewportDataKey(symbol, centreNewestBar.interval),
           liveEdge: true,
           sourceBars: NATIVE_LAYOUT_RESTORE_SOURCE_BARS,
-          viewScale: createCentredViewScale(
+          viewScale: createNewestCandleViewScale(
             (nextViewport.endTime - nextViewport.startTime) / (intervalToMs(centreNewestBar.interval) || 1),
+            liveEdgeRightMargin,
           ),
         });
         return true;
@@ -1039,6 +1046,7 @@ export function useNativeViewportRuntime({
     [
       autoScaleBars,
       autoViewport,
+      liveEdgeRightMargin,
       onRequestMoreBars,
       onViewportChange,
       panActive,
@@ -1088,14 +1096,15 @@ export function useNativeViewportRuntime({
     if (viewportOwnershipRef.current.nativeViewportOwned || pendingDataLoadViewport) return;
     if (!barsMatchRequestedData || isLoading || !hasDataViewport) return;
     if (isViewportAtLiveEdge(viewport, viewportBars)) return;
-    const centred = centreNativeViewportOnNewestBar(viewport, viewportBars);
-    if (centred) applyNativeViewport(centred, { fitPriceToBars: true, neverDeferPriceFit: true });
+    const placed = placeNativeViewportOnNewestBar(viewport, viewportBars, liveEdgeRightMargin);
+    if (placed) applyNativeViewport(placed, { fitPriceToBars: true, neverDeferPriceFit: true });
   }, [
     applyNativeViewport,
     barsMatchRequestedData,
     dataKey,
     hasDataViewport,
     isLoading,
+    liveEdgeRightMargin,
     pendingDataLoadViewport,
     refocusEpoch,
     viewport,
