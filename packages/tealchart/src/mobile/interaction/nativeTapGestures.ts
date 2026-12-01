@@ -32,6 +32,7 @@ import {
 } from './nativeCrosshairContextMenu';
 import { isNativeGestureControlPoint, isNativeReservedControlPoint } from './nativeGestureControlZones';
 import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
+import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuGesture';
 import {
   isNativeResetViewButtonTap,
   isNativeResetViewTapWithinTolerance,
@@ -357,6 +358,23 @@ export function createNativePaneMaximizeTapGesture({
         // onEnd below briefly suppresses that JS-thread fallback so it cannot
         // repaint the crosshair after the pane has been maximized.
         if (outcome.kind !== 'crosshair' && outcome.kind !== 'drawingThenCrosshair') {
+          stateManager.fail();
+          return;
+        }
+        // A double-tap on an order line with a menu opens the menu (TEAL-62); off one, this keeps it.
+        if (
+          findNativeOrderLineContextMenuRow({
+            controlZones,
+            frame,
+            resetViewVisible,
+            rows: tradeLineRows.value,
+            sharedViewport,
+            tradeLabelHeight,
+            tradeLineActionZones: tradeLineActionZones.value,
+            x: touch.x,
+            y: touch.y,
+          })
+        ) {
           stateManager.fail();
           return;
         }

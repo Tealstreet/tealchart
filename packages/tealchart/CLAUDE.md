@@ -1310,9 +1310,23 @@ claimed by `EventManager.onTradingLineContextMenu` before the chart menu, hit
 through `PriceLineManager.getOrderLineIdAtPoint`, shown by the keyboard-driven
 `ContextMenu`; a line without items still gets the chart menu. Native: a 500ms
 long-press anywhere on the line (`row.contextMenuX1..X2`, label included, as
-web's row hit rect) runs simultaneously with the order drag; moving past tap
-distance fails it, and opening it retires that touch's drag so the order cannot
-move afterwards. Taps and drags still hit the label box only; a label, price
+web's row hit rect) runs simultaneously with the order drag, which still starts
+at once. Only vertical drift past 10 pt (`NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL`,
+UIKit's `allowableMovement`) fails it, with 24 pt sideways; the old 8 pt in any
+direction almost never held, so a hold read as a drag (TEAL-62). Opening it
+retires that touch's drag: the line snaps back and nothing can amend afterwards.
+A double-tap on the same hit area opens the same menu beside the single tap,
+which still acts at once. Each tap is held to 5 pt from its OWN touch-down (RNGH's
+`maxDistance` runs from the first tap's). That alone cannot stop an amend: the pan
+restarts its translation where it activates, so a wobbling tap can report more.
+So while the touches are a double-tap candidate the line is claimed
+(`menuTapClaim`) and the order drag commits nothing while any claim is set (a
+menu-only order drawn over an editable one is claimed while the editable one is
+dragged), whichever `onEnd` runs first; a real drag travels past the tap bound, which drops the claim, and
+commits as before. A recognized double-tap retires the drag before it re-reads
+the line, so a line that moved or lost its menu mid-press cannot free the wobble
+once finalize drops the claim. A cancelled pan (`onEnd` with `success` false, as
+a second finger delivers) never commits an order or TP/SL move. The pane-maximize double-tap stands down on a menu line. Taps and drags still hit the label box only; a label, price
 tag or action button under the finger keeps the point. Only the label opening
 it was a live bug: a finger lands on the line, and nothing happened. It opens at
 activation (`onStart`, 500ms, finger still down), never on release, and only

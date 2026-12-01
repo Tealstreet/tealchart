@@ -74,6 +74,13 @@ export interface NativeOrderDragGestureInput {
   frame: NativeChartFrame | null;
   orderDragState: NativeOrderDragInteractionState;
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
+  /**
+   * The order line a menu double-tap is still a candidate on (TEAL-62), '' when none. While it
+   * is set, on this drag's order or a menu-only one drawn over it, the drag never commits: a
+   * tap's wobble can carry the pan's translation, which restarts at activation, past the
+   * commit distance.
+   */
+  menuTapClaim?: SharedValue<string>;
   sharedViewport: NativeViewportSharedValues;
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
@@ -89,6 +96,7 @@ export function createNativeOrderDragGesture({
   frame,
   orderDragState,
   orderDragZones,
+  menuTapClaim,
   sharedViewport,
   tradeLabelHeight,
   tradeLineActionZones,
@@ -188,13 +196,16 @@ export function createNativeOrderDragGesture({
       if (!hasNativeOrderTouchState(orderDragState)) return;
       updateNativeOrderDragState(orderDragState, event.translationY);
     })
-    .onEnd((event) => {
-      if (!hasNativeOrderTouchState(orderDragState)) {
+    .onEnd((event, success) => {
+      // A cancelled pan (a second finger, the system) ends with success false and never moves the order.
+      if (!success || !hasNativeOrderTouchState(orderDragState)) {
         clearNativeOrderDragState(orderDragState);
         return;
       }
       const payload = getNativeOrderDragCommit(orderDragState, event.translationY);
-      if (!payload) {
+      // Any claim stops the commit: the drag is one finger, so the claim is this touch's, and the
+      // double-tap may have claimed a menu-only order drawn over the editable one dragged here.
+      if (!payload || (menuTapClaim && menuTapClaim.value !== '')) {
         clearNativeOrderDragState(orderDragState);
         return;
       }
@@ -327,8 +338,10 @@ export function createNativeBracketDragGesture({
     .onUpdate((event) => {
       updateNativeBracketDragState(bracketDragInteractionState, event.translationX, event.translationY);
     })
-    .onEnd((event) => {
-      const payload = getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY);
+    .onEnd((event, success) => {
+      const payload = success
+        ? getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY)
+        : null;
       if (!payload) {
         clearNativeBracketDragState(bracketDragInteractionState);
         return;

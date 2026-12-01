@@ -15,6 +15,7 @@ interface NativeChartGestureInput {
   leftToolRailToggleTapGesture: GestureType;
   orderDragGesture: GestureType;
   orderLineContextMenuGesture: GestureType;
+  orderLineMenuDoubleTapGesture: GestureType;
   overlayActionTapGesture: GestureType;
   paneMaximizeTapGesture: GestureType;
   priceAxisResetTapGesture: GestureType;
@@ -35,6 +36,7 @@ export function createNativeChartGesture({
   leftToolRailToggleTapGesture,
   orderDragGesture,
   orderLineContextMenuGesture,
+  orderLineMenuDoubleTapGesture,
   overlayActionTapGesture,
   paneMaximizeTapGesture,
   priceAxisResetTapGesture,
@@ -54,6 +56,8 @@ export function createNativeChartGesture({
     orderDragGesture,
     // Beside the drag, not racing it: see createNativeOrderLineContextMenuGesture.
     orderLineContextMenuGesture,
+    // Beside the single tap, which still acts at once: see createNativeOrderLineMenuDoubleTapGesture.
+    orderLineMenuDoubleTapGesture,
     leftToolRailToggleTapGesture,
     chartAxisPinchGesture,
     crosshairLongPressGesture,
