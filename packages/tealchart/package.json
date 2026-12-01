@@ -14,7 +14,8 @@
     "./src/types": "./src/types.ts",
     "./hosted": "./src/hosted/index.ts",
     "./hosted/menu": "./src/hosted/menu.ts",
-    "./analysis": "./src/analysis/index.ts"
+    "./analysis": "./src/analysis/index.ts",
+    "./loader": "./src/loader/index.ts"
   },
   "scripts": {
     "build": "echo \"Unrequired and disabled when using tsconfig paths aliases, run 'build-force' to test a build.\"",

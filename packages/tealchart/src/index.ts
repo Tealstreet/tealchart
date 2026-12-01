@@ -870,3 +870,13 @@ export type {
   UseTealchartCoreReturn,
 } from './core/useTealchartCore';
 export type { ITealchartWebWidget, ITealchartWidget } from './widgetContract';
+
+// Loading placeholder (also at the light `@tealstreet/tealchart/loader` entry)
+export { TealchartLoader } from './loader/TealchartLoader';
+export type { TealchartLoaderProps } from './loader/TealchartLoader';
+export {
+  TEALCHART_LOADER_LABEL,
+  resolveTealchartLoaderPhase,
+  resolveTealchartLoaderTheme,
+} from './loader/tealchartLoaderModel';
+export type { TealchartLoaderPhase, TealchartLoaderThemeInput } from './loader/tealchartLoaderModel';

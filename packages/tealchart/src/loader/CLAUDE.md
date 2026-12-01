@@ -1,0 +1,28 @@
+# Chart loader (TEAL-78)
+
+One loading placeholder for every tealchart host: a faint skeleton (price and
+time axes, grid, nine candles drawing in left to right) in the chart's own
+theme colours. `tealchartLoaderModel.ts` owns the geometry, colours, clock and
+show/hide rule; `TealchartLoader` (web, SVG + CSS) and `NativeTealchartLoader`
+(React Native views + `Animated`) only paint it. Change the look in the model so
+the two cannot drift.
+
+- **It gates nothing.** Both painters are overlays with no pointer events. A host
+  decides when to show one; neither delays a widget, a datafeed call or a frame.
+- **Bars always win** (`resolveTealchartLoaderPhase`). The native chart shows it
+  only while it has nothing to draw: first load, or another market's bars
+  cleared away (AGT-127). A held same-market snapshot keeps drawing instead.
+  A failed load with no bars shows the error text in the loader's place.
+- **Reduced motion shows the skeleton still.** Web uses the
+  `prefers-reduced-motion` media query; native follows `AccessibilityInfo`
+  live and draws no candle until the OS has answered, so a reduced-motion user
+  never sees a first animated frame.
+- **Native animates on the native driver**: one looped value per loader, read by
+  every candle through `interpolate`. Every candle's keyframes fit inside one
+  cycle, which is what lets one linear loop drive them without wrapping.
+- **Web's light entry is `@tealstreet/tealchart/loader`**, so a host can show the
+  loader before the chart bundle (and Konva) has loaded. Native hosts import
+  `NativeTealchartLoader` from `@tealstreet/tealchart/native`.
+- Hosts still need their own adoption: the web app's `TealchartDirectWeb` overlay
+  and the mobile app's `ChartEmptyState` render their own placeholders until they
+  switch to these components.

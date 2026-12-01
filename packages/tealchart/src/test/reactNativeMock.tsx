@@ -37,10 +37,12 @@ interface TouchableWithoutFeedbackProps {
 
 interface ViewProps {
   accessibilityLabel?: string;
+  accessibilityRole?: string;
   children?: ReactNode;
   onStartShouldSetResponder?: () => boolean;
   pointerEvents?: string;
   style?: unknown;
+  testID?: string;
 }
 
 function serializeStyle(style: unknown): string | undefined {
@@ -48,10 +50,20 @@ function serializeStyle(style: unknown): string | undefined {
   return JSON.stringify(style);
 }
 
-export function View({ accessibilityLabel, children, onStartShouldSetResponder, pointerEvents, style }: ViewProps) {
+export function View({
+  accessibilityLabel,
+  accessibilityRole,
+  children,
+  onStartShouldSetResponder,
+  pointerEvents,
+  style,
+  testID,
+}: ViewProps) {
   return (
     <div
       aria-label={accessibilityLabel}
+      data-accessibility-role={accessibilityRole}
+      data-testid={testID}
       data-pointer-events={pointerEvents}
       data-start-should-set-responder={onStartShouldSetResponder?.() ? 'true' : undefined}
       data-style={serializeStyle(style)}
@@ -173,6 +185,59 @@ export function TouchableWithoutFeedback({ children, onPress }: TouchableWithout
 export const StyleSheet = {
   create: <T,>(styles: T): T => styles,
   hairlineWidth: 1,
+};
+
+export const Easing = {
+  linear: (t: number) => t,
+};
+
+type ReduceMotionListener = (enabled: boolean) => void;
+const reduceMotionListeners = new Set<ReduceMotionListener>();
+
+// Tests drive the OS reduced-motion setting through `setReduceMotion`, which
+// notifies 'reduceMotionChanged' listeners as a device does.
+export const AccessibilityInfo = {
+  reduceMotion: false,
+  isReduceMotionEnabled: (): Promise<boolean> => Promise.resolve(AccessibilityInfo.reduceMotion),
+  addEventListener(_type: 'reduceMotionChanged', listener: ReduceMotionListener) {
+    reduceMotionListeners.add(listener);
+    return { remove: () => reduceMotionListeners.delete(listener) };
+  },
+  setReduceMotion(enabled: boolean): void {
+    AccessibilityInfo.reduceMotion = enabled;
+    for (const listener of [...reduceMotionListeners]) listener(enabled);
+  },
+};
+
+class AnimatedValue {
+  constructor(public value: number) {}
+  setValue(value: number): void {
+    this.value = value;
+  }
+  interpolate(config: { inputRange: number[]; outputRange: number[] }) {
+    return { interpolate: config };
+  }
+}
+
+interface AnimationHandle {
+  start(): void;
+  stop(): void;
+}
+
+// `running` holds the loops a test can see were started and not yet stopped;
+// nothing is actually animated.
+export const Animated = {
+  Value: AnimatedValue,
+  View,
+  running: new Set<AnimationHandle>(),
+  timing: (_value: AnimatedValue, _config: object): AnimationHandle => ({ start() {}, stop() {} }),
+  loop(_animation: AnimationHandle): AnimationHandle {
+    const handle: AnimationHandle = {
+      start: () => Animated.running.add(handle),
+      stop: () => Animated.running.delete(handle),
+    };
+    return handle;
+  },
 };
 
 export const Platform = {

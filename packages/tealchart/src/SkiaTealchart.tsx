@@ -78,7 +78,7 @@ import React, {
 } from 'react';
 
 import { Canvas, Skia, Image as SkiaImage, useCanvasRef } from '@shopify/react-native-skia';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useFrameCallback, useSharedValue } from 'react-native-reanimated';
 
 import { LOADING_OPACITY } from './constants';
@@ -89,6 +89,8 @@ import {
 } from './drawings';
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
+import { NativeTealchartLoader } from './loader/NativeTealchartLoader';
+import { resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
 import {
   buildOrderLineContextMenuItems,
@@ -2457,7 +2459,14 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }
       : null;
   const nativeLegendLoading = nativeRenderTransitionPending || isLoadingMoreBars;
-  const nativeChartDataUnavailable = loadFailed && nativeRenderBars.length === 0;
+  // A held snapshot keeps its bars through a same-market reload, so the loader
+  // only covers a chart with nothing to draw: first load, or another market's
+  // bars cleared away (AGT-127). Failure replaces it with the explicit notice.
+  const nativeLoaderPhase = resolveTealchartLoaderPhase({
+    failed: loadFailed,
+    hasBars: nativeRenderBars.length > 0,
+    loading: isLoading,
+  });
   // The frozen layout keeps its size either way; only the bitmap is withheld.
   const resizeSnapshotDrawn = resizeSnapshotVisible && resizeSnapshot.symbol === symbol;
 
@@ -2608,7 +2617,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           </NativeStableGestureDetector>
         </View>
       ) : null}
-      {frame && nativeChartDataUnavailable ? (
+      {frame && nativeLoaderPhase !== 'hidden' ? (
         <View
           pointerEvents="none"
           style={[
@@ -2621,7 +2630,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
             },
           ]}
         >
-          <Text style={[styles.statusText, { color: chromeTheme.mutedTextColor }]}>Chart data unavailable</Text>
+          <NativeTealchartLoader
+            chromeTheme={chromeTheme}
+            errorMessage={nativeLoaderPhase === 'error' ? 'Chart data unavailable' : undefined}
+          />
         </View>
       ) : null}
       <Canvas style={[styles.snapshotLayer, !resizeSnapshotDrawn && styles.hiddenSnapshotLayer]} pointerEvents="none">
@@ -2839,8 +2851,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'absolute',
-  },
-  statusText: {
-    fontSize: 13,
   },
 });
