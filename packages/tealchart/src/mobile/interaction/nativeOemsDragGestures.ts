@@ -76,8 +76,9 @@ export interface NativeOrderDragGestureInput {
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
   /**
    * The order line a menu double-tap is still a candidate on (TEAL-62), '' when none. While it
-   * names this drag's order, the drag never commits: a tap's wobble can carry the pan's
-   * translation, which restarts at activation, past the commit distance.
+   * is set, on this drag's order or a menu-only one drawn over it, the drag never commits: a
+   * tap's wobble can carry the pan's translation, which restarts at activation, past the
+   * commit distance.
    */
   menuTapClaim?: SharedValue<string>;
   sharedViewport: NativeViewportSharedValues;
@@ -202,7 +203,9 @@ export function createNativeOrderDragGesture({
         return;
       }
       const payload = getNativeOrderDragCommit(orderDragState, event.translationY);
-      if (!payload || (menuTapClaim && menuTapClaim.value !== '' && menuTapClaim.value === payload.objectId)) {
+      // Any claim stops the commit: the drag is one finger, so the claim is this touch's, and the
+      // double-tap may have claimed a menu-only order drawn over the editable one dragged here.
+      if (!payload || (menuTapClaim && menuTapClaim.value !== '')) {
         clearNativeOrderDragState(orderDragState);
         return;
       }

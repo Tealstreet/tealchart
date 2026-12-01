@@ -730,6 +730,39 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       }
     });
 
+    // Review B on #1573 at c61f5640: the double-tap claims the menu row on top, the drag the editable
+    // order with a drag zone. Where a menu-only order overlaps an editable one they differ, and a
+    // claim on the other order must still stop the commit.
+    it('never amends an editable order under a double-tap that claimed the menu-only order on top', () => {
+      for (const order of ['tapFirst', 'dragFirst'] as const) {
+        const f = doubleTapSetup([lineRow(), lineRow({ objectId: 'order-2' })]);
+        f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
+        f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+        f.drag.handlers.onBegin({ x: 60, y: centerY });
+        f.drag.handlers.onFinalize({}, false);
+        const second = stateManager();
+        wobble(f, second);
+        expect(f.menuTapClaim.value).toBe('order-2');
+        const dragEnd = () => {
+          f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 }, true);
+          f.drag.handlers.onFinalize({}, true);
+        };
+        const tapEnd = () => {
+          f.gesture.handlers.onEnd({ x: 60, y: centerY + 4.9 }, true);
+          f.gesture.handlers.onFinalize();
+        };
+        if (order === 'tapFirst') {
+          tapEnd();
+          dragEnd();
+        } else {
+          dragEnd();
+          tapEnd();
+        }
+        expect(f.commitOrderMove, order).not.toHaveBeenCalled();
+        expect(f.onOpen).toHaveBeenCalledWith('order-2', expect.any(Number), expect.any(Number));
+      }
+    });
+
     it('lets a real drag after a tap commit: it travels past the tap bound and drops the claim', () => {
       const f = doubleTapSetup();
       f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());

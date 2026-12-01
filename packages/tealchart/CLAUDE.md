@@ -1320,8 +1320,9 @@ which still acts at once. Each tap is held to 5 pt from its OWN touch-down (RNGH
 `maxDistance` runs from the first tap's). That alone cannot stop an amend: the pan
 restarts its translation where it activates, so a wobbling tap can report more.
 So while the touches are a double-tap candidate the line is claimed
-(`menuTapClaim`) and the order drag never commits on it, whichever `onEnd` runs
-first; a real drag travels past the tap bound, which drops the claim, and
+(`menuTapClaim`) and the order drag commits nothing while any claim is set (a
+menu-only order drawn over an editable one is claimed while the editable one is
+dragged), whichever `onEnd` runs first; a real drag travels past the tap bound, which drops the claim, and
 commits as before. A recognized double-tap retires the drag before it re-reads
 the line, so a line that moved or lost its menu mid-press cannot free the wobble
 once finalize drops the claim. A cancelled pan (`onEnd` with `success` false, as
