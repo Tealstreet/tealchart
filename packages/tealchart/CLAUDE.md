@@ -1322,7 +1322,10 @@ restarts its translation where it activates, so a wobbling tap can report more.
 So while the touches are a double-tap candidate the line is claimed
 (`menuTapClaim`) and the order drag never commits on it, whichever `onEnd` runs
 first; a real drag travels past the tap bound, which drops the claim, and
-commits as before. The pane-maximize double-tap stands down on a menu line. Taps and drags still hit the label box only; a label, price
+commits as before. A recognized double-tap retires the drag before it re-reads
+the line, so a line that moved or lost its menu mid-press cannot free the wobble
+once finalize drops the claim. A cancelled pan (`onEnd` with `success` false, as
+a second finger delivers) never commits an order or TP/SL move. The pane-maximize double-tap stands down on a menu line. Taps and drags still hit the label box only; a label, price
 tag or action button under the finger keeps the point. Only the label opening
 it was a live bug: a finger lands on the line, and nothing happened. It opens at
 activation (`onStart`, 500ms, finger still down), never on release, and only

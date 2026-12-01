@@ -195,8 +195,9 @@ export function createNativeOrderDragGesture({
       if (!hasNativeOrderTouchState(orderDragState)) return;
       updateNativeOrderDragState(orderDragState, event.translationY);
     })
-    .onEnd((event) => {
-      if (!hasNativeOrderTouchState(orderDragState)) {
+    .onEnd((event, success) => {
+      // A cancelled pan (a second finger, the system) ends with success false and never moves the order.
+      if (!success || !hasNativeOrderTouchState(orderDragState)) {
         clearNativeOrderDragState(orderDragState);
         return;
       }
@@ -334,8 +335,10 @@ export function createNativeBracketDragGesture({
     .onUpdate((event) => {
       updateNativeBracketDragState(bracketDragInteractionState, event.translationX, event.translationY);
     })
-    .onEnd((event) => {
-      const payload = getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY);
+    .onEnd((event, success) => {
+      const payload = success
+        ? getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY)
+        : null;
       if (!payload) {
         clearNativeBracketDragState(bracketDragInteractionState);
         return;

@@ -218,9 +218,10 @@ export interface NativeOrderLineMenuDoubleTapGestureInput {
  * activates, so a tap that wobbles within 5 pt can still report more. So while
  * the touches are a candidate, the line is claimed (`menuTapClaim`) and the
  * order drag refuses to commit on it; the claim drops the moment the candidate
- * fails, so a real drag - which travels further - commits as before. On open
- * the touch's drag is retired too, for an `onEnd` that runs after this one. It arms only on a menu line, where the
- * pane-maximize double-tap stands down.
+ * fails, so a real drag - which travels further - commits as before. A
+ * recognized double-tap retires the touch's drag even when the line has since
+ * moved or lost its menu, for an `onEnd` that runs after this one. It arms only
+ * on a menu line, where the pane-maximize double-tap stands down.
  */
 export function createNativeOrderLineMenuDoubleTapGesture({
   controlZones = [],
@@ -281,11 +282,13 @@ export function createNativeOrderLineMenuDoubleTapGesture({
     })
     .onEnd((event, success) => {
       if (!success) return;
-      const row = findRow(event.x, event.y);
-      if (!row || row.objectId !== doubleTapObjectId.value) return;
+      // Retire the drag before the live line is re-read: finalize drops the claim next,
+      // and a line that moved or lost its menu mid-press must not free the wobble to amend.
       if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
         clearNativeOrderDragState(orderDragState);
       }
+      const row = findRow(event.x, event.y);
+      if (!row || row.objectId !== doubleTapObjectId.value) return;
       runOnJS(onOpen)(row.objectId, event.x, event.y);
     })
     .onFinalize(() => {

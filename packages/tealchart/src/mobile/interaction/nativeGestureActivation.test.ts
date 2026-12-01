@@ -1725,7 +1725,7 @@ describe('native gesture activation', () => {
     expect(accepted.failed).toBe(false);
     expect(beginOrderMove).not.toHaveBeenCalled();
 
-    orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 0 });
+    orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 0 }, true);
     expect(commitOrderMove).not.toHaveBeenCalled();
 
     orderDragGesture.handlers.onTouchesDown(
@@ -1735,7 +1735,7 @@ describe('native gesture activation', () => {
     orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
     expect(beginOrderMove).toHaveBeenCalledWith('order-1', price, expect.objectContaining({ sequence: 2 }));
     orderDragGesture.handlers.onUpdate({ translationY: 3 });
-    orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 3 });
+    orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 3 }, true);
     expect(commitOrderMove).not.toHaveBeenCalled();
     expect(orderDragState.active.value).toBe(false);
     expect(orderDragState.activeObjectId.value).toBe('');
@@ -1746,13 +1746,54 @@ describe('native gesture activation', () => {
     );
     orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
     orderDragGesture.handlers.onUpdate({ translationY: 8 });
-    orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 8 });
+    orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 8 }, true);
     expect(commitOrderMove).toHaveBeenCalledWith(
       'order-1',
       expect.any(Number),
       expect.objectContaining({ sequence: 3 }),
     );
     expect(beginOrderMove.mock.invocationCallOrder[0]).toBeLessThan(commitOrderMove.mock.invocationCallOrder[0]);
+  });
+
+  // Review B on #1573: a second finger cancels an active pan, and RNGH delivers onEnd(success=false)
+  // before onFinalize(false). The end used to ignore success and commit the travelled distance.
+  it('never commits an order move from a cancelled pan', () => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = 88;
+    const price =
+      viewportValue.priceMax -
+      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const commitOrderMove = vi.fn();
+    const orderDragState = createOrderDragState();
+    const orderDragGesture = createNativeOrderDragGesture({
+      commitOrderMove,
+      beginOrderMove: vi.fn(),
+      frame,
+      orderDragState,
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 120 }]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([{ objectType: 'order' as const, objectId: 'order-1', price }]),
+    }) as any;
+    const drag = (success: boolean) => {
+      orderDragGesture.handlers.onTouchesDown(
+        { changedTouches: [{ x: 80, y: centerY }], allTouches: [{ x: 80, y: centerY }] },
+        mockStateManager(),
+      );
+      orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
+      orderDragGesture.handlers.onUpdate({ translationY: 20 });
+      orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 20 }, success);
+      orderDragGesture.handlers.onFinalize({}, success);
+    };
+
+    drag(false);
+    expect(commitOrderMove).not.toHaveBeenCalled();
+    expect(orderDragState.active.value).toBe(false);
+    expect(orderDragState.activeObjectId.value).toBe('');
+
+    drag(true);
+    expect(commitOrderMove).toHaveBeenCalledTimes(1);
   });
 
   it('refuses retained pre-upgrade state without throwing or issuing an edit', () => {
@@ -1778,7 +1819,7 @@ describe('native gesture activation', () => {
       gesture.handlers.onTouchesDown({ changedTouches: [{ x: 80, y: 88 }], allTouches: [{ x: 80, y: 88 }] }, manager);
       gesture.handlers.onBegin({ x: 80, y: 88 });
       gesture.handlers.onUpdate({ translationY: 8 });
-      gesture.handlers.onEnd({ translationY: 8 });
+      gesture.handlers.onEnd({ translationY: 8 }, true);
       gesture.handlers.onFinalize({}, false);
     }).not.toThrow();
     expect(manager.failed).toBe(true);
@@ -1870,7 +1911,7 @@ describe('native gesture activation', () => {
       );
       gesture.handlers.onBegin({ x: 140, y: centerY });
       gesture.handlers.onUpdate({ translationX: 0, translationY: -8 });
-      gesture.handlers.onEnd({ translationX: 0, translationY: -8 });
+      gesture.handlers.onEnd({ translationX: 0, translationY: -8 }, true);
       gesture.handlers.onFinalize({}, false);
     }).not.toThrow();
     expect(manager.failed).toBe(true);
@@ -1923,13 +1964,13 @@ describe('native gesture activation', () => {
     );
     expect(accepted.failed).toBe(false);
 
-    bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: 0 });
+    bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: 0 }, true);
     expect(clearNativeBracketDrag).not.toHaveBeenCalled();
     expect(commitBracketMove).not.toHaveBeenCalled();
 
     bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
     bracketDragGesture.handlers.onUpdate({ translationX: 3, translationY: 3 });
-    bracketDragGesture.handlers.onEnd({ translationX: 3, translationY: 3 });
+    bracketDragGesture.handlers.onEnd({ translationX: 3, translationY: 3 }, true);
     expect(clearNativeBracketDrag).not.toHaveBeenCalled();
     expect(commitBracketMove).not.toHaveBeenCalled();
     expect(bracketDragInteractionState.active.value).toBe(false);
@@ -1937,7 +1978,7 @@ describe('native gesture activation', () => {
 
     bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
     bracketDragGesture.handlers.onUpdate({ translationX: 0, translationY: -8 });
-    bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -8 });
+    bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -8 }, true);
     expect(clearNativeBracketDrag).not.toHaveBeenCalled();
     expect(commitBracketMove).toHaveBeenCalledWith('position', 'position-1', 'tp', expect.any(Number), undefined, {
       sequence: bracketDragInteractionState.touchSequence!.value,
@@ -1950,6 +1991,60 @@ describe('native gesture activation', () => {
     // preview dying on the UI thread and commitBracketMove landing on the JS one.
     expect(bracketDragInteractionState.active.value).toBe(false);
     expect(bracketDragInteractionState.activeObjectId.value).toBe('position-1');
+  });
+
+  it('never commits a TP/SL move from a cancelled pan', () => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = 88;
+    const price =
+      viewportValue.priceMax -
+      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const commitBracketMove = vi.fn();
+    const bracketDragInteractionState = createBracketDragState();
+    const bracketDragGesture = createNativeBracketDragGesture({
+      beginBracketMove: vi.fn(),
+      bracketDragInteractionState,
+      clearNativeBracketDrag: vi.fn(),
+      commitBracketMove,
+      frame,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([
+        {
+          objectType: 'position' as const,
+          objectId: 'position-1',
+          actionType: 'tp' as const,
+          price,
+          entryPrice: price,
+          dragPrice: price + 10,
+          partialEnabled: false,
+          positionNotional: 0,
+          positionIsLong: true,
+          color: '#00bcd4',
+          x1: 130,
+          x2: 156,
+        },
+      ]),
+      tradeLineRows: shared([{ objectType: 'position' as const, objectId: 'position-1', price }]),
+    }) as any;
+    const drag = (success: boolean) => {
+      bracketDragGesture.handlers.onTouchesDown(
+        { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] },
+        mockStateManager(),
+      );
+      bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
+      bracketDragGesture.handlers.onUpdate({ translationX: 0, translationY: -8 });
+      bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -8 }, success);
+      bracketDragGesture.handlers.onFinalize({}, success);
+    };
+
+    drag(false);
+    expect(commitBracketMove).not.toHaveBeenCalled();
+    expect(bracketDragInteractionState.active.value).toBe(false);
+    expect(bracketDragInteractionState.activeObjectId.value).toBe('');
+
+    drag(true);
+    expect(commitBracketMove).toHaveBeenCalledTimes(1);
   });
 
   // AGT-123: a TP drag whose finalize never arrived (a tap as the app came back to
@@ -1991,7 +2086,7 @@ describe('native gesture activation', () => {
 
     bracketDragGesture.handlers.onBegin({ x: 60, y: 60 });
     bracketDragGesture.handlers.onUpdate({ translationX: 40, translationY: 30 });
-    bracketDragGesture.handlers.onEnd({ translationX: 40, translationY: 30 });
+    bracketDragGesture.handlers.onEnd({ translationX: 40, translationY: 30 }, true);
     expect(commitBracketMove).not.toHaveBeenCalled();
   });
 

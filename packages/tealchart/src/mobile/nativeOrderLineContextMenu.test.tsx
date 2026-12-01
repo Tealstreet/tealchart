@@ -1,5 +1,5 @@
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
-import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
+import type { DatafeedBar, IBasicDataFeed, IOrderLineAdapter, LibrarySymbolInfo } from '../types';
 
 import React from 'react';
 
@@ -406,7 +406,7 @@ it('a held label press opens the menu and never amends; an 11 pt drag amends onc
   // Snapped back; the finger keeps moving and lifts well past the commit distance.
   expect(captured.dragState!.activeObjectId.value).toBe('');
   drag.onUpdate({ translationY: 30 });
-  act(() => drag.onEnd({ translationX: 0, translationY: 30 }));
+  act(() => drag.onEnd({ translationX: 0, translationY: 30 }, true));
   drag.onFinalize({}, true);
   hold.onFinalize();
   await settle();
@@ -421,11 +421,99 @@ it('a held label press opens the menu and never amends; an 11 pt drag amends onc
   drag.onUpdate({ translationY: 11 });
   hold.onTouchesMove(at(11), holdAgain);
   expect(holdAgain.failed).toBe(true);
-  act(() => drag.onEnd({ translationX: 0, translationY: 11 }));
+  act(() => drag.onEnd({ translationX: 0, translationY: 11 }, true));
   drag.onFinalize({}, true);
   hold.onFinalize();
   await settle();
   expect(onMove).toHaveBeenCalledTimes(1);
   expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
+  line.remove();
+});
+
+// Review B on #1573: a double-tap whose line moved or lost its menu while the second tap was down
+// opened nothing, and returned before retiring the drag. Its finalize dropped the claim, so the
+// pan's wobble (6.9 pt of translation, inside the tap's own 5 pt) reached the host's onMove.
+it.each([
+  ['moves', (line: IOrderLineAdapter) => void line.setPrice(60_050)],
+  ['loses its menu', (line: IOrderLineAdapter) => void line.setContextMenuItems([])],
+] as const)('a double-tap never amends when its line %s mid-press', async (_change, change) => {
+  const ref = React.createRef<SkiaTealchartHandle>();
+  const onOrderLineContextMenuOpen = vi.fn();
+  render(
+    <SkiaTealchart
+      ref={ref}
+      chartKey="teal-62-live-line"
+      symbol="BTCUSDT"
+      interval="1"
+      width={400}
+      height={700}
+      hideLegend
+      showTopBar={false}
+      datafeed={feed()}
+      onOrderLineContextMenuOpen={onOrderLineContextMenuOpen}
+    />,
+  );
+  await waitFor(() => expect(captured.onOpen).not.toBeNull());
+  const onMove = vi.fn();
+  const line = await act(async () => {
+    const created = await ref.current!.activeChart().createOrderLine();
+    created.setPrice(59_950).setQuantity('1').setText('Limit').setEditable(true).setCancellable(true);
+    created.setContextMenuItems([{ id: 'chase', text: 'Chase this order' }]);
+    created
+      .onMove(onMove)
+      .onCancel(() => undefined)
+      .onContextMenuItemClick(() => undefined);
+    return created;
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const { sharedPriceToNativeLineY } = await import('./interaction/nativeTradeLineHitTest');
+  const input = captured.input!;
+  const label = input.tradeLineRows.value.find((row) => row.contextMenu)!;
+  const y = sharedPriceToNativeLineY(label.price, input.sharedViewport, input.frame!);
+  const x = label.x1! + 4;
+  const at = (dy: number) => ({ changedTouches: [{ x, y: y + dy }], allTouches: [{ x, y: y + dy }] });
+  const manager = () => ({
+    failed: false,
+    fail() {
+      this.failed = true;
+    },
+  });
+  const drag = captured.drag!.handlers;
+  const doubleTap = captured.doubleTap!.handlers;
+
+  // The first tap: a still one.
+  drag.onTouchesDown(at(0), manager());
+  doubleTap.onTouchesDown(at(0), manager());
+  act(() => drag.onBegin({ x, y }));
+  drag.onFinalize({}, false);
+  // The second: up 5 (the pan activates 2 pt in), then down to 4.9 below its touch-down.
+  const second = manager();
+  drag.onTouchesDown(at(0), manager());
+  doubleTap.onTouchesDown(at(0), second);
+  act(() => drag.onBegin({ x, y }));
+  doubleTap.onTouchesMove(at(-5), second);
+  drag.onUpdate({ translationY: 6.9 });
+  doubleTap.onTouchesMove(at(4.9), second);
+  expect(second.failed).toBe(false);
+
+  // Still pressed, the live line changes and the shared rows carry it.
+  await act(async () => {
+    change(line);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  await waitFor(() =>
+    expect(input.tradeLineRows.value.find((row) => row.contextMenu && row.price === label.price)).toBeUndefined(),
+  );
+
+  // The tap is recognized first, then the pan ends.
+  act(() => captured.doubleTap!.handlers.onEnd({ x, y: y + 4.9 }, true));
+  captured.doubleTap!.handlers.onFinalize();
+  act(() => captured.drag!.handlers.onEnd({ translationX: 0, translationY: 6.9 }, true));
+  captured.drag!.handlers.onFinalize({}, true);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  expect(onMove).not.toHaveBeenCalled();
+  expect(onOrderLineContextMenuOpen).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Chase this order' })).toBeNull();
   line.remove();
 });

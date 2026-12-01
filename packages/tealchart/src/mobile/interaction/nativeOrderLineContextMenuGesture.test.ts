@@ -313,7 +313,7 @@ describe('native order-line context menu long-press', () => {
 
     // The finger now travels well past the commit threshold and lifts.
     dragGesture.handlers.onUpdate({ translationY: 40 });
-    dragGesture.handlers.onEnd({ translationX: 0, translationY: 40 });
+    dragGesture.handlers.onEnd({ translationX: 0, translationY: 40 }, true);
     dragGesture.handlers.onFinalize({}, true);
     expect(commitOrderMove).not.toHaveBeenCalled();
     expect(orderDragState.activeObjectId.value).toBe('');
@@ -337,7 +337,7 @@ describe('native order-line context menu long-press', () => {
     dragGesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
     dragGesture.handlers.onBegin({ x: 60, y: centerY });
     dragGesture.handlers.onUpdate({ translationY: 20 });
-    dragGesture.handlers.onEnd({ translationX: 0, translationY: 20 });
+    dragGesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
     expect(commitOrderMove).toHaveBeenCalledWith('order-1', expect.any(Number), expect.any(Object));
   });
 
@@ -402,7 +402,7 @@ describe('a hold that drifts, beside the order drag', () => {
       drag.handlers.onUpdate({ translationY: dy });
     };
     const lift = (dy: number) => {
-      drag.handlers.onEnd({ translationX: 0, translationY: dy });
+      drag.handlers.onEnd({ translationX: 0, translationY: dy }, true);
       drag.handlers.onFinalize({}, true);
       menu.gesture.handlers.onFinalize();
     };
@@ -578,7 +578,7 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       drag.handlers.onTouchesDown(touch(x, centerY), stateManager());
       drag.handlers.onBegin({ x, y: centerY });
       f.gesture.handlers.onEnd({ x, y: centerY }, true);
-      drag.handlers.onEnd({ translationX: 0, translationY: NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL });
+      drag.handlers.onEnd({ translationX: 0, translationY: NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL }, true);
       drag.handlers.onFinalize({}, true);
       f.gesture.handlers.onFinalize();
       expect(f.onOpen).toHaveBeenCalledTimes(1);
@@ -638,7 +638,7 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       const second = stateManager();
       wobble(f, second);
       const dragEnd = () => {
-        f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 });
+        f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 }, true);
         f.drag.handlers.onFinalize({}, true);
       };
       const tapEnd = () => {
@@ -670,9 +670,46 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
     it('never amends from a wobbling first tap either, while the double-tap waits', () => {
       const f = doubleTapSetup();
       wobble(f, stateManager());
-      f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 });
+      f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 }, true);
       f.drag.handlers.onFinalize({}, true);
       expect(f.commitOrderMove).not.toHaveBeenCalled();
+    });
+
+    // Review B on #1573: a successful double-tap whose line moved or lost its menu mid-press opened
+    // nothing and returned before retiring the drag; its finalize then dropped the claim, and the
+    // pan's wobble committed. Recognition retires the drag before the live line is re-read.
+    it.each([
+      ['moved', () => lineRow({ price: price + 500 })],
+      ['lost its menu', () => lineRow({ contextMenu: undefined })],
+    ] as const)('never amends when the line %s mid-press, in either callback order', (_change, changed) => {
+      for (const order of ['tapFirst', 'dragFirst'] as const) {
+        const f = doubleTapSetup();
+        f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
+        f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+        f.drag.handlers.onBegin({ x: 60, y: centerY });
+        f.drag.handlers.onFinalize({}, false);
+        const second = stateManager();
+        wobble(f, second);
+        f.tradeLineRows.value = [changed()];
+        const dragEnd = () => {
+          f.drag.handlers.onEnd({ translationX: 0, translationY: 6.9 }, true);
+          f.drag.handlers.onFinalize({}, true);
+        };
+        const tapEnd = () => {
+          f.gesture.handlers.onEnd({ x: 60, y: centerY + 4.9 }, true);
+          f.gesture.handlers.onFinalize();
+        };
+        if (order === 'tapFirst') {
+          tapEnd();
+          dragEnd();
+        } else {
+          dragEnd();
+          tapEnd();
+        }
+        expect(f.onOpen).not.toHaveBeenCalled();
+        expect(f.commitOrderMove).not.toHaveBeenCalled();
+        expect(f.orderDragState.active.value).toBe(false);
+      }
     });
 
     it('lets a real drag after a tap commit: it travels past the tap bound and drops the claim', () => {
@@ -686,7 +723,7 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       expect(second.failed).toBe(true);
       expect(f.menuTapClaim.value).toBe('');
       f.drag.handlers.onUpdate({ translationY: 20 });
-      f.drag.handlers.onEnd({ translationX: 0, translationY: 20 });
+      f.drag.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
       expect(f.commitOrderMove).toHaveBeenCalledTimes(1);
       expect(f.onOpen).not.toHaveBeenCalled();
     });
