@@ -10,7 +10,7 @@ import { TEALCHART_LOADER_LAYOUT } from './tealchartLoaderModel';
 afterEach(cleanup);
 
 describe('TealchartLoader (web)', () => {
-  it('shows a labelled skeleton with every candle staggered in', () => {
+  it('shows a labelled run of candles, each staggered in, and no axis or grid line', () => {
     const { container } = render(<TealchartLoader renderOptions={chartThemeToRenderOptions('Dark')} />);
 
     expect(screen.getByRole('status', { name: 'Loading chart' })).toBeTruthy();
@@ -18,6 +18,10 @@ describe('TealchartLoader (web)', () => {
     expect(candles).toHaveLength(TEALCHART_LOADER_LAYOUT.candles.length);
     const delays = [...candles].map((candle) => (candle as SVGGElement).style.animationDelay);
     expect(new Set(delays).size).toBe(candles.length);
+    expect(container.querySelectorAll('line')).toHaveLength(candles.length);
+    for (const line of container.querySelectorAll('line')) {
+      expect(line.closest('[data-tealchart-loader-candle]')).not.toBeNull();
+    }
     expect(screen.queryByRole('alert')).toBeNull();
   });
 

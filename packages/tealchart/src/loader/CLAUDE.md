@@ -1,8 +1,8 @@
 # Chart loader (TEAL-78)
 
-One loading placeholder for every tealchart host: a faint monochrome skeleton
-(price and time axes, grid, nine candles drawing in left to right) in the
-chart's own text tokens. Candles use `tertiaryTextColor`, never buy/sell
+One loading placeholder for every tealchart host: nine monochrome candles
+drawing in left to right, with no axes or grid lines, in the chart's own text
+tokens. The view box fits the candles, so they sit centred in the host. Candles use `tertiaryTextColor`, never buy/sell
 colours, so it reads as a neutral loader in light and dark themes. `tealchartLoaderModel.ts` owns the geometry, colours, clock and
 show/hide rule; `TealchartLoader` (web, SVG + CSS) and `NativeTealchartLoader`
 (React Native views + `Animated`) only paint it. Change the look in the model so
@@ -14,7 +14,7 @@ the two cannot drift.
   only while it has nothing to draw: first load, or another market's bars
   cleared away (AGT-127). A held same-market snapshot keeps drawing instead.
   A failed load with no bars shows the error text in the loader's place.
-- **Reduced motion shows the skeleton still.** Web uses the
+- **Reduced motion shows the candles still.** Web uses the
   `prefers-reduced-motion` media query; native follows `AccessibilityInfo`
   live and draws no candle until the OS has answered, so a reduced-motion user
   never sees a first animated frame.

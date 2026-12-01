@@ -24,11 +24,14 @@ afterEach(() => {
 });
 
 describe('NativeTealchartLoader', () => {
-  it('draws the skeleton and runs one native loop for every candle', async () => {
+  it('draws only the candles and runs one native loop for every candle', async () => {
     render(<NativeTealchartLoader />);
     await flushReduceMotion();
 
-    expect(screen.getByLabelText('Loading chart')).toBeTruthy();
+    const loader = screen.getByLabelText('Loading chart');
+    const plot = loader.firstElementChild!;
+    expect(plot.children).toHaveLength(TEALCHART_LOADER_LAYOUT.candles.length);
+    for (const child of plot.children) expect(child.getAttribute('data-testid')).toMatch(/^tealchart-loader-candle-/);
     for (const candle of TEALCHART_LOADER_LAYOUT.candles) {
       expect(screen.getByTestId(`tealchart-loader-candle-${candle.index}`).getAttribute('data-style')).toContain(
         'interpolate',

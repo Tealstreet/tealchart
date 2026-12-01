@@ -10,6 +10,7 @@ import {
   TEALCHART_LOADER_CYCLE_MS,
   TEALCHART_LOADER_LABEL,
   TEALCHART_LOADER_LAYOUT,
+  TEALCHART_LOADER_SIZE,
   TEALCHART_LOADER_START_SCALE,
   TEALCHART_LOADER_VIEWBOX,
   tealchartLoaderKeyframes,
@@ -53,7 +54,7 @@ function useReduceMotion(): boolean | undefined {
 }
 
 /**
- * Tealchart's loading placeholder for native hosts, drawing the same skeleton
+ * Tealchart's loading placeholder for native hosts, drawing the same candles
  * and clock as the web `TealchartLoader`. One looped value on the native
  * driver animates every candle, so nothing runs on the JS thread per frame.
  * An overlay only; `errorMessage` replaces it on failure.
@@ -117,7 +118,7 @@ export function NativeTealchartLoader({ chromeTheme, errorMessage, renderOptions
     );
   }
 
-  const { axes, candles, grid } = TEALCHART_LOADER_LAYOUT;
+  const { candles } = TEALCHART_LOADER_LAYOUT;
   return (
     <View
       accessibilityLabel={TEALCHART_LOADER_LABEL}
@@ -126,45 +127,7 @@ export function NativeTealchartLoader({ chromeTheme, errorMessage, renderOptions
       style={[styles.container, style]}
       testID="tealchart-loader"
     >
-      <View style={styles.skeleton}>
-        {grid.map((line, index) => (
-          <View
-            key={`grid-${index}`}
-            style={[
-              styles.hLine,
-              { backgroundColor: colors.grid, left: pctX(line.x1), top: pctY(line.y1), width: pctX(line.x2 - line.x1) },
-            ]}
-          />
-        ))}
-        {axes.map((line, index) =>
-          line.y1 === line.y2 ? (
-            <View
-              key={`axis-${index}`}
-              style={[
-                styles.hLine,
-                {
-                  backgroundColor: colors.axis,
-                  left: pctX(line.x1),
-                  top: pctY(line.y1),
-                  width: pctX(line.x2 - line.x1),
-                },
-              ]}
-            />
-          ) : (
-            <View
-              key={`axis-${index}`}
-              style={[
-                styles.vLine,
-                {
-                  backgroundColor: colors.axis,
-                  left: pctX(line.x1),
-                  top: pctY(line.y1),
-                  height: pctY(line.y2 - line.y1),
-                },
-              ]}
-            />
-          ),
-        )}
+      <View style={styles.plot}>
         {candles.map((candle, index) => {
           const top = candle.wick.y1;
           const height = candle.wick.y2 - candle.wick.y1;
@@ -209,18 +172,10 @@ const styles = StyleSheet.create({
     top: 0,
     justifyContent: 'center',
   },
-  skeleton: {
+  plot: {
     aspectRatio: VIEW_W / VIEW_H,
-    maxWidth: 200,
-    width: '40%',
-  },
-  hLine: {
-    height: StyleSheet.hairlineWidth,
-    position: 'absolute',
-  },
-  vLine: {
-    position: 'absolute',
-    width: StyleSheet.hairlineWidth,
+    maxWidth: TEALCHART_LOADER_SIZE.maxWidth,
+    width: `${TEALCHART_LOADER_SIZE.widthPercent}%`,
   },
   candle: {
     position: 'absolute',

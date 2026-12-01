@@ -49,18 +49,20 @@ describe('tealchartLoaderKeyframes', () => {
 });
 
 describe('TEALCHART_LOADER_LAYOUT', () => {
-  it('stays inside its view box', () => {
-    const { axes, candles, grid } = TEALCHART_LOADER_LAYOUT;
-    for (const line of [...axes, ...grid]) {
-      for (const x of [line.x1, line.x2]) {
-        expect(x).toBeGreaterThanOrEqual(0);
-        expect(x).toBeLessThanOrEqual(TEALCHART_LOADER_VIEWBOX.width);
-      }
-      for (const y of [line.y1, line.y2]) {
-        expect(y).toBeGreaterThanOrEqual(0);
-        expect(y).toBeLessThanOrEqual(TEALCHART_LOADER_VIEWBOX.height);
-      }
-    }
+  it('draws only candles, centred in a view box that fits them', () => {
+    expect(Object.keys(TEALCHART_LOADER_LAYOUT)).toEqual(['candles']);
+    const { candles } = TEALCHART_LOADER_LAYOUT;
+    const left = Math.min(...candles.map((candle) => candle.body.x));
+    const right = Math.max(...candles.map((candle) => candle.body.x + candle.body.width));
+    const top = Math.min(...candles.map((candle) => candle.wick.y1));
+    const bottom = Math.max(...candles.map((candle) => candle.wick.y2));
+
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(TEALCHART_LOADER_VIEWBOX.width);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(bottom).toBeLessThanOrEqual(TEALCHART_LOADER_VIEWBOX.height);
+    expect(left).toBeCloseTo(TEALCHART_LOADER_VIEWBOX.width - right);
+    expect(top).toBeCloseTo(TEALCHART_LOADER_VIEWBOX.height - bottom);
     for (const candle of candles) {
       expect(candle.wick.y1).toBeLessThanOrEqual(candle.body.y);
       expect(candle.wick.y2).toBeGreaterThanOrEqual(candle.body.y + candle.body.height);
@@ -73,10 +75,8 @@ describe('resolveTealchartLoaderTheme', () => {
     const dark = resolveTealchartLoaderTheme({ renderOptions: chartThemeToRenderOptions('Dark') });
     const light = resolveTealchartLoaderTheme({ renderOptions: chartThemeToRenderOptions('Light') });
 
-    expect(dark.axis).not.toBe(light.axis);
-    for (const colors of [dark, light]) {
-      for (const color of [colors.axis, colors.grid, colors.candle]) expect(color).toMatch(/^rgba\(/);
-    }
+    expect(dark.candle).not.toBe(light.candle);
+    for (const colors of [dark, light]) expect(colors.candle).toMatch(/^rgba\(/);
   });
 
   it('prefers a resolved chrome theme over render options', () => {
