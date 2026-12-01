@@ -166,7 +166,6 @@ export function NativeTealchartLoader({ chromeTheme, errorMessage, renderOptions
           ),
         )}
         {candles.map((candle, index) => {
-          const color = candle.up ? colors.up : colors.down;
           const top = candle.wick.y1;
           const height = candle.wick.y2 - candle.wick.y1;
           const left = candle.body.x;
@@ -181,12 +180,12 @@ export function NativeTealchartLoader({ chromeTheme, errorMessage, renderOptions
               ]}
               testID={`tealchart-loader-candle-${candle.index}`}
             >
-              <View style={[styles.wick, { backgroundColor: color }]} />
+              <View style={[styles.wick, { backgroundColor: colors.candle }]} />
               <View
                 style={[
                   styles.body,
                   {
-                    backgroundColor: color,
+                    backgroundColor: colors.candle,
                     top: `${((candle.body.y - top) / height) * 100}%`,
                     height: `${(candle.body.height / height) * 100}%`,
                   },
