@@ -276,7 +276,6 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
             'ChromaV2Light',
             'ScalperC',
             'Mooncake',
-            'Pawnzi',
             'TheDen',
             'WG',
             'WB',
