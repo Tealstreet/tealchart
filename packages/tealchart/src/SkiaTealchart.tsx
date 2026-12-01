@@ -585,11 +585,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     () => createNativePriceAxisLaneWidth({ pricePrecision: nativePricePrecision, measurementTexts: [] }),
     [nativePricePrecision],
   );
-  const [nativePriceAxisWidth, setNativePriceAxisWidth] = useState(createNativeInitialPriceAxisWidth);
-  useEffect(() => {
-    const nextWidth = createNativeInitialPriceAxisWidth();
-    setNativePriceAxisWidth((current) => Math.max(current, nextWidth));
-  }, [createNativeInitialPriceAxisWidth]);
+  const [grownNativePriceAxisWidth, setGrownNativePriceAxisWidth] = useState<{
+    marketKey: string;
+    settlingViewport: Viewport | null;
+    width: number;
+  }>();
+  const nativePriceAxisWidth = grownNativePriceAxisWidth?.width ?? createNativeInitialPriceAxisWidth();
   const nativeReleaseHoldTokenRef = useRef(0);
   const createNextNativeReleaseHoldToken = useCallback(() => {
     nativeReleaseHoldTokenRef.current += 1;
@@ -2074,11 +2075,37 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeIndicatorOutputLabels.value = null;
     }
   });
+  // Grow-only within a market. A new market or tick size first measures the viewport
+  // still on screen, often the previous market's, so the width follows the
+  // measurement until that viewport is replaced.
+  const nativePriceAxisMarketKey = `${nativeRenderSnapshot.barsContext?.symbol ?? ''}|${nativePricePrecision}`;
+  const nativePriceAxisViewport = nativeRenderProjection?.viewport ?? null;
   useLayoutEffect(() => {
     const nextWidth = Math.ceil(measuredPriceAxisWidth);
-    if (!Number.isFinite(nextWidth) || nextWidth <= nativePriceAxisWidth) return;
-    setNativePriceAxisWidth(nextWidth);
-  }, [measuredPriceAxisWidth, nativePriceAxisWidth]);
+    if (!Number.isFinite(nextWidth)) return;
+    const current = grownNativePriceAxisWidth;
+    const fittedWidth = Math.max(createNativeInitialPriceAxisWidth(), nextWidth);
+    if (current?.marketKey !== nativePriceAxisMarketKey) {
+      setGrownNativePriceAxisWidth({
+        marketKey: nativePriceAxisMarketKey,
+        settlingViewport: nativePriceAxisViewport,
+        width: fittedWidth,
+      });
+    } else if (current.settlingViewport !== null) {
+      const settlingViewport = current.settlingViewport === nativePriceAxisViewport ? nativePriceAxisViewport : null;
+      if (settlingViewport !== current.settlingViewport || fittedWidth !== current.width) {
+        setGrownNativePriceAxisWidth({ ...current, settlingViewport, width: fittedWidth });
+      }
+    } else if (nextWidth > current.width) {
+      setGrownNativePriceAxisWidth({ ...current, width: nextWidth });
+    }
+  }, [
+    createNativeInitialPriceAxisWidth,
+    grownNativePriceAxisWidth,
+    measuredPriceAxisWidth,
+    nativePriceAxisMarketKey,
+    nativePriceAxisViewport,
+  ]);
 
   const { resolvedPriceAxisTags } = useNativeSkiaSharedValueBridge({
     bracketDragState: bracketDragInteractionState,

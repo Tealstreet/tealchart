@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { generatePriceMarkers } from '../../rendering/axisMarkers';
+import { createNativePriceAxisLaneWidth } from '../utils/nativePriceAxisLane';
 import { getNativePriceGridSlot, getNativePriceGridSlotCount, getNativePriceGridSpacing } from './nativeGridSlots';
+import { formatNativePriceAxisTickWithPrecisionWorklet } from './nativePriceFormat';
 
 function visiblePrices(priceMin: number, priceMax: number, priceHeight: number): number[] {
   const prices: number[] = [];
@@ -13,6 +15,26 @@ function visiblePrices(priceMin: number, priceMax: number, priceHeight: number):
 }
 
 describe('native price grid spacing', () => {
+  // TEAL-145: Bybit 1000PEPEUSDT 15m (tick 0.000001) picks the 5e-6 rung, and
+  // 5 * 10 ** -6 is 0.0000049999999999999996, which formatted ticks to 20 decimals.
+  it('sizes the low-price axis to the drawn tick labels', () => {
+    const priceMin = 0.0036172;
+    const priceMax = 0.0037108;
+    const priceHeight = 600;
+    const tickSize = 0.000001;
+    const texts: string[] = [];
+    for (let index = 0; index < getNativePriceGridSlotCount(priceHeight); index += 1) {
+      const slot = getNativePriceGridSlot({ index, priceMin, priceMax, priceHeight });
+      if (slot.visible) texts.push(formatNativePriceAxisTickWithPrecisionWorklet(slot.price, slot.spacing, tickSize));
+    }
+
+    expect(getNativePriceGridSpacing(priceMin, priceMax, priceHeight)).toBe(0.000005);
+    expect(texts).toContain('0.003620');
+    expect(createNativePriceAxisLaneWidth({ pricePrecision: tickSize, measurementTexts: texts })).toBe(
+      createNativePriceAxisLaneWidth({ pricePrecision: tickSize, measurementTexts: ['0.003620'] }),
+    );
+  });
+
   // 14.75 gaps over 380px is a 25.8px pitch, comfortably past the 24px minimum.
   // Counting markers instead rejected it at 16, because the phase put one marker
   // off the bottom of the axis.
