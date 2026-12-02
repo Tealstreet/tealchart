@@ -898,4 +898,80 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     expect(findNativeTradeLineRow(unstacked)).toBeNull();
     expect(findNativeTradeLineRow({ ...unstacked, y: 50 })).toMatchObject({ objectId: 'buy' });
   });
+
+  // Sell spans 31-49 and buy 50-68; each touch below sits inside both slop bands. The
+  // nearest label centre must win in either array order, or a drag moves (and a long-press,
+  // which resolves its row through findNativeTradeLineRow, opens) the other order.
+  describe.each([
+    ['sell first', (list: readonly unknown[]) => list],
+    ['buy first', (list: readonly unknown[]) => [...list].reverse()],
+  ])('on the visible edge of a stacked label (%s)', (_order, arrange) => {
+    const ordered = <T,>(list: readonly T[]) => arrange(list) as T[];
+    const edge = (y: number) => ({ ...at(60, y), zones: ordered(dragZones), rows: ordered(rows) });
+
+    it.each([
+      [49, 'sell'],
+      [50, 'buy'],
+    ])('y=%i drags, long-presses and taps the %s label', (y, objectId) => {
+      expect(findNativeOrderDragZone(edge(y))).toMatchObject({ objectId });
+      expect(findNativeTradeLineRow(edge(y))).toMatchObject({ objectId });
+      expect(findNativeTradeLineActionZone({ ...at(85, y), zones: ordered(zones), rows: ordered(rows) })).toMatchObject({
+        objectId,
+        actionType: 'cancel',
+      });
+    });
+  });
+
+  it('keeps the topmost label on an exact tie between two edges', () => {
+    // 49.5 is 9.5 from both centres; the later (topmost) entry wins, as before.
+    expect(findNativeOrderDragZone({ ...at(60, 49.5), zones: dragZones })).toMatchObject({ objectId: 'buy' });
+    expect(findNativeTradeLineRow(at(60, 49.5))).toMatchObject({ objectId: 'buy' });
+  });
+
+  // A position label stacked on an order's: the position has no drag zone, but the order's
+  // slop band reaches into it. A touch nearer the position selects it and moves nothing.
+  describe.each([
+    ['position first', false],
+    ['order first', true],
+  ])('a position label stacked on an order label (%s)', (_order, reversed) => {
+    const mixedRows: NativeTradeLineRow[] = [
+      { objectType: 'position', objectId: 'pos', price: 52, x1: 50, x2: 90 },
+      { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 90 },
+    ];
+    const mixedTags = [
+      { id: getNativeTradeLineTagId('position', 'pos'), originalY: 48, centerY: 40, height: 17 },
+      { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 59, height: 17 },
+    ];
+    const touch = (y: number) => ({
+      zones: [dragZones[1]],
+      rows: reversed ? [...mixedRows].reverse() : mixedRows,
+      resolvedPriceAxisTags: mixedTags,
+      x: 60,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: 18,
+    });
+
+    it('refuses the order drag on the position label edge', () => {
+      expect(findNativeOrderDragZone(touch(49))).toBeNull();
+      expect(findNativeTradeLineRow(touch(49))).toMatchObject({ objectType: 'position', objectId: 'pos' });
+    });
+
+    it('drags only when a tap at the midpoint would pick the order too', () => {
+      // 49.5 is 9.5 from both centres, so the later (topmost) row wins the tap. Layout lists
+      // positions after orders ('order first'), so in practice the position wins and the
+      // drag is refused.
+      const tapped = findNativeTradeLineRow(touch(49.5));
+      const dragged = findNativeOrderDragZone(touch(49.5));
+      expect(tapped).toMatchObject(reversed ? { objectType: 'position' } : { objectType: 'order', objectId: 'buy' });
+      expect(dragged).toEqual(reversed ? null : expect.objectContaining({ objectId: 'buy' }));
+    });
+
+    it('still drags the order from its own label edge', () => {
+      expect(findNativeOrderDragZone(touch(50))).toMatchObject({ objectId: 'buy' });
+      expect(findNativeTradeLineRow(touch(50))).toMatchObject({ objectType: 'order', objectId: 'buy' });
+    });
+  });
+
 });
