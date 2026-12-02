@@ -1846,8 +1846,10 @@ back as a direct child of a plain `GestureDetector`.
 - Order and position chart labels have their own stack, de-overlapped against each other only (GLYDE-462), so
   near-price labels stack with every control reachable. Never ride the axis-tag stack: a tag gives way to tags with
   no label (last trade), which drew a buy one tick under last 26 pt low, tens of dollars under the market. Web's
-  `PriceLineManager.resolveChartLabelOffsets` moves the label group; native draws and hit-tests through
-  `getNativeTradeLabelCenterY` over `resolveNativeTradeLabelCenters`. The line itself stays on its price.
+  `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`),
+  and clips each label's 44 px controls halfway to its stacked neighbour, or one order's ✕ takes the next
+  order's clicks. Native draws and hit-tests through `getNativeTradeLabelCenterY` over
+  `resolveNativeTradeLabelCenters`. The line itself stays on its price.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.

@@ -341,6 +341,8 @@ export class PriceLineManager {
   private labelBounds: PriceLineLabelBounds[] = [];
   /** Each trade line's chart-label offset from its line, from the trade-label stack. */
   private chartLabelOffsets = new Map<string, number>();
+  /** How far each trade label's 44 px controls may reach above and below its centre. */
+  private touchTargetReach = new Map<string, { up: number; down: number }>();
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -836,6 +838,37 @@ export class PriceLineManager {
     resolveLabelCollisionsWithinBounds(labels, band.top, band.bottom);
     this.chartLabelOffsets.clear();
     for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
+
+    // Stacked labels sit closer than a 44 px control, so each label's controls stop
+    // halfway to the next label: past that, a click on one order's ✕ hit the order
+    // stacked beside it, whichever was drawn on top.
+    this.touchTargetReach.clear();
+    const byCentre = [...labels].sort((a, b) => a.adjustedY - b.adjustedY);
+    byCentre.forEach((label, index) => {
+      const above = byCentre[index - 1];
+      const below = byCentre[index + 1];
+      this.touchTargetReach.set(label.id, {
+        up: above ? Math.min(TOUCH_TARGET_HEIGHT / 2, (label.adjustedY - above.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
+        down: below ? Math.min(TOUCH_TARGET_HEIGHT / 2, (below.adjustedY - label.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
+      });
+    });
+  }
+
+  /**
+   * Clips a control's hit region, centred on its label, to that label's slot in the
+   * stack. Read at hit-draw time, so the fast path's restacking applies too.
+   */
+  private clipTouchTargetToLabelSlot(target: Konva.Rect, lineId: string): void {
+    target.hitFunc((context, shape) => {
+      const half = shape.height() / 2;
+      const reach = this.touchTargetReach.get(lineId);
+      const up = Math.min(half, reach?.up ?? half);
+      const down = Math.min(half, reach?.down ?? half);
+      context.beginPath();
+      context.rect(0, half - up, shape.width(), up + down);
+      context.closePath();
+      context.fillStrokeShape(shape);
+    });
   }
 
   private getChartLabelOffset(lineId: string): number {
@@ -1407,6 +1440,7 @@ export class PriceLineManager {
       });
       dragRect.setAttr('tealchartCursor', 'pointer');
       dragRect.dragDistance(0);
+      this.clipTouchTargetToLabelSlot(dragRect, bound.lineId);
 
       let dragStartY = 0;
 
@@ -1832,6 +1866,7 @@ export class PriceLineManager {
             listening: true,
           });
           hitRect.setAttr('tealchartCursor', 'pointer');
+          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId);
 
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;
@@ -1867,6 +1902,7 @@ export class PriceLineManager {
             listening: true,
           });
           hitRect.setAttr('tealchartCursor', 'pointer');
+          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId);
 
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;

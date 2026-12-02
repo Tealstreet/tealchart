@@ -1509,3 +1509,90 @@ describe('PriceLineManager trade labels above an indicator pane', () => {
     }
   });
 });
+
+describe('PriceLineManager stacked label controls', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  // Codex review of #1588: two buys either side of last trade stack 20 px apart, inside
+  // a 44 px control, and a click on the upper ✕ cancelled the lower order.
+  function quotes(lowerPrice = 306): PriceLineLabelBounds[] {
+    const order = (lineId: string, price: number): PriceLineLabelBounds => {
+      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100 };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    };
+    return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
+  }
+
+  /** The vertical span a 44 px control actually takes clicks in, from its hit function. */
+  function hitSpan(target: Konva.Rect): { top: number; bottom: number } {
+    const absoluteTop = target.getAbsolutePosition().y;
+    let span = { top: absoluteTop, bottom: absoluteTop + target.height() };
+    const context = {
+      beginPath: () => {},
+      closePath: () => {},
+      fillStrokeShape: () => {},
+      rect: (_x: number, y: number, _width: number, height: number) => {
+        const top = target.getAbsolutePosition().y + y;
+        span = { top, bottom: top + height };
+      },
+    };
+    target.hitFunc()?.call(target, context as never, target);
+    return span;
+  }
+
+  function cancelTarget(group: Konva.Group): Konva.Rect {
+    return group.findOne(
+      (node: Konva.Node) => node instanceof Konva.Rect && node.height() === 44 && node.width() < 40,
+    ) as Konva.Rect;
+  }
+
+  it("never lets one label's ✕ take clicks on its neighbour's", () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const iconCenterY = (lineId: string) => {
+      const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+      const box = icon.getClientRect();
+      return box.y + box.height / 2;
+    };
+    try {
+      manager.update(quotes());
+      const upper = hitSpan(cancelTarget(groups().get('upper')!));
+      const lower = hitSpan(cancelTarget(groups().get('lower')!));
+      expect(upper.bottom).toBeLessThanOrEqual(lower.top);
+      expect(iconCenterY('upper')).toBeGreaterThan(upper.top);
+      expect(iconCenterY('upper')).toBeLessThan(upper.bottom);
+      expect(iconCenterY('lower')).toBeGreaterThan(lower.top);
+      expect(iconCenterY('lower')).toBeLessThan(lower.bottom);
+      // Off the stack the control keeps its full 44 px.
+      expect(upper.bottom - upper.top).toBeLessThan(44);
+      expect(upper.top).toBeCloseTo(294 - 22, 0);
+
+      // The fast path restacks: apart again, both get the full 44 px back.
+      manager.update(quotes(400));
+      const apart = hitSpan(cancelTarget(groups().get('lower')!));
+      expect(apart.bottom - apart.top).toBeCloseTo(44, 5);
+      expect(hitSpan(cancelTarget(groups().get('upper')!)).bottom).toBeCloseTo(294 + 22, 0);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
