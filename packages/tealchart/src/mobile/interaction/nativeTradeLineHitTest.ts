@@ -312,10 +312,17 @@ export function findNativeTradeLineActionZoneIndex({
   // wins rather than array order: an SL's ✕ 15 pt under a limit's TP chip opened the
   // chip's picker (AGT-162). Equal distance keeps the topmost (later) zone.
   // A TP/SL line band yields to any label control at the same distance.
+  // A short label's ✕ slop, or another order's TP/SL line, can reach over a neighbouring
+  // label stacked beside it. The label a tap would pick owns the touch: only its own controls
+  // compete, so a tap on one order's text never cancels the next order and a foreign line
+  // never shadows the touched label's own ✕. Off every label, all controls compete.
+  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
+  const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   let best = -1;
   let bestDistance = Infinity;
   for (let index = zones.length - 1; index >= 0; index -= 1) {
     const zone = zones[index];
+    if (owner && (zone.objectType !== owner.objectType || zone.objectId !== owner.objectId)) continue;
     const priceY = sharedPriceToNativeLineY(zone.price, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
     // A TP/SL line band stays on its line; label controls follow the stacked label.
@@ -333,15 +340,6 @@ export function findNativeTradeLineActionZoneIndex({
         bestDistance = distance;
       }
     }
-  }
-  if (best < 0) return -1;
-  // A short label's ✕ slop, or another order's TP/SL line, can reach over a neighbouring
-  // label stacked beside it. The label a tap would pick owns the touch: a control of any
-  // other line yields to it, so a tap on one order's text never cancels the next order.
-  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
-  if (rowIndex >= 0) {
-    const row = rows[rowIndex];
-    if (row.objectType !== zones[best].objectType || row.objectId !== zones[best].objectId) return -1;
   }
   return best;
 }

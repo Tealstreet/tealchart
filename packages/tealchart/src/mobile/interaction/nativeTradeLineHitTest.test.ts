@@ -976,6 +976,14 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
       } as NativeTradeLineActionZone;
       expect(findNativeTradeLineActionZone(tap(60, 59, [sellTp]))).toBeNull();
       expect(findNativeBracketDragZoneIndex(tap(60, 59, [sellTp]))).toBe(-1);
+      // A foreign line nearer the finger never shadows the touched label's own ✕: at y=63 the
+      // line (price 37) is 0.5 away and buy's ✕ centre 4, but the finger is on buy's label.
+      const nearBuy = { ...sellTp, price: 37 } as NativeTradeLineActionZone;
+      expect(findNativeTradeLineActionZone(tap(88, 63, [nearBuy]))).toMatchObject({
+        objectId: 'buy',
+        actionType: 'cancel',
+      });
+      expect(findNativeBracketDragZoneIndex(tap(88, 63, [nearBuy]))).toBe(-1);
       // Clear of every label, the line is still its own order's.
       const below = { ...sellTp, price: 15 } as NativeTradeLineActionZone;
       expect(findNativeTradeLineActionZone(tap(60, 85, [below]))).toMatchObject({ objectId: 'sell', actionType: 'tp' });
