@@ -1858,7 +1858,16 @@ back as a direct child of a plain `GestureDetector`.
   outside the stack (floating) draws with whole targets, so its target wins over a slot it is drawn above, and
   over a bare box (`findUnstackedTradeLabelTargetAt`). Otherwise
   one order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
-  `resolveNativeTradeLabelCenters`. The line itself stays on its price.
+  one `NativeTradeLabelLayout` from `resolveNativeTradeLabelLayout`: the stack plus the price scale it was resolved on.
+  While a data load holds a static projection, the bridge resolves that layout on JS from the held projection, the
+  static draw branch reads it as a plain value and every hit test (labels, TP/SL bands, the order-line menu) reads the
+  same values, so a tap lands where the label is drawn (TEAL-220). No order or TP/SL drag begins while it is held:
+  nothing moves a held line and the drag prices off the live scale, so it would commit a price nobody saw. The canvas
+  swaps branch on the React commit but the gesture-side layout's mapper restarts a frame later, so the bridge tags each
+  layout with a revision and writes the drawn one to `drawnTradeLabelLayoutRevision` in a layout effect; while they
+  differ (`isNativeTradeLabelLayoutSettling`) a tap on any trade-line target, both drags and the order menus do nothing, or a cancel
+  meant for one label lands on its neighbour in the stale stack. Line drawing stays on the plain static branch. The line
+  itself stays on its price.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.

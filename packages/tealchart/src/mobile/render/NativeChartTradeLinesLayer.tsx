@@ -2,6 +2,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
+import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
@@ -32,10 +33,11 @@ export function NativeChartTradeLinesLayerImpl({
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
-  resolvedTradeLabels,
+  tradeLabelLayout,
   sharedViewport,
   smallFont,
   staticProjection,
+  staticTradeLabelLayout,
   textFont,
   tradeAxisFont,
   tradeAxisTagHeight,
@@ -58,10 +60,11 @@ export function NativeChartTradeLinesLayerImpl({
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
-  resolvedTradeLabels: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
   sharedViewport: NativeViewportSharedValues;
   smallFont: ReturnType<typeof Skia.Font>;
   staticProjection?: NativeChartProjection | null;
+  staticTradeLabelLayout?: NativeTradeLabelLayout | null;
   textFont: ReturnType<typeof Skia.Font>;
   tradeAxisFont?: ReturnType<typeof Skia.Font>;
   tradeAxisTagHeight?: number;
@@ -103,10 +106,10 @@ export function NativeChartTradeLinesLayerImpl({
               line={line}
               pricePrecision={pricePrecision}
               resolvedPriceAxisTags={resolvedPriceAxisTags}
-              resolvedTradeLabels={resolvedTradeLabels}
+              tradeLabelLayout={tradeLabelLayout}
               sharedViewport={sharedViewport}
               smallFont={smallFont}
-              staticProjection={staticProjection}
+              staticTradeLabelLayout={staticTradeLabelLayout}
               textFont={textFont}
               tradeAxisTagHeight={resolvedTradeAxisTagHeight}
               tradeLabelHeight={tradeLabelHeight}
@@ -125,10 +128,10 @@ export function NativeChartTradeLinesLayerImpl({
             line={line}
             pricePrecision={pricePrecision}
             resolvedPriceAxisTags={resolvedPriceAxisTags}
-            resolvedTradeLabels={resolvedTradeLabels}
+            tradeLabelLayout={tradeLabelLayout}
             sharedViewport={sharedViewport}
             smallFont={smallFont}
-            staticProjection={staticProjection}
+            staticTradeLabelLayout={staticTradeLabelLayout}
             textFont={textFont}
             tradeAxisTagHeight={resolvedTradeAxisTagHeight}
             tradeLabelHeight={tradeLabelHeight}

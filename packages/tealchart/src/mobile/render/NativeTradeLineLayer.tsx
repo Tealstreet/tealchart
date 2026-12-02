@@ -1,16 +1,17 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
+import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
-import type { NativeChartProjection } from './nativeProjection';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
 
 import { DashPathEffect, Group, Skia, Line as SkiaLine } from '@shopify/react-native-skia';
 import { runOnJS, useAnimatedReaction, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
 import { resolvePriceAxisTagStyle } from '../../utils/priceAxisTagStyle';
+import { getNativeTradeLabelCenterY, nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
 import {
   clampNativePriceAxisTagCenterY,
   findNativeResolvedPriceAxisTagCenterY,
@@ -48,9 +49,9 @@ export function AnimatedTradeLine({
   line,
   pricePrecision,
   resolvedPriceAxisTags,
-  resolvedTradeLabels,
+  tradeLabelLayout,
   sharedViewport,
-  staticProjection,
+  staticTradeLabelLayout,
   axisFont,
   textFont,
   smallFont,
@@ -63,9 +64,10 @@ export function AnimatedTradeLine({
   line: OrderLineRenderData | PositionLineRenderData;
   pricePrecision: number;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
-  resolvedTradeLabels: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
   sharedViewport: NativeViewportSharedValues;
-  staticProjection?: NativeChartProjection | null;
+  /** Set while a data load holds the canvas on a static projection; the hit tests read this same layout. */
+  staticTradeLabelLayout?: NativeTradeLabelLayout | null;
   axisFont: ReturnType<typeof Skia.Font>;
   textFont: ReturnType<typeof Skia.Font>;
   smallFont: ReturnType<typeof Skia.Font>;
@@ -89,10 +91,13 @@ export function AnimatedTradeLine({
   // The label has its own stack, against other trade labels only, so labels a few
   // ticks apart stack and every control stays tappable (GLYDE-462) while a tag that
   // gives way to last trade leaves its label on the price. The hit tests read the
-  // same stack through getNativeTradeLabelCenterY.
-  const labelCenterY = useDerivedValue(() =>
-    resolveNativePriceAxisTagCenterY(resolvedTradeLabels.value, tagId, lineY.value),
-  );
+  // same stack through getNativeTradeLabelCenterY. For the frame after a hold ends the
+  // layout is still the held one, whose stack sits on another scale: keep to the line.
+  const labelCenterY = useDerivedValue(() => {
+    const layout = tradeLabelLayout.value;
+    if (layout.staticPriceScale) return lineY.value;
+    return resolveNativePriceAxisTagCenterY(layout.labels, tagId, lineY.value);
+  });
   const labelY = useDerivedValue(() => labelCenterY.value - tradeLabelHeight / 2);
   const priceTagTextBaselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(tradeAxisTagHeight);
   const priceLabelY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2);
@@ -141,10 +146,19 @@ export function AnimatedTradeLine({
     dragState && dragState.activeObjectId.value === geometry.objectId ? 0 : 1,
   );
 
-  if (staticProjection) {
-    const staticRawY = staticProjection.priceToY(line.price);
+  if (staticTradeLabelLayout) {
+    // The held scale and stack, exactly as the hit tests read them, so a tap lands
+    // on the label it sees while a data load holds the canvas (TEAL-220).
+    const staticRawY = nativeTradeLinePriceToY(
+      line.price,
+      staticTradeLabelLayout.staticPriceScale,
+      sharedViewport,
+      frame,
+    );
     const staticLineY = clampNativeTradeLineY(staticRawY, frame);
-    const staticLabelY = staticLineY - tradeLabelHeight / 2;
+    const staticLabelY =
+      getNativeTradeLabelCenterY(staticTradeLabelLayout, geometry.objectType, geometry.objectId, staticLineY) -
+      tradeLabelHeight / 2;
     const staticAxisTagCenterY = staticLineY;
     const staticPriceLabelY = staticAxisTagCenterY - tradeAxisTagHeight / 2;
     const staticPriceTextY = staticPriceLabelY + priceTagTextBaselineOffset;

@@ -1871,6 +1871,74 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
+  // CodeRabbit on #1592 (r4769869237): a tall label's box reaches past the halfway point that
+  // the short label under it splits its ✕ at, so the box slot came first and hover and the
+  // menu picked the tall order where a press cancelled the short one.
+  it('gives a hit target precedence over a taller neighbour box it reaches into', () => {
+    const { manager, groups, render, iconCenter, click, dispose, stage } = harness();
+    try {
+      const tall = order('tall', 300, { draggable: true });
+      tall.chartLabel = {
+        ...tall.chartLabel!,
+        segments: [{ ...tall.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910', font: '30px sans-serif' }],
+      };
+      render([tall, order('short', 302, { draggable: true })]);
+      const cancel = iconCenter('short');
+      expect(cancel.y).toBeCloseTo(329, 0);
+      expect(click({ x: cancel.x, y: 316 })).toEqual(['short']);
+      expect(manager.getOrderLineIdAtPoint(cancel.x, 316)).toBe('short');
+      const mismatches: string[] = [];
+      for (let y = 270; y <= 360; y += 1) {
+        for (let x = 0; x <= 200; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex delta review of #1592: a target slot stretched to the tall label's box, past its
+  // clipped drag handle. With the tall label selected, so drawn on top, that phantom edge won
+  // hover and the menu where a press cancelled the short order.
+  it("never lets a promoted label's target slot outgrow its clipped hit target", () => {
+    const { manager, groups, render, iconCenter, dispose, stage } = harness();
+    try {
+      const tall = order('tall', 300, { draggable: true });
+      tall.chartLabel = {
+        ...tall.chartLabel!,
+        segments: [{ ...tall.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910', font: '30px sans-serif' }],
+      };
+      render([tall, order('short', 302, { draggable: true })]);
+      manager.selectLine('tall');
+      stage.getLayers()[0].draw();
+      const cancel = iconCenter('short');
+      expect(groups().get('tall')!.zIndex()).toBeGreaterThan(groups().get('short')!.zIndex());
+      // The menu first: a press selects, and so promotes, the order it lands on.
+      expect(manager.getOrderLineIdAtPoint(cancel.x, 316)).toBe('short');
+      expect(stage.getIntersection({ x: cancel.x, y: 316 })?.getAttr('tealchartCursor')).toBe('pointer');
+      expect(groups().get('short')!.isAncestorOf(stage.getIntersection({ x: cancel.x, y: 316 })!)).toBe(true);
+      const mismatches: string[] = [];
+      for (let y = 270; y <= 360; y += 1) {
+        for (let x = 0; x <= 200; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
   // TEAL-224: a label on the far side of the chart shortened a ✕ it could never compete with.
   it("keeps a control's full reach beside a stacked label that never shares its x", () => {
     const { render, iconCenter, click, dispose } = harness();
