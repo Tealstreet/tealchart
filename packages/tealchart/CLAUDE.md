@@ -1543,6 +1543,25 @@ and going never retire it: keying on the whole line set killed a live TP/SL
 drag whenever an unrelated order filled. This does not extend to the
 order-line drag, whose live-gesture rule above still holds.
 
+**The order drag claims its line when the pan activates, never on touch-down
+(TEAL-211).** `onTouchesDown` only arms the touch and records the zone it went
+down on (`touchObjectId`); `onStart`, 2 pt in, claims that zone by id, sets
+`activeObjectId` and fires `beginOrderMove` (the host's `onMoving`). Claiming in
+`onBegin` lifted the touched label out of the trade-label stack under a still
+finger, so the stack re-resolved beneath it: a tap on one stacked label's text
+then found the neighbour nearest and its ✕ cancelled that order, a long-press on
+the lower label found no label, and every still press fired an `onMoving` that
+no `onMove` followed, which left the host's amend intent to expire. Do not
+re-hit-test at the activation point: those 2 pt can cross onto the stacked
+neighbour. A long-press or double-tap that opens a menu retires the touch with
+`retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
+disarmed so it never activates under the open menu. A drifting hold whose drag
+did activate opens the menu for the dragged line (unless it moved or lost its
+menu), because the drag draws it at its own price, off the finger. Tests that
+check this need derived values that update a frame late, as Reanimated's do:
+`nativeStackedTradeLabelTouch.test.tsx` models that, and the package mock, which
+recomputes on every read, hides the bug.
+
 ## Frame timing on native
 
 Two bugs lived here, and both are invisible on web because the browser's

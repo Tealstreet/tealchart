@@ -17,8 +17,10 @@ export interface NativeOrderDragSharedValues {
 
 export interface NativeOrderDragInteractionState extends NativeOrderDragSharedValues {
   // Optional only for retained pre-upgrade state during Fast Refresh. It never
-  // grants a new gesture: the financial handlers require all three fields.
+  // grants a new gesture: the financial handlers require all four fields.
   touchArmed?: SharedValue<boolean>;
+  /** The order drag zone the armed touch went down on; the drag claims it when the pan activates. */
+  touchObjectId?: SharedValue<string>;
   touchSequence?: SharedValue<number>;
   touchStartedAt?: SharedValue<number>;
   active: SharedValue<boolean>;
@@ -30,11 +32,12 @@ export function hasNativeOrderTouchState(
   state: NativeOrderDragInteractionState,
 ): state is NativeOrderDragInteractionState & {
   touchArmed: SharedValue<boolean>;
+  touchObjectId: SharedValue<string>;
   touchSequence: SharedValue<number>;
   touchStartedAt: SharedValue<number>;
 } {
   'worklet';
-  return !!state.touchArmed && !!state.touchSequence && !!state.touchStartedAt;
+  return !!state.touchArmed && !!state.touchObjectId && !!state.touchSequence && !!state.touchStartedAt;
 }
 
 export interface NativeBracketDragSharedValues {
@@ -83,9 +86,27 @@ export function hasNativeBracketTouchState(
 
 export const NATIVE_BRACKET_DRAG_THRESHOLD = 5;
 
-export function clearNativeOrderDragState(state: NativeOrderDragInteractionState): void {
+/** A touch armed on a drag zone that has not activated yet will not claim it when it does. */
+export function disarmNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
   'worklet';
   if (state.touchArmed) state.touchArmed.value = false;
+  if (state.touchObjectId) state.touchObjectId.value = '';
+}
+
+/**
+ * A menu opened on this touch: an active drag snaps back, and one still pending never
+ * claims its line, so nothing the finger does afterwards can amend the order. A preview
+ * left over from an earlier drag's hand-off is not this touch's and stays.
+ */
+export function retireNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
+  'worklet';
+  if (state.active.value) clearNativeOrderDragState(state);
+  else disarmNativeOrderDragTouch(state);
+}
+
+export function clearNativeOrderDragState(state: NativeOrderDragInteractionState): void {
+  'worklet';
+  disarmNativeOrderDragTouch(state);
   if (!state.active.value && !state.activeObjectId.value) return;
   state.activeObjectId.value = '';
   state.active.value = false;

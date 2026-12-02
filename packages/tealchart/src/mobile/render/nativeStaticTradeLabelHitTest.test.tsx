@@ -346,6 +346,7 @@ describe('native trade-line bands on a held static projection', () => {
 function freshOrderDrag(): NativeOrderDragInteractionState {
   return {
     touchArmed: shared(false),
+    touchObjectId: shared(''),
     touchSequence: shared(0),
     touchStartedAt: shared(0),
     active: shared(false),
@@ -548,7 +549,7 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       { changedTouches: [{ x: 120, y: upperY }], allTouches: [{ x: 120, y: upperY }] },
       stateManager,
     );
-    orderDrag.handlers.onBegin({ x: 120, y: upperY });
+    orderDrag.handlers.onStart({ x: 120, y: upperY });
 
     const beginBracketMove = vi.fn();
     const bracketDrag = createNativeBracketDragGesture({

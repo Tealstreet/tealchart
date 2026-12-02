@@ -33,6 +33,7 @@ function fixture(preview = true, strictMode = false) {
     startPrice: { value: 100 },
     pricePerPixel: { value: 1 },
     touchArmed: { value: false },
+    touchObjectId: { value: '' },
     touchSequence: { value: 0 },
     touchStartedAt: { value: 0 },
   };
@@ -141,6 +142,7 @@ describe('native order move hook admission', () => {
     const f = fixture();
     const legacy = f.state as NativeOemsLineRuntimeInput['orderDragState'];
     delete legacy.touchArmed;
+    delete legacy.touchObjectId;
     delete legacy.touchSequence;
     delete legacy.touchStartedAt;
     f.rerender(f.input);

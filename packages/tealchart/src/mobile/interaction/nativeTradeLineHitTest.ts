@@ -391,6 +391,18 @@ export function findNativeOrderDragZone(
   return index >= 0 ? args.zones[index] : null;
 }
 
+export function findNativeOrderDragZoneByObjectId(
+  zones: readonly NativeOrderDragZone[],
+  objectId: string,
+): NativeOrderDragZone | null {
+  'worklet';
+  if (objectId === '') return null;
+  for (let index = 0; index < zones.length; index += 1) {
+    if (zones[index].objectId === objectId) return zones[index];
+  }
+  return null;
+}
+
 export function findNativeTradeLineActionZoneIndex({
   zones,
   rows,

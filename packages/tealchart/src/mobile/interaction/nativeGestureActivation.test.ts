@@ -118,6 +118,7 @@ function mockStateManager() {
 function createOrderDragState(active = false): NativeOrderDragInteractionState {
   return {
     touchArmed: shared(false),
+    touchObjectId: shared(''),
     touchSequence: shared(0),
     touchStartedAt: shared(0),
     active: shared(active),
@@ -1693,7 +1694,7 @@ describe('native gesture activation', () => {
     expect(pinchActive.value).toBe(false);
   });
 
-  it('does not commit an order move from touch-down without pan begin', () => {
+  it('does not commit an order move from touch-down without pan activation', () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
     const price =
@@ -1732,7 +1733,7 @@ describe('native gesture activation', () => {
       { changedTouches: [{ x: 80, y: centerY }], allTouches: [{ x: 80, y: centerY }] },
       mockStateManager(),
     );
-    orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
+    orderDragGesture.handlers.onStart({ x: 80, y: centerY });
     expect(beginOrderMove).toHaveBeenCalledWith('order-1', price, expect.objectContaining({ sequence: 2 }));
     orderDragGesture.handlers.onUpdate({ translationY: 3 });
     orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 3 }, true);
@@ -1744,7 +1745,7 @@ describe('native gesture activation', () => {
       { changedTouches: [{ x: 80, y: centerY }], allTouches: [{ x: 80, y: centerY }] },
       mockStateManager(),
     );
-    orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
+    orderDragGesture.handlers.onStart({ x: 80, y: centerY });
     orderDragGesture.handlers.onUpdate({ translationY: 8 });
     orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 8 }, true);
     expect(commitOrderMove).toHaveBeenCalledWith(
@@ -1781,7 +1782,7 @@ describe('native gesture activation', () => {
         { changedTouches: [{ x: 80, y: centerY }], allTouches: [{ x: 80, y: centerY }] },
         mockStateManager(),
       );
-      orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
+      orderDragGesture.handlers.onStart({ x: 80, y: centerY });
       orderDragGesture.handlers.onUpdate({ translationY: 20 });
       orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 20 }, success);
       orderDragGesture.handlers.onFinalize({}, success);
@@ -1799,6 +1800,7 @@ describe('native gesture activation', () => {
   it('refuses retained pre-upgrade state without throwing or issuing an edit', () => {
     const state = createOrderDragState(true);
     delete state.touchArmed;
+    delete state.touchObjectId;
     delete state.touchSequence;
     delete state.touchStartedAt;
     const begin = vi.fn(),
@@ -1817,7 +1819,7 @@ describe('native gesture activation', () => {
     }) as any;
     expect(() => {
       gesture.handlers.onTouchesDown({ changedTouches: [{ x: 80, y: 88 }], allTouches: [{ x: 80, y: 88 }] }, manager);
-      gesture.handlers.onBegin({ x: 80, y: 88 });
+      gesture.handlers.onStart({ x: 80, y: 88 });
       gesture.handlers.onUpdate({ translationY: 8 });
       gesture.handlers.onEnd({ translationY: 8 }, true);
       gesture.handlers.onFinalize({}, false);
@@ -2031,7 +2033,7 @@ describe('native gesture activation', () => {
       { changedTouches: [{ x: 80, y: centerY }], allTouches: [{ x: 80, y: centerY }] },
       orderTouch,
     );
-    orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
+    orderDragGesture.handlers.onStart({ x: 80, y: centerY });
     expect(orderTouch.failed).toBe(true);
     expect(beginOrderMove).not.toHaveBeenCalled();
     // The label still answers to a touch: it selects the line it is drawn on.

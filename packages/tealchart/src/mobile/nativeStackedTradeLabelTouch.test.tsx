@@ -14,12 +14,9 @@ import { SkiaTealchart } from '../SkiaTealchart';
 
 type Handlers = Record<string, (...args: unknown[]) => void>;
 
-/**
- * Reanimated runs a derived value's mapper on the next frame, not when an input changes, so a
- * gesture callback reads what the last frame resolved. Derived values here recompute once per
- * `nextFrame()` (and after a render); the package mock recomputes on every read, which hides
- * a hit test reading a layout the same callback just invalidated.
- */
+// Reanimated runs a derived value's mapper on the next frame, so a gesture callback reads what
+// the last frame resolved. Here they recompute once per `nextFrame()` and after a render; the
+// package mock recomputes on every read, which hides a layout the same callback invalidated.
 const frames = vi.hoisted(() => ({ epoch: 0 }));
 const nextFrame = () => {
   frames.epoch += 1;
@@ -395,4 +392,31 @@ it('a long-press then a drag reports one move with one moving, for the dragged o
   expect(narrow.onMoving.mock.invocationCallOrder[0]).toBeLessThan(narrow.onMove.mock.invocationCallOrder[0]);
   expect(wide.onMoving).not.toHaveBeenCalled();
   expect(wide.onMove).not.toHaveBeenCalled();
+});
+
+// The pan activates 2 pt from the touch-down; near the seam between two stacked labels those
+// points can cross onto the neighbour, and the drag must still move the label touched.
+it('a drag that activates over the neighbouring label moves the label it went down on', async () => {
+  const { narrow, wide } = await mountStack();
+  const stack = await readStack();
+  // Over both labels' bodies, so either drag zone could take the touch.
+  const x = Math.max(stack.wideRow.x1!, stack.narrowRow.x1!) + 4;
+  const y = stack.wideCenter + stack.labelHeight / 2 - 1;
+  const seam = (stack.wideCenter + stack.narrowCenter) / 2;
+  expect(y).toBeLessThan(seam);
+  expect(y + 3).toBeGreaterThan(seam);
+  const drag = captured.drag!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 3, translationY: 0 }));
+  expect(captured.dragState!.activeObjectId.value).toBe(stack.wideRow.objectId);
+  drag.onUpdate({ translationY: 20 });
+  nextFrame();
+  act(() => drag.onEnd({ translationX: 0, translationY: 20 }, true));
+  drag.onFinalize({}, true);
+  await settle();
+
+  expect(wide.onMove).toHaveBeenCalledTimes(1);
+  expect(narrow.onMove).not.toHaveBeenCalled();
 });
