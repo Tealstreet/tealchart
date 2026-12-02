@@ -253,6 +253,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineActionZones: shared([]),
     tradeLineRows: shared([]),
     tradeLineTapTarget: shared(''),
+    bracketDragObjectId: shared(''),
     ...overrides,
   } as never;
 }
@@ -1989,6 +1990,80 @@ describe('native gesture activation', () => {
     canvasTapGesture.handlers.onEnd({ x: 140, y: centerY }, true);
 
     expect(commitTradeLineAction).toHaveBeenCalledWith('position', 'position-1', 'tp');
+  });
+
+  // #1594 review: the tap allows 8 pt, the bracket drag commits past 5. A 7 pt TP drag is a
+  // move, and its tap must not also fire the button, whichever gesture hears the lift first.
+  it.each(['bracketEndFirst', 'tapEndFirst'] as const)('a 7 pt TP drag moves the bracket and presses nothing (%s)', (order) => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = 88;
+    const price =
+      viewportValue.priceMax -
+      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const tradeLineRows = shared([{ objectType: 'position' as const, objectId: 'position-1', price }]);
+    const tradeLineActionZones = shared([
+      {
+        objectType: 'position' as const,
+        objectId: 'position-1',
+        actionType: 'tp' as const,
+        price,
+        entryPrice: price,
+        dragPrice: price + 10,
+        partialEnabled: false,
+        positionNotional: 0,
+        positionIsLong: true,
+        color: '#00bcd4',
+        lineColor: '#00bcd4',
+        x1: 130,
+        x2: 156,
+      },
+    ]);
+    const bracketDragInteractionState = createBracketDragState();
+    const commitBracketMove = vi.fn();
+    const bracketDragGesture = createNativeBracketDragGesture({
+      beginBracketMove: vi.fn(),
+      bracketDragInteractionState,
+      clearNativeBracketDrag: vi.fn(),
+      commitBracketMove,
+      frame,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones,
+      tradeLineRows,
+    }) as any;
+    const commitTradeLineAction = vi.fn();
+    const canvasTapGesture = createNativeCanvasTapGesture(
+      canvasTapInput({
+        bracketDragActive: bracketDragInteractionState.active,
+        bracketDragObjectId: bracketDragInteractionState.activeObjectId,
+        commitTradeLineAction,
+        frame,
+        sharedViewport: viewport,
+        tradeLineActionZones,
+        tradeLineRows,
+      }),
+    ) as any;
+    const touch = { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] };
+    bracketDragGesture.handlers.onTouchesDown(touch, mockStateManager());
+    bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
+    canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
+    bracketDragGesture.handlers.onStart?.({ x: 140, y: centerY - 2 });
+    bracketDragGesture.handlers.onUpdate({ translationX: 0, translationY: -7 });
+    const bracketEnd = () => {
+      bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -7 }, true);
+      bracketDragGesture.handlers.onFinalize({}, true);
+    };
+    const tapEnd = () => canvasTapGesture.handlers.onEnd({ x: 140, y: centerY - 7 }, true);
+    if (order === 'bracketEndFirst') {
+      bracketEnd();
+      tapEnd();
+    } else {
+      tapEnd();
+      bracketEnd();
+    }
+
+    expect(commitBracketMove).toHaveBeenCalledTimes(1);
+    expect(commitTradeLineAction).not.toHaveBeenCalled();
   });
 
   it('does not clear bracket drag state from a TP or SL tap without pan begin', () => {
