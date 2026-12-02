@@ -229,7 +229,6 @@ function paneMaximizeInput(overrides: Record<string, unknown> = {}) {
 function canvasTapInput(overrides: Record<string, unknown> = {}) {
   return {
     barSlotGrid: createBarSlotGrid('1'),
-    bracketDragActive: shared(false),
     chartInteractionEnabled: true,
     commitTradeLineAction: () => {},
     controlZones: [],
@@ -253,7 +252,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineActionZones: shared([]),
     tradeLineRows: shared([]),
     tradeLineTapTarget: shared(''),
-    bracketDragObjectId: shared(''),
+    bracketDragState: createBracketDragState(),
     ...overrides,
   } as never;
 }
@@ -1926,7 +1925,12 @@ describe('native gesture activation', () => {
   // #1594 review: the TP/SL drag claims its bracket at touch-down, and when it hears the touch
   // before the canvas tap, the tap's touch-down target must not read that claim as a drag in
   // progress, or the button resolves differently at lift and the press does nothing.
-  it.each(['bracketFirst', 'tapFirst'] as const)('a still tap on a TP button reaches its action (%s)', (order) => {
+  it.each([
+    ['bracketFirst', 'bracketEndFirst'],
+    ['bracketFirst', 'tapEndFirst'],
+    ['tapFirst', 'bracketEndFirst'],
+    ['tapFirst', 'tapEndFirst'],
+  ] as const)('a still tap on a TP button reaches its action (down %s, lift %s)', (order, liftOrder) => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
     const price =
@@ -1965,7 +1969,7 @@ describe('native gesture activation', () => {
     const commitTradeLineAction = vi.fn();
     const canvasTapGesture = createNativeCanvasTapGesture(
       canvasTapInput({
-        bracketDragActive: bracketDragInteractionState.active,
+        bracketDragState: bracketDragInteractionState,
         commitTradeLineAction,
         frame,
         sharedViewport: viewport,
@@ -1986,8 +1990,15 @@ describe('native gesture activation', () => {
       bracketDown();
     }
     // A still press: the pan never activates, and finalizes as the finger lifts.
-    bracketDragGesture.handlers.onFinalize({}, false);
-    canvasTapGesture.handlers.onEnd({ x: 140, y: centerY }, true);
+    const bracketFinalize = () => bracketDragGesture.handlers.onFinalize({}, false);
+    const tapEnd = () => canvasTapGesture.handlers.onEnd({ x: 140, y: centerY }, true);
+    if (liftOrder === 'bracketEndFirst') {
+      bracketFinalize();
+      tapEnd();
+    } else {
+      tapEnd();
+      bracketFinalize();
+    }
 
     expect(commitTradeLineAction).toHaveBeenCalledWith('position', 'position-1', 'tp');
   });
@@ -2034,8 +2045,7 @@ describe('native gesture activation', () => {
     const commitTradeLineAction = vi.fn();
     const canvasTapGesture = createNativeCanvasTapGesture(
       canvasTapInput({
-        bracketDragActive: bracketDragInteractionState.active,
-        bracketDragObjectId: bracketDragInteractionState.activeObjectId,
+        bracketDragState: bracketDragInteractionState,
         commitTradeLineAction,
         frame,
         sharedViewport: viewport,

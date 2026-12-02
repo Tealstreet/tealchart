@@ -256,6 +256,20 @@ export function hasNativeBracketDragMoved(
   return Math.abs(translationX) > threshold || Math.abs(translationY) > threshold;
 }
 
+/**
+ * Whether a TP/SL drag owns the touch that is lifting: one that moved past its commit distance,
+ * or one that committed and still previews. A still press's own claim does not, so the button
+ * under it still taps (TEAL-211). Declared below hasNativeBracketDragMoved, which it captures.
+ */
+export function isNativeBracketDragHoldingTap(state: NativeBracketDragInteractionState): boolean {
+  'worklet';
+  if (!state.active.value) return state.activeObjectId.value !== '';
+  return hasNativeBracketDragMoved(
+    state.activeDragCurrentX.value - state.activeDragStartX.value,
+    state.activeDragCurrentY.value - state.activeDragStartY.value,
+  );
+}
+
 export interface NativeBracketDragCommitPayload {
   objectType: NativeTradeLineObjectType;
   objectId: string;

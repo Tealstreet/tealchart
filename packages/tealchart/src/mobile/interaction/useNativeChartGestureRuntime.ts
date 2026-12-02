@@ -400,7 +400,6 @@ export function useNativeChartGestureRuntime({
 
   const canvasTapGesture = useMemo<GestureType>(() => {
     return createNativeCanvasTapGesture({
-      bracketDragActive,
       chartInteractionEnabled: !drawingInputEnabled,
       commitTradeLineAction: stableCommitTradeLineAction,
       controlZones,
@@ -427,10 +426,9 @@ export function useNativeChartGestureRuntime({
       tradeLabelLayout,
       drawnTradeLabelLayoutRevision,
       tradeLineTapTarget,
-      bracketDragObjectId: bracketDragInteractionState.activeObjectId,
+      bracketDragState: bracketDragInteractionState,
     });
   }, [
-    bracketDragActive,
     controlZones,
     resetViewVisible,
     crosshair,
