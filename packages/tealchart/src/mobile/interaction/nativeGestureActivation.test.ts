@@ -1922,6 +1922,75 @@ describe('native gesture activation', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
+  // #1594 review: the TP/SL drag claims its bracket at touch-down, and when it hears the touch
+  // before the canvas tap, the tap's touch-down target must not read that claim as a drag in
+  // progress, or the button resolves differently at lift and the press does nothing.
+  it.each(['bracketFirst', 'tapFirst'] as const)('a still tap on a TP button reaches its action (%s)', (order) => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = 88;
+    const price =
+      viewportValue.priceMax -
+      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const tradeLineRows = shared([{ objectType: 'position' as const, objectId: 'position-1', price }]);
+    const tradeLineActionZones = shared([
+      {
+        objectType: 'position' as const,
+        objectId: 'position-1',
+        actionType: 'tp' as const,
+        price,
+        entryPrice: price,
+        dragPrice: price + 10,
+        partialEnabled: false,
+        positionNotional: 0,
+        positionIsLong: true,
+        color: '#00bcd4',
+        lineColor: '#00bcd4',
+        x1: 130,
+        x2: 156,
+      },
+    ]);
+    const bracketDragInteractionState = createBracketDragState();
+    const bracketDragGesture = createNativeBracketDragGesture({
+      beginBracketMove: vi.fn(),
+      bracketDragInteractionState,
+      clearNativeBracketDrag: vi.fn(),
+      commitBracketMove: vi.fn(),
+      frame,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones,
+      tradeLineRows,
+    }) as any;
+    const commitTradeLineAction = vi.fn();
+    const canvasTapGesture = createNativeCanvasTapGesture(
+      canvasTapInput({
+        bracketDragActive: bracketDragInteractionState.active,
+        commitTradeLineAction,
+        frame,
+        sharedViewport: viewport,
+        tradeLineActionZones,
+        tradeLineRows,
+      }),
+    ) as any;
+    const touch = { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] };
+    const bracketDown = () => {
+      bracketDragGesture.handlers.onTouchesDown(touch, mockStateManager());
+      bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
+    };
+    if (order === 'bracketFirst') {
+      bracketDown();
+      canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
+    } else {
+      canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
+      bracketDown();
+    }
+    // A still press: the pan never activates, and finalizes as the finger lifts.
+    bracketDragGesture.handlers.onFinalize({}, false);
+    canvasTapGesture.handlers.onEnd({ x: 140, y: centerY }, true);
+
+    expect(commitTradeLineAction).toHaveBeenCalledWith('position', 'position-1', 'tp');
+  });
+
   it('does not clear bracket drag state from a TP or SL tap without pan begin', () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
