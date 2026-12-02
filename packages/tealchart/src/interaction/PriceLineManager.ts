@@ -420,6 +420,8 @@ export class PriceLineManager {
     /** A hit target takes presses here; the box alone does not. */
     target: boolean;
   }> = [];
+  /** Dragged orders follow their lines out of the label stack, until the next rebuild takes their amends. */
+  private unstackedOrderLineIds = new Set<string>();
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -440,6 +442,8 @@ export class PriceLineManager {
     originalPrice: number;
     startCenterX?: number;
     partialEnabled?: boolean;
+    /** The order was already held off the stack, by a drop still waiting for its rebuild. */
+    heldBeforeDrag?: boolean;
     onCancel?: () => void;
   } | null = null;
   private dragCancelled = false;
@@ -695,6 +699,7 @@ export class PriceLineManager {
     }
     activeDrag.onCancel?.();
     this.activeDrag = null;
+    if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.restackOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
   }
@@ -903,7 +908,7 @@ export class PriceLineManager {
     const priceAxisLabelX = this.options.width - margins.right;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
-      if (bound.floatingLabel) continue;
+      if (bound.floatingLabel || this.unstackedOrderLineIds.has(bound.lineId)) continue;
       const lineY = priceToY(bound.price);
       if (!Number.isFinite(lineY)) continue;
       const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
@@ -1031,7 +1036,30 @@ export class PriceLineManager {
     return this.chartLabelOffsets.get(lineId) ?? 0;
   }
 
+  /** Takes a dragged order out of the label stack, and moves every cached label to match. */
+  private unstackOrderLine(lineId: string): void {
+    this.unstackedOrderLineIds.add(lineId);
+    this.applyChartLabelOffsets();
+  }
+
+  /** Puts back an order whose drag ended where it began. A committed one waits for the rebuild. */
+  private restackOrderLine(lineId: string): void {
+    this.unstackedOrderLineIds.delete(lineId);
+    this.applyChartLabelOffsets();
+  }
+
+  private applyChartLabelOffsets(): void {
+    this.resolveChartLabelOffsets();
+    for (const [groupLineId, group] of this.cachedLineGroups) {
+      const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+      refs?.chartLabelGroup?.y(this.getChartLabelOffset(groupLineId));
+    }
+  }
+
   private render(): void {
+    // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
+    // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
+    this.unstackedOrderLineIds.clear();
     this.resolveChartLabelOffsets();
     // Clear existing elements and cache
     this.group.destroyChildren();
@@ -1196,7 +1224,7 @@ export class PriceLineManager {
   }
 
   /**
-   * The topmost label outside the stack (a floating one) with a hit target under the point.
+   * The topmost label outside the stack (floating, or a dragged or held order) with a hit target under the point.
    * Such labels draw above the stack and their targets are whole, so on the hit canvas they
    * take the press wherever they reach.
    */
@@ -1740,8 +1768,10 @@ export class PriceLineManager {
           originalAbsoluteY: dragRect.getAbsolutePosition().y + TOUCH_TARGET_HEIGHT / 2,
           originalPointerY: startPointer?.y,
           originalPrice: currentBound.price,
+          heldBeforeDrag: this.unstackedOrderLineIds.has(currentBound.lineId),
         };
         this.dragCancelled = false;
+        this.unstackOrderLine(currentBound.lineId);
         this.selectLine(currentBound.lineId);
         this.applyFloatingLineOrder();
         this.options.onCursorChange?.('grabbing');
@@ -1788,7 +1818,8 @@ export class PriceLineManager {
 
         dragRect.y(dragStartY);
 
-        if (!this.dragCancelled && Math.abs(finalY - activeDrag.originalY) > 1) {
+        const committed = !this.dragCancelled && Math.abs(finalY - activeDrag.originalY) > 1;
+        if (committed) {
           // Dragging translates the whole group for smooth motion. The next
           // data-driven update must rebuild against the final price geometry
           // instead of reusing that temporary group transform.
@@ -1800,6 +1831,7 @@ export class PriceLineManager {
         }
         this.dragCancelled = false;
         this.activeDrag = null;
+        if (!committed && !activeDrag.heldBeforeDrag) this.restackOrderLine(currentBound.lineId);
         this.layer.batchDraw();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it

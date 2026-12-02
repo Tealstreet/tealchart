@@ -1428,6 +1428,265 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
   });
 });
 
+// Codex re-review of #1592: a held drop sits outside the stack, at its drop price, possibly
+// over stacked labels; hover and the menu must pick the order a press there acts on.
+describe('PriceLineManager held drop over stacked labels', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  it('gives hover and the menu to the order a press acts on, selected or not', () => {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderMove: vi.fn(),
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const order = (lineId: string, price: number): PriceLineLabelBounds => {
+      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100, draggable: true };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    };
+    const mismatches = () => {
+      layer.draw();
+      const found: string[] = [];
+      for (let y = 170; y <= 260; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) found.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      return found;
+    };
+    try {
+      manager.update([order('a', 200), order('b', 204), order('moved', 104)]);
+      const handle = groups()
+        .get('moved')!
+        .findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable()) as Konva.Rect;
+      const pointer = vi.spyOn(stage, 'getPointerPosition');
+      pointer.mockReturnValue({ x: 20, y: 104 });
+      handle.fire('dragstart');
+      pointer.mockReturnValue({ x: 20, y: 210 });
+      handle.fire('dragmove');
+      handle.fire('dragend');
+      expect(groups().get('moved')!.getAttr('lineY')).toBeCloseTo(210, 5);
+
+      expect(mismatches()).toEqual([]);
+      manager.clearSelectedLine();
+      expect(mismatches()).toEqual([]);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
+
+// TEAL-221: a dragged order kept the stack offset it had at dragstart, so its label
+// trailed 20 px off its line, and its neighbour stayed pushed aside by an order that had left.
+describe('PriceLineManager dragged order label', () => {
+  const draggableOrder = (lineId: string, price: number): PriceLineLabelBounds => ({
+    ...makeOrderBound(price),
+    lineId,
+    height: 17,
+    lineLength: 100,
+    draggable: true,
+  });
+
+  function harness() {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderMove = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderMove,
+    });
+    const pointer = vi.spyOn(stage, 'getPointerPosition');
+    const group = (lineId: string) => (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get(lineId)!;
+    const handle = (lineId: string) =>
+      group(lineId).findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable()) as Konva.Rect;
+    return {
+      manager,
+      onOrderMove,
+      labelCentre: (lineId: string) => {
+        const rect = group(lineId).findOne(
+          (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3',
+        ) as Konva.Rect;
+        const { y, height } = rect.getClientRect();
+        return y + height / 2;
+      },
+      lineY: (lineId: string) => group(lineId).getAttr('lineY') as number,
+      drag: (lineId: string, fromY: number, toY: number) => {
+        const target = handle(lineId);
+        pointer.mockReturnValue({ x: 20, y: fromY });
+        target.fire('dragstart');
+        pointer.mockReturnValue({ x: 20, y: toY });
+        target.fire('dragmove');
+        return { end: () => target.fire('dragend') };
+      },
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  it('rides its own line while dragged, and the label it pushed aside returns to its price', () => {
+    const { manager, labelCentre, lineY, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+      expect(labelCentre('buy')).toBeCloseTo(120, 0);
+
+      const gesture = drag('sell', 100, 300);
+      expect(lineY('sell')).toBeCloseTo(300, 5);
+      expect(labelCentre('sell')).toBeCloseTo(300, 0);
+      // The stack no longer holds the dragged order, so the buy sits on its own price.
+      expect(labelCentre('buy')).toBeCloseTo(104, 0);
+      gesture.end();
+    } finally {
+      dispose();
+    }
+  });
+
+  it('drops a stacked label onto its line as the drag starts', () => {
+    const { manager, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      const gesture = drag('buy', 120, 220);
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+      gesture.end();
+    } finally {
+      dispose();
+    }
+  });
+
+  it('restacks when a drag is cancelled or released where it began', () => {
+    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+
+      drag('buy', 120, 220);
+      manager.cancelDrag();
+      expect(labelCentre('buy')).toBeCloseTo(120, 0);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+
+      drag('sell', 100, 100).end();
+      expect(onOrderMove).not.toHaveBeenCalled();
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+      expect(labelCentre('buy')).toBeCloseTo(120, 0);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('keeps a committed order on its drop price until the amend restacks it', () => {
+    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      drag('sell', 100, 300).end();
+      expect(onOrderMove).toHaveBeenCalledWith('sell', 300);
+      expect(labelCentre('sell')).toBeCloseTo(300, 0);
+      expect(labelCentre('buy')).toBeCloseTo(104, 0);
+
+      // The amend lands back beside the buy: both stack again.
+      manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]);
+      expect(labelCentre('sell')).toBeCloseTo(102, 0);
+      expect(labelCentre('buy')).toBeCloseTo(122, 0);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex review of #1590: a second drag before the first amend's rebuild replaced the
+  // first order's hold, restacking it from its old price while it sat at its drop price.
+  it('holds every committed order on its drop price through later drags until the rebuild', () => {
+    const { manager, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104), draggableOrder('far', 400)]);
+      drag('buy', 120, 220).end();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+
+      const second = drag('far', 400, 500);
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+      second.end();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+
+      drag('sell', 100, 140);
+      manager.cancelDrag();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+
+      // The rebuild carries both amends and restacks everything.
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 204), draggableOrder('far', 500)]);
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('far')).toBeCloseTo(500, 0);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Claude review of #1590: a press that didn't move, on an order still waiting for its
+  // amend, put it back in the stack at its old price while its line sat at the drop price.
+  it('keeps a waiting drop held through a press that does not move it', () => {
+    const { manager, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      drag('buy', 120, 220).end();
+      drag('buy', 204, 204).end();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      drag('buy', 204, 240);
+      manager.cancelDrag();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+    } finally {
+      dispose();
+    }
+  });
+
+  // CodeRabbit on #1590: a host that renders the amend from inside onOrderMove rebuilt
+  // while the drag was still active, so the order never rejoined the stack.
+  it('restacks when the host renders the amend from inside onOrderMove', () => {
+    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      onOrderMove.mockImplementation(() => manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]));
+      drag('sell', 100, 102).end();
+      expect(onOrderMove).toHaveBeenCalledWith('sell', 102);
+      expect(labelCentre('sell')).toBeCloseTo(102, 0);
+      expect(labelCentre('buy')).toBeCloseTo(122, 0);
+
+      // Later position-only updates keep the stack.
+      manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]);
+      expect(labelCentre('buy')).toBeCloseTo(122, 0);
+    } finally {
+      dispose();
+    }
+  });
+});
+
 describe('PriceLineManager trade label beside a last-trade tag', () => {
   // A resting buy one tick under last trade. Its axis tag gives way under the
   // fixed two-line last-trade tag; its label used to ride that offset and read
