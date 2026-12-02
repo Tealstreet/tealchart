@@ -1471,3 +1471,41 @@ describe('PriceLineManager trade label beside a last-trade tag', () => {
     }
   });
 });
+
+describe('PriceLineManager trade labels above an indicator pane', () => {
+  it('keeps a stacked label inside the main pane, on full renders and the fast path', () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      getMainPaneBand: () => ({ top: 0, bottom: 300 }),
+    });
+    const orders = (): PriceLineLabelBounds[] => [
+      { ...makeOrderBound(290), lineId: 'upper', lineLength: 100 },
+      { ...makeOrderBound(294), lineId: 'lower', lineLength: 100 },
+    ];
+    const labelBottom = (lineId: string) => {
+      const rect = (manager as unknown as PriceLineManagerProbe).cachedLineGroups
+        .get(lineId)!
+        .findOne((node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3') as Konva.Rect;
+      const { y, height } = rect.getClientRect();
+      return y + height;
+    };
+    try {
+      manager.update(orders());
+      expect(labelBottom('lower')).toBeLessThanOrEqual(301);
+      manager.update(orders());
+      expect(labelBottom('lower')).toBeLessThanOrEqual(301);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});

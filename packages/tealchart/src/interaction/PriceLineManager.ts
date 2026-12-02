@@ -39,6 +39,8 @@ export interface PriceLineManagerOptions {
   yToPrice: (y: number) => number;
   /** Convert price to Y coordinate */
   priceToY: (price: number) => number;
+  /** The main pane's vertical extent, which bounds the chart-label stack. Defaults to the area inside the margins. */
+  getMainPaneBand?: () => { top: number; bottom: number };
   /** Render a price the way the axis tags render it, at the tick's decimals. */
   formatPrice?: (price: number) => string;
   /**
@@ -814,6 +816,8 @@ export class PriceLineManager {
    */
   private resolveChartLabelOffsets(): void {
     const { priceToY, margins, height } = this.options;
+    // Within the main pane: a label stacked past its bottom covers an indicator pane.
+    const band = this.options.getMainPaneBand?.() ?? { top: margins.top, bottom: height - margins.bottom };
     const labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; priority?: number }> = [];
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
@@ -829,7 +833,7 @@ export class PriceLineManager {
         priority: bound.priority,
       });
     }
-    resolveLabelCollisionsWithinBounds(labels, margins.top, height - margins.bottom);
+    resolveLabelCollisionsWithinBounds(labels, band.top, band.bottom);
     this.chartLabelOffsets.clear();
     for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
   }
