@@ -210,6 +210,8 @@ export interface ChartCoreOptions {
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Selected bar time for numeric indicator readouts; undefined returns to the latest bar. */
   onIndicatorReadoutTimeChange?: (time?: number) => void;
+  /** Fires when measured labels widen the price axis, so overlays can keep clear of it. */
+  onPriceAxisWidthChange?: (priceAxisWidth: number) => void;
   /** Called when pane heights change via divider drag */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
@@ -2830,6 +2832,10 @@ export class ChartCore {
     return getNumberFormatter(decimals).format(price);
   }
 
+  getPriceAxisWidth(): number {
+    return this.margins.right;
+  }
+
   private growPriceAxisWidthFromMeasuredLabels(): void {
     const measuredValueAxisWidth = this.renderer.getMeasuredValueAxisWidth();
     const measuredLineAxisWidth =
@@ -2847,6 +2853,7 @@ export class ChartCore {
     if (!Number.isFinite(nextRight) || nextRight <= this.margins.right) return;
 
     this.margins = { ...this.margins, right: nextRight };
+    this.options.onPriceAxisWidthChange?.(nextRight);
     const chartLabelMinX = this.getChartLabelMinX();
     this.renderer.setOptions({ chartLabelMinX, margins: this.margins });
     this.priceLineManager?.setDimensions(this.options.width, this.options.height, this.margins);
