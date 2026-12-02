@@ -65,7 +65,12 @@ describe('TealchartLoader (web)', () => {
     expect(root().style.bottom).toBe(`${TIME_AXIS_HEIGHT}px`);
     expect(root().style.right).toBe('0px');
 
-    rerender(<TealchartLoader leftToolRailCollapsed />);
+    rerender(<TealchartLoader showLeftToolRail={false} />);
     expect(root().style.left).toBe('0px');
+    expect(root().style.top).toBe(`${WEB_CHART_CHROME_METRICS.topBarHeight}px`);
+
+    rerender(<TealchartLoader showTopBar={false} />);
+    expect(root().style.left).toBe('0px');
+    expect(root().style.top).toBe('0px');
   });
 });

@@ -87,19 +87,28 @@ export interface TealchartLoaderInsets {
   left: number;
 }
 
+/** The web widget's chrome, as the host configured it. */
+export interface TealchartWebLoaderChrome {
+  /** False when the widget runs with `showTopBar: false`; the rail lives in the top bar, so it goes too. */
+  showTopBar?: boolean;
+  /** False when the rail is collapsed or not mounted (no drawing state). */
+  showLeftToolRail?: boolean;
+}
+
 /**
  * The web widget mounts its top bar and tool rail before any bars arrive. The
- * loader is the widget's sibling and cannot see the per-chart rail preference,
- * so it assumes the default expanded rail unless the host says otherwise.
+ * loader is the widget's sibling and cannot see them, so it assumes the
+ * defaults (top bar, expanded rail) unless the host says otherwise.
  */
 export function resolveTealchartWebLoaderInsets({
-  leftToolRailCollapsed = false,
-}: { leftToolRailCollapsed?: boolean } = {}): TealchartLoaderInsets {
+  showTopBar = true,
+  showLeftToolRail = true,
+}: TealchartWebLoaderChrome = {}): TealchartLoaderInsets {
   return {
-    top: WEB_CHART_CHROME_METRICS.topBarHeight,
+    top: showTopBar ? WEB_CHART_CHROME_METRICS.topBarHeight : 0,
     right: 0,
     bottom: TIME_AXIS_HEIGHT,
-    left: resolveLeftToolRailWidth(WEB_CHART_CHROME_METRICS, leftToolRailCollapsed),
+    left: resolveLeftToolRailWidth(WEB_CHART_CHROME_METRICS, !(showTopBar && showLeftToolRail)),
   };
 }
 

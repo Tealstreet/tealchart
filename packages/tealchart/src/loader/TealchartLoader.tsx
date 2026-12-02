@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { TealchartLoaderThemeInput } from './tealchartLoaderModel';
+import type { TealchartLoaderThemeInput, TealchartWebLoaderChrome } from './tealchartLoaderModel';
 
 import React, { useMemo } from 'react';
 
@@ -15,11 +15,9 @@ import {
   tealchartLoaderKeyframes,
 } from './tealchartLoaderModel';
 
-export interface TealchartLoaderProps extends TealchartLoaderThemeInput {
+export interface TealchartLoaderProps extends TealchartLoaderThemeInput, TealchartWebLoaderChrome {
   /** Shown in the loader's place when the chart could not load. */
   errorMessage?: string;
-  /** Pass when the chart's left tool rail is known to be collapsed; it is expanded by default. */
-  leftToolRailCollapsed?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -65,8 +63,9 @@ export function TealchartLoader({
   chromeTheme,
   className,
   errorMessage,
-  leftToolRailCollapsed,
   renderOptions,
+  showLeftToolRail,
+  showTopBar,
   style,
 }: TealchartLoaderProps) {
   const colors = useMemo(
@@ -74,7 +73,7 @@ export function TealchartLoader({
     [chromeTheme, renderOptions],
   );
   const rootClass = className ? `${CLASS} ${className}` : CLASS;
-  const rootStyle = { ...containerStyle, ...resolveTealchartWebLoaderInsets({ leftToolRailCollapsed }), ...style };
+  const rootStyle = { ...containerStyle, ...resolveTealchartWebLoaderInsets({ showLeftToolRail, showTopBar }), ...style };
 
   if (errorMessage) {
     return (

@@ -11,8 +11,8 @@ the two cannot drift.
 - **Centred on the empty canvas, not the host box.** While loading, the canvas
   is blank: the price-axis lane has no labels or border, but the top bar, an
   expanded tool rail and the time axis still draw. The model's
-  `resolveTealchartWebLoaderInsets` (web assumes the default expanded rail unless
-  the host passes `leftToolRailCollapsed`) and `resolveNativeTealchartLoaderRect`
+  `resolveTealchartWebLoaderInsets` (web assumes the default top bar and expanded
+  rail unless the host passes `showTopBar` / `showLeftToolRail` false) and `resolveNativeTealchartLoaderRect`
   give that box. Stopping at the price axis put the candles half an axis left.
 - **It gates nothing.** Both painters are overlays with no pointer events. A host
   decides when to show one; neither delays a widget, a datafeed call or a frame.

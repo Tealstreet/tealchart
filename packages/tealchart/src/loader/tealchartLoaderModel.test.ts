@@ -130,7 +130,9 @@ describe('loader centring', () => {
     expect(insets.left + (width - insets.left - insets.right) / 2).toBe(
       (WEB_CHART_CHROME_METRICS.leftToolRailWidth + width) / 2,
     );
-    expect(resolveTealchartWebLoaderInsets({ leftToolRailCollapsed: true }).left).toBe(0);
+    expect(resolveTealchartWebLoaderInsets({ showLeftToolRail: false })).toEqual({ ...insets, left: 0 });
+    // The rail lives in the top bar, so a widget without one has neither.
+    expect(resolveTealchartWebLoaderInsets({ showTopBar: false })).toEqual({ ...insets, top: 0, left: 0 });
   });
 
   it('native: keeps the blank price-axis lane, so a collapsed rail centres on the screen', () => {
