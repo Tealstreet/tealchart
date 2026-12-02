@@ -13,7 +13,7 @@ import Konva from 'konva';
 
 import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '../constants';
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
-import { resolveLabelCollisionsWithinBounds } from '../utils/labelCollision';
+import { fitLabelStackWithinBounds } from '../utils/labelCollision';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
@@ -867,7 +867,8 @@ export class PriceLineManager {
         priority: bound.priority,
       });
     }
-    resolveLabelCollisionsWithinBounds(labels, band.top, band.bottom);
+    // Squeezed rather than run off the pane when it can't hold them all (TEAL-223).
+    fitLabelStackWithinBounds(labels, band.top, band.bottom);
     this.chartLabelOffsets.clear();
     for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
 

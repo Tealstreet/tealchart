@@ -1846,8 +1846,9 @@ back as a direct child of a plain `GestureDetector`.
 - Order and position chart labels have their own stack, de-overlapped against each other only (GLYDE-462), so
   near-price labels stack with every control reachable. Never ride the axis-tag stack: a tag gives way to tags with
   no label (last trade), which drew a buy one tick under last 26 pt low, tens of dollars under the market. Web's
-  `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`),
-  clips each label's 44 px controls halfway to its stacked neighbour, and cuts every other label's slot out of
+  `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`;
+  a stack taller than the pane is squeezed into it by `fitLabelStackWithinBounds`, never run past its edge, where
+  an order's ✕ can't be pressed: TEAL-223; axis tags still evict past the edge), clips each label's 44 px controls halfway to its stacked neighbour, and cuts every other label's slot out of
   a line's full-width hover row and TP/SL drag band (hover can promote a bracket above the labels). Line strokes
   do not listen, and hover/context menu give a label under the pointer precedence over any line. Otherwise one
   order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over

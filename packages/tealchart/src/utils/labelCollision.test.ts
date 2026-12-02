@@ -446,8 +446,9 @@ describe('fitLabelStackWithinBounds', () => {
     const labels = Array.from({ length: 16 }, (_, index) => label(150 + index));
     fitLabelStackWithinBounds(labels, 0, 300);
     const sorted = [...labels].sort((a, b) => a.originalY - b.originalY);
+    // The end labels sit flush with the band; the 20 px spacing shrinks to 280 / 15.
     sorted.forEach((current, index) => {
-      expect(current.adjustedY).toBeCloseTo((index + 0.5) * (300 / 16), 5);
+      expect(current.adjustedY).toBeCloseTo(10 + index * (280 / 15), 5);
     });
   });
 
@@ -460,5 +461,14 @@ describe('fitLabelStackWithinBounds', () => {
     ).map((current) => current.adjustedY);
     fitLabelStackWithinBounds(labels, 0, 300);
     expect(labels.map((current) => current.adjustedY)).toEqual(expected);
+  });
+
+  it('never produces a non-finite position in a band shorter than one label', () => {
+    const lone = [label(5)];
+    fitLabelStackWithinBounds(lone, 0, 12);
+    expect(lone[0].adjustedY).toBe(10);
+    const pair = [label(5), label(6)];
+    fitLabelStackWithinBounds(pair, 0, 12);
+    for (const current of pair) expect(Number.isFinite(current.adjustedY)).toBe(true);
   });
 });
