@@ -1854,7 +1854,7 @@ back as a direct child of a plain `GestureDetector`.
   one `NativeTradeLabelLayout` from `resolveNativeTradeLabelLayout`: the stack plus the price scale it was resolved on.
   While a data load holds a static projection, the bridge resolves that layout on JS from the held projection, the
   static draw branch reads it as a plain value and every hit test (labels, TP/SL bands, the order-line menu) reads the
-  same object, so a tap lands where the label is drawn (TEAL-220). No order or TP/SL drag begins while it is held:
+  same values, so a tap lands where the label is drawn (TEAL-220). No order or TP/SL drag begins while it is held:
   nothing moves a held line and the drag prices off the live scale, so it would commit a price nobody saw. The line
   itself stays on its price.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)

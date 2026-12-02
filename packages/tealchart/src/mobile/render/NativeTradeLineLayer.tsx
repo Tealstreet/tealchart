@@ -91,10 +91,13 @@ export function AnimatedTradeLine({
   // The label has its own stack, against other trade labels only, so labels a few
   // ticks apart stack and every control stays tappable (GLYDE-462) while a tag that
   // gives way to last trade leaves its label on the price. The hit tests read the
-  // same stack through getNativeTradeLabelCenterY.
-  const labelCenterY = useDerivedValue(() =>
-    resolveNativePriceAxisTagCenterY(tradeLabelLayout.value.labels, tagId, lineY.value),
-  );
+  // same stack through getNativeTradeLabelCenterY. For the frame after a hold ends the
+  // layout is still the held one, whose stack sits on another scale: keep to the line.
+  const labelCenterY = useDerivedValue(() => {
+    const layout = tradeLabelLayout.value;
+    if (layout.staticPriceScale) return lineY.value;
+    return resolveNativePriceAxisTagCenterY(layout.labels, tagId, lineY.value);
+  });
   const labelY = useDerivedValue(() => labelCenterY.value - tradeLabelHeight / 2);
   const priceTagTextBaselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(tradeAxisTagHeight);
   const priceLabelY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2);

@@ -92,7 +92,7 @@ export function useNativeSkiaSharedValueBridge({
       : [],
   );
   // The static draw branch is all plain values, so a held layout is resolved here
-  // on JS and handed to the hit tests unchanged: both read the same object.
+  // on JS and handed to the hit tests unchanged: both read the same values.
   const staticTradeLabelLayout = useMemo(
     () =>
       staticProjection && frame
