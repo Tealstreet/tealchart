@@ -13,7 +13,7 @@ import Konva from 'konva';
 
 import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '../constants';
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
-import { resolveLabelCollisionsWithinBounds } from '../utils/labelCollision';
+import { fitLabelStackWithinBounds } from '../utils/labelCollision';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
@@ -923,7 +923,8 @@ export class PriceLineManager {
         priority: bound.priority,
       });
     }
-    resolveLabelCollisionsWithinBounds(labels, band.top, band.bottom);
+    // Squeezed rather than run off the pane when it can't hold them all (TEAL-223).
+    fitLabelStackWithinBounds(labels, band.top, band.bottom);
     this.chartLabelOffsets.clear();
     for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
 
@@ -939,22 +940,28 @@ export class PriceLineManager {
       return range.left < other.right && other.left < range.right;
     };
     byCentre.forEach((label, index) => {
+      // A squeezed stack (TEAL-223) draws boxes closer than their height, so the box and
+      // every target stop halfway too: each strip belongs to one label, whichever is on top.
+      // Edges snap to whole pixels, so the hit canvas and the slot test split a shared pixel row
+      // the same way, and neighbours rounding the same halfway point still meet exactly.
       const reachOver = (range: { left: number; right: number }, half: number) => {
         const above = byCentre.slice(0, index).findLast((other) => overlapsLabel(range, other.id));
         const below = byCentre.slice(index + 1).find((other) => overlapsLabel(range, other.id));
+        const up = above ? Math.min(half, (label.adjustedY - above.adjustedY) / 2) : half;
+        const down = below ? Math.min(half, (below.adjustedY - label.adjustedY) / 2) : half;
         return {
-          up: above ? Math.min(half, (label.adjustedY - above.adjustedY) / 2) : half,
-          down: below ? Math.min(half, (below.adjustedY - label.adjustedY) / 2) : half,
+          up: label.adjustedY - Math.round(label.adjustedY - up),
+          down: Math.round(label.adjustedY + down) - label.adjustedY,
         };
       };
-      const halfLabel = (label.height - TRADE_LABEL_STACK_GAP) / 2;
       const xRange = labelXRanges.get(label.id)!;
+      const box = reachOver(xRange, (label.height - TRADE_LABEL_STACK_GAP) / 2);
       this.tradeLabelSlots.push({
         lineId: label.id,
         left: xRange.left,
         right: xRange.right,
-        top: label.adjustedY - halfLabel,
-        bottom: label.adjustedY + halfLabel,
+        top: label.adjustedY - box.up,
+        bottom: label.adjustedY + box.down,
         target: false,
       });
       for (const control of controlXRanges.get(label.id)!) {
@@ -1011,8 +1018,8 @@ export class PriceLineManager {
     target.hitFunc((context, shape) => {
       const half = shape.height() / 2;
       const reach = this.touchTargetReach.get(controlKey);
-      const up = Math.min(half, reach?.up ?? half);
-      const down = Math.min(half, reach?.down ?? half);
+      const up = reach?.up ?? half;
+      const down = reach?.down ?? half;
       context.beginPath();
       context.rect(0, half - up, shape.width(), up + down);
       context.closePath();
@@ -1914,7 +1921,9 @@ export class PriceLineManager {
           fill: button.backgroundColor,
           stroke: button.borderColor,
           strokeWidth: 1,
-          listening: !isTPSL,
+          // Drawn only: the button's clipped hit rect takes its presses, and a squeezed
+          // neighbour's background must not cover it.
+          listening: false,
           cornerRadius: isTPSL
             ? getPillCornerRadius(isFirstTPSL, isLastTPSL)
             : getPillCornerRadius(isFirstInlinePill, isLastInline),
