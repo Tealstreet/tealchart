@@ -2076,6 +2076,128 @@ describe('native gesture activation', () => {
     expect(commitTradeLineAction).not.toHaveBeenCalled();
   });
 
+  // #1594 review: on Android the lift's own travel reaches the pan's onEnd translation but no
+  // onUpdate, so a drag whose last update sat under the commit distance can still commit at lift.
+  // Whichever gesture hears the lift first owns the touch: exactly one action, never both.
+  it.each(['bracketEndFirst', 'tapEndFirst'] as const)(
+    'a TP drag that crosses the commit distance only at lift does one thing (%s)',
+    (order) => {
+      const viewport = sharedViewport(viewportValue);
+      const centerY = 88;
+      const price =
+        viewportValue.priceMax -
+        ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+      const tradeLineRows = shared([{ objectType: 'position' as const, objectId: 'position-1', price }]);
+      const tradeLineActionZones = shared([
+        {
+          objectType: 'position' as const,
+          objectId: 'position-1',
+          actionType: 'tp' as const,
+          price,
+          entryPrice: price,
+          dragPrice: price + 10,
+          partialEnabled: false,
+          positionNotional: 0,
+          positionIsLong: true,
+          color: '#00bcd4',
+          lineColor: '#00bcd4',
+          x1: 130,
+          x2: 156,
+        },
+      ]);
+      const bracketDragInteractionState = createBracketDragState();
+      const commitBracketMove = vi.fn();
+      const bracketDragGesture = createNativeBracketDragGesture({
+        beginBracketMove: vi.fn(),
+        bracketDragInteractionState,
+        clearNativeBracketDrag: vi.fn(),
+        commitBracketMove,
+        frame,
+        sharedViewport: viewport,
+        tradeLabelHeight: 18,
+        tradeLineActionZones,
+        tradeLineRows,
+      }) as any;
+      const commitTradeLineAction = vi.fn();
+      const canvasTapGesture = createNativeCanvasTapGesture(
+        canvasTapInput({
+          bracketDragState: bracketDragInteractionState,
+          commitTradeLineAction,
+          frame,
+          sharedViewport: viewport,
+          tradeLineActionZones,
+          tradeLineRows,
+        }),
+      ) as any;
+      const touch = { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] };
+      bracketDragGesture.handlers.onTouchesDown(touch, mockStateManager());
+      bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
+      canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
+      bracketDragGesture.handlers.onStart?.({ x: 140, y: centerY - 2 });
+      bracketDragGesture.handlers.onUpdate({ translationX: 0, translationY: -4.5 });
+      const bracketEnd = () => {
+        bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -6 }, true);
+        bracketDragGesture.handlers.onFinalize({}, true);
+      };
+      const tapEnd = () => canvasTapGesture.handlers.onEnd({ x: 140, y: centerY - 6 }, true);
+      if (order === 'bracketEndFirst') {
+        bracketEnd();
+        tapEnd();
+      } else {
+        tapEnd();
+        bracketEnd();
+      }
+
+      expect(commitBracketMove.mock.calls.length + commitTradeLineAction.mock.calls.length).toBe(1);
+    },
+  );
+
+  // A committed TP/SL drag's preview holds its own line's buttons, not every line's.
+  it('a TP preview on one line leaves another line\'s button pressable', () => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = 88;
+    const price =
+      viewportValue.priceMax -
+      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const tradeLineRows = shared([{ objectType: 'position' as const, objectId: 'position-1', price }]);
+    const tradeLineActionZones = shared([
+      {
+        objectType: 'position' as const,
+        objectId: 'position-1',
+        actionType: 'tp' as const,
+        price,
+        entryPrice: price,
+        dragPrice: price + 10,
+        partialEnabled: false,
+        positionNotional: 0,
+        positionIsLong: true,
+        color: '#00bcd4',
+        lineColor: '#00bcd4',
+        x1: 130,
+        x2: 156,
+      },
+    ]);
+    const bracketDragInteractionState = createBracketDragState();
+    bracketDragInteractionState.activeObjectId.value = 'order-9';
+    bracketDragInteractionState.activeObjectType.value = 'order';
+    const commitTradeLineAction = vi.fn();
+    const canvasTapGesture = createNativeCanvasTapGesture(
+      canvasTapInput({
+        bracketDragState: bracketDragInteractionState,
+        commitTradeLineAction,
+        frame,
+        sharedViewport: viewport,
+        tradeLineActionZones,
+        tradeLineRows,
+      }),
+    ) as any;
+    const touch = { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] };
+    canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
+    canvasTapGesture.handlers.onEnd({ x: 140, y: centerY }, true);
+
+    expect(commitTradeLineAction).toHaveBeenCalledWith('position', 'position-1', 'tp');
+  });
+
   it('does not clear bracket drag state from a TP or SL tap without pan begin', () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
