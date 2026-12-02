@@ -262,6 +262,7 @@ it('a tap on a stacked label text cancels no order, the neighbour beneath it inc
   // A still tap: every gesture sees the touch go down and the pan begin, and it never activates.
   drag.onTouchesDown(at(x, y), manager());
   hold.onTouchesDown(at(x, y), manager());
+  tap.onTouchesDown?.(at(x, y), manager());
   act(() => drag.onBegin?.({ x, y }));
   nextFrame();
   act(() => tap.onEnd({ x, y }, true));
@@ -270,6 +271,54 @@ it('a tap on a stacked label text cancels no order, the neighbour beneath it inc
   await settle();
 
   expect(narrow.onCancel).not.toHaveBeenCalled();
+  expect(wide.onCancel).not.toHaveBeenCalled();
+});
+
+// Review on #1594: a tap may travel 8 pt and the pan activates at 2, so a tap that wobbles
+// claims the wide label's drag and lifts it out of the stack before the tap ends. The tap acts
+// only on the control that was under the finger when it went down.
+it('a wobbling tap on a stacked label text cancels no order', async () => {
+  const { wide, narrow } = await mountStack();
+  const stack = await readStack();
+  const x = stack.narrowCancel.x1 + 2;
+  const y = stack.wideCenter + stack.labelHeight / 2 - 1;
+  const drag = captured.drag!.handlers;
+  const tap = captured.tap!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  tap.onTouchesDown?.(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 3, translationY: 0 }));
+  drag.onUpdate({ translationY: 2 });
+  nextFrame();
+  act(() => tap.onEnd({ x, y: y + 4 }, true));
+  act(() => drag.onEnd({ translationX: 0, translationY: 2 }, true));
+  drag.onFinalize({}, true);
+  await settle();
+
+  expect(narrow.onCancel).not.toHaveBeenCalled();
+  expect(wide.onCancel).not.toHaveBeenCalled();
+  expect(wide.onMove).not.toHaveBeenCalled();
+});
+
+// A tap on a ✕ itself still cancels that order.
+it('a tap on the narrow label’s ✕ cancels the narrow order', async () => {
+  const { wide, narrow } = await mountStack();
+  const stack = await readStack();
+  const x = (stack.narrowCancel.x1 + stack.narrowCancel.x2) / 2;
+  const y = stack.narrowCenter;
+  const drag = captured.drag!.handlers;
+  const tap = captured.tap!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  tap.onTouchesDown?.(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  nextFrame();
+  act(() => tap.onEnd({ x, y }, true));
+  drag.onFinalize({}, false);
+  await settle();
+
+  expect(narrow.onCancel).toHaveBeenCalledTimes(1);
   expect(wide.onCancel).not.toHaveBeenCalled();
 });
 
