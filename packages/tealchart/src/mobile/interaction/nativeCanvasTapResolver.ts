@@ -1,4 +1,4 @@
-import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -18,6 +18,7 @@ import {
   canBeginNativeChartPan,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  isNativeTradeLineTarget,
 } from './nativeTradeLineHitTest';
 
 /**
@@ -89,7 +90,9 @@ export interface NativeCanvasTapContext {
   tradeLabelHeight: number;
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
   tradeLineRows: readonly NativeTradeLineRow[];
-  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
+  tradeLabelLayout?: NativeTradeLabelLayout;
+  /** The layout trails what the canvas draws (isNativeTradeLabelLayoutSettling): trade-line taps wait. */
+  tradeLabelLayoutSettling?: boolean;
 }
 
 /**
@@ -115,13 +118,34 @@ export function resolveNativeCanvasTap(
     return { kind: 'none' };
   }
 
+  // For the frame the gesture-side layout trails a held/live switch, a label under
+  // the finger may be its neighbour in this layout, and its ✕ would cancel the wrong
+  // order: a tap on any trade-line target does nothing until the layout catches up.
+  if (
+    ctx.chartInteractionEnabled &&
+    ctx.tradeLabelLayoutSettling &&
+    isNativeTradeLineTarget({
+      actionZones: ctx.tradeLineActionZones,
+      orderDragZones: ctx.orderDragZones,
+      rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
+      x: point.x,
+      y: point.y,
+      sharedViewport: ctx.sharedViewport,
+      frame: ctx.frame,
+      tradeLabelHeight: ctx.tradeLabelHeight,
+    })
+  ) {
+    return { kind: 'none' };
+  }
+
   // Mid-bracket-drag the action buttons are not live, matching the gate the
   // trade-line tap applied for itself.
   if (ctx.chartInteractionEnabled && !ctx.bracketDragActive) {
     const zone = findNativeTradeLineActionZone({
       zones: ctx.tradeLineActionZones,
       rows: ctx.tradeLineRows,
-      resolvedTradeLabels: ctx.resolvedTradeLabels,
+      tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -168,7 +192,7 @@ export function resolveNativeCanvasTap(
   if (ctx.chartInteractionEnabled) {
     const tradeLineRow = findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
-      resolvedTradeLabels: ctx.resolvedTradeLabels,
+      tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -194,7 +218,7 @@ export function resolveNativeCanvasTap(
       actionZones: ctx.tradeLineActionZones,
       orderDragZones: ctx.orderDragZones,
       rows: ctx.tradeLineRows,
-      resolvedTradeLabels: ctx.resolvedTradeLabels,
+      tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,

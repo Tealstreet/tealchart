@@ -1993,6 +1993,88 @@ describe('native gesture activation', () => {
     expect(bracketDragInteractionState.activeObjectId.value).toBe('position-1');
   });
 
+  // TEAL-220 review: a held static projection draws every trade line at its own price and
+  // nothing moves it, and a drag would price itself off the live scale. A drag that begins
+  // there commits a price the user never saw, so neither drag starts while one is held.
+  it('starts no order or TP/SL drag while a data load holds a static projection', () => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = 88;
+    const price =
+      viewportValue.priceMax -
+      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const tradeLabelLayout = shared({
+      labels: [],
+      staticPriceScale: {
+        top: frame.mainPane.top,
+        height: frame.mainPane.height,
+        priceMin: viewportValue.priceMin,
+        priceMax: viewportValue.priceMax,
+      },
+    });
+    const beginOrderMove = vi.fn();
+    const onSelectTradeLine = vi.fn();
+    const orderDragGesture = createNativeOrderDragGesture({
+      beginOrderMove,
+      commitOrderMove: vi.fn(),
+      frame,
+      onSelectTradeLine,
+      orderDragState: createOrderDragState(),
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 120 }]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLabelLayout,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([{ objectType: 'order' as const, objectId: 'order-1', price, x1: 40, x2: 120 }]),
+    }) as any;
+    const orderTouch = mockStateManager();
+    orderDragGesture.handlers.onTouchesDown(
+      { changedTouches: [{ x: 80, y: centerY }], allTouches: [{ x: 80, y: centerY }] },
+      orderTouch,
+    );
+    orderDragGesture.handlers.onBegin({ x: 80, y: centerY });
+    expect(orderTouch.failed).toBe(true);
+    expect(beginOrderMove).not.toHaveBeenCalled();
+    // The label still answers to a touch: it selects the line it is drawn on.
+    expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-1');
+
+    const beginBracketMove = vi.fn();
+    const bracketDragGesture = createNativeBracketDragGesture({
+      beginBracketMove,
+      bracketDragInteractionState: createBracketDragState(),
+      clearNativeBracketDrag: vi.fn(),
+      commitBracketMove: vi.fn(),
+      frame,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLabelLayout,
+      tradeLineActionZones: shared([
+        {
+          objectType: 'position' as const,
+          objectId: 'position-1',
+          actionType: 'tp' as const,
+          price,
+          entryPrice: price,
+          dragPrice: price + 10,
+          partialEnabled: false,
+          positionNotional: 0,
+          positionIsLong: true,
+          color: '#00bcd4',
+          x1: 130,
+          x2: 156,
+        },
+      ]),
+      tradeLineRows: shared([{ objectType: 'position' as const, objectId: 'position-1', price }]),
+    }) as any;
+    const bracketTouch = mockStateManager();
+    bracketDragGesture.handlers.onTouchesDown(
+      { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] },
+      bracketTouch,
+    );
+    bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
+    expect(bracketTouch.failed).toBe(true);
+    expect(beginBracketMove).not.toHaveBeenCalled();
+  });
+
   it('never commits a TP/SL move from a cancelled pan', () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
