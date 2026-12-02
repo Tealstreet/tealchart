@@ -16,14 +16,18 @@ import type { NativeViewportSharedValues } from './nativeSharedViewport';
 
 import { matchFont } from '@shopify/react-native-skia';
 import { renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { createNativeBracketDragGesture, createNativeOrderDragGesture } from '../interaction/nativeOemsDragGestures';
 import { findNativeOrderLineContextMenuRow } from '../interaction/nativeOrderLineContextMenuGesture';
+import { createNativeCanvasTapGesture } from '../interaction/nativeTapGestures';
 import {
   canBeginNativeChartPan,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  resolveNativeTradeLabelLayout,
 } from '../interaction/nativeTradeLineHitTest';
 import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaSharedValueBridge';
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
@@ -332,5 +336,266 @@ describe('native trade-line bands on a held static projection', () => {
     const heldY = staticProjection.priceToY(63200);
     expect(press(heldY)?.objectId).toBe('limit');
     expect(press(heldY - 0.364 * 100)).toBeNull();
+  });
+});
+
+function freshOrderDrag(): NativeOrderDragInteractionState {
+  return {
+    touchArmed: shared(false),
+    touchSequence: shared(0),
+    touchStartedAt: shared(0),
+    active: shared(false),
+    activeObjectId: shared(''),
+    activePrice: shared(0),
+    startPrice: shared(0),
+    pricePerPixel: shared(0),
+  };
+}
+
+function freshBracketDrag(): NativeBracketDragInteractionState {
+  return {
+    active: shared(false),
+    activeObjectId: shared(''),
+    activeObjectType: shared<'order' | 'position' | ''>(''),
+    activeBracketType: shared<'tp' | 'sl' | ''>(''),
+    activePrice: shared(0),
+    activeEntryPrice: shared(0),
+    activeDragStartX: shared(0),
+    activeDragCurrentX: shared(0),
+    activeDragStartY: shared(0),
+    activeDragCurrentY: shared(0),
+    activePositionNotional: shared(0),
+    activePositionIsLong: shared(true),
+    activePartialPercent: shared(100),
+    activePartialEnabled: shared(false),
+    activeLadderDirection: shared(1),
+    activeColor: shared(''),
+    activeLineColor: shared(''),
+    startPrice: shared(0),
+    pricePerPixel: shared(0),
+    touchSequence: shared(0),
+    touchStartedAt: shared(0),
+  };
+}
+
+describe('a destructive touch while the held/live switch is mid-transition', () => {
+  // Two order labels a tick apart, and a held scale one label height off the live one, so
+  // the label drawn under the finger sits exactly where the OTHER layout stacks its
+  // neighbour. Until the gesture-side layout catches up, a cancel there would cancel the
+  // order underneath (TEAL-220, the lead's ruling on Codex's P2).
+  const orders = [positionLine('upper', 63501), positionLine('lower', 63500)];
+  const cancelZone = (id: string, price: number): NativeTradeLineActionZone => ({
+    objectType: 'order',
+    objectId: id,
+    actionType: 'cancel',
+    price,
+    entryPrice: price,
+    partialEnabled: false,
+    positionNotional: 0,
+    positionIsLong: true,
+    color: '#18aee8',
+    lineColor: '#18aee8',
+    x1: 180,
+    x2: 200,
+  });
+  const orderGeometries: NativeTradeLineGeometry[] = orders.map((line) => ({
+    ...geometryFor(line.id, line.price),
+    objectType: 'order',
+    dragZone: { objectId: line.id, price: line.price, x1: 80, x2: 180 },
+    actionZones: [cancelZone(line.id, line.price)],
+  }));
+  const orderSources: NativePriceAxisTagSource[] = orders.map((line) => ({
+    sourceType: 'order',
+    tagId: getNativeTradeLineTagId('order', line.id),
+    objectId: line.id,
+    price: line.price,
+    height: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+  }));
+  // The live stack's pitch between the two labels, in price: the held scale moves by this much.
+  const livePitchY = (() => {
+    const { labels } = resolveNativeTradeLabelLayout({
+      priceAxisTagSources: orderSources,
+      sharedViewport: {
+        startTime: shared(liveViewport.startTime),
+        endTime: shared(liveViewport.endTime),
+        priceMin: shared(liveViewport.priceMin),
+        priceMax: shared(liveViewport.priceMax),
+      },
+      staticPriceScale: null,
+      frame,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+    });
+    return labels[1].centerY - labels[0].centerY;
+  })();
+  const labelShift = livePitchY / (frame.mainPane.height / (liveViewport.priceMax - liveViewport.priceMin));
+
+  function renderSwitch(from: typeof liveViewport | null, to: typeof liveViewport | null) {
+    const sharedViewport: NativeViewportSharedValues = {
+      startTime: shared(liveViewport.startTime),
+      endTime: shared(liveViewport.endTime),
+      priceMin: shared(liveViewport.priceMin),
+      priceMax: shared(liveViewport.priceMax),
+    };
+    const zones = {
+      orderDragZones: shared<NativeOrderDragZone[]>([]),
+      tradeLineActionZones: shared<NativeTradeLineActionZone[]>([]),
+      tradeLineRows: shared<NativeTradeLineRow[]>([]),
+    };
+    const props = (held: typeof liveViewport | null) => ({
+      bracketDragState: idleBracketDrag,
+      frame,
+      hasDataViewport: true,
+      orderDragState: idleOrderDrag,
+      priceAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+      priceAxisTagSources: orderSources,
+      sharedPriceAxisTagSources: shared<NativePriceAxisTagSource[]>([]),
+      sharedViewport,
+      staticProjection: held ? createNativeChartProjection({ frame, viewport: held }) : null,
+      syncNativeOemsDragStateForSnapshot: () => {},
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      tradeLineGeometries: orderGeometries,
+      ...zones,
+    });
+    const { result, rerender } = renderHook(
+      (held: typeof liveViewport | null) => useNativeSkiaSharedValueBridge(props(held)),
+      {
+        initialProps: from,
+      },
+    );
+    // The reanimated mock binds a derived value to the render that made it, so this is the
+    // gesture-side layout before its mapper restarts: still the one from before the switch.
+    const staleLayout = result.current.tradeLabelLayout;
+    rerender(to);
+    const drawn = result.current;
+    // Where the canvas now draws the upper label.
+    const layer = AnimatedTradeLine({
+      axisFont: matchFont({ fontSize: 11 }),
+      frame,
+      geometry: orderGeometries[0],
+      line: orders[0],
+      pricePrecision: 0.1,
+      resolvedPriceAxisTags: shared([]),
+      tradeLabelLayout: drawn.tradeLabelLayout,
+      sharedViewport,
+      smallFont: matchFont({ fontSize: 10 }),
+      staticTradeLabelLayout: drawn.staticTradeLabelLayout,
+      textFont: matchFont({ fontSize: 11 }),
+      tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+    });
+    const body =
+      collectElementsByType(layer, NativeStaticTradeLineLabelBody)[0] ??
+      collectElementsByType(layer, NativeTradeLineLabelBody)[0];
+    const labelY = (body.props as { labelY: number | { value: number } }).labelY;
+    const upperY = (typeof labelY === 'number' ? labelY : labelY.value) + TRADE_LABEL_HEIGHT / 2;
+    const gestureInput = {
+      frame,
+      sharedViewport,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      tradeLabelLayout: staleLayout,
+      drawnTradeLabelLayoutRevision: (drawn as { drawnTradeLabelLayoutRevision?: unknown })
+        .drawnTradeLabelLayoutRevision,
+      ...zones,
+    };
+    return { gestureInput, staleLayout, upperY };
+  }
+
+  function touchUpperCancel(gestureInput: ReturnType<typeof renderSwitch>['gestureInput'], upperY: number) {
+    const commitTradeLineAction = vi.fn();
+    const tap = createNativeCanvasTapGesture({
+      ...gestureInput,
+      barSlotGrid: createBarSlotGrid('1'),
+      bracketDragActive: shared(false),
+      chartInteractionEnabled: true,
+      commitTradeLineAction,
+      controlZones: [],
+      crosshair: { visible: shared(false), x: shared(0), y: shared(0), dragOriginX: shared(0), dragOriginY: shared(0) },
+      drawingCrosshairFallbackSuppressedUntilMs: shared(0),
+      drawingPlacementEnabled: false,
+      drawingSelectionEnabled: false,
+      hasContextMenu: false,
+      onCanvasClick: () => {},
+      onContextMenuTap: () => {},
+      onClearTradeLineSelection: () => {},
+      onDrawingPlacementTap: () => {},
+      onDrawingSelectionTap: () => {},
+      onSelectTradeLine: () => {},
+      pricePrecision: 0.1,
+    } as never) as unknown as { handlers: { onEnd: (event: { x: number; y: number }, success: boolean) => void } };
+    tap.handlers.onEnd({ x: 190, y: upperY }, true);
+
+    const beginOrderMove = vi.fn();
+    const orderDrag = createNativeOrderDragGesture({
+      ...gestureInput,
+      beginOrderMove,
+      commitOrderMove: vi.fn(),
+      orderDragState: freshOrderDrag(),
+    } as never) as unknown as {
+      handlers: Record<string, (...args: unknown[]) => void>;
+    };
+    const stateManager = {
+      failed: false,
+      fail() {
+        this.failed = true;
+      },
+    };
+    orderDrag.handlers.onTouchesDown(
+      { changedTouches: [{ x: 120, y: upperY }], allTouches: [{ x: 120, y: upperY }] },
+      stateManager,
+    );
+    orderDrag.handlers.onBegin({ x: 120, y: upperY });
+
+    const beginBracketMove = vi.fn();
+    const bracketDrag = createNativeBracketDragGesture({
+      ...gestureInput,
+      beginBracketMove,
+      bracketDragInteractionState: freshBracketDrag(),
+      clearNativeBracketDrag: vi.fn(),
+      commitBracketMove: vi.fn(),
+      tradeLineActionZones: shared([{ ...cancelZone('lower', 63500), actionType: 'tp' as const }]),
+    } as never) as unknown as { handlers: Record<string, (...args: unknown[]) => void> };
+    bracketDrag.handlers.onTouchesDown(
+      { changedTouches: [{ x: 190, y: upperY }], allTouches: [{ x: 190, y: upperY }] },
+      { fail() {} },
+    );
+    bracketDrag.handlers.onBegin({ x: 190, y: upperY });
+
+    return {
+      cancelled: commitTradeLineAction.mock.calls,
+      orderMoves: beginOrderMove.mock.calls,
+      bracketMoves: beginBracketMove.mock.calls,
+    };
+  }
+
+  it.each([
+    [
+      'a hold starts',
+      null,
+      { ...liveViewport, priceMin: liveViewport.priceMin + labelShift, priceMax: liveViewport.priceMax + labelShift },
+    ],
+    [
+      'a hold ends',
+      { ...liveViewport, priceMin: liveViewport.priceMin - labelShift, priceMax: liveViewport.priceMax - labelShift },
+      null,
+    ],
+  ])('refuses a cancel, an order drag and a TP/SL drag on the drawn label in the frame %s', (_case, from, to) => {
+    const { gestureInput, staleLayout, upperY } = renderSwitch(from, to);
+    // The precondition that makes this dangerous: the stale layout puts the LOWER label's
+    // cancel under the finger that is on the drawn upper label.
+    expect(
+      findNativeTradeLineActionZone({
+        ...gestureInput,
+        zones: gestureInput.tradeLineActionZones.value,
+        rows: gestureInput.tradeLineRows.value,
+        tradeLabelLayout: staleLayout.value,
+        x: 190,
+        y: upperY,
+      }),
+    ).toMatchObject({ objectId: 'lower', actionType: 'cancel' });
+
+    const { cancelled, orderMoves, bracketMoves } = touchUpperCancel(gestureInput, upperY);
+    expect.soft(cancelled).toEqual([]);
+    expect.soft(orderMoves).toEqual([]);
+    expect.soft(bracketMoves).toEqual([]);
   });
 });
