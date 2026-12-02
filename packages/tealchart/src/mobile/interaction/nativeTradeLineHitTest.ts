@@ -180,8 +180,55 @@ export function resolveNativePriceAxisTagCenters({
   return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
+export function findNativeTradeLineRowIndex({
+  rows,
+  resolvedPriceAxisTags,
+  x,
+  y,
+  sharedViewport,
+  frame,
+  tradeLabelHeight,
+}: {
+  rows: readonly NativeTradeLineRow[];
+  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
+  x: number;
+  y: number;
+  sharedViewport: NativeViewportSharedValues;
+  frame: NativeChartFrame;
+  tradeLabelHeight: number;
+}): number {
+  'worklet';
+  // Nearest label centre wins over array order, as in the drag and action-zone lookups,
+  // so a long-press on a stacked label opens that label's own order.
+  let best = -1;
+  let bestDistance = Infinity;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    const x1 = row.x1 ?? frame.contentLeft;
+    const x2 = row.x2 ?? frame.priceAxisHitLeft;
+    const priceY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
+    if (!isNativeYInMainPane(priceY, frame)) continue;
+    const centerY = getNativeTradeLabelCenterY(resolvedPriceAxisTags, row.objectType, row.objectId, priceY);
+    const zoneTop = centerY - tradeLabelHeight / 2;
+    if (
+      x >= x1 &&
+      x <= x2 &&
+      y >= zoneTop - NATIVE_TRADE_LABEL_HIT_SLOP &&
+      y <= zoneTop + tradeLabelHeight + NATIVE_TRADE_LABEL_HIT_SLOP
+    ) {
+      const distance = Math.abs(y - centerY);
+      if (distance < bestDistance) {
+        best = index;
+        bestDistance = distance;
+      }
+    }
+  }
+  return best;
+}
+
 export function findNativeOrderDragZoneIndex({
   zones,
+  rows,
   resolvedPriceAxisTags,
   x,
   y,
@@ -220,6 +267,18 @@ export function findNativeOrderDragZoneIndex({
         best = index;
         bestDistance = distance;
       }
+    }
+  }
+  if (best < 0) return -1;
+  // A different label nearer the finger (a position stacked on this order) owns the touch,
+  // as a tap there selects it, so no drag may move the order underneath.
+  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
+  if (rowIndex >= 0) {
+    const row = rows[rowIndex];
+    if (row.objectType !== 'order' || row.objectId !== zones[best].objectId) {
+      const rowPriceY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
+      const rowCenterY = getNativeTradeLabelCenterY(resolvedPriceAxisTags, row.objectType, row.objectId, rowPriceY);
+      if (Math.abs(y - rowCenterY) < bestDistance) return -1;
     }
   }
   return best;
@@ -287,52 +346,6 @@ export function findNativeTradeLineActionZone(
   'worklet';
   const index = findNativeTradeLineActionZoneIndex(args);
   return index >= 0 ? args.zones[index] : null;
-}
-
-export function findNativeTradeLineRowIndex({
-  rows,
-  resolvedPriceAxisTags,
-  x,
-  y,
-  sharedViewport,
-  frame,
-  tradeLabelHeight,
-}: {
-  rows: readonly NativeTradeLineRow[];
-  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
-  x: number;
-  y: number;
-  sharedViewport: NativeViewportSharedValues;
-  frame: NativeChartFrame;
-  tradeLabelHeight: number;
-}): number {
-  'worklet';
-  // Nearest label centre wins over array order, as in the drag and action-zone lookups,
-  // so a long-press on a stacked label opens that label's own order.
-  let best = -1;
-  let bestDistance = Infinity;
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index];
-    const x1 = row.x1 ?? frame.contentLeft;
-    const x2 = row.x2 ?? frame.priceAxisHitLeft;
-    const priceY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
-    if (!isNativeYInMainPane(priceY, frame)) continue;
-    const centerY = getNativeTradeLabelCenterY(resolvedPriceAxisTags, row.objectType, row.objectId, priceY);
-    const zoneTop = centerY - tradeLabelHeight / 2;
-    if (
-      x >= x1 &&
-      x <= x2 &&
-      y >= zoneTop - NATIVE_TRADE_LABEL_HIT_SLOP &&
-      y <= zoneTop + tradeLabelHeight + NATIVE_TRADE_LABEL_HIT_SLOP
-    ) {
-      const distance = Math.abs(y - centerY);
-      if (distance < bestDistance) {
-        best = index;
-        bestDistance = distance;
-      }
-    }
-  }
-  return best;
 }
 
 export function findNativeTradeLineRow(args: Parameters<typeof findNativeTradeLineRowIndex>[0]): NativeTradeLineRow | null {

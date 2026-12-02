@@ -921,4 +921,47 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
       });
     });
   });
+
+  it('keeps the topmost label on an exact tie between two edges', () => {
+    // 49.5 is 9.5 from both centres; the later (topmost) entry wins, as before.
+    expect(findNativeOrderDragZone({ ...at(60, 49.5), zones: dragZones })).toMatchObject({ objectId: 'buy' });
+    expect(findNativeTradeLineRow(at(60, 49.5))).toMatchObject({ objectId: 'buy' });
+  });
+
+  // A position label stacked on an order's: the position has no drag zone, but the order's
+  // slop band reaches into it. A touch nearer the position selects it and moves nothing.
+  describe.each([
+    ['position first', false],
+    ['order first', true],
+  ])('a position label stacked on an order label (%s)', (_order, reversed) => {
+    const mixedRows: NativeTradeLineRow[] = [
+      { objectType: 'position', objectId: 'pos', price: 52, x1: 50, x2: 90 },
+      { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 90 },
+    ];
+    const mixedTags = [
+      { id: getNativeTradeLineTagId('position', 'pos'), originalY: 48, centerY: 40, height: 17 },
+      { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 59, height: 17 },
+    ];
+    const touch = (y: number) => ({
+      zones: [dragZones[1]],
+      rows: reversed ? [...mixedRows].reverse() : mixedRows,
+      resolvedPriceAxisTags: mixedTags,
+      x: 60,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: 18,
+    });
+
+    it('refuses the order drag on the position label edge', () => {
+      expect(findNativeOrderDragZone(touch(49))).toBeNull();
+      expect(findNativeTradeLineRow(touch(49))).toMatchObject({ objectType: 'position', objectId: 'pos' });
+    });
+
+    it('still drags the order from its own label edge', () => {
+      expect(findNativeOrderDragZone(touch(50))).toMatchObject({ objectId: 'buy' });
+      expect(findNativeTradeLineRow(touch(50))).toMatchObject({ objectType: 'order', objectId: 'buy' });
+    });
+  });
+
 });
