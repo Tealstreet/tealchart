@@ -277,7 +277,7 @@ it('a tap on a stacked label text cancels no order, the neighbour beneath it inc
 // Review on #1594: a tap may travel 8 pt and the pan activates at 2, so a tap that wobbles
 // claims the wide label's drag and lifts it out of the stack before the tap ends. The tap acts
 // only on the control that was under the finger when it went down.
-it('a wobbling tap on a stacked label text cancels no order', async () => {
+it.each(['tapFirst', 'dragFirst'] as const)('a wobbling tap on a stacked label text cancels no order (%s)', async (order) => {
   const { wide, narrow } = await mountStack();
   const stack = await readStack();
   const x = stack.narrowCancel.x1 + 2;
@@ -291,9 +291,19 @@ it('a wobbling tap on a stacked label text cancels no order', async () => {
   act(() => drag.onStart?.({ x, y: y + 3, translationY: 0 }));
   drag.onUpdate({ translationY: 2 });
   nextFrame();
-  act(() => tap.onEnd({ x, y: y + 4 }, true));
-  act(() => drag.onEnd({ translationX: 0, translationY: 2 }, true));
-  drag.onFinalize({}, true);
+  // Either may hear the lift first; the layout the tap reads is the last frame's either way.
+  const tapEnd = () => act(() => tap.onEnd({ x, y: y + 4 }, true));
+  const dragEnd = () => {
+    act(() => drag.onEnd({ translationX: 0, translationY: 2 }, true));
+    drag.onFinalize({}, true);
+  };
+  if (order === 'tapFirst') {
+    tapEnd();
+    dragEnd();
+  } else {
+    dragEnd();
+    tapEnd();
+  }
   await settle();
 
   expect(narrow.onCancel).not.toHaveBeenCalled();
@@ -468,4 +478,100 @@ it('a drag that activates over the neighbouring label moves the label it went do
 
   expect(wide.onMove).toHaveBeenCalledTimes(1);
   expect(narrow.onMove).not.toHaveBeenCalled();
+});
+
+// Review on #1594: onMoving is the host's cue that an onMove will follow. A drag that activates
+// but never commits must not send it: a short drag released under the commit distance, or a
+// drifting hold whose menu opens and retires the drag.
+it('a drag released under the commit distance reports no move', async () => {
+  const { narrow } = await mountStack();
+  const stack = await readStack();
+  const x = stack.narrowRow.x1! + 4;
+  const y = stack.narrowCenter;
+  const drag = captured.drag!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 2, translationY: 0 }));
+  act(() => drag.onUpdate({ translationY: 4 }));
+  act(() => drag.onEnd({ translationX: 0, translationY: 4 }, true));
+  drag.onFinalize({}, true);
+  await settle();
+
+  expect(narrow.onMoving).not.toHaveBeenCalled();
+  expect(narrow.onMove).not.toHaveBeenCalled();
+});
+
+it('a drifting hold whose menu opens reports no move', async () => {
+  const { narrow, onOrderLineContextMenuOpen } = await mountStack();
+  const stack = await readStack();
+  const x = stack.narrowRow.x1! + 4;
+  const y = stack.narrowCenter;
+  const drag = captured.drag!.handlers;
+  const hold = captured.hold!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  const holdTouch = manager();
+  hold.onTouchesDown(at(x, y), holdTouch);
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 2, translationY: 0 }));
+  act(() => drag.onUpdate({ translationY: 7 }));
+  hold.onTouchesMove(at(x, y + 9), holdTouch);
+  nextFrame();
+  act(() => hold.onStart({ x, y: y + 9 }));
+  hold.onFinalize();
+  act(() => drag.onEnd({ translationX: 0, translationY: 7 }, true));
+  drag.onFinalize({}, true);
+  await settle();
+
+  expect(onOrderLineContextMenuOpen).toHaveBeenCalledWith(stack.narrowRow.objectId);
+  expect(narrow.onMoving).not.toHaveBeenCalled();
+  expect(narrow.onMove).not.toHaveBeenCalled();
+});
+
+// A quick flick can commit inside the hold's tolerance, before any update crossed it.
+it('a drag that commits reports one moving before its move, however short', async () => {
+  const { narrow } = await mountStack();
+  const stack = await readStack();
+  const x = stack.narrowRow.x1! + 4;
+  const y = stack.narrowCenter;
+  const drag = captured.drag!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 2, translationY: 0 }));
+  act(() => drag.onUpdate({ translationY: 7 }));
+  act(() => drag.onEnd({ translationX: 0, translationY: 7 }, true));
+  drag.onFinalize({}, true);
+  await settle();
+
+  expect(narrow.onMoving).toHaveBeenCalledTimes(1);
+  expect(narrow.onMove).toHaveBeenCalledTimes(1);
+  expect(narrow.onMoving.mock.invocationCallOrder[0]).toBeLessThan(narrow.onMove.mock.invocationCallOrder[0]);
+});
+
+it('a long drag reports its move once, while the finger is still down', async () => {
+  const { narrow } = await mountStack();
+  const stack = await readStack();
+  const x = stack.narrowRow.x1! + 4;
+  const y = stack.narrowCenter;
+  const drag = captured.drag!.handlers;
+
+  drag.onTouchesDown(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 2, translationY: 0 }));
+  act(() => drag.onUpdate({ translationY: 11 }));
+  await settle();
+  expect(narrow.onMoving).not.toHaveBeenCalled();
+  act(() => drag.onUpdate({ translationY: 20 }));
+  act(() => drag.onUpdate({ translationY: 30 }));
+  await settle();
+  expect(narrow.onMoving).toHaveBeenCalledTimes(1);
+  expect(narrow.onMove).not.toHaveBeenCalled();
+
+  act(() => drag.onEnd({ translationX: 0, translationY: 30 }, true));
+  drag.onFinalize({}, true);
+  await settle();
+  expect(narrow.onMoving).toHaveBeenCalledTimes(1);
+  expect(narrow.onMove).toHaveBeenCalledTimes(1);
 });
