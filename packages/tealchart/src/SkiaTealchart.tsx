@@ -2107,7 +2107,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     nativePriceAxisViewport,
   ]);
 
-  const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout } = useNativeSkiaSharedValueBridge({
+  const nativeSkiaBridge = useNativeSkiaSharedValueBridge({
     bracketDragState: bracketDragInteractionState,
     frame,
     hasDataViewport: nativeRenderHasDataViewport,
@@ -2125,6 +2125,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     tradeLineGeometries,
     tradeLineRows,
   });
+  const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision } =
+    nativeSkiaBridge;
   const nativeCountdownEnabled = useMemo(
     () => nativePriceLines.some((line) => line.countdownToTime !== undefined),
     [nativePriceLines],
@@ -2466,6 +2468,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
     viewportGestureOwner,
   });
   const nativeUserDrawingRenderEntries = useMemo(

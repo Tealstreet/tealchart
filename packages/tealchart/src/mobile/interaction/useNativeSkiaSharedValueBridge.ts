@@ -15,7 +15,7 @@ import type {
 import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 
 import { useLayoutEffect, useMemo } from 'react';
-import { useDerivedValue } from 'react-native-reanimated';
+import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
 import {
   clearNativeBracketDragState,
@@ -58,7 +58,11 @@ export interface NativeSkiaSharedValueBridge {
   tradeLabelLayout: DerivedValue<NativeTradeLabelLayout>;
   /** The same layout as a plain value while a static projection holds, for the static draw branch. */
   staticTradeLabelLayout: NativeTradeLabelLayout | null;
+  /** The layout revision the canvas draws, written in a layout effect; see isNativeTradeLabelLayoutSettling. */
+  drawnTradeLabelLayoutRevision: SharedValue<number>;
 }
+
+let nextNativeTradeLabelLayoutRevision = 0;
 
 export function useNativeSkiaSharedValueBridge({
   bracketDragState,
@@ -106,18 +110,30 @@ export function useNativeSkiaSharedValueBridge({
         : null,
     [frame, priceAxisTagSources, sharedViewport, staticProjection, tradeLabelHeight],
   );
-  const tradeLabelLayout = useDerivedValue(() => {
-    if (staticTradeLabelLayout) return staticTradeLabelLayout;
-    return hasDataViewport && frame
-      ? resolveNativeTradeLabelLayout({
-          priceAxisTagSources: sharedPriceAxisTagSources.value,
-          sharedViewport,
-          staticPriceScale: null,
-          frame,
-          orderDragState,
-          tradeLabelHeight,
-        })
-      : EMPTY_NATIVE_TRADE_LABEL_LAYOUT;
+  // A new revision each time the canvas switches layout: held to live, live to held,
+  // or one held layout to the next. Live frames between switches share one.
+  const layoutRevision = useMemo(() => {
+    nextNativeTradeLabelLayoutRevision += 1;
+    return nextNativeTradeLabelLayoutRevision;
+  }, [staticTradeLabelLayout]);
+  const drawnTradeLabelLayoutRevision = useSharedValue(layoutRevision);
+  useLayoutEffect(() => {
+    drawnTradeLabelLayoutRevision.value = layoutRevision;
+  }, [drawnTradeLabelLayoutRevision, layoutRevision]);
+  const tradeLabelLayout = useDerivedValue((): NativeTradeLabelLayout => {
+    if (staticTradeLabelLayout) return { ...staticTradeLabelLayout, revision: layoutRevision };
+    const live =
+      hasDataViewport && frame
+        ? resolveNativeTradeLabelLayout({
+            priceAxisTagSources: sharedPriceAxisTagSources.value,
+            sharedViewport,
+            staticPriceScale: null,
+            frame,
+            orderDragState,
+            tradeLabelHeight,
+          })
+        : EMPTY_NATIVE_TRADE_LABEL_LAYOUT;
+    return { ...live, revision: layoutRevision };
   });
 
   useLayoutEffect(() => {
@@ -157,5 +173,5 @@ export function useNativeSkiaSharedValueBridge({
     syncNativePriceAxisTagSources({ target: sharedPriceAxisTagSources, sources: priceAxisTagSources });
   }, [hasDataViewport, priceAxisTagSources, sharedPriceAxisTagSources]);
 
-  return { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout };
+  return { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision };
 }

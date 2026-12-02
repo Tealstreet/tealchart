@@ -130,6 +130,7 @@ export interface NativeChartGestureRuntimeInput {
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
   viewportGestureOwner: NativeViewportGestureOwnerState;
 }
 
@@ -228,6 +229,7 @@ export function useNativeChartGestureRuntime({
   tradeLineActionZones,
   tradeLineRows,
   tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
   viewportGestureOwner,
 }: NativeChartGestureRuntimeInput): NativeChartGestureRuntime {
   const stableBeginNativeViewportInteraction = useLatestNativeCallback(beginNativeViewportInteraction);
@@ -422,6 +424,7 @@ export function useNativeChartGestureRuntime({
       tradeLineActionZones,
       tradeLineRows,
       tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     bracketDragActive,
@@ -448,6 +451,7 @@ export function useNativeChartGestureRuntime({
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
   ]);
 
   const crosshairPanGesture = useMemo<GestureType>(() => {
@@ -528,6 +532,7 @@ export function useNativeChartGestureRuntime({
       tradeLineActionZones,
       tradeLineRows,
       tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     stableBeginOrderMove,
@@ -544,6 +549,7 @@ export function useNativeChartGestureRuntime({
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
     orderLineMenuTapClaim,
   ]);
 
@@ -679,6 +685,7 @@ export function useNativeChartGestureRuntime({
       tradeLineActionZones,
       tradeLineRows,
       tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     bracketDragInteractionState,
@@ -694,6 +701,7 @@ export function useNativeChartGestureRuntime({
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
   ]);
 
   const selectedDrawingActionTapGesture = useMemo<GestureType>(() => {

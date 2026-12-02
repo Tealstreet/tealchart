@@ -42,6 +42,7 @@ import {
   findNativeOrderDragZone,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  isNativeTradeLabelLayoutSettling,
 } from './nativeTradeLineHitTest';
 
 interface NativeGestureTouchEvent {
@@ -69,11 +70,17 @@ function getLiveNativePricePerPixel(sharedViewport: NativeViewportSharedValues, 
 /**
  * A held static projection draws every trade line at its own price and nothing moves
  * it, while a drag prices itself off the live scale: one begun there would commit a
- * price the user never saw (#1591 review). Taps and the menu still work meanwhile.
+ * price the user never saw (#1591 review). Nor does one begin for the frame the
+ * gesture-side layout trails a held/live switch, when the line under the finger may
+ * be its neighbour. Taps and the menu still work while held.
  */
-function isNativeTradeLineLayoutHeld(tradeLabelLayout: SharedValue<NativeTradeLabelLayout> | undefined): boolean {
+function isNativeTradeLineMoveRefused(
+  tradeLabelLayout: SharedValue<NativeTradeLabelLayout> | undefined,
+  drawnTradeLabelLayoutRevision: SharedValue<number> | undefined,
+): boolean {
   'worklet';
-  return Boolean(tradeLabelLayout?.value.staticPriceScale);
+  const layout = tradeLabelLayout?.value;
+  return Boolean(layout?.staticPriceScale) || isNativeTradeLabelLayoutSettling(layout, drawnTradeLabelLayoutRevision);
 }
 
 export interface NativeOrderDragGestureInput {
@@ -97,6 +104,7 @@ export interface NativeOrderDragGestureInput {
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 export function createNativeOrderDragGesture({
@@ -114,6 +122,7 @@ export function createNativeOrderDragGesture({
   tradeLineActionZones,
   tradeLineRows,
   tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeOrderDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -148,7 +157,7 @@ export function createNativeOrderDragGesture({
         stateManager.fail();
         return;
       }
-      const zone = isNativeTradeLineLayoutHeld(tradeLabelLayout)
+      const zone = isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)
         ? null
         : findNativeOrderDragZone({
             zones: orderDragZones.value,
@@ -160,7 +169,12 @@ export function createNativeOrderDragGesture({
             frame,
             tradeLabelHeight,
           });
-      if (!zone && onSelectTradeLine) {
+      // While the layout trails a switch the row found may be the neighbour: select nothing.
+      if (
+        !zone &&
+        onSelectTradeLine &&
+        !isNativeTradeLabelLayoutSettling(tradeLabelLayout?.value, drawnTradeLabelLayoutRevision)
+      ) {
         const row = findNativeTradeLineRow({
           rows: tradeLineRows.value,
           tradeLabelLayout: tradeLabelLayout?.value,
@@ -190,7 +204,7 @@ export function createNativeOrderDragGesture({
       if (!hasNativeOrderTouchState(orderDragState)) return;
       if (!orderDragState.touchArmed.value || orderDragState.active.value) return;
       orderDragState.touchArmed.value = false;
-      if (isNativeTradeLineLayoutHeld(tradeLabelLayout)) return;
+      if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
       const zone = findNativeOrderDragZone({
         zones: orderDragZones.value,
         rows: tradeLineRows.value,
@@ -268,6 +282,7 @@ export interface NativeBracketDragGestureInput {
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 export function createNativeBracketDragGesture({
@@ -284,6 +299,7 @@ export function createNativeBracketDragGesture({
   tradeLineActionZones,
   tradeLineRows,
   tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeBracketDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -318,7 +334,7 @@ export function createNativeBracketDragGesture({
       });
       if (
         !zone ||
-        isNativeTradeLineLayoutHeld(tradeLabelLayout) ||
+        isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision) ||
         !hasNativeBracketTouchState(bracketDragInteractionState) ||
         bracketDragInteractionState.touchSequence.value >= Number.MAX_SAFE_INTEGER
       ) {
@@ -341,7 +357,7 @@ export function createNativeBracketDragGesture({
         frame,
         tradeLabelHeight,
       });
-      if (!zone || isNativeTradeLineLayoutHeld(tradeLabelLayout)) return;
+      if (!zone || isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)(zone.objectType, zone.objectId);
       }

@@ -48,9 +48,26 @@ export interface NativeTradeLabelLayout {
   labels: NativeResolvedPriceAxisTag[];
   /** Set while a held static projection draws the canvas; null while it draws from the shared viewport. */
   staticPriceScale: NativeTradeLinePriceScale | null;
+  /** The bridge's revision of the held/live layout this was built for; see isNativeTradeLabelLayoutSettling. */
+  revision?: number;
 }
 
 export const EMPTY_NATIVE_TRADE_LABEL_LAYOUT: NativeTradeLabelLayout = { labels: [], staticPriceScale: null };
+
+/**
+ * The canvas swaps between its held and live branches on the React commit, while
+ * gestures read a derived layout whose mapper restarts a frame later. Until it does,
+ * the layout's revision trails the drawn one written in a layout effect, and a label
+ * under the finger may be another label in this layout: destructive touches wait.
+ */
+export function isNativeTradeLabelLayoutSettling(
+  tradeLabelLayout: NativeTradeLabelLayout | undefined,
+  drawnRevision: { value: number } | undefined,
+): boolean {
+  'worklet';
+  if (!tradeLabelLayout || !drawnRevision || tradeLabelLayout.revision === undefined) return false;
+  return tradeLabelLayout.revision !== drawnRevision.value;
+}
 
 export function getNativeTradeLinePriceScale(projection: NativeChartProjection): NativeTradeLinePriceScale {
   const { mainPane } = projection;
@@ -467,17 +484,7 @@ export function findNativeBracketDragZone(
   return index >= 0 ? args.zones[index] : null;
 }
 
-export function canBeginNativeChartPan({
-  actionZones,
-  orderDragZones,
-  rows,
-  tradeLabelLayout,
-  x,
-  y,
-  sharedViewport,
-  frame,
-  tradeLabelHeight,
-}: {
+type NativeTradeLineTargetInput = {
   actionZones: readonly NativeTradeLineActionZone[];
   orderDragZones: readonly NativeOrderDragZone[];
   rows: readonly NativeTradeLineRow[];
@@ -487,52 +494,50 @@ export function canBeginNativeChartPan({
   sharedViewport: NativeViewportSharedValues;
   frame: NativeChartFrame;
   tradeLabelHeight: number;
-}): boolean {
+};
+
+/** Whether the point is on any trade-line label, control, drag body or TP/SL band. */
+export function isNativeTradeLineTarget({
+  actionZones,
+  orderDragZones,
+  rows,
+  tradeLabelLayout,
+  x,
+  y,
+  sharedViewport,
+  frame,
+  tradeLabelHeight,
+}: NativeTradeLineTargetInput): boolean {
   'worklet';
-  if (
-    findNativeTradeLineRow({
-      rows,
-      tradeLabelLayout,
-      x,
-      y,
-      sharedViewport,
-      frame,
-      tradeLabelHeight,
-    })
-  ) {
-    return false;
-  }
+  return Boolean(
+    findNativeTradeLineRow({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight }) ||
+      findNativeTradeLineActionZone({
+        zones: actionZones,
+        rows,
+        tradeLabelLayout,
+        x,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight,
+      }) ||
+      findNativeOrderDragZone({
+        zones: orderDragZones,
+        rows,
+        tradeLabelLayout,
+        x,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight,
+      }),
+  );
+}
 
-  if (
-    findNativeTradeLineActionZone({
-      zones: actionZones,
-      rows,
-      tradeLabelLayout,
-      x,
-      y,
-      sharedViewport,
-      frame,
-      tradeLabelHeight,
-    })
-  ) {
-    return false;
-  }
-
-  if (
-    findNativeOrderDragZone({
-      zones: orderDragZones,
-      rows,
-      tradeLabelLayout,
-      x,
-      y,
-      sharedViewport,
-      frame,
-      tradeLabelHeight,
-    })
-  ) {
-    return false;
-  }
-
+export function canBeginNativeChartPan(args: NativeTradeLineTargetInput): boolean {
+  'worklet';
+  if (isNativeTradeLineTarget(args)) return false;
+  const { frame, x, y } = args;
   // Any pane, not just the main one. Bounding this to mainPane meant a drag
   // starting inside an indicator pane began no gesture at all, so those panes
   // could not be panned or scrolled through time.

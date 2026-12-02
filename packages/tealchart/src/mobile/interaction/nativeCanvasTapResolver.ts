@@ -18,6 +18,7 @@ import {
   canBeginNativeChartPan,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  isNativeTradeLineTarget,
 } from './nativeTradeLineHitTest';
 
 /**
@@ -90,6 +91,8 @@ export interface NativeCanvasTapContext {
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
   tradeLineRows: readonly NativeTradeLineRow[];
   tradeLabelLayout?: NativeTradeLabelLayout;
+  /** The layout trails what the canvas draws (isNativeTradeLabelLayoutSettling): trade-line taps wait. */
+  tradeLabelLayoutSettling?: boolean;
 }
 
 /**
@@ -110,6 +113,27 @@ export function resolveNativeCanvasTap(
       resetViewVisible: ctx.resetViewVisible,
       x: point.x,
       y: point.y,
+    })
+  ) {
+    return { kind: 'none' };
+  }
+
+  // For the frame the gesture-side layout trails a held/live switch, a label under
+  // the finger may be its neighbour in this layout, and its ✕ would cancel the wrong
+  // order: a tap on any trade-line target does nothing until the layout catches up.
+  if (
+    ctx.chartInteractionEnabled &&
+    ctx.tradeLabelLayoutSettling &&
+    isNativeTradeLineTarget({
+      actionZones: ctx.tradeLineActionZones,
+      orderDragZones: ctx.orderDragZones,
+      rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
+      x: point.x,
+      y: point.y,
+      sharedViewport: ctx.sharedViewport,
+      frame: ctx.frame,
+      tradeLabelHeight: ctx.tradeLabelHeight,
     })
   ) {
     return { kind: 'none' };

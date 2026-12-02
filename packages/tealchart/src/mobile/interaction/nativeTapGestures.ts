@@ -40,6 +40,7 @@ import {
   NATIVE_RESET_VIEW_HIT_SIZE,
   resolveNativeResetViewButtonLayout,
 } from './nativeResetViewButton';
+import { isNativeTradeLabelLayoutSettling } from './nativeTradeLineHitTest';
 import { canBeginNativePriceScaleGesture, getNativePriceScaleHitGeometry } from './nativeViewportGestureState';
 
 export interface NativeCanvasTapGestureInput {
@@ -74,6 +75,7 @@ export interface NativeCanvasTapGestureInput {
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 /**
@@ -110,6 +112,7 @@ export function createNativeCanvasTapGesture({
   tradeLineActionZones,
   tradeLineRows,
   tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
@@ -173,6 +176,10 @@ export function createNativeCanvasTapGesture({
           tradeLineActionZones: tradeLineActionZones.value,
           tradeLineRows: tradeLineRows.value,
           tradeLabelLayout: tradeLabelLayout?.value,
+          tradeLabelLayoutSettling: isNativeTradeLabelLayoutSettling(
+            tradeLabelLayout?.value,
+            drawnTradeLabelLayoutRevision,
+          ),
         },
       );
 
