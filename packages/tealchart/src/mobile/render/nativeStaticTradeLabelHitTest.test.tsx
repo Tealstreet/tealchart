@@ -20,12 +20,16 @@ import { describe, expect, it } from 'vitest';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { findNativeOrderLineContextMenuRow } from '../interaction/nativeOrderLineContextMenuGesture';
-import { findNativeTradeLineActionZone, findNativeTradeLineRow } from '../interaction/nativeTradeLineHitTest';
+import {
+  canBeginNativeChartPan,
+  findNativeTradeLineActionZone,
+  findNativeTradeLineRow,
+} from '../interaction/nativeTradeLineHitTest';
 import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaSharedValueBridge';
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { createNativeChartProjection } from './nativeProjection';
-import { NativeStaticTradeLineLabelBody } from './NativeTradeLineLabelBody';
+import { NativeStaticTradeLineLabelBody, NativeTradeLineLabelBody } from './NativeTradeLineLabelBody';
 import { AnimatedTradeLine } from './NativeTradeLineLayer';
 
 function shared<T>(value: T): SharedValue<T> {
@@ -210,7 +214,26 @@ function renderHeldChart(heldViewport: typeof liveViewport) {
       frame,
       tradeLabelHeight: TRADE_LABEL_HEIGHT,
     })?.objectId;
-  return { drawnLabelCenters, sharedViewport, staticProjection, tapLabelAt, tradeLabelLayout: tradeLabelLayout.value };
+  const canPanAt = (y: number) =>
+    canBeginNativeChartPan({
+      actionZones: [],
+      orderDragZones: [],
+      rows: tradeLineRows.value,
+      tradeLabelLayout: tradeLabelLayout.value,
+      x: 140,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+    });
+  return {
+    canPanAt,
+    drawnLabelCenters,
+    sharedViewport,
+    staticProjection,
+    tapLabelAt,
+    tradeLabelLayout: tradeLabelLayout.value,
+  };
 }
 
 describe('native trade labels drawn on a held static projection', () => {
@@ -218,11 +241,40 @@ describe('native trade labels drawn on a held static projection', () => {
     ['the held viewport matches the live one', liveViewport],
     ['live autoscale has moved the price range under the hold', { ...liveViewport, priceMin: 62900, priceMax: 63900 }],
   ])('draws stacked labels where a tap finds them when %s', (_case, heldViewport) => {
-    const { drawnLabelCenters, tapLabelAt } = renderHeldChart(heldViewport);
+    const { canPanAt, drawnLabelCenters, tapLabelAt } = renderHeldChart(heldViewport);
 
     expect.soft(Math.abs(drawnLabelCenters[0] - drawnLabelCenters[1])).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
     expect.soft(tapLabelAt(drawnLabelCenters[0])).toBe('upper');
     expect.soft(tapLabelAt(drawnLabelCenters[1])).toBe('lower');
+    // A pan starting on a drawn label stays the label's.
+    expect.soft(canPanAt(drawnLabelCenters[1])).toBe(false);
+  });
+
+  // The UI-thread layout catches up a frame after the hold ends. Until it does, the live
+  // branch's line is already on the live scale, so the label must not sit in the held stack.
+  it('keeps a live label on its line while the layout still carries the held stack', () => {
+    const { sharedViewport, tradeLabelLayout } = renderHeldChart({ ...liveViewport, priceMin: 62900, priceMax: 63900 });
+    const layer = AnimatedTradeLine({
+      axisFont: matchFont({ fontSize: 11 }),
+      frame,
+      geometry: geometries[1],
+      line: lines[1],
+      pricePrecision: 0.1,
+      resolvedPriceAxisTags: shared([]),
+      tradeLabelLayout: shared(tradeLabelLayout),
+      sharedViewport,
+      smallFont: matchFont({ fontSize: 10 }),
+      staticTradeLabelLayout: null,
+      textFont: matchFont({ fontSize: 11 }),
+      tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+    });
+    const body = collectElementsByType(layer, NativeTradeLineLabelBody)[0];
+    const liveLineY = frame.mainPane.top + ((liveViewport.priceMax - lines[1].price) / 1000) * frame.mainPane.height;
+    expect((body.props as { labelY: SharedValue<number> }).labelY.value + TRADE_LABEL_HEIGHT / 2).toBeCloseTo(
+      liveLineY,
+      5,
+    );
   });
 });
 
