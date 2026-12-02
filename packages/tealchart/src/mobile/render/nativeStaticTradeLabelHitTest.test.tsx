@@ -21,7 +21,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { createNativeBracketDragGesture, createNativeOrderDragGesture } from '../interaction/nativeOemsDragGestures';
-import { findNativeOrderLineContextMenuRow } from '../interaction/nativeOrderLineContextMenuGesture';
+import {
+  createNativeOrderLineContextMenuGesture,
+  createNativeOrderLineMenuDoubleTapGesture,
+  findNativeOrderLineContextMenuRow,
+} from '../interaction/nativeOrderLineContextMenuGesture';
 import { createNativeCanvasTapGesture } from '../interaction/nativeTapGestures';
 import {
   canBeginNativeChartPan,
@@ -403,6 +407,7 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
     objectType: 'order',
     dragZone: { objectId: line.id, price: line.price, x1: 80, x2: 180 },
     actionZones: [cancelZone(line.id, line.price)],
+    contextMenu: true,
   }));
   const orderSources: NativePriceAxisTagSource[] = orders.map((line) => ({
     sourceType: 'order',
@@ -566,6 +571,53 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       bracketMoves: beginBracketMove.mock.calls,
     };
   }
+
+  // An order's menu binds its actions to the order it opened on, so opening the neighbour's
+  // is as wrong as cancelling it.
+  function openUpperMenu(gestureInput: ReturnType<typeof renderSwitch>['gestureInput'], upperY: number) {
+    const opened: string[] = [];
+    const onOpen = (objectId: string) => opened.push(objectId);
+    const touch = { changedTouches: [{ x: 120, y: upperY }], allTouches: [{ x: 120, y: upperY }] };
+    const longPress = createNativeOrderLineContextMenuGesture({
+      ...gestureInput,
+      menuTouchObjectId: shared(''),
+      menuTouchStartY: shared(0),
+      onOpen,
+      orderDragState: freshOrderDrag(),
+    } as never) as unknown as { handlers: Record<string, (...args: unknown[]) => void> };
+    longPress.handlers.onTouchesDown(touch, { fail() {} });
+    longPress.handlers.onStart({ x: 120, y: upperY });
+
+    const doubleTap = createNativeOrderLineMenuDoubleTapGesture({
+      ...gestureInput,
+      doubleTapObjectId: shared(''),
+      doubleTapStartX: shared(0),
+      doubleTapStartY: shared(0),
+      menuTapClaim: shared(''),
+      onOpen,
+      orderDragState: freshOrderDrag(),
+    } as never) as unknown as { handlers: Record<string, (...args: unknown[]) => void> };
+    doubleTap.handlers.onTouchesDown(touch, { fail() {} });
+    doubleTap.handlers.onTouchesDown(touch, { fail() {} });
+    doubleTap.handlers.onEnd({ x: 120, y: upperY }, true);
+    return opened;
+  }
+
+  it.each([
+    [
+      'a hold starts',
+      null,
+      { ...liveViewport, priceMin: liveViewport.priceMin + labelShift, priceMax: liveViewport.priceMax + labelShift },
+    ],
+    [
+      'a hold ends',
+      { ...liveViewport, priceMin: liveViewport.priceMin - labelShift, priceMax: liveViewport.priceMax - labelShift },
+      null,
+    ],
+  ])('opens no order menu from a long-press or double-tap on the drawn label in the frame %s', (_case, from, to) => {
+    const { gestureInput, upperY } = renderSwitch(from, to);
+    expect(openUpperMenu(gestureInput, upperY)).toEqual([]);
+  });
 
   it.each([
     [
