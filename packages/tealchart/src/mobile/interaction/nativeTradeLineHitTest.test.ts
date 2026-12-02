@@ -9,6 +9,7 @@ import type {
 } from './nativeOemsDragState';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
+import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import type {
   NativeOrderDragZone,
   NativeTradeLineActionZone,
@@ -847,5 +848,54 @@ describe('native trade-line hit testing', () => {
         priceAxisTagHeight: 22,
       }),
     ).toEqual([]);
+  });
+});
+
+describe('native hits follow stacked trade labels (GLYDE-462)', () => {
+  // Two quotes four points apart: their tags, and so their labels, stack at 40 and 59.
+  const rows: NativeTradeLineRow[] = [
+    { objectType: 'order', objectId: 'sell', price: 52, x1: 50, x2: 90 },
+    { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 90 },
+  ];
+  const zones: NativeTradeLineActionZone[] = [
+    { objectType: 'order', objectId: 'sell', actionType: 'cancel', price: 52, x1: 80, x2: 90 },
+    { objectType: 'order', objectId: 'buy', actionType: 'cancel', price: 48, x1: 80, x2: 90 },
+  ];
+  const dragZones: NativeOrderDragZone[] = [
+    { objectId: 'sell', price: 52, x1: 50, x2: 80 },
+    { objectId: 'buy', price: 48, x1: 50, x2: 80 },
+  ];
+  const resolvedPriceAxisTags = [
+    { id: getNativeTradeLineTagId('order', 'sell'), originalY: 48, centerY: 40, height: 17 },
+    { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 59, height: 17 },
+  ];
+  const at = (x: number, y: number) => ({
+    zones,
+    rows,
+    resolvedPriceAxisTags,
+    x,
+    y,
+    sharedViewport,
+    frame,
+    tradeLabelHeight: 18,
+  });
+
+  it('gives each stacked label its own cancel button, drag body and row', () => {
+    expect(findNativeTradeLineActionZone(at(85, 59))).toMatchObject({ objectId: 'buy', actionType: 'cancel' });
+    expect(findNativeTradeLineActionZone(at(85, 40))).toMatchObject({ objectId: 'sell', actionType: 'cancel' });
+    // The lower edge of the buy label, beyond either line's own band.
+    expect(findNativeTradeLineActionZone(at(85, 74))).toMatchObject({ objectId: 'buy' });
+    expect(findNativeOrderDragZone({ ...at(60, 74), zones: dragZones })).toMatchObject({ objectId: 'buy' });
+    expect(findNativeOrderDragZone({ ...at(60, 24), zones: dragZones })).toMatchObject({ objectId: 'sell' });
+    expect(findNativeTradeLineRow(at(60, 74))).toMatchObject({ objectId: 'buy' });
+    expect(
+      canBeginNativeChartPan({ ...at(60, 74), actionZones: zones, orderDragZones: dragZones }),
+    ).toBe(false);
+  });
+
+  it('keeps hits on the price without a resolved stack', () => {
+    const { resolvedPriceAxisTags: _unused, ...unstacked } = at(60, 74);
+    expect(findNativeTradeLineRow(unstacked)).toBeNull();
+    expect(findNativeTradeLineRow({ ...unstacked, y: 50 })).toMatchObject({ objectId: 'buy' });
   });
 });

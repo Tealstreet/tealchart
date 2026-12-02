@@ -1,3 +1,4 @@
+import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -88,6 +89,7 @@ export interface NativeCanvasTapContext {
   tradeLabelHeight: number;
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
   tradeLineRows: readonly NativeTradeLineRow[];
+  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
 }
 
 /**
@@ -119,6 +121,7 @@ export function resolveNativeCanvasTap(
     const zone = findNativeTradeLineActionZone({
       zones: ctx.tradeLineActionZones,
       rows: ctx.tradeLineRows,
+      resolvedPriceAxisTags: ctx.resolvedPriceAxisTags,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -165,6 +168,7 @@ export function resolveNativeCanvasTap(
   if (ctx.chartInteractionEnabled) {
     const tradeLineRow = findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
+      resolvedPriceAxisTags: ctx.resolvedPriceAxisTags,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -190,6 +194,7 @@ export function resolveNativeCanvasTap(
       actionZones: ctx.tradeLineActionZones,
       orderDragZones: ctx.orderDragZones,
       rows: ctx.tradeLineRows,
+      resolvedPriceAxisTags: ctx.resolvedPriceAxisTags,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,

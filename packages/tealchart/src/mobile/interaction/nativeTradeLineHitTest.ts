@@ -1,7 +1,7 @@
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeLiveLastTrade } from '../render/nativeLiveTail';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
-import type { NativePriceAxisTagCollisionSource } from '../utils/priceAxisTagLayout';
+import type { NativePriceAxisTagCollisionSource, NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
 import type {
   NativeOrderDragZone,
@@ -23,12 +23,32 @@ import {
 } from '../render/nativeSharedViewport';
 import { isNativeLiveLastTradeCurrent } from '../render/nativeLiveTail';
 import { isNativeBracketPriceLineRefActive } from '../utils/nativeBracketPriceLines';
-import { resolveNativePriceAxisTagStack } from '../utils/priceAxisTagLayout';
-import { getNativeBracketDragTagId } from '../utils/priceAxisTagSources';
+import { findNativeResolvedPriceAxisTagCenterY, resolveNativePriceAxisTagStack } from '../utils/priceAxisTagLayout';
+import { getNativeBracketDragTagId, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 
 export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
 /** Half-height of the band along an editable TP/SL line: thin, so pans across the line still pan. */
 export const NATIVE_BRACKET_LINE_HIT_SLOP = 10;
+
+/**
+ * A trade label is drawn at its axis tag's de-overlapped centre, so labels a few
+ * ticks apart stack instead of covering each other's controls (GLYDE-462). Hits
+ * on a label follow it there; without the stack they fall back to the price.
+ */
+export function getNativeTradeLabelCenterY(
+  resolvedPriceAxisTags: readonly NativeResolvedPriceAxisTag[] | undefined,
+  objectType: 'order' | 'position',
+  objectId: string,
+  priceY: number,
+): number {
+  'worklet';
+  if (!resolvedPriceAxisTags) return priceY;
+  return findNativeResolvedPriceAxisTagCenterY(
+    resolvedPriceAxisTags,
+    getNativeTradeLineTagId(objectType, objectId),
+    priceY,
+  );
+}
 
 export function sharedPriceToNativeLineY(
   price: number,
@@ -162,6 +182,7 @@ export function resolveNativePriceAxisTagCenters({
 
 export function findNativeOrderDragZoneIndex({
   zones,
+  resolvedPriceAxisTags,
   x,
   y,
   sharedViewport,
@@ -170,6 +191,7 @@ export function findNativeOrderDragZoneIndex({
 }: {
   zones: readonly NativeOrderDragZone[];
   rows: readonly NativeTradeLineRow[];
+  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -181,7 +203,8 @@ export function findNativeOrderDragZoneIndex({
     const zone = zones[index];
     const priceY = sharedPriceToNativeLineY(zone.price, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const zoneTop = priceY - tradeLabelHeight / 2;
+    const zoneTop =
+      getNativeTradeLabelCenterY(resolvedPriceAxisTags, 'order', zone.objectId, priceY) - tradeLabelHeight / 2;
     if (
       x >= zone.x1 &&
       x <= zone.x2 &&
@@ -204,6 +227,7 @@ export function findNativeOrderDragZone(
 
 export function findNativeTradeLineActionZoneIndex({
   zones,
+  resolvedPriceAxisTags,
   x,
   y,
   sharedViewport,
@@ -212,6 +236,7 @@ export function findNativeTradeLineActionZoneIndex({
 }: {
   zones: readonly NativeTradeLineActionZone[];
   rows: readonly NativeTradeLineRow[];
+  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -229,12 +254,16 @@ export function findNativeTradeLineActionZoneIndex({
     const zone = zones[index];
     const priceY = sharedPriceToNativeLineY(zone.price, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const zoneTop = priceY - tradeLabelHeight / 2;
+    // A TP/SL line band stays on its line; label controls follow the stacked label.
+    const centerY = zone.lineDrag
+      ? priceY
+      : getNativeTradeLabelCenterY(resolvedPriceAxisTags, zone.objectType, zone.objectId, priceY);
+    const zoneTop = centerY - tradeLabelHeight / 2;
     const inBand = zone.lineDrag
       ? Math.abs(y - priceY) <= NATIVE_BRACKET_LINE_HIT_SLOP
       : y >= zoneTop - NATIVE_TRADE_LABEL_HIT_SLOP && y <= zoneTop + tradeLabelHeight + NATIVE_TRADE_LABEL_HIT_SLOP;
     if (x >= zone.x1 && x <= zone.x2 && inBand) {
-      const distance = Math.abs(y - priceY) + (zone.lineDrag ? 0.5 : 0);
+      const distance = Math.abs(y - centerY) + (zone.lineDrag ? 0.5 : 0);
       if (distance < bestDistance) {
         best = index;
         bestDistance = distance;
@@ -254,6 +283,7 @@ export function findNativeTradeLineActionZone(
 
 export function findNativeTradeLineRowIndex({
   rows,
+  resolvedPriceAxisTags,
   x,
   y,
   sharedViewport,
@@ -261,6 +291,7 @@ export function findNativeTradeLineRowIndex({
   tradeLabelHeight,
 }: {
   rows: readonly NativeTradeLineRow[];
+  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -274,7 +305,8 @@ export function findNativeTradeLineRowIndex({
     const x2 = row.x2 ?? frame.priceAxisHitLeft;
     const priceY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const zoneTop = priceY - tradeLabelHeight / 2;
+    const zoneTop =
+      getNativeTradeLabelCenterY(resolvedPriceAxisTags, row.objectType, row.objectId, priceY) - tradeLabelHeight / 2;
     if (
       x >= x1 &&
       x <= x2 &&
@@ -320,6 +352,7 @@ export function canBeginNativeChartPan({
   actionZones,
   orderDragZones,
   rows,
+  resolvedPriceAxisTags,
   x,
   y,
   sharedViewport,
@@ -329,6 +362,7 @@ export function canBeginNativeChartPan({
   actionZones: readonly NativeTradeLineActionZone[];
   orderDragZones: readonly NativeOrderDragZone[];
   rows: readonly NativeTradeLineRow[];
+  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -339,6 +373,7 @@ export function canBeginNativeChartPan({
   if (
     findNativeTradeLineRow({
       rows,
+      resolvedPriceAxisTags,
       x,
       y,
       sharedViewport,
@@ -353,6 +388,7 @@ export function canBeginNativeChartPan({
     findNativeTradeLineActionZone({
       zones: actionZones,
       rows,
+      resolvedPriceAxisTags,
       x,
       y,
       sharedViewport,
@@ -367,6 +403,7 @@ export function canBeginNativeChartPan({
     findNativeOrderDragZone({
       zones: orderDragZones,
       rows,
+      resolvedPriceAxisTags,
       x,
       y,
       sharedViewport,

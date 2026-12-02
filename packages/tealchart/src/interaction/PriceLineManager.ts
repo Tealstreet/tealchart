@@ -156,6 +156,7 @@ interface CachedLineContentRefs {
   buttonRects?: Konva.Rect[];
   buttonTexts?: Array<Konva.Text | undefined>;
   buttonIcons?: Array<Konva.Shape[] | undefined>;
+  chartLabelGroup?: Konva.Group;
 }
 
 interface CountdownTextNodeRef {
@@ -745,6 +746,9 @@ export class PriceLineManager {
     const localLabelTopY = labelTopY - groupOffsetY;
 
     refs.priceAxisRect?.y(localLabelTopY);
+    // The chart label rides its axis tag's de-overlapped offset, so labels a few
+    // ticks apart stack and every control stays reachable (GLYDE-462).
+    refs.chartLabelGroup?.y(collisionOffset);
     if (refs.priceAxisSecondaryText) {
       refs.priceAxisPrimaryText?.y(localLabelTopY + 1);
       refs.priceAxisSecondaryText.y(localLabelTopY + bound.height / 2 - 1);
@@ -858,26 +862,29 @@ export class PriceLineManager {
         bound,
         priceAxisLabelX,
       );
+      const labelHeight = getTradeLineLabelHeight(bound.chartLabel);
       const rowHitRect = resolveTradingLineRowHitRect({
         chartLabelWidth,
         chartLabelX,
         interactionKind: 'mouseHover',
-        labelHeight: getTradeLineLabelHeight(bound.chartLabel),
+        labelHeight,
         lineStartX,
         lineY,
         rightLineEndX,
       });
+      // A stacked label sits at its tag's offset, off the line (GLYDE-462).
+      const labelCenterY = lineY + bound.adjustedY - bound.originalY;
+      const labelHitRect = { ...rowHitRect, y: rowHitRect.y + labelCenterY - lineY };
+      const inRect = (rect: typeof rowHitRect) =>
+        x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+      const onLine = inRect(rowHitRect);
+      const onLabel = x >= chartLabelX && x <= chartLabelX + chartLabelWidth && inRect(labelHitRect);
+      if (!onLine && !onLabel) continue;
 
-      if (
-        x < rowHitRect.x ||
-        x > rowHitRect.x + rowHitRect.width ||
-        y < rowHitRect.y ||
-        y > rowHitRect.y + rowHitRect.height
-      ) {
-        continue;
-      }
-
-      const distance = Math.abs(y - lineY);
+      const distance = Math.min(
+        onLine ? Math.abs(y - lineY) : Infinity,
+        onLabel ? Math.abs(y - labelCenterY) : Infinity,
+      );
       const zIndex = group?.zIndex() ?? -1;
       if (!nearest || distance < nearest.distance || (distance === nearest.distance && zIndex > nearest.zIndex)) {
         nearest = { distance, lineId: bound.lineId, zIndex };
@@ -1338,6 +1345,9 @@ export class PriceLineManager {
       group.add(lineHitRect);
     }
 
+    const labelGroup = new Konva.Group({ y: labelCenterY - lineY });
+    group.add(labelGroup);
+
     // Invisible drag handle for segments
     if (isDraggable && chartLabel && chartLabel.segments.length > 0 && segmentsWidth > 0) {
       const dragRectX = chartLabelX - 2;
@@ -1462,7 +1472,7 @@ export class PriceLineManager {
 
       this.bindLineSelectAndHover(dragRect, bound.lineId);
 
-      group.add(dragRect);
+      labelGroup.add(dragRect);
     }
 
     // Render chart label segments
@@ -1528,7 +1538,7 @@ export class PriceLineManager {
         currentX += textWidth;
       }
 
-      group.add(segmentGroup);
+      labelGroup.add(segmentGroup);
 
       refs.buttonRects = [];
       refs.buttonTexts = [];
@@ -1831,11 +1841,12 @@ export class PriceLineManager {
           refs.buttonIcons.push(undefined);
         }
 
-        group.add(buttonGroup);
+        labelGroup.add(buttonGroup);
         currentX += buttonWidth;
         if (button.type === 'tp' && nextButton?.type === 'sl') currentX += 1;
       }
 
+      refs.chartLabelGroup = labelGroup;
       group.setAttr('contentRefs', refs);
     }
 

@@ -1325,3 +1325,78 @@ describe('PriceLineManager order-line context-menu hit test', () => {
     });
   });
 });
+
+describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  function stackedOrders(lowerAdjustedY: number): PriceLineLabelBounds[] {
+    const order = (lineId: string, price: number, adjustedY: number): PriceLineLabelBounds => {
+      const bound = { ...makeOrderBound(price), lineId, adjustedY, height: 17, lineLength: 100 };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    };
+    // Two quotes four pixels apart, after the axis-tag de-overlap pushed their tags apart.
+    return [order('sell', 100, 91), order('buy', 104, lowerAdjustedY)];
+  }
+
+  function labelRect(group: Konva.Group): { top: number; bottom: number } {
+    const rect = group.findOne(
+      (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3',
+    ) as Konva.Rect;
+    const { y, height } = rect.getClientRect();
+    return { top: y, bottom: y + height };
+  }
+
+  it('draws each label at its tag offset, so neither covers the other or its cancel button', () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderCancel,
+    });
+    try {
+      manager.update(stackedOrders(110));
+      const groups = (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+      const sell = labelRect(groups.get('sell')!);
+      const buy = labelRect(groups.get('buy')!);
+      expect(sell.bottom).toBeLessThanOrEqual(buy.top);
+      expect((sell.top + sell.bottom) / 2).toBeCloseTo(91, 0);
+      expect((buy.top + buy.bottom) / 2).toBeCloseTo(110, 0);
+
+      // Each cancel button sits on its own label, clear of the other label.
+      const cancelCenterY = (lineId: string) => {
+        const icon = (groups.get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+        const box = icon.getClientRect();
+        return box.y + box.height / 2;
+      };
+      expect(cancelCenterY('sell')).toBeCloseTo(91, 0);
+      expect(cancelCenterY('buy')).toBeCloseTo(110, 0);
+      expect(cancelCenterY('buy')).toBeGreaterThan(sell.bottom);
+      expect(manager.getOrderLineIdAtPoint(300, 110)).toBe('buy');
+      expect(manager.getOrderLineIdAtPoint(300, 88)).toBe('sell');
+
+      // A de-overlap change alone moves the cached label with its tag.
+      manager.update(stackedOrders(120));
+      expect(groups.get('buy')).toBeDefined();
+      const moved = labelRect((manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('buy')!);
+      expect((moved.top + moved.bottom) / 2).toBeCloseTo(120, 0);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
