@@ -2454,3 +2454,125 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
     }
   });
 });
+
+// TEAL-227: real prices put lines between pixels. The hit canvas then smoothed a target's
+// fractional edges, and a press on a partly covered pixel walked out to the nearest clean one,
+// often another order's ✕, while hover and the menu tested the exact rect.
+describe('PriceLineManager trade label hits at sub-pixel line positions', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  const FRACTIONS = [0.1, 0.25, 0.3, 0.5, 0.7, 0.9];
+
+  const orders = (count: number, spacing: number, fraction: number): PriceLineLabelBounds[] =>
+    Array.from({ length: count }, (_, index) => {
+      const bound = {
+        ...makeOrderBound(140 + index * spacing + fraction),
+        lineId: `order-${index}`,
+        height: 17,
+        lineLength: 100,
+        draggable: true,
+      };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    });
+
+  function harness(paneBottom: number) {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      getMainPaneBand: () => ({ top: 0, bottom: paneBottom }),
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    /** Every point where a press without a hover first acts on another order than the menu picks. */
+    const mismatches = (top: number, bottom: number, pointerOffset = 0) => {
+      const found: string[] = [];
+      for (let y = top; y <= bottom; y += 1) {
+        for (let x = 0; x <= 160; x += 1) {
+          const point = { x: x + pointerOffset, y: y + pointerOffset };
+          const shape = stage.getIntersection(point);
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(point.x, point.y);
+          if (pressOwner !== menuOwner) found.push(`(${point.x},${point.y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      return found;
+    };
+    return {
+      render: (bounds: PriceLineLabelBounds[]) => {
+        manager.update(bounds);
+        layer.draw();
+      },
+      mismatches,
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  // Lines 4 to 15 px apart stack with their labels' hover rows overlapping, as the reviewer's six did.
+  it.each([4, 8, 12, 15].flatMap((spacing) => FRACTIONS.map((fraction) => [spacing, fraction])))(
+    'gives a press in a stack of lines %s px apart the menu order, lines at +%s px',
+    (spacing, fraction) => {
+      const { render, mismatches, dispose } = harness(600);
+      try {
+        render(orders(6, spacing, fraction));
+        expect(mismatches(100, 280)).toEqual([]);
+        expect(mismatches(100, 280, 0.5)).toEqual([]);
+      } finally {
+        dispose();
+      }
+    },
+  );
+
+  // The fast path moves a line group by its price delta and restacks without a rebuild.
+  it('keeps the press and the menu together as the fast path moves a stack between pixels', () => {
+    const { render, mismatches, dispose } = harness(600);
+    try {
+      render(orders(6, 8, 0));
+      for (const fraction of FRACTIONS) {
+        render(orders(6, 8, fraction));
+        expect(mismatches(100, 220)).toEqual([]);
+      }
+    } finally {
+      dispose();
+    }
+  });
+
+  // A floating label draws whole targets on its own line, over the stack.
+  it.each(FRACTIONS)('gives a press on a floating label over a stack the menu order, lines at +%s px', (fraction) => {
+    const { render, mismatches, dispose } = harness(600);
+    try {
+      const floating = { ...orders(1, 0, fraction + 0.15)[0], lineId: 'floating', price: 157 + fraction + 0.15 };
+      render([...orders(6, 8, fraction), { ...floating, floatingLabel: true }]);
+      expect(mismatches(100, 220)).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(FRACTIONS)('gives a press in a squeezed stack the menu order, lines at +%s px', (fraction) => {
+    const { render, mismatches, dispose } = harness(300);
+    try {
+      render(orders(20, 1, fraction));
+      expect(mismatches(0, 300)).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+});
