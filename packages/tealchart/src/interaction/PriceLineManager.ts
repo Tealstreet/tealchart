@@ -945,7 +945,9 @@ export class PriceLineManager {
         const above = byCentre.slice(0, index).findLast((other) => overlapsLabel(range, other.id));
         const below = byCentre.slice(index + 1).find((other) => overlapsLabel(range, other.id));
         return {
-          up: above ? Math.min(TOUCH_TARGET_HEIGHT / 2, (label.adjustedY - above.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
+          up: above
+            ? Math.min(TOUCH_TARGET_HEIGHT / 2, (label.adjustedY - above.adjustedY) / 2)
+            : TOUCH_TARGET_HEIGHT / 2,
           down: below
             ? Math.min(TOUCH_TARGET_HEIGHT / 2, (below.adjustedY - label.adjustedY) / 2)
             : TOUCH_TARGET_HEIGHT / 2,

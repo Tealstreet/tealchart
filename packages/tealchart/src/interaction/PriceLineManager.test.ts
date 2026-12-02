@@ -1871,7 +1871,11 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
         segments: [{ ...long.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910.7 post-only reduce' }],
       };
       const short = order('short', shortPrice);
-      short.chartLabel = { ...short.chartLabel!, segments: [{ ...short.chartLabel!.segments[0], text: 'B' }], buttons: [] };
+      short.chartLabel = {
+        ...short.chartLabel!,
+        segments: [{ ...short.chartLabel!.segments[0], text: 'B' }],
+        buttons: [],
+      };
       return [long, short];
     };
     try {
