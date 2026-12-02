@@ -47,11 +47,17 @@ export function startNativeOrderMoveAction({
       price: nextPrice,
     },
     // onMoving is the host's cue that an onMove follows (TEAL-211): sent only from the admitted
-    // action, so a refused or abandoned move leaves no amend intent behind. An asynchronous one
-    // holds the action until it settles; a rejection fails the action and sends no move.
+    // action, so a refused or abandoned move leaves no amend intent behind. It is synchronous, as
+    // TradingView's is: an amend deferred behind a promise could outlive its reservation or line.
     callback: () => {
       const moving = order.callbacks?.onMoving?.(nextPrice);
-      if (isPromiseLike(moving)) return Promise.resolve(moving).then(() => order.callbacks?.onMove?.(nextPrice));
+      if (isPromiseLike(moving)) {
+        console.warn('[tealchart] Order move refused: onMoving returned a promise; it must be synchronous.');
+        Promise.resolve(moving).then(undefined, (error: unknown) => {
+          console.warn('[tealchart] The refused move\'s onMoving rejected:', error);
+        });
+        return false;
+      }
       return order.callbacks?.onMove?.(nextPrice);
     },
   });
