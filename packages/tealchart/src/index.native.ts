@@ -98,6 +98,7 @@ export {
   stringifyTealscriptWebViewBridgeMessage,
 } from './mobile/tealscriptWebViewBridgeCodec';
 export { createAsyncStorageKeyValueStorage, StorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
+export { isNativeOverlayOpen, subscribeNativeOverlayPresence } from './mobile/render/nativeOverlayPresence';
 export type {
   ISaveLoadAdapter,
   LayoutMetadata,
