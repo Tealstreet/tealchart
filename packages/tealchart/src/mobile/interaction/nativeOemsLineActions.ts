@@ -4,6 +4,7 @@ import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../ut
 import type { NativeTradeLineBracketType } from './nativeOemsDragState';
 import type { NativeOemsTradingLineState } from './nativeOemsLineState';
 
+import { isPromiseLike } from '../../interaction/oemsActionManager';
 import { getNativeOrderObjectId, getNativePositionObjectId } from '../utils/tradeLineLayout';
 import {
   getNativeOrderLineState,
@@ -46,9 +47,11 @@ export function startNativeOrderMoveAction({
       price: nextPrice,
     },
     // onMoving is the host's cue that an onMove follows (TEAL-211): sent only from the admitted
-    // action, so a refused or abandoned move leaves no amend intent behind.
+    // action, so a refused or abandoned move leaves no amend intent behind. An asynchronous one
+    // holds the action until it settles; a rejection fails the action and sends no move.
     callback: () => {
-      order.callbacks?.onMoving?.(nextPrice);
+      const moving = order.callbacks?.onMoving?.(nextPrice);
+      if (isPromiseLike(moving)) return Promise.resolve(moving).then(() => order.callbacks?.onMove?.(nextPrice));
       return order.callbacks?.onMove?.(nextPrice);
     },
   });

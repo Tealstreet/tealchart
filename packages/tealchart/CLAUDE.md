@@ -1561,7 +1561,8 @@ intent on `onMoving` and spend it on `onMove`, so one sent at activation, or at
 any point a commit could still be refused (a short drag, a drifting hold whose
 menu opened, a drag out and back, a cancelled pan, a conflicting pending action,
 replaced render-data callbacks), left that intent to expire and fail the next
-drag. Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
+drag. An asynchronous `onMoving` holds the action until it settles, and a
+rejection sends no move. Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
 `retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
 disarmed so it never activates under the open menu. A drifting hold whose drag
 did activate opens the menu for the dragged line (unless it moved or lost its
