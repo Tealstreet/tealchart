@@ -858,7 +858,7 @@ describe('native trade-line hit testing', () => {
 });
 
 describe('native hits follow stacked trade labels (GLYDE-462)', () => {
-  // Two quotes four points apart: their tags, and so their labels, stack at 40 and 59.
+  // Two quotes four points apart: their labels stack at 40 and 59.
   const rows: NativeTradeLineRow[] = [
     { objectType: 'order', objectId: 'sell', price: 52, x1: 50, x2: 90 },
     { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 90 },
@@ -871,14 +871,14 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     { objectId: 'sell', price: 52, x1: 50, x2: 80 },
     { objectId: 'buy', price: 48, x1: 50, x2: 80 },
   ];
-  const resolvedPriceAxisTags = [
+  const resolvedTradeLabels = [
     { id: getNativeTradeLineTagId('order', 'sell'), originalY: 48, centerY: 40, height: 17 },
     { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 59, height: 17 },
   ];
   const at = (x: number, y: number) => ({
     zones,
     rows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
     x,
     y,
     sharedViewport,
@@ -900,7 +900,7 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
   });
 
   it('keeps hits on the price without a resolved stack', () => {
-    const { resolvedPriceAxisTags: _unused, ...unstacked } = at(60, 74);
+    const { resolvedTradeLabels: _unused, ...unstacked } = at(60, 74);
     expect(findNativeTradeLineRow(unstacked)).toBeNull();
     expect(findNativeTradeLineRow({ ...unstacked, y: 50 })).toMatchObject({ objectId: 'buy' });
   });
@@ -1009,7 +1009,7 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     const touch = (y: number) => ({
       zones: [dragZones[1]],
       rows: reversed ? [...mixedRows].reverse() : mixedRows,
-      resolvedPriceAxisTags: mixedTags,
+      resolvedTradeLabels: mixedTags,
       x: 60,
       y,
       sharedViewport,

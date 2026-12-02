@@ -120,6 +120,7 @@ describe('NativeChartTradeLinesLayer', () => {
     } as PositionLineRenderData;
 
     const resolvedPriceAxisTags = shared([]);
+    const resolvedTradeLabels = shared([]);
     const layer = NativeChartTradeLinesLayerImpl({
       axisFont,
       bracketDragState,
@@ -135,6 +136,7 @@ describe('NativeChartTradeLinesLayer', () => {
       orderDragState,
       pricePrecision: 0.1,
       resolvedPriceAxisTags,
+      resolvedTradeLabels,
       sharedViewport,
       smallFont,
       textFont,
@@ -162,6 +164,8 @@ describe('NativeChartTradeLinesLayer', () => {
     expect(rendered[0].props.line.id).toBe('oracle');
     expect(rendered[0].props.resolvedPriceAxisTags).toBe(resolvedPriceAxisTags);
     expect(rendered[1].props.geometry.objectId).toBe('exchange-order');
+    expect(rendered[1].props.resolvedTradeLabels).toBe(resolvedTradeLabels);
+    expect(rendered[2].props.resolvedTradeLabels).toBe(resolvedTradeLabels);
     expect(rendered[1].props.dragState).toBe(orderDragState);
     expect(rendered[2].props.geometry.objectId).toBe('position-btc');
     expect(rendered[2].props.dragState).toBeUndefined();
@@ -214,6 +218,7 @@ describe('NativeChartTradeLinesLayer', () => {
       orderDragState,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
+      resolvedTradeLabels: shared([]),
       sharedViewport,
       smallFont,
       textFont,

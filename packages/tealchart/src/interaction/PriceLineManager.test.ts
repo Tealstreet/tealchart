@@ -1335,15 +1335,19 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
     borderColor: '#000',
   } as never;
 
-  function stackedOrders(lowerAdjustedY: number): PriceLineLabelBounds[] {
+  function stackedOrders(lowerAdjustedY: number, lowerPrice = 104): PriceLineLabelBounds[] {
     const order = (lineId: string, price: number, adjustedY: number): PriceLineLabelBounds => {
       const bound = { ...makeOrderBound(price), lineId, adjustedY, height: 17, lineLength: 100 };
       bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
       return bound;
     };
     // Two quotes four pixels apart, after the axis-tag de-overlap pushed their tags apart.
-    return [order('sell', 100, 91), order('buy', 104, lowerAdjustedY)];
+    return [order('sell', 100, 91), order('buy', lowerPrice, lowerAdjustedY)];
   }
+
+  // The 18 pt labels stack 20 pt apart, as native's do.
+  const SELL_Y = 100;
+  const BUY_Y = 120;
 
   function labelRect(group: Konva.Group): { top: number; bottom: number } {
     const rect = group.findOne(
@@ -1353,7 +1357,7 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
     return { top: y, bottom: y + height };
   }
 
-  it('draws each label at its tag offset, so neither covers the other or its cancel button', () => {
+  it('stacks the two labels against each other, so neither covers the other or its cancel button', () => {
     stubCanvasContext();
     const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
     const layer = new Konva.Layer();
@@ -1374,8 +1378,8 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
       const sell = labelRect(groups.get('sell')!);
       const buy = labelRect(groups.get('buy')!);
       expect(sell.bottom).toBeLessThanOrEqual(buy.top);
-      expect((sell.top + sell.bottom) / 2).toBeCloseTo(91, 0);
-      expect((buy.top + buy.bottom) / 2).toBeCloseTo(110, 0);
+      expect((sell.top + sell.bottom) / 2).toBeCloseTo(SELL_Y, 0);
+      expect((buy.top + buy.bottom) / 2).toBeCloseTo(BUY_Y, 0);
 
       // Each cancel button sits on its own label, clear of the other label.
       const cancelCenterY = (lineId: string) => {
@@ -1383,17 +1387,25 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
         const box = icon.getClientRect();
         return box.y + box.height / 2;
       };
-      expect(cancelCenterY('sell')).toBeCloseTo(91, 0);
-      expect(cancelCenterY('buy')).toBeCloseTo(110, 0);
+      expect(cancelCenterY('sell')).toBeCloseTo(SELL_Y, 0);
+      expect(cancelCenterY('buy')).toBeCloseTo(BUY_Y, 0);
       expect(cancelCenterY('buy')).toBeGreaterThan(sell.bottom);
-      expect(manager.getOrderLineIdAtPoint(300, 110)).toBe('buy');
-      expect(manager.getOrderLineIdAtPoint(300, 88)).toBe('sell');
+      expect(manager.getOrderLineIdAtPoint(40, BUY_Y)).toBe('buy');
+      expect(manager.getOrderLineIdAtPoint(40, SELL_Y - 3)).toBe('sell');
 
-      // A de-overlap change alone moves the cached label with its tag.
-      manager.update(stackedOrders(120));
-      expect(groups.get('buy')).toBeDefined();
-      const moved = labelRect((manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('buy')!);
-      expect((moved.top + moved.bottom) / 2).toBeCloseTo(120, 0);
+      // The labels follow their own stack, not the axis tags: a tag de-overlap
+      // change alone leaves them where they are.
+      manager.update(stackedOrders(130));
+      const centre = (lineId: string) => {
+        const rect = labelRect((manager as unknown as PriceLineManagerProbe).cachedLineGroups.get(lineId)!);
+        return (rect.top + rect.bottom) / 2;
+      };
+      expect(centre('buy')).toBeCloseTo(BUY_Y, 0);
+
+      // Once the prices move apart the labels sit on them again, on the cached fast path.
+      manager.update(stackedOrders(150, 150));
+      expect(centre('sell')).toBeCloseTo(100, 0);
+      expect(centre('buy')).toBeCloseTo(150, 0);
     } finally {
       manager.dispose();
       stage.destroy();
@@ -1417,18 +1429,6 @@ describe('PriceLineManager trade label beside a last-trade tag', () => {
     ) as Konva.Rect;
     const { y, height } = rect.getClientRect();
     return y + height / 2;
-  }
-
-  function verticalLines(group: Konva.Group): Array<{ x: number; x2: number; y1: number; y2: number; opacity: number }> {
-    return group
-      .find((node: Konva.Node) => node instanceof Konva.Line)
-      .map((node) => {
-        const line = node as Konva.Line;
-        const [x1, y1, x2, y2] = line.points();
-        const origin = line.getAbsolutePosition();
-        return { x: x1 + origin.x, x2: x2 + origin.x, y1: y1 + origin.y, y2: y2 + origin.y, opacity: line.opacity() };
-      })
-      .filter((line) => line.x === line.x2 && line.y1 !== line.y2 && line.opacity > 0);
   }
 
   function setup() {
@@ -1466,18 +1466,6 @@ describe('PriceLineManager trade label beside a last-trade tag', () => {
       // The cached fast path keeps it there too.
       manager.update(lastTradeAndOrder());
       expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
-    } finally {
-      dispose();
-    }
-  });
-
-  it('ties the displaced axis tag to its line with a connector', () => {
-    const { manager, groups, dispose } = setup();
-    try {
-      manager.update(lastTradeAndOrder());
-      const connector = verticalLines(groups().get('order-1')!).find((line) => line.x === 720);
-      expect(connector).toBeDefined();
-      expect([connector!.y1, connector!.y2]).toEqual([301, 325.5]);
     } finally {
       dispose();
     }

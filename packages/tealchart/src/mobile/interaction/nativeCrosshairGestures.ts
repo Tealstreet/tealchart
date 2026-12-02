@@ -44,7 +44,7 @@ function canBeginNativeCrosshairInteraction({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
 }: {
   controlZones: readonly NativeGestureControlZone[];
   resetViewVisible?: SharedValue<boolean>;
@@ -55,7 +55,7 @@ function canBeginNativeCrosshairInteraction({
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }): boolean {
   'worklet';
   if (isNativeReservedControlPoint({ controlZones, frame, resetViewVisible, x: point.x, y: point.y })) return false;
@@ -63,7 +63,7 @@ function canBeginNativeCrosshairInteraction({
     actionZones: tradeLineActionZones.value,
     orderDragZones: orderDragZones.value,
     rows: tradeLineRows.value,
-    resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
+    resolvedTradeLabels: resolvedTradeLabels?.value,
     x: point.x,
     y: point.y,
     sharedViewport,
@@ -85,7 +85,7 @@ function toggleNativeCrosshairAtPoint({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
 }: {
   controlZones: readonly NativeGestureControlZone[];
   resetViewVisible?: SharedValue<boolean>;
@@ -99,7 +99,7 @@ function toggleNativeCrosshairAtPoint({
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }): boolean {
   'worklet';
   if (isNativeResetViewRevealTap(frame, point.x, point.y)) return false;
@@ -128,7 +128,7 @@ function toggleNativeCrosshairAtPoint({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     })
   ) {
     return false;
@@ -149,7 +149,7 @@ export interface NativeCrosshairGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }
 export function createNativeCrosshairLongPressGesture({
   controlZones = [],
@@ -163,7 +163,7 @@ export function createNativeCrosshairLongPressGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
 }: NativeCrosshairGestureInput) {
   if (!frame) return Gesture.LongPress().enabled(false);
   return Gesture.LongPress()
@@ -183,7 +183,7 @@ export function createNativeCrosshairLongPressGesture({
         tradeLabelHeight,
         tradeLineActionZones,
         tradeLineRows,
-        resolvedPriceAxisTags,
+        resolvedTradeLabels,
       });
     });
 }
@@ -200,7 +200,7 @@ export function createNativeCrosshairPanGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
 }: NativeCrosshairGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -232,7 +232,7 @@ export function createNativeCrosshairPanGesture({
           tradeLabelHeight,
           tradeLineActionZones,
           tradeLineRows,
-          resolvedPriceAxisTags,
+          resolvedTradeLabels,
         })
       ) {
         stateManager.fail();

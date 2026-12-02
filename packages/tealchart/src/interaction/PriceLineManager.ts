@@ -13,6 +13,7 @@ import Konva from 'konva';
 
 import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '../constants';
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
+import { resolveLabelCollisionsWithinBounds } from '../utils/labelCollision';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
@@ -320,6 +321,9 @@ function getPillCornerRadius(isFirst: boolean, isLast: boolean): number | [numbe
 // PriceLineManager Class
 // ============================================================================
 
+/** Space between stacked chart labels, the same gap native's label stack leaves. */
+const TRADE_LABEL_STACK_GAP = 2;
+
 export class PriceLineManager {
   private layer: Konva.Layer;
   private options: PriceLineManagerOptions;
@@ -333,6 +337,8 @@ export class PriceLineManager {
 
   // Current state
   private labelBounds: PriceLineLabelBounds[] = [];
+  /** Each trade line's chart-label offset from its line, from the trade-label stack. */
+  private chartLabelOffsets = new Map<string, number>();
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -528,6 +534,7 @@ export class PriceLineManager {
    */
   private updatePositions(): void {
     const { priceToY } = this.options;
+    this.resolveChartLabelOffsets();
 
     for (const bound of this.labelBounds) {
       const cachedGroup = this.cachedLineGroups.get(bound.lineId);
@@ -746,9 +753,8 @@ export class PriceLineManager {
     const localLabelTopY = labelTopY - groupOffsetY;
 
     refs.priceAxisRect?.y(localLabelTopY);
-    // The chart label rides its axis tag's de-overlapped offset, so labels a few
-    // ticks apart stack and every control stays reachable (GLYDE-462).
-    refs.chartLabelGroup?.y(collisionOffset);
+    // The chart label has its own stack against other trade labels (GLYDE-462).
+    refs.chartLabelGroup?.y(this.getChartLabelOffset(bound.lineId));
     if (refs.priceAxisSecondaryText) {
       refs.priceAxisPrimaryText?.y(localLabelTopY + 1);
       refs.priceAxisSecondaryText.y(localLabelTopY + bound.height / 2 - 1);
@@ -800,7 +806,40 @@ export class PriceLineManager {
   // Private: Render
   // ============================================================================
 
+  /**
+   * Chart labels stack against each other only, so labels a few ticks apart stay
+   * clear of each other's controls (GLYDE-462). Riding the axis-tag offset moved a
+   * label off its price whenever its tag gave way to one with no label, such as
+   * last trade: a buy one tick under last read tens of dollars under the market.
+   */
+  private resolveChartLabelOffsets(): void {
+    const { priceToY, margins, height } = this.options;
+    const labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; priority?: number }> = [];
+    for (const bound of this.labelBounds) {
+      if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
+      if (bound.floatingLabel) continue;
+      const lineY = priceToY(bound.price);
+      if (!Number.isFinite(lineY)) continue;
+      labels.push({
+        id: bound.lineId,
+        originalY: lineY,
+        adjustedY: lineY,
+        // The stack itself is gap-free; padding each label keeps their borders apart.
+        height: getTradeLineLabelHeight(bound.chartLabel) + TRADE_LABEL_STACK_GAP,
+        priority: bound.priority,
+      });
+    }
+    resolveLabelCollisionsWithinBounds(labels, margins.top, height - margins.bottom);
+    this.chartLabelOffsets.clear();
+    for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
+  }
+
+  private getChartLabelOffset(lineId: string): number {
+    return this.chartLabelOffsets.get(lineId) ?? 0;
+  }
+
   private render(): void {
+    this.resolveChartLabelOffsets();
     // Clear existing elements and cache
     this.group.destroyChildren();
     this.cachedLineGroups.clear();
@@ -872,8 +911,8 @@ export class PriceLineManager {
         lineY,
         rightLineEndX,
       });
-      // A stacked label sits at its tag's offset, off the line (GLYDE-462).
-      const labelCenterY = lineY + bound.adjustedY - bound.originalY;
+      // A stacked label sits off the line (GLYDE-462).
+      const labelCenterY = lineY + this.getChartLabelOffset(bound.lineId);
       const labelHitRect = { ...rowHitRect, y: rowHitRect.y + labelCenterY - lineY };
       const inRect = (rect: typeof rowHitRect) =>
         x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
@@ -1047,7 +1086,8 @@ export class PriceLineManager {
       }
     } else {
       // Trading line (order/position) with chart label
-      this.renderTradingLine(lineGroup, bound, lineY, labelCenterY, priceAxisLabelX, priceAxisLabelY, lineDash);
+      const chartLabelCenterY = lineY + this.getChartLabelOffset(bound.lineId);
+      this.renderTradingLine(lineGroup, bound, lineY, chartLabelCenterY, priceAxisLabelX, priceAxisLabelY, lineDash);
     }
   }
 
@@ -1271,7 +1311,7 @@ export class PriceLineManager {
     group: Konva.Group,
     bound: PriceLineLabelBounds,
     lineY: number,
-    labelCenterY: number,
+    chartLabelCenterY: number,
     priceAxisLabelX: number,
     priceAxisLabelY: number,
     lineDash: number[],
@@ -1345,7 +1385,7 @@ export class PriceLineManager {
       group.add(lineHitRect);
     }
 
-    const labelGroup = new Konva.Group({ y: labelCenterY - lineY });
+    const labelGroup = new Konva.Group({ y: chartLabelCenterY - lineY });
     group.add(labelGroup);
 
     // Invisible drag handle for segments

@@ -79,6 +79,7 @@ export interface NativeChartCanvasLayersProps {
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels: SharedValue<NativeResolvedPriceAxisTag[]>;
   sharedViewport: NativeViewportSharedValues;
   smallFont: ReturnType<typeof Skia.Font>;
   staticProjection?: NativeChartProjection | null;
@@ -130,6 +131,7 @@ export function NativeChartCanvasLayersImpl({
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
+  resolvedTradeLabels,
   sharedViewport,
   smallFont,
   staticProjection,
@@ -287,6 +289,7 @@ export function NativeChartCanvasLayersImpl({
             pricePrecision={pricePrecision}
             nowMs={nowMs}
             resolvedPriceAxisTags={resolvedPriceAxisTags}
+            resolvedTradeLabels={resolvedTradeLabels}
             sharedViewport={sharedViewport}
             smallFont={smallFont}
             staticProjection={staticProjection}
