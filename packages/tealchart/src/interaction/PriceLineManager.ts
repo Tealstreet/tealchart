@@ -389,6 +389,8 @@ export class PriceLineManager {
     originalPrice: number;
     startCenterX?: number;
     partialEnabled?: boolean;
+    /** The order was already held off the stack, by a drop still waiting for its rebuild. */
+    heldBeforeDrag?: boolean;
     onCancel?: () => void;
   } | null = null;
   private dragCancelled = false;
@@ -644,7 +646,7 @@ export class PriceLineManager {
     }
     activeDrag.onCancel?.();
     this.activeDrag = null;
-    if (activeDrag.type === 'order') this.restackOrderLine(activeDrag.lineId);
+    if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.restackOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
   }
@@ -972,8 +974,8 @@ export class PriceLineManager {
   }
 
   private render(): void {
-    // A rebuild never runs mid-drag (it would destroy the dragged node), so it carries every
-    // committed amend's price, even one the host renders from inside onOrderMove.
+    // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
+    // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
     this.unstackedOrderLineIds.clear();
     this.resolveChartLabelOffsets();
     // Clear existing elements and cache
@@ -1597,6 +1599,7 @@ export class PriceLineManager {
           originalAbsoluteY: dragRect.getAbsolutePosition().y + TOUCH_TARGET_HEIGHT / 2,
           originalPointerY: startPointer?.y,
           originalPrice: currentBound.price,
+          heldBeforeDrag: this.unstackedOrderLineIds.has(currentBound.lineId),
         };
         this.dragCancelled = false;
         this.unstackOrderLine(currentBound.lineId);
@@ -1659,7 +1662,7 @@ export class PriceLineManager {
         }
         this.dragCancelled = false;
         this.activeDrag = null;
-        if (!committed) this.restackOrderLine(currentBound.lineId);
+        if (!committed && !activeDrag.heldBeforeDrag) this.restackOrderLine(currentBound.lineId);
         this.layer.batchDraw();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it

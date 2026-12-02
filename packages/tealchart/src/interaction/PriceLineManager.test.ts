@@ -1581,6 +1581,23 @@ describe('PriceLineManager dragged order label', () => {
     }
   });
 
+  // Claude review of #1590: a press that didn't move, on an order still waiting for its
+  // amend, put it back in the stack at its old price while its line sat at the drop price.
+  it('keeps a waiting drop held through a press that does not move it', () => {
+    const { manager, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      drag('buy', 120, 220).end();
+      drag('buy', 204, 204).end();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      drag('buy', 204, 240);
+      manager.cancelDrag();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+    } finally {
+      dispose();
+    }
+  });
+
   // CodeRabbit on #1590: a host that renders the amend from inside onOrderMove rebuilt
   // while the drag was still active, so the order never rejoined the stack.
   it('restacks when the host renders the amend from inside onOrderMove', () => {
