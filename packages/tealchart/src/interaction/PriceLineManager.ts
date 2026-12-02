@@ -965,8 +965,9 @@ export class PriceLineManager {
           target: true,
           left: control.left,
           right: control.right,
-          top: label.adjustedY - Math.max(reach.up, halfLabel),
-          bottom: label.adjustedY + Math.max(reach.down, halfLabel),
+          // Exactly the clipped hit rect: a stretched slot would claim presses it never takes.
+          top: label.adjustedY - reach.up,
+          bottom: label.adjustedY + reach.down,
         });
       }
     });
@@ -1953,6 +1954,7 @@ export class PriceLineManager {
           });
           if (bracketsEditable) hitRect.setAttr('tealchartCursor', 'pointer');
           hitRect.dragDistance(0);
+          this.clipTouchTargetToLabelSlot(hitRect, tradeLabelControlKey(bound.lineId, i));
           const buttonType = button.type;
           const originalX = currentX;
           const originalY = lineY - labelHeight / 2;
