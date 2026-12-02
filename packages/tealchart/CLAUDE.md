@@ -1851,7 +1851,9 @@ back as a direct child of a plain `GestureDetector`.
   elsewhere along the row leaves its reach whole (TEAL-224). A label's slot is its drawn box plus that reach over its drag
   handle and ✕/close/reverse only, and every other label's slot is cut out of a line's full-width hover row and
   TP/SL drag band (hover can promote a bracket above the labels). Line strokes do not listen. Hover and the
-  context menu test those same slots first, so they pick the order a press there acts on (TEAL-222). Otherwise
+  context menu test those same slots first, so they pick the order a press there acts on (TEAL-222); a label
+  outside the stack (floating) draws with whole targets, so its target wins over a slot it is drawn above, and
+  over a bare box (`findUnstackedTradeLabelTargetAt`). Otherwise
   one order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
   `resolveNativeTradeLabelCenters`. The line itself stays on its price.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
