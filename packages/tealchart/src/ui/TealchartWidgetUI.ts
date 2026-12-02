@@ -479,6 +479,7 @@ export class TealchartWidgetUI {
     });
     // Use mount() instead of getElement() to trigger onMount/render
     this.legend.mount(this.chartArea);
+    this.legend.setPriceAxisWidth(this.chartCore?.getPriceAxisWidth() ?? DEFAULT_MARGINS.right);
     if (options.showDataWindow === true) {
       this.dataWindow = new IndicatorDataWindow();
       this.chartArea.appendChild(this.dataWindow.getElement());
@@ -625,6 +626,7 @@ export class TealchartWidgetUI {
       onMouseDown: this.options.onMouseDown,
       onMouseUp: this.options.onMouseUp,
       onCrossHairMoved: this.options.onCrossHairMoved,
+      onPriceAxisWidthChange: (priceAxisWidth) => this.legend?.setPriceAxisWidth(priceAxisWidth),
       onIndicatorReadoutTimeChange: (time) => {
         this.readoutTime = time;
         const index = resolveIndicatorReadoutSourceIndex(this.chartCore?.getBars() ?? [], time);
