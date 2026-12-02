@@ -1846,11 +1846,18 @@ back as a direct child of a plain `GestureDetector`.
 - Order and position chart labels have their own stack, de-overlapped against each other only (GLYDE-462), so
   near-price labels stack with every control reachable. Never ride the axis-tag stack: a tag gives way to tags with
   no label (last trade), which drew a buy one tick under last 26 pt low, tens of dollars under the market. Web's
-  `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`),
-  clips each label's 44 px controls halfway to its stacked neighbour, and cuts every other label's slot out of
-  a line's full-width hover row and TP/SL drag band (hover can promote a bracket above the labels). Line strokes
-  do not listen, and hover/context menu give a label under the pointer precedence over any line. Otherwise one
-  order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
+  `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`;
+  a stack taller than the pane is squeezed into it by `fitLabelStackWithinBounds`, never run past its edge, where
+  an order's ✕ can't be pressed: TEAL-223; squeezed boxes overlap, so each box slot and hit target (TP/SL chips
+  included) stops at the halfway pixel and button backgrounds do not listen; axis tags still evict past the edge), and clips each 44 px control
+  halfway to the nearest stacked label drawn across that control's own x; a label elsewhere along the row leaves
+  its reach whole (TEAL-224). A label's slot is its drawn box plus that reach over its drag
+  handle and ✕/close/reverse only, and every other label's slot is cut out of a line's full-width hover row and
+  TP/SL drag band (hover can promote a bracket above the labels). Line strokes do not listen. Hover and the
+  context menu test those same slots first, so they pick the order a press there acts on (TEAL-222); a label
+  outside the stack (floating) draws with whole targets, so its target wins over a slot it is drawn above, and
+  over a bare box (`findUnstackedTradeLabelTargetAt`). Otherwise
+  one order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
   `resolveNativeTradeLabelCenters`. The line itself stays on its price.
 - A dragged order leaves the trade-label stack on both runtimes. Web's `unstackOrderLine` restacks the others at
   dragstart; a cancel or a release where it began puts it back, and a committed drop stays out until the next
