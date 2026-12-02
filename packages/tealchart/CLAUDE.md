@@ -201,6 +201,8 @@ web chrome has always worked this way.
 
 Grow small targets inward with hit slop only. Slop pushed past the canvas edge
 buys nothing, because the gesture layer never sees touches outside it.
+Web chrome does the same on a coarse pointer through `ui/touchHitArea.ts`: an
+invisible 44 px child, never a larger drawn control (GLYDE-484).
 
 **Web touch intent:** `EventManager` leaves a single-finger plot touch unclaimed
 until movement exceeds the tap threshold. Horizontal-dominant movement claims

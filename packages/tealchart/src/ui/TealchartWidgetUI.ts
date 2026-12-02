@@ -86,6 +86,7 @@ import { IndicatorSettingsModal } from './IndicatorSettingsModal';
 import type { IndicatorCategory } from '../indicators/builtinIndicators';
 
 import { IndicatorsModal } from './IndicatorsModal';
+import { appendTouchHitArea } from './touchHitArea';
 import type { CustomIndicatorEditorActions } from './IndicatorsModal';
 
 function resolveUserDrawingTextDecorationLine(style: { textUnderline?: boolean; textLineThrough?: boolean }): string {
@@ -579,6 +580,8 @@ export class TealchartWidgetUI {
     // Shared icon set rather than a bespoke inline SVG, so the gear matches the
     // rest of the chrome.
     button.appendChild(icons.gear(14, 'currentColor'));
+    // On touch the corner cell grows inward over the axes to a 44 px target (GLYDE-484).
+    appendTouchHitArea(button, { right: '0', bottom: '0' });
 
     const open = () => this.chartSettingsModal?.open();
     button.addEventListener('click', open);
