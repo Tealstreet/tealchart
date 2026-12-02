@@ -343,6 +343,8 @@ export class PriceLineManager {
   private chartLabelOffsets = new Map<string, number>();
   /** How far each trade label's 44 px controls may reach above and below its centre. */
   private touchTargetReach = new Map<string, { up: number; down: number }>();
+  /** The band each trade label owns: its 44 px controls' reach, and never less than the label itself. */
+  private tradeLabelSlots: Array<{ lineId: string; top: number; bottom: number }> = [];
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -843,14 +845,51 @@ export class PriceLineManager {
     // halfway to the next label: past that, a click on one order's ✕ hit the order
     // stacked beside it, whichever was drawn on top.
     this.touchTargetReach.clear();
+    this.tradeLabelSlots = [];
     const byCentre = [...labels].sort((a, b) => a.adjustedY - b.adjustedY);
     byCentre.forEach((label, index) => {
       const above = byCentre[index - 1];
       const below = byCentre[index + 1];
-      this.touchTargetReach.set(label.id, {
+      const reach = {
         up: above ? Math.min(TOUCH_TARGET_HEIGHT / 2, (label.adjustedY - above.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
         down: below ? Math.min(TOUCH_TARGET_HEIGHT / 2, (below.adjustedY - label.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
+      };
+      this.touchTargetReach.set(label.id, reach);
+      const halfLabel = (label.height - TRADE_LABEL_STACK_GAP) / 2;
+      this.tradeLabelSlots.push({
+        lineId: label.id,
+        top: label.adjustedY - Math.max(reach.up, halfLabel),
+        bottom: label.adjustedY + Math.max(reach.down, halfLabel),
       });
+    });
+  }
+
+  /**
+   * A line's own hit band (its passive hover row, a TP/SL line's drag band) runs the
+   * width of the chart at its price, so it can lie over another line's stacked label
+   * and swallow a click on that label's ✕. It yields every other label's slot, as on
+   * native, where the label under the finger owns the touch (#1586).
+   */
+  private yieldLineHitToOtherLabels(target: Konva.Rect, ownerLineId: string): void {
+    target.hitFunc((context, shape) => {
+      const top = (shape.getParent()?.y() ?? 0) + shape.y();
+      let segments: Array<[number, number]> = [[0, shape.height()]];
+      for (const slot of this.tradeLabelSlots) {
+        if (slot.lineId === ownerLineId) continue;
+        const slotTop = slot.top - top;
+        const slotBottom = slot.bottom - top;
+        segments = segments.flatMap(([start, end]): Array<[number, number]> => {
+          if (slotBottom <= start || slotTop >= end) return [[start, end]];
+          const kept: Array<[number, number]> = [];
+          if (slotTop > start) kept.push([start, slotTop]);
+          if (slotBottom < end) kept.push([slotBottom, end]);
+          return kept;
+        });
+      }
+      context.beginPath();
+      for (const [start, end] of segments) context.rect(0, start, shape.width(), end - start);
+      context.closePath();
+      context.fillStrokeShape(shape);
     });
   }
 
@@ -1418,6 +1457,7 @@ export class PriceLineManager {
         listening: true,
       });
       lineHitRect.setAttr('tealchartPassiveCrosshairHit', true);
+      this.yieldLineHitToOtherLabels(lineHitRect, bound.lineId);
       this.bindLineSelectAndHover(lineHitRect, bound.lineId, { passive: true });
       group.add(lineHitRect);
     }

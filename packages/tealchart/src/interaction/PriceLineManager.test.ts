@@ -2,6 +2,9 @@
 
 import type { PriceLineLabelBounds } from '../types';
 
+import type { Canvas } from '@napi-rs/canvas';
+
+import { createCanvas } from '@napi-rs/canvas';
 import Konva from 'konva';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -1590,6 +1593,105 @@ describe('PriceLineManager stacked label controls', () => {
       const apart = hitSpan(cancelTarget(groups().get('lower')!));
       expect(apart.bottom - apart.top).toBeCloseTo(44, 5);
       expect(hitSpan(cancelTarget(groups().get('upper')!)).bottom).toBeCloseTo(294 + 22, 0);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
+
+/** Real raster contexts, so Konva's hit canvas answers which shape owns a point. */
+function installRasterCanvas(): void {
+  const backing = new WeakMap<HTMLCanvasElement, Canvas>();
+  for (const dimension of ['width', 'height'] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, dimension)!;
+    vi.spyOn(HTMLCanvasElement.prototype, dimension, 'set').mockImplementation(function (
+      this: HTMLCanvasElement,
+      value: number,
+    ) {
+      descriptor.set!.call(this, value);
+      const raster = backing.get(this);
+      if (raster) raster[dimension] = this[dimension];
+    });
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    if (!backing.has(this)) backing.set(this, createCanvas(this.width || 1, this.height || 1));
+    return backing.get(this)!.getContext('2d') as unknown as CanvasRenderingContext2D;
+  } as unknown as HTMLCanvasElement['getContext']);
+}
+
+describe('PriceLineManager stacked label clicks through the hit canvas', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  // Codex review of #1588: buys at 294 and 306 either side of last trade stack their
+  // labels at 294 and 314. The lower order's 44 px ✕ and then its full-width hover row
+  // lay over the upper label, so a click on the upper ✕ cancelled the lower order, or nothing.
+  function quotes(lowerPrice = 306): PriceLineLabelBounds[] {
+    const order = (lineId: string, price: number): PriceLineLabelBounds => {
+      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100 };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    };
+    return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
+  }
+
+  it('sends each ✕ click to its own order, on full renders and the fast path', () => {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderCancel,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const iconCenter = (lineId: string) => {
+      const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+      const box = icon.getClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const owner = (point: { x: number; y: number }) => {
+      const shape = stage.getIntersection(point);
+      return [...groups()].find(([, group]) => shape && group.isAncestorOf(shape))?.[0] ?? null;
+    };
+    const click = (point: { x: number; y: number }) => {
+      onOrderCancel.mockClear();
+      stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+      return onOrderCancel.mock.calls.map(([lineId]) => lineId);
+    };
+    try {
+      manager.update(quotes());
+      layer.draw();
+      expect(iconCenter('upper').y).toBeCloseTo(294, 0);
+      expect(iconCenter('lower').y).toBeCloseTo(314, 0);
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+      // The upper label's body and the space just under it belong to the upper order too.
+      expect(owner({ x: 20, y: 294 })).toBe('upper');
+      expect(owner({ x: 20, y: 302 })).toBe('upper');
+      // The lower line keeps its hover row along its own price, clear of the upper label.
+      expect(owner({ x: 400, y: 307 })).toBe('lower');
+
+      // Restacked on the fast path: far apart, each ✕ still answers for its own order.
+      manager.update(quotes(400));
+      layer.draw();
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+      manager.update(quotes());
+      layer.draw();
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
     } finally {
       manager.dispose();
       stage.destroy();

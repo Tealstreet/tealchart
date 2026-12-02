@@ -1847,8 +1847,9 @@ back as a direct child of a plain `GestureDetector`.
   near-price labels stack with every control reachable. Never ride the axis-tag stack: a tag gives way to tags with
   no label (last trade), which drew a buy one tick under last 26 pt low, tens of dollars under the market. Web's
   `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`),
-  and clips each label's 44 px controls halfway to its stacked neighbour, or one order's ✕ takes the next
-  order's clicks. Native draws and hit-tests through `getNativeTradeLabelCenterY` over
+  clips each label's 44 px controls halfway to its stacked neighbour, and cuts every other label's slot out of
+  a line's full-width hover row, or one order's ✕ takes the next order's clicks or none. Test clicks through a
+  real hit canvas (`@napi-rs/canvas`), not a stubbed context. Native draws and hit-tests through `getNativeTradeLabelCenterY` over
   `resolveNativeTradeLabelCenters`. The line itself stays on its price.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
