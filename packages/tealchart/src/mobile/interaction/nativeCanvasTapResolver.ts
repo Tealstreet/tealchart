@@ -89,7 +89,7 @@ export interface NativeCanvasTapContext {
   tradeLabelHeight: number;
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
   tradeLineRows: readonly NativeTradeLineRow[];
-  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
+  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
 }
 
 /**
@@ -121,7 +121,7 @@ export function resolveNativeCanvasTap(
     const zone = findNativeTradeLineActionZone({
       zones: ctx.tradeLineActionZones,
       rows: ctx.tradeLineRows,
-      resolvedPriceAxisTags: ctx.resolvedPriceAxisTags,
+      resolvedTradeLabels: ctx.resolvedTradeLabels,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -168,7 +168,7 @@ export function resolveNativeCanvasTap(
   if (ctx.chartInteractionEnabled) {
     const tradeLineRow = findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
-      resolvedPriceAxisTags: ctx.resolvedPriceAxisTags,
+      resolvedTradeLabels: ctx.resolvedTradeLabels,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -194,7 +194,7 @@ export function resolveNativeCanvasTap(
       actionZones: ctx.tradeLineActionZones,
       orderDragZones: ctx.orderDragZones,
       rows: ctx.tradeLineRows,
-      resolvedPriceAxisTags: ctx.resolvedPriceAxisTags,
+      resolvedTradeLabels: ctx.resolvedTradeLabels,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,

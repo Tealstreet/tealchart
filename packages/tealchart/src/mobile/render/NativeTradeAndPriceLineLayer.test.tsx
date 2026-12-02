@@ -161,6 +161,7 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
+      resolvedTradeLabels: shared([]),
       sharedViewport,
       smallFont,
       textFont,
@@ -201,6 +202,7 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
+      resolvedTradeLabels: shared([]),
       sharedViewport,
       smallFont: matchFont({ fontSize: 10 }),
       textFont: matchFont({ fontSize: 11 }),
@@ -273,6 +275,7 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.000001,
       resolvedPriceAxisTags: shared([]),
+      resolvedTradeLabels: shared([]),
       sharedViewport,
       smallFont,
       textFont,
@@ -293,20 +296,22 @@ describe('native trade and price line layers', () => {
     const textFont = matchFont({ fontSize: 11 });
     const smallFont = matchFont({ fontSize: 10 });
     const projectedY = 24 + ((64000 - 63777) / 1000) * 364;
+    const stacked = [
+      {
+        id: getNativeTradeLineTagId('position', 'position-btc'),
+        originalY: 105,
+        centerY: 140,
+        height: 18,
+      },
+    ];
     const layer = AnimatedTradeLine({
       axisFont,
       frame,
       geometry,
       line: positionLine,
       pricePrecision: 0.1,
-      resolvedPriceAxisTags: shared([
-        {
-          id: getNativeTradeLineTagId('position', 'position-btc'),
-          originalY: 105,
-          centerY: 140,
-          height: 18,
-        },
-      ]),
+      resolvedPriceAxisTags: shared(stacked),
+      resolvedTradeLabels: shared(stacked),
       sharedViewport,
       smallFont,
       textFont,
@@ -328,6 +333,35 @@ describe('native trade and price line layers', () => {
     expect(horizontalLineYs).not.toContain(140);
     expect(sharedValueOf<number>(body.props.labelY)).toBe(140 - 9);
     expect(sharedValueOf<number>(axisTag.props.y)).toBe(140 - TRADE_AXIS_TAG_HEIGHT / 2);
+  });
+
+  describe('an axis tag pushed off its price', () => {
+    const projectedY = 24 + ((64000 - 63777) / 1000) * 364;
+    const tagId = getNativeTradeLineTagId('position', 'position-btc');
+    const render = (tagCenterY: number) =>
+      AnimatedTradeLine({
+        axisFont: matchFont({ fontSize: 11 }),
+        frame,
+        geometry,
+        line: positionLine,
+        pricePrecision: 0.1,
+        resolvedPriceAxisTags: shared([{ id: tagId, originalY: projectedY, centerY: tagCenterY, height: 18 }]),
+        resolvedTradeLabels: shared([]),
+        sharedViewport,
+        smallFont: matchFont({ fontSize: 10 }),
+        textFont: matchFont({ fontSize: 11 }),
+        tradeAxisTagHeight: TRADE_AXIS_TAG_HEIGHT,
+        tradeLabelHeight: 18,
+      });
+    // A tag that gave way to last trade must not carry the label with it: the label
+    // stays on the price the line is drawn at.
+    it('keeps the label on its price when only the axis tag stacks', () => {
+      const layer = render(projectedY + 26);
+      const body = collectElementsByType(layer, NativeTradeLineLabelBody)[0];
+      const axisTag = collectElementsByType(layer, NativePriceAxisTagBox)[0];
+      expect(sharedValueOf<number>(body.props.labelY)).toBeCloseTo(projectedY - 9, 5);
+      expect(sharedValueOf<number>(axisTag.props.y)).toBeCloseTo(projectedY + 26 - TRADE_AXIS_TAG_HEIGHT / 2, 5);
+    });
   });
 
   it('wires current-price axis tag primary and countdown text surfaces', () => {

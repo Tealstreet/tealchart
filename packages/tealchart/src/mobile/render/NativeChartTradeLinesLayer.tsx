@@ -32,6 +32,7 @@ export function NativeChartTradeLinesLayerImpl({
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
+  resolvedTradeLabels,
   sharedViewport,
   smallFont,
   staticProjection,
@@ -57,6 +58,7 @@ export function NativeChartTradeLinesLayerImpl({
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels: SharedValue<NativeResolvedPriceAxisTag[]>;
   sharedViewport: NativeViewportSharedValues;
   smallFont: ReturnType<typeof Skia.Font>;
   staticProjection?: NativeChartProjection | null;
@@ -101,6 +103,7 @@ export function NativeChartTradeLinesLayerImpl({
               line={line}
               pricePrecision={pricePrecision}
               resolvedPriceAxisTags={resolvedPriceAxisTags}
+              resolvedTradeLabels={resolvedTradeLabels}
               sharedViewport={sharedViewport}
               smallFont={smallFont}
               staticProjection={staticProjection}
@@ -122,6 +125,7 @@ export function NativeChartTradeLinesLayerImpl({
             line={line}
             pricePrecision={pricePrecision}
             resolvedPriceAxisTags={resolvedPriceAxisTags}
+            resolvedTradeLabels={resolvedTradeLabels}
             sharedViewport={sharedViewport}
             smallFont={smallFont}
             staticProjection={staticProjection}

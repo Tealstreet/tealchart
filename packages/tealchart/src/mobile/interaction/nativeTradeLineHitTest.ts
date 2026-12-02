@@ -31,20 +31,20 @@ export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
 export const NATIVE_BRACKET_LINE_HIT_SLOP = 10;
 
 /**
- * A trade label is drawn at its axis tag's de-overlapped centre, so labels a few
+ * A trade label is drawn at its centre in the trade-label stack, so labels a few
  * ticks apart stack instead of covering each other's controls (GLYDE-462). Hits
  * on a label follow it there; without the stack they fall back to the price.
  */
 export function getNativeTradeLabelCenterY(
-  resolvedPriceAxisTags: readonly NativeResolvedPriceAxisTag[] | undefined,
+  resolvedTradeLabels: readonly NativeResolvedPriceAxisTag[] | undefined,
   objectType: 'order' | 'position',
   objectId: string,
   priceY: number,
 ): number {
   'worklet';
-  if (!resolvedPriceAxisTags) return priceY;
+  if (!resolvedTradeLabels) return priceY;
   return findNativeResolvedPriceAxisTagCenterY(
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
     getNativeTradeLineTagId(objectType, objectId),
     priceY,
   );
@@ -180,9 +180,45 @@ export function resolveNativePriceAxisTagCenters({
   return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
+/**
+ * The trade-label stack: order and position labels de-overlapped against each
+ * other only. Riding the axis-tag stack moved a label off its price whenever its
+ * tag gave way to a tag with no label, such as last trade: a buy 0.1 under last
+ * was drawn a tag's height lower, reading tens of dollars under the market.
+ */
+export function resolveNativeTradeLabelCenters({
+  priceAxisTagSources,
+  sharedViewport,
+  frame,
+  orderDragState,
+  tradeLabelHeight,
+}: {
+  priceAxisTagSources: readonly NativePriceAxisTagSource[];
+  sharedViewport: NativeViewportSharedValues;
+  frame: NativeChartFrame;
+  orderDragState: NativeOrderDragSharedValues;
+  tradeLabelHeight: number;
+}) {
+  'worklet';
+  if (!isNativeMainPaneVisible(frame)) return [];
+
+  const sources: NativePriceAxisTagCollisionSource[] = [];
+  for (let index = 0; index < priceAxisTagSources.length; index += 1) {
+    const source = priceAxisTagSources[index];
+    if (source.sourceType !== 'order' && source.sourceType !== 'position') continue;
+    // A dragged label follows the drag price, out of the stack like its tag.
+    if (isNativePriceAxisTagSourceSuppressedByOrderDrag(source, orderDragState)) continue;
+    const priceY = sharedPriceToNativeLineY(source.price, sharedViewport, frame);
+    if (!isNativeYInMainPane(priceY, frame)) continue;
+    sources.push({ id: source.tagId, originalY: priceY, height: tradeLabelHeight, priority: source.priority });
+  }
+
+  return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
+}
+
 export function findNativeTradeLineRowIndex({
   rows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
   x,
   y,
   sharedViewport,
@@ -190,7 +226,7 @@ export function findNativeTradeLineRowIndex({
   tradeLabelHeight,
 }: {
   rows: readonly NativeTradeLineRow[];
-  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
+  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -208,7 +244,7 @@ export function findNativeTradeLineRowIndex({
     const x2 = row.x2 ?? frame.priceAxisHitLeft;
     const priceY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const centerY = getNativeTradeLabelCenterY(resolvedPriceAxisTags, row.objectType, row.objectId, priceY);
+    const centerY = getNativeTradeLabelCenterY(resolvedTradeLabels, row.objectType, row.objectId, priceY);
     const zoneTop = centerY - tradeLabelHeight / 2;
     if (
       x >= x1 &&
@@ -229,7 +265,7 @@ export function findNativeTradeLineRowIndex({
 export function findNativeOrderDragZoneIndex({
   zones,
   rows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
   x,
   y,
   sharedViewport,
@@ -238,7 +274,7 @@ export function findNativeOrderDragZoneIndex({
 }: {
   zones: readonly NativeOrderDragZone[];
   rows: readonly NativeTradeLineRow[];
-  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
+  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -254,7 +290,7 @@ export function findNativeOrderDragZoneIndex({
     const zone = zones[index];
     const priceY = sharedPriceToNativeLineY(zone.price, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const centerY = getNativeTradeLabelCenterY(resolvedPriceAxisTags, 'order', zone.objectId, priceY);
+    const centerY = getNativeTradeLabelCenterY(resolvedTradeLabels, 'order', zone.objectId, priceY);
     const zoneTop = centerY - tradeLabelHeight / 2;
     if (
       x >= zone.x1 &&
@@ -272,7 +308,7 @@ export function findNativeOrderDragZoneIndex({
   if (best < 0) return -1;
   // The label a tap or long-press here would pick owns the touch, ties included: when that is
   // another label (a position stacked on this order), no drag may move the order underneath.
-  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
+  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedTradeLabels, x, y, sharedViewport, frame, tradeLabelHeight });
   if (rowIndex >= 0) {
     const row = rows[rowIndex];
     if (row.objectType !== 'order' || row.objectId !== zones[best].objectId) return -1;
@@ -291,7 +327,7 @@ export function findNativeOrderDragZone(
 export function findNativeTradeLineActionZoneIndex({
   zones,
   rows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
   x,
   y,
   sharedViewport,
@@ -300,7 +336,7 @@ export function findNativeTradeLineActionZoneIndex({
 }: {
   zones: readonly NativeTradeLineActionZone[];
   rows: readonly NativeTradeLineRow[];
-  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
+  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -316,7 +352,7 @@ export function findNativeTradeLineActionZoneIndex({
   // label stacked beside it. The label a tap would pick owns the touch: only its own controls
   // compete, so a tap on one order's text never cancels the next order and a foreign line
   // never shadows the touched label's own ✕. Off every label, all controls compete.
-  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
+  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedTradeLabels, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   let best = -1;
   let bestDistance = Infinity;
@@ -328,7 +364,7 @@ export function findNativeTradeLineActionZoneIndex({
     // A TP/SL line band stays on its line; label controls follow the stacked label.
     const centerY = zone.lineDrag
       ? priceY
-      : getNativeTradeLabelCenterY(resolvedPriceAxisTags, zone.objectType, zone.objectId, priceY);
+      : getNativeTradeLabelCenterY(resolvedTradeLabels, zone.objectType, zone.objectId, priceY);
     const zoneTop = centerY - tradeLabelHeight / 2;
     const inBand = zone.lineDrag
       ? Math.abs(y - priceY) <= NATIVE_BRACKET_LINE_HIT_SLOP
@@ -385,7 +421,7 @@ export function canBeginNativeChartPan({
   actionZones,
   orderDragZones,
   rows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
   x,
   y,
   sharedViewport,
@@ -395,7 +431,7 @@ export function canBeginNativeChartPan({
   actionZones: readonly NativeTradeLineActionZone[];
   orderDragZones: readonly NativeOrderDragZone[];
   rows: readonly NativeTradeLineRow[];
-  resolvedPriceAxisTags?: readonly NativeResolvedPriceAxisTag[];
+  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
   x: number;
   y: number;
   sharedViewport: NativeViewportSharedValues;
@@ -406,7 +442,7 @@ export function canBeginNativeChartPan({
   if (
     findNativeTradeLineRow({
       rows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
       x,
       y,
       sharedViewport,
@@ -421,7 +457,7 @@ export function canBeginNativeChartPan({
     findNativeTradeLineActionZone({
       zones: actionZones,
       rows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
       x,
       y,
       sharedViewport,
@@ -436,7 +472,7 @@ export function canBeginNativeChartPan({
     findNativeOrderDragZone({
       zones: orderDragZones,
       rows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
       x,
       y,
       sharedViewport,

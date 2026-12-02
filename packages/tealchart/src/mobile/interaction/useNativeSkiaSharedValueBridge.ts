@@ -23,7 +23,7 @@ import {
   syncNativePriceAxisTagSources,
   syncNativeTradeLineInteractionGeometry,
 } from './nativeInteractionSharedValues';
-import { resolveNativePriceAxisTagCenters } from './nativeTradeLineHitTest';
+import { resolveNativePriceAxisTagCenters, resolveNativeTradeLabelCenters } from './nativeTradeLineHitTest';
 
 export interface NativeSkiaSharedValueBridgeInput {
   bracketDragState: NativeBracketDragInteractionState;
@@ -37,6 +37,7 @@ export interface NativeSkiaSharedValueBridgeInput {
   sharedPriceAxisTagSources: SharedValue<NativePriceAxisTagSource[]>;
   sharedViewport: NativeViewportSharedValues;
   syncNativeOemsDragStateForSnapshot: () => void;
+  tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineGeometries: readonly NativeTradeLineGeometry[];
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
@@ -44,6 +45,8 @@ export interface NativeSkiaSharedValueBridgeInput {
 
 export interface NativeSkiaSharedValueBridge {
   resolvedPriceAxisTags: DerivedValue<NativeResolvedPriceAxisTag[]>;
+  /** Trade labels de-overlapped among themselves; every label hit test reads these. */
+  resolvedTradeLabels: DerivedValue<NativeResolvedPriceAxisTag[]>;
 }
 
 export function useNativeSkiaSharedValueBridge({
@@ -58,6 +61,7 @@ export function useNativeSkiaSharedValueBridge({
   sharedPriceAxisTagSources,
   sharedViewport,
   syncNativeOemsDragStateForSnapshot,
+  tradeLabelHeight,
   tradeLineActionZones,
   tradeLineGeometries,
   tradeLineRows,
@@ -72,6 +76,17 @@ export function useNativeSkiaSharedValueBridge({
           bracketDragState,
           liveLastTrade: liveLastTrade?.value,
           priceAxisTagHeight,
+        })
+      : [],
+  );
+  const resolvedTradeLabels = useDerivedValue(() =>
+    hasDataViewport && frame
+      ? resolveNativeTradeLabelCenters({
+          priceAxisTagSources: sharedPriceAxisTagSources.value,
+          sharedViewport,
+          frame,
+          orderDragState,
+          tradeLabelHeight,
         })
       : [],
   );
@@ -113,5 +128,5 @@ export function useNativeSkiaSharedValueBridge({
     syncNativePriceAxisTagSources({ target: sharedPriceAxisTagSources, sources: priceAxisTagSources });
   }, [hasDataViewport, priceAxisTagSources, sharedPriceAxisTagSources]);
 
-  return { resolvedPriceAxisTags };
+  return { resolvedPriceAxisTags, resolvedTradeLabels };
 }

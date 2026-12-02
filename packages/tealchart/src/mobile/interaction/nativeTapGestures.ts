@@ -73,7 +73,7 @@ export interface NativeCanvasTapGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }
 
 /**
@@ -109,7 +109,7 @@ export function createNativeCanvasTapGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
@@ -172,7 +172,7 @@ export function createNativeCanvasTapGesture({
           tradeLabelHeight,
           tradeLineActionZones: tradeLineActionZones.value,
           tradeLineRows: tradeLineRows.value,
-          resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
+          resolvedTradeLabels: resolvedTradeLabels?.value,
         },
       );
 
@@ -287,7 +287,7 @@ export interface NativePaneMaximizeTapGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
   controlZones?: readonly NativeGestureControlZone[];
   resetViewVisible?: SharedValue<boolean>;
   frame: NativeChartFrame | null;
@@ -322,7 +322,7 @@ export function createNativePaneMaximizeTapGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
 }: NativePaneMaximizeTapGestureInput) {
   if (!frame || frame.panes.length <= 1) return Gesture.Tap().enabled(false);
 
@@ -358,7 +358,7 @@ export function createNativePaneMaximizeTapGesture({
             tradeLabelHeight,
             tradeLineActionZones: tradeLineActionZones.value,
             tradeLineRows: tradeLineRows.value,
-            resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
+            resolvedTradeLabels: resolvedTradeLabels?.value,
           },
         );
         // `drawingThenCrosshair` still arms the double tap. If pane maximize wins,
@@ -375,7 +375,7 @@ export function createNativePaneMaximizeTapGesture({
             frame,
             resetViewVisible,
             rows: tradeLineRows.value,
-            resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
+            resolvedTradeLabels: resolvedTradeLabels?.value,
             sharedViewport,
             tradeLabelHeight,
             tradeLineActionZones: tradeLineActionZones.value,
