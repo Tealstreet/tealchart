@@ -93,23 +93,24 @@ export function disarmNativeOrderDragTouch(state: NativeOrderDragInteractionStat
   if (state.touchObjectId) state.touchObjectId.value = '';
 }
 
-/**
- * A menu opened on this touch: an active drag snaps back, and one still pending never
- * claims its line, so nothing the finger does afterwards can amend the order. A preview
- * left over from an earlier drag's hand-off is not this touch's and stays.
- */
-export function retireNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
-  'worklet';
-  if (state.active.value) clearNativeOrderDragState(state);
-  else disarmNativeOrderDragTouch(state);
-}
-
 export function clearNativeOrderDragState(state: NativeOrderDragInteractionState): void {
   'worklet';
   disarmNativeOrderDragTouch(state);
   if (!state.active.value && !state.activeObjectId.value) return;
   state.activeObjectId.value = '';
   state.active.value = false;
+}
+
+/**
+ * A menu opened on this touch: an active drag snaps back, and one still pending never
+ * claims its line, so nothing the finger does afterwards can amend the order. A preview
+ * left over from an earlier drag's hand-off is not this touch's and stays. Declared below
+ * clearNativeOrderDragState: a worklet captures what it calls where it is declared.
+ */
+export function retireNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
+  'worklet';
+  if (state.active.value) clearNativeOrderDragState(state);
+  else disarmNativeOrderDragTouch(state);
 }
 
 export function beginNativeOrderDragState(
