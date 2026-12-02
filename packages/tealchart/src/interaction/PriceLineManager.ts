@@ -337,6 +337,14 @@ interface TradeLabelButtonPlacement {
   bridged: boolean;
 }
 
+/** One hit target a trade label draws, and how far it reaches above and below the label's centre. */
+interface TradeLabelTarget {
+  key: string;
+  left: number;
+  right: number;
+  half: number;
+}
+
 /** Names one 44 px control of a trade label: its drag handle, or a button by its drawn index. */
 function tradeLabelControlKey(lineId: string, control: 'drag' | number): string {
   return `${lineId}:${control}`;
@@ -402,8 +410,16 @@ export class PriceLineManager {
   private chartLabelOffsets = new Map<string, number>();
   /** How far each 44 px control (by `tradeLabelControlKey`) may reach above and below its label's centre. */
   private touchTargetReach = new Map<string, { up: number; down: number }>();
-  /** The rects each trade label owns: its drawn box, and its 44 px controls' reach over their own x. */
-  private tradeLabelSlots: Array<{ lineId: string; left: number; right: number; top: number; bottom: number }> = [];
+  /** The rects each stacked trade label owns: its drawn box, and each hit target's reach over its own x. */
+  private tradeLabelSlots: Array<{
+    lineId: string;
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    /** A hit target takes presses here; the box alone does not. */
+    target: boolean;
+  }> = [];
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -883,7 +899,7 @@ export class PriceLineManager {
     const band = this.options.getMainPaneBand?.() ?? { top: margins.top, bottom: height - margins.bottom };
     const labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; priority?: number }> = [];
     const labelXRanges = new Map<string, { left: number; right: number }>();
-    const controlXRanges = new Map<string, Array<{ key: string; left: number; right: number; half: number }>>();
+    const controlXRanges = new Map<string, TradeLabelTarget[]>();
     const priceAxisLabelX = this.options.width - margins.right;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
@@ -891,43 +907,13 @@ export class PriceLineManager {
       const lineY = priceToY(bound.price);
       if (!Number.isFinite(lineY)) continue;
       const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
-      const { chartLabelX, chartLabelWidth, segmentsWidth } = layout;
+      const { chartLabelX, chartLabelWidth } = layout;
       // The controls' hit rects overhang the drawn label by a couple of pixels.
       labelXRanges.set(bound.lineId, {
         left: chartLabelX - LABEL_SLOT_X_OVERHANG,
         right: chartLabelX + chartLabelWidth + LABEL_SLOT_X_OVERHANG,
       });
-      // Every hit target the label draws: the drag handle and ✕/close/reverse reach past the
-      // box with their 44 px; a TP/SL chip takes presses on its own box only.
-      const labelHeight = getTradeLineLabelHeight(bound.chartLabel);
-      const controls: Array<{ key: string; left: number; right: number; half: number }> = [];
-      if (bound.draggable && segmentsWidth > 0) {
-        controls.push({
-          key: tradeLabelControlKey(bound.lineId, 'drag'),
-          left: chartLabelX - CONTROL_HIT_X_OVERHANG,
-          right: chartLabelX + segmentsWidth + CONTROL_HIT_X_OVERHANG,
-          half: TOUCH_TARGET_HEIGHT / 2,
-        });
-      }
-      resolveTradeLabelButtonPlacements(layout).forEach((placement, index) => {
-        const type = layout.orderedButtons[index].type;
-        if (type === 'tp' || type === 'sl') {
-          controls.push({
-            key: tradeLabelControlKey(bound.lineId, index),
-            left: placement.x,
-            right: placement.x + placement.width,
-            half: labelHeight / 2,
-          });
-        } else if (type === 'cancel' || type === 'close' || type === 'reverse') {
-          controls.push({
-            key: tradeLabelControlKey(bound.lineId, index),
-            left: placement.x - CONTROL_HIT_X_OVERHANG,
-            right: placement.x + placement.width + CONTROL_HIT_X_OVERHANG,
-            half: TOUCH_TARGET_HEIGHT / 2,
-          });
-        }
-      });
-      controlXRanges.set(bound.lineId, controls);
+      controlXRanges.set(bound.lineId, this.resolveTradeLabelTargets(bound, layout));
       labels.push({
         id: bound.lineId,
         originalY: lineY,
@@ -976,12 +962,14 @@ export class PriceLineManager {
         right: xRange.right,
         top: label.adjustedY - box.up,
         bottom: label.adjustedY + box.down,
+        target: false,
       });
       for (const control of controlXRanges.get(label.id)!) {
         const reach = reachOver(control, control.half);
         this.touchTargetReach.set(control.key, reach);
         this.tradeLabelSlots.push({
           lineId: label.id,
+          target: true,
           left: control.left,
           right: control.right,
           top: label.adjustedY - reach.up,
@@ -1097,10 +1085,17 @@ export class PriceLineManager {
     // A stacked label owns its slot, as on the hit canvas, where every other line's band
     // yields to it: hover and the menu pick the order a press there acts on (TEAL-222).
     // Half-open, as the hit canvas fills pixels, so two slots that meet never both answer.
-    const slot = this.tradeLabelSlots.find(
+    const slots = this.tradeLabelSlots.filter(
       (candidate) => x >= candidate.left && x < candidate.right && y >= candidate.top && y < candidate.bottom,
     );
-    if (slot) return slot.lineId;
+    // A floating label's target drawn above the slot, or under a bare box, takes the press.
+    const unstacked = this.findUnstackedTradeLabelTargetAt(x, y);
+    if (unstacked && slots.length > 0) {
+      const slotZIndex = this.cachedLineGroups.get(slots[0].lineId)?.zIndex() ?? -1;
+      if (!slots.some((slot) => slot.target) || unstacked.zIndex > slotZIndex) return unstacked.lineId;
+    }
+    if (slots.length > 0) return slots[0].lineId;
+    if (unstacked) return unstacked.lineId;
 
     type Hit = { distance: number; lineId: string; zIndex: number };
     let nearestLabel: Hit | null = null;
@@ -1156,6 +1151,67 @@ export class PriceLineManager {
     }
 
     return (nearestLabel ?? nearestLine)?.lineId ?? null;
+  }
+
+  /**
+   * Every hit target a trade label draws: the drag handle and ✕/close/reverse reach past the
+   * box with their 44 px; a TP/SL chip takes presses on its own box only.
+   */
+  private resolveTradeLabelTargets(
+    bound: PriceLineLabelBounds,
+    layout: TradingLineChartLabelLayout,
+  ): TradeLabelTarget[] {
+    const { chartLabelX, segmentsWidth } = layout;
+    const targets: TradeLabelTarget[] = [];
+    if (bound.draggable && segmentsWidth > 0) {
+      targets.push({
+        key: tradeLabelControlKey(bound.lineId, 'drag'),
+        left: chartLabelX - CONTROL_HIT_X_OVERHANG,
+        right: chartLabelX + segmentsWidth + CONTROL_HIT_X_OVERHANG,
+        half: TOUCH_TARGET_HEIGHT / 2,
+      });
+    }
+    resolveTradeLabelButtonPlacements(layout).forEach((placement, index) => {
+      const type = layout.orderedButtons[index].type;
+      const key = tradeLabelControlKey(bound.lineId, index);
+      if (type === 'tp' || type === 'sl') {
+        const half = getTradeLineLabelHeight(bound.chartLabel) / 2;
+        targets.push({ key, left: placement.x, right: placement.x + placement.width, half });
+      } else if (type === 'cancel' || type === 'close' || type === 'reverse') {
+        targets.push({
+          key,
+          left: placement.x - CONTROL_HIT_X_OVERHANG,
+          right: placement.x + placement.width + CONTROL_HIT_X_OVERHANG,
+          half: TOUCH_TARGET_HEIGHT / 2,
+        });
+      }
+    });
+    return targets;
+  }
+
+  /**
+   * The topmost label outside the stack (a floating one) with a hit target under the point.
+   * Such labels draw above the stack and their targets are whole, so on the hit canvas they
+   * take the press wherever they reach.
+   */
+  private findUnstackedTradeLabelTargetAt(x: number, y: number): { lineId: string; zIndex: number } | null {
+    const priceAxisLabelX = this.options.width - this.options.margins.right;
+    let topmost: { lineId: string; zIndex: number } | null = null;
+    for (const bound of this.labelBounds) {
+      if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
+      if (this.chartLabelOffsets.has(bound.lineId)) continue;
+      const group = this.cachedLineGroups.get(bound.lineId);
+      if (!group) continue;
+      const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
+      const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
+      const hit = this.resolveTradeLabelTargets(bound, layout).some(
+        (target) => x >= target.left && x < target.right && y >= centre - target.half && y < centre + target.half,
+      );
+      if (hit && (!topmost || group.zIndex() > topmost.zIndex)) {
+        topmost = { lineId: bound.lineId, zIndex: group.zIndex() };
+      }
+    }
+    return topmost;
   }
 
   private resolveTradingLineChartLabelLayout(

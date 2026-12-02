@@ -1844,6 +1844,33 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
+  // Codex re-review of #1592: a floating label draws above the stack with whole targets, but
+  // hover and the menu took the stacked slot under it first.
+  it('gives hover and the menu to a floating label drawn over a stacked one, as a press', () => {
+    const { manager, groups, render, iconCenter, click, dispose, stage } = harness();
+    try {
+      render([
+        order('stacked', 300, { draggable: true }),
+        order('neighbour', 304, { draggable: true }),
+        order('floating', 312, { draggable: true, floatingLabel: true }),
+      ]);
+      expect(click(iconCenter('floating'))).toEqual(['floating']);
+      const mismatches: string[] = [];
+      for (let y = 260; y <= 360; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
   // TEAL-224: a label on the far side of the chart shortened a ✕ it could never compete with.
   it("keeps a control's full reach beside a stacked label that never shares its x", () => {
     const { render, iconCenter, click, dispose } = harness();
