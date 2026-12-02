@@ -61,6 +61,40 @@ describe('native OEMS line actions', () => {
     manager.dispose();
   });
 
+  // TEAL-211: the host captures its amend intent on onMoving and spends it on onMove, so the
+  // two arrive together, from an admitted action only.
+  it('reports onMoving immediately before the onMove of an admitted move', () => {
+    const onMoving = vi.fn();
+    const onMove = vi.fn();
+    startNativeOrderMoveAction({
+      manager: createManager(),
+      orderLines: [orderLine({ callbacks: { onMoving, onMove } })],
+      objectId: 'order-1',
+      nextPrice: 105,
+    });
+    expect(onMoving).toHaveBeenCalledExactlyOnceWith(105);
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(105);
+    expect(onMoving.mock.invocationCallOrder[0]).toBeLessThan(onMove.mock.invocationCallOrder[0]);
+  });
+
+  it('reports nothing for a move refused by an action already pending on the order', () => {
+    const manager = createManager();
+    const onMoving = vi.fn();
+    const onMove = vi.fn();
+    const line = orderLine({ callbacks: { onCancel: pendingCallback, onMoving, onMove } });
+    startNativeTradeLineAction({
+      manager,
+      orderLines: [line],
+      positionLines: [],
+      objectType: 'order',
+      objectId: 'order-1',
+      actionType: 'cancel',
+    });
+    startNativeOrderMoveAction({ manager, orderLines: [line], objectId: 'order-1', nextPrice: 105 });
+    expect(onMoving).not.toHaveBeenCalled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
   it('keeps an async order move pending with an optimistic price', () => {
     const manager = createManager();
 

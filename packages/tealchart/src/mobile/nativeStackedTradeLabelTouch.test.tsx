@@ -1,5 +1,5 @@
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
-import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
+import type { DatafeedBar, IBasicDataFeed, IOrderLineAdapter, LibrarySymbolInfo } from '../types';
 
 import React from 'react';
 
@@ -187,7 +187,7 @@ async function mountStack() {
   );
   await waitFor(() => expect(captured.input).not.toBeNull());
   const make = async (price: number, text: string, quantity: string) => {
-    const spies = { onCancel: vi.fn(), onMove: vi.fn(), onMoving: vi.fn() };
+    const spies = { onCancel: vi.fn(), onMove: vi.fn(), onMoving: vi.fn(), line: null as IOrderLineAdapter | null };
     await act(async () => {
       const line = await ref.current!.activeChart().createOrderLine();
       line.setPrice(price).setQuantity(quantity).setText(text).setEditable(true).setCancellable(true);
@@ -197,6 +197,7 @@ async function mountStack() {
         .onMoving(spies.onMoving)
         .onCancel(spies.onCancel)
         .onContextMenuItemClick(() => {});
+      spies.line = line;
     });
     return spies;
   };
@@ -550,7 +551,7 @@ it('a drag that commits reports one moving before its move, however short', asyn
   expect(narrow.onMoving.mock.invocationCallOrder[0]).toBeLessThan(narrow.onMove.mock.invocationCallOrder[0]);
 });
 
-it('a long drag reports its move once, while the finger is still down', async () => {
+it('a drag out past the hold and back under the commit distance reports no move', async () => {
   const { narrow } = await mountStack();
   const stack = await readStack();
   const x = stack.narrowRow.x1! + 4;
@@ -560,18 +561,38 @@ it('a long drag reports its move once, while the finger is still down', async ()
   drag.onTouchesDown(at(x, y), manager());
   act(() => drag.onBegin?.({ x, y }));
   act(() => drag.onStart?.({ x, y: y + 2, translationY: 0 }));
-  act(() => drag.onUpdate({ translationY: 11 }));
-  await settle();
-  expect(narrow.onMoving).not.toHaveBeenCalled();
   act(() => drag.onUpdate({ translationY: 20 }));
-  act(() => drag.onUpdate({ translationY: 30 }));
+  act(() => drag.onUpdate({ translationY: 3 }));
+  act(() => drag.onEnd({ translationX: 0, translationY: 3 }, true));
+  drag.onFinalize({}, true);
   await settle();
-  expect(narrow.onMoving).toHaveBeenCalledTimes(1);
-  expect(narrow.onMove).not.toHaveBeenCalled();
 
+  expect(narrow.onMoving).not.toHaveBeenCalled();
+  expect(narrow.onMove).not.toHaveBeenCalled();
+});
+
+// Review on #1594: a commit refused after the drag began must not leave the host an intent.
+it('a drag whose line takes a new onMove mid-drag reports no move', async () => {
+  const { narrow } = await mountStack();
+  const stack = await readStack();
+  const x = stack.narrowRow.x1! + 4;
+  const y = stack.narrowCenter;
+  const drag = captured.drag!.handlers;
+  const replacement = vi.fn();
+
+  drag.onTouchesDown(at(x, y), manager());
+  act(() => drag.onBegin?.({ x, y }));
+  act(() => drag.onStart?.({ x, y: y + 2, translationY: 0 }));
+  act(() => drag.onUpdate({ translationY: 30 }));
+  await act(async () => {
+    narrow.line!.onMove(replacement);
+  });
+  await settle();
   act(() => drag.onEnd({ translationX: 0, translationY: 30 }, true));
   drag.onFinalize({}, true);
   await settle();
-  expect(narrow.onMoving).toHaveBeenCalledTimes(1);
-  expect(narrow.onMove).toHaveBeenCalledTimes(1);
+
+  expect(narrow.onMoving).not.toHaveBeenCalled();
+  expect(narrow.onMove).not.toHaveBeenCalled();
+  expect(replacement).not.toHaveBeenCalled();
 });
