@@ -1691,6 +1691,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
         stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
+      stage,
       dispose: () => {
         manager.dispose();
         stage.destroy();
@@ -1809,6 +1810,78 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       const target = iconCenter('upper');
       expect(target.x).toBeGreaterThan(400);
       expect(click(target)).toEqual(['upper']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-222: hover and the order menu used the label box with a 20 px pointer bias above it,
+  // while a click used the 44 px drag and ✕ targets clipped to the label's slot. Under a
+  // label, a press dragged the order that the menu and hover could not find.
+  it('gives hover and the order menu to the order a press there would act on', () => {
+    const { manager, groups, render, dispose, stage } = harness();
+    try {
+      render([
+        { ...makeLastTradeBound(300), height: 30 },
+        order('upper', 294, { draggable: true }),
+        order('lower', 306, { draggable: true }),
+        order('lone', 420, { draggable: true }),
+      ]);
+      const mismatches: string[] = [];
+      for (let y = 250; y <= 460; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const clickOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          if (!clickOwner || clickOwner === 'last-trade') continue;
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (menuOwner !== clickOwner) mismatches.push(`(${x},${y}) press=${clickOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-224: a label on the far side of the chart shortened a ✕ it could never compete with.
+  it("keeps a control's full reach beside a stacked label that never shares its x", () => {
+    const { render, iconCenter, click, dispose } = harness();
+    try {
+      render([order('left', 294), order('right', 300, { lineLength: 10 })]);
+      expect(iconCenter('right').y).toBeCloseTo(314, 0);
+      expect(iconCenter('right').x).toBeGreaterThan(400);
+      const leftCancel = iconCenter('left');
+      expect(leftCancel.y).toBeCloseTo(294, 0);
+      expect(click({ x: leftCancel.x, y: 294 + 20 })).toEqual(['left']);
+      expect(click({ x: leftCancel.x, y: 294 - 20 })).toEqual(['left']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-224: a label with no 44 px controls reserved their reach anyway, and refused a
+  // bracket drag in the strip under it that nothing else could take.
+  it("leaves the strip under a label with no controls to a TP/SL line there", () => {
+    const { owner, render, dispose } = harness();
+    try {
+      const plain = { ...makeOrderBound(200), lineId: 'plain', height: 17, lineLength: 100 };
+      const sl: PriceLineLabelBounds = {
+        lineId: 'upper-sl',
+        price: 213,
+        originalY: 213,
+        adjustedY: 213,
+        width: 60,
+        height: 18,
+        color: '#e5484d',
+        label: { primaryText: '213', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'upper', bracketType: 'sl' },
+      };
+      render([order('upper', 100), plain, sl]);
+      expect(owner({ x: 30, y: 213 })).toBe('upper-sl');
     } finally {
       dispose();
     }
