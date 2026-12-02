@@ -1856,7 +1856,10 @@ back as a direct child of a plain `GestureDetector`.
   TP/SL drag band (hover can promote a bracket above the labels). Line strokes do not listen. Hover and the
   context menu test those same slots first, so they pick the order a press there acts on (TEAL-222); a label
   outside the stack (floating) draws with whole targets, so its target wins over a slot it is drawn above, and
-  over a bare box (`findUnstackedTradeLabelTargetAt`). Otherwise
+  over a bare box (`findUnstackedTradeLabelTargetAt`). Every listening edge (targets, slots, the hover row and
+  TP/SL band) is snapped by `snapHitPiece`, and each target's hit func fills the very rect hover and the menu
+  test: Konva walks a press on a smoothed edge pixel out to the nearest clean one, which at fractional line
+  positions was another order's ✕ (TEAL-227). Otherwise
   one order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
   one `NativeTradeLabelLayout` from `resolveNativeTradeLabelLayout`: the stack plus the price scale it was resolved on.
   While a data load holds a static projection, the bridge resolves that layout on JS from the held projection, the

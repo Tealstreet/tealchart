@@ -393,6 +393,36 @@ function subtractHitPiece(piece: HitPiece, cut: HitPiece): HitPiece[] {
   return kept;
 }
 
+/**
+ * Puts a hit rect on whole pixels: the hit canvas smooths an edge between pixels, and Konva walks a press
+ * there to the nearest clean pixel, often another order's ✕ (TEAL-227). Konva reads the pixel under the
+ * floored point, so a half-open test against snapped edges takes exactly the pixels the hit canvas fills.
+ */
+function snapHitPiece(piece: HitPiece): HitPiece {
+  return { x0: Math.round(piece.x0), y0: Math.round(piece.y0), x1: Math.round(piece.x1), y1: Math.round(piece.y1) };
+}
+
+function hitPieceContains(piece: HitPiece, x: number, y: number): boolean {
+  return x >= piece.x0 && x < piece.x1 && y >= piece.y0 && y < piece.y1;
+}
+
+/** Fills chart-space `pieces` as `shape`'s hit region. */
+function fillHitPieces(context: Konva.Context, shape: Konva.Shape, pieces: HitPiece[]): void {
+  const origin = shape.getAbsolutePosition();
+  context.beginPath();
+  for (const piece of pieces) {
+    context.rect(piece.x0 - origin.x, piece.y0 - origin.y, piece.x1 - piece.x0, piece.y1 - piece.y0);
+  }
+  context.closePath();
+  context.fillStrokeShape(shape);
+}
+
+/** `shape`'s own rect in chart space. */
+function shapeHitPiece(shape: Konva.Shape): HitPiece {
+  const origin = shape.getAbsolutePosition();
+  return { x0: origin.x, y0: origin.y, x1: origin.x + shape.width(), y1: origin.y + shape.height() };
+}
+
 export class PriceLineManager {
   private layer: Konva.Layer;
   private options: PriceLineManagerOptions;
@@ -408,18 +438,16 @@ export class PriceLineManager {
   private labelBounds: PriceLineLabelBounds[] = [];
   /** Each trade line's chart-label offset from its line, from the trade-label stack. */
   private chartLabelOffsets = new Map<string, number>();
-  /** How far each 44 px control (by `tradeLabelControlKey`) may reach above and below its label's centre. */
-  private touchTargetReach = new Map<string, { up: number; down: number }>();
-  /** The rects each stacked trade label owns: its drawn box, and each hit target's reach over its own x. */
-  private tradeLabelSlots: Array<{
-    lineId: string;
-    left: number;
-    right: number;
-    top: number;
-    bottom: number;
-    /** A hit target takes presses here; the box alone does not. */
-    target: boolean;
-  }> = [];
+  /** Each stacked label's hit target (by `tradeLabelControlKey`), clipped to its slot and snapped. */
+  private touchTargetRects = new Map<string, HitPiece>();
+  /** The snapped rects each stacked trade label owns: its drawn box, and each hit target's reach over its own x. */
+  private tradeLabelSlots: Array<
+    HitPiece & {
+      lineId: string;
+      /** A hit target takes presses here; the box alone does not. */
+      target: boolean;
+    }
+  > = [];
   /** Dragged orders follow their lines out of the label stack, until the next rebuild takes their amends. */
   private unstackedOrderLineIds = new Set<string>();
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
@@ -937,7 +965,7 @@ export class PriceLineManager {
     // next label drawn across its own x: past that, a click on one order's ✕ hit the order
     // stacked beside it, whichever was drawn on top. A label elsewhere along the row never
     // competes for the press, so it leaves that control's reach whole (TEAL-224).
-    this.touchTargetReach.clear();
+    this.touchTargetRects.clear();
     this.tradeLabelSlots = [];
     const byCentre = [...labels].sort((a, b) => a.adjustedY - b.adjustedY);
     const overlapsLabel = (range: { left: number; right: number }, lineId: string) => {
@@ -947,40 +975,26 @@ export class PriceLineManager {
     byCentre.forEach((label, index) => {
       // A squeezed stack (TEAL-223) draws boxes closer than their height, so the box and
       // every target stop halfway too: each strip belongs to one label, whichever is on top.
-      // Edges snap to whole pixels, so the hit canvas and the slot test split a shared pixel row
-      // the same way, and neighbours rounding the same halfway point still meet exactly.
-      const reachOver = (range: { left: number; right: number }, half: number) => {
+      // Both neighbours compute the halfway point as one float, so they snap it to the same pixel.
+      const clipToSlot = (range: { left: number; right: number }, half: number) => {
         const above = byCentre.slice(0, index).findLast((other) => overlapsLabel(range, other.id));
         const below = byCentre.slice(index + 1).find((other) => overlapsLabel(range, other.id));
-        const up = above ? Math.min(half, (label.adjustedY - above.adjustedY) / 2) : half;
-        const down = below ? Math.min(half, (below.adjustedY - label.adjustedY) / 2) : half;
-        return {
-          up: label.adjustedY - Math.round(label.adjustedY - up),
-          down: Math.round(label.adjustedY + down) - label.adjustedY,
-        };
-      };
-      const xRange = labelXRanges.get(label.id)!;
-      const box = reachOver(xRange, (label.height - TRADE_LABEL_STACK_GAP) / 2);
-      this.tradeLabelSlots.push({
-        lineId: label.id,
-        left: xRange.left,
-        right: xRange.right,
-        top: label.adjustedY - box.up,
-        bottom: label.adjustedY + box.down,
-        target: false,
-      });
-      for (const control of controlXRanges.get(label.id)!) {
-        const reach = reachOver(control, control.half);
-        this.touchTargetReach.set(control.key, reach);
-        this.tradeLabelSlots.push({
-          lineId: label.id,
-          target: true,
-          left: control.left,
-          right: control.right,
-          // Exactly the clipped hit rect: a stretched slot would claim presses it never takes.
-          top: label.adjustedY - reach.up,
-          bottom: label.adjustedY + reach.down,
+        const top = label.adjustedY - half;
+        const bottom = label.adjustedY + half;
+        return snapHitPiece({
+          x0: range.left,
+          y0: above ? Math.max(top, (above.adjustedY + label.adjustedY) / 2) : top,
+          x1: range.right,
+          y1: below ? Math.min(bottom, (label.adjustedY + below.adjustedY) / 2) : bottom,
         });
+      };
+      const box = clipToSlot(labelXRanges.get(label.id)!, (label.height - TRADE_LABEL_STACK_GAP) / 2);
+      this.tradeLabelSlots.push({ ...box, lineId: label.id, target: false });
+      for (const control of controlXRanges.get(label.id)!) {
+        // Exactly the clipped hit rect: a stretched slot would claim presses it never takes.
+        const rect = clipToSlot(control, control.half);
+        this.touchTargetRects.set(control.key, rect);
+        this.tradeLabelSlots.push({ ...rect, lineId: label.id, target: true });
       }
     });
   }
@@ -994,41 +1008,29 @@ export class PriceLineManager {
    */
   private yieldLineHitToOtherLabels(target: Konva.Rect, ownerLineId: string): void {
     target.hitFunc((context, shape) => {
-      const parent = shape.getParent();
-      const originX = (parent?.x() ?? 0) + shape.x();
-      const originY = (parent?.y() ?? 0) + shape.y();
-      let pieces: HitPiece[] = [{ x0: 0, y0: 0, x1: shape.width(), y1: shape.height() }];
+      let pieces = [snapHitPiece(shapeHitPiece(shape))];
       for (const slot of this.tradeLabelSlots) {
         if (slot.lineId === ownerLineId) continue;
-        const cut = {
-          x0: slot.left - originX,
-          y0: slot.top - originY,
-          x1: slot.right - originX,
-          y1: slot.bottom - originY,
-        };
-        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, cut));
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, slot));
       }
-      context.beginPath();
-      for (const piece of pieces) context.rect(piece.x0, piece.y0, piece.x1 - piece.x0, piece.y1 - piece.y0);
-      context.closePath();
-      context.fillStrokeShape(shape);
+      fillHitPieces(context, shape, pieces);
     });
   }
 
   /**
-   * Clips a control's hit region, centred on its label, to that label's slot in the
-   * stack. Read at hit-draw time, so the fast path's restacking applies too.
+   * Draws a control's hit region as the rect hover and the menu test: clipped to its label's slot
+   * in the stack, or whole on a label outside it. Read at hit-draw time, so the fast path's
+   * restacking applies too.
    */
-  private clipTouchTargetToLabelSlot(target: Konva.Rect, controlKey: string): void {
+  private clipTouchTargetToLabelSlot(target: Konva.Rect, lineId: string, controlKey: string): void {
     target.hitFunc((context, shape) => {
-      const half = shape.height() / 2;
-      const reach = this.touchTargetReach.get(controlKey);
-      const up = reach?.up ?? half;
-      const down = reach?.down ?? half;
-      context.beginPath();
-      context.rect(0, half - up, shape.width(), up + down);
-      context.closePath();
-      context.fillStrokeShape(shape);
+      const group = this.cachedLineGroups.get(lineId);
+      const bound = group?.getAttr('boundData') as PriceLineLabelBounds | undefined;
+      const rect =
+        this.touchTargetRects.get(controlKey) ??
+        (group && bound ? this.resolveUnstackedTargetRects(bound, group).get(controlKey) : undefined) ??
+        snapHitPiece(shapeHitPiece(shape));
+      fillHitPieces(context, shape, [rect]);
     });
   }
 
@@ -1114,9 +1116,7 @@ export class PriceLineManager {
     // A stacked label owns its slot, as on the hit canvas, where every other line's band
     // yields to it: hover and the menu pick the order a press there acts on (TEAL-222).
     // Half-open, as the hit canvas fills pixels, so two slots that meet never both answer.
-    const slots = this.tradeLabelSlots.filter(
-      (candidate) => x >= candidate.left && x < candidate.right && y >= candidate.top && y < candidate.bottom,
-    );
+    const slots = this.tradeLabelSlots.filter((candidate) => hitPieceContains(candidate, x, y));
     // A press hits the topmost target, and a box takes none: a short label's ✕ reaches into a
     // taller neighbour's box up to their halfway point. A floating label's target drawn above
     // every stacked target there, or over bare boxes, takes the press.
@@ -1229,23 +1229,33 @@ export class PriceLineManager {
    * take the press wherever they reach.
    */
   private findUnstackedTradeLabelTargetAt(x: number, y: number): { lineId: string; zIndex: number } | null {
-    const priceAxisLabelX = this.options.width - this.options.margins.right;
     let topmost: { lineId: string; zIndex: number } | null = null;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
       if (this.chartLabelOffsets.has(bound.lineId)) continue;
       const group = this.cachedLineGroups.get(bound.lineId);
       if (!group) continue;
-      const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
-      const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
-      const hit = this.resolveTradeLabelTargets(bound, layout).some(
-        (target) => x >= target.left && x < target.right && y >= centre - target.half && y < centre + target.half,
+      const hit = [...this.resolveUnstackedTargetRects(bound, group).values()].some((rect) =>
+        hitPieceContains(rect, x, y),
       );
       if (hit && (!topmost || group.zIndex() > topmost.zIndex)) {
         topmost = { lineId: bound.lineId, zIndex: group.zIndex() };
       }
     }
     return topmost;
+  }
+
+  /** The snapped hit rects of a label outside the stack, each whole and centred on its line. */
+  private resolveUnstackedTargetRects(bound: PriceLineLabelBounds, group: Konva.Group): Map<string, HitPiece> {
+    const priceAxisLabelX = this.options.width - this.options.margins.right;
+    const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
+    const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
+    return new Map(
+      this.resolveTradeLabelTargets(bound, layout).map((target) => [
+        target.key,
+        snapHitPiece({ x0: target.left, y0: centre - target.half, x1: target.right, y1: centre + target.half }),
+      ]),
+    );
   }
 
   private resolveTradingLineChartLabelLayout(
@@ -1726,7 +1736,7 @@ export class PriceLineManager {
       });
       dragRect.setAttr('tealchartCursor', 'pointer');
       dragRect.dragDistance(0);
-      this.clipTouchTargetToLabelSlot(dragRect, tradeLabelControlKey(bound.lineId, 'drag'));
+      this.clipTouchTargetToLabelSlot(dragRect, bound.lineId, tradeLabelControlKey(bound.lineId, 'drag'));
 
       let dragStartY = 0;
 
@@ -1995,7 +2005,7 @@ export class PriceLineManager {
           });
           if (bracketsEditable) hitRect.setAttr('tealchartCursor', 'pointer');
           hitRect.dragDistance(0);
-          this.clipTouchTargetToLabelSlot(hitRect, tradeLabelControlKey(bound.lineId, i));
+          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId, tradeLabelControlKey(bound.lineId, i));
           const buttonType = button.type;
           const originalX = currentX;
           const originalY = lineY - labelHeight / 2;
@@ -2164,7 +2174,7 @@ export class PriceLineManager {
             listening: true,
           });
           hitRect.setAttr('tealchartCursor', 'pointer');
-          this.clipTouchTargetToLabelSlot(hitRect, tradeLabelControlKey(bound.lineId, i));
+          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId, tradeLabelControlKey(bound.lineId, i));
 
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;
@@ -2200,7 +2210,7 @@ export class PriceLineManager {
             listening: true,
           });
           hitRect.setAttr('tealchartCursor', 'pointer');
-          this.clipTouchTargetToLabelSlot(hitRect, tradeLabelControlKey(bound.lineId, i));
+          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId, tradeLabelControlKey(bound.lineId, i));
 
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;
