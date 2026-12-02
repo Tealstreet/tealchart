@@ -568,8 +568,8 @@ export function fitLabelStackWithinBounds<T extends LabelBounds>(labels: T[], mi
   const stackHeight = labels.reduce((total, label) => total + label.height, 0);
   if (stackHeight <= bandHeight) return labels;
 
-  // Spacing shrinks in proportion to each label's height, and the end labels sit
-  // flush with the band edges, as the band clamp would put them.
+  // Each centre-to-centre gap (two adjacent half heights) shrinks by the same ratio,
+  // and the end labels sit flush with the band edges, as the band clamp puts them.
   const sorted = [...labels].sort((a, b) => a.originalY - b.originalY);
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
@@ -577,10 +577,10 @@ export function fitLabelStackWithinBounds<T extends LabelBounds>(labels: T[], mi
   const fittedSpan = bandHeight - first.height / 2 - last.height / 2;
   // A lone label, or a band shorter than its end labels, collapses onto the top.
   const ratio = naturalSpan > 0 ? Math.max(0, fittedSpan / naturalSpan) : 0;
-  let offset = 0;
-  for (const label of sorted) {
-    label.adjustedY = top + first.height / 2 + offset * ratio;
-    offset += label.height;
-  }
+  let centre = top + first.height / 2;
+  sorted.forEach((label, index) => {
+    if (index > 0) centre += ((sorted[index - 1].height + label.height) / 2) * ratio;
+    label.adjustedY = centre;
+  });
   return labels;
 }

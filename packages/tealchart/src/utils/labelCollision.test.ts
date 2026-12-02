@@ -463,6 +463,23 @@ describe('fitLabelStackWithinBounds', () => {
     expect(labels.map((current) => current.adjustedY)).toEqual(expected);
   });
 
+  // Codex review of #1593: spacing by each preceding full height pushed the last label of a
+  // mixed-height stack past the band.
+  it.each([
+    ['tall first', [40, 20, 20, 20]],
+    ['tall last', [20, 20, 20, 40]],
+  ])('keeps every label of a mixed-height stack inside its band (%s)', (_, heights) => {
+    const labels = heights.map((height, index) => label(10 + index, height));
+    fitLabelStackWithinBounds(labels, 0, 80);
+    for (const current of labels) {
+      expect(current.adjustedY - current.height / 2).toBeGreaterThanOrEqual(-1e-9);
+      expect(current.adjustedY + current.height / 2).toBeLessThanOrEqual(80 + 1e-9);
+    }
+    for (let index = 1; index < labels.length; index += 1) {
+      expect(labels[index].adjustedY).toBeGreaterThan(labels[index - 1].adjustedY);
+    }
+  });
+
   it('never produces a non-finite position in a band shorter than one label', () => {
     const lone = [label(5)];
     fitLabelStackWithinBounds(lone, 0, 12);

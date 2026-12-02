@@ -2008,6 +2008,9 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
     });
     const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
     return {
+      manager,
+      stage,
+      groups,
       render: (bounds: PriceLineLabelBounds[]) => {
         manager.update(bounds);
         layer.draw();
@@ -2043,6 +2046,41 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
         expect(centres[index]).toBeGreaterThan(centres[index - 1]);
       }
       for (const bound of bounds) expect(click(iconCenter(bound.lineId))).toEqual([bound.lineId]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex review of #1593: squeezed bodies overlap, and an unclipped ✕ background or an
+  // overlapping slot gave the press to one order and the menu to another.
+  it.each([
+    ['upper drawn on top', 1],
+    ['lower drawn on top', -1],
+  ])('gives each squeezed strip to one order, for the press and the menu alike (%s)', (_, priorityStep) => {
+    const { manager, stage, groups, render, iconCenter, click, dispose } = harness();
+    try {
+      const bounds = orders(20).map((bound, index) => ({
+        ...bound,
+        draggable: true,
+        priority: 50 + (priorityStep > 0 ? -index : index),
+      }));
+      render(bounds);
+      const mismatches: string[] = [];
+      for (let y = 0; y <= 300; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+      // Every ✕ keeps a strip of its own around its centre.
+      for (const bound of bounds) {
+        const cancel = iconCenter(bound.lineId);
+        for (const dy of [-6, 6]) expect(click({ x: cancel.x, y: cancel.y + dy })).toEqual([bound.lineId]);
+      }
     } finally {
       dispose();
     }
