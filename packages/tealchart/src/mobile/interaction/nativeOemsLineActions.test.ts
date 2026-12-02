@@ -77,6 +77,41 @@ describe('native OEMS line actions', () => {
     expect(onMoving.mock.invocationCallOrder[0]).toBeLessThan(onMove.mock.invocationCallOrder[0]);
   });
 
+  // Review on #1594: the callback type allows a promise, and a host may record its intent after
+  // an await, so onMove waits for onMoving and a rejected onMoving sends no move.
+  it('sends onMove only after an asynchronous onMoving settles, and none if it rejects', async () => {
+    let resolveMoving!: () => void;
+    const onMove = vi.fn();
+    const manager = createManager();
+    const result = startNativeOrderMoveAction({
+      manager,
+      orderLines: [
+        orderLine({
+          callbacks: { onMoving: () => new Promise<void>((resolve) => (resolveMoving = resolve)), onMove },
+        }),
+      ],
+      objectId: 'order-1',
+      nextPrice: 105,
+    });
+    expect(result).toEqual({ clearDrag: false, forceUpdate: false });
+    expect(onMove).not.toHaveBeenCalled();
+    expect(manager.getAction('order', 'order-1')).not.toBeNull();
+    resolveMoving();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(105);
+
+    const refused = vi.fn();
+    startNativeOrderMoveAction({
+      manager: createManager(),
+      orderLines: [orderLine({ callbacks: { onMoving: () => Promise.reject(new Error('no intent')), onMove: refused } })],
+      objectId: 'order-1',
+      nextPrice: 105,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(refused).not.toHaveBeenCalled();
+  });
+
   it('reports nothing for a move refused by an action already pending on the order', () => {
     const manager = createManager();
     const onMoving = vi.fn();
