@@ -367,6 +367,8 @@ export class PriceLineManager {
   private touchTargetReach = new Map<string, { up: number; down: number }>();
   /** The band each trade label owns: its 44 px controls' reach, and never less than the label itself. */
   private tradeLabelSlots: Array<{ lineId: string; left: number; right: number; top: number; bottom: number }> = [];
+  /** A dragged order follows its line out of the label stack, until the next rebuild takes the amend. */
+  private unstackedOrderLineId: string | null = null;
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -642,6 +644,7 @@ export class PriceLineManager {
     }
     activeDrag.onCancel?.();
     this.activeDrag = null;
+    if (activeDrag.type === 'order') this.setUnstackedOrderLine(null);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
   }
@@ -849,7 +852,7 @@ export class PriceLineManager {
     const priceAxisLabelX = this.options.width - margins.right;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
-      if (bound.floatingLabel) continue;
+      if (bound.floatingLabel || bound.lineId === this.unstackedOrderLineId) continue;
       const lineY = priceToY(bound.price);
       if (!Number.isFinite(lineY)) continue;
       const { chartLabelX, chartLabelWidth } = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
@@ -948,7 +951,19 @@ export class PriceLineManager {
     return this.chartLabelOffsets.get(lineId) ?? 0;
   }
 
+  /** Takes an order out of the label stack, or puts it back (null), and moves every cached label to match. */
+  private setUnstackedOrderLine(lineId: string | null): void {
+    this.unstackedOrderLineId = lineId;
+    this.resolveChartLabelOffsets();
+    for (const [groupLineId, group] of this.cachedLineGroups) {
+      const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+      refs?.chartLabelGroup?.y(this.getChartLabelOffset(groupLineId));
+    }
+  }
+
   private render(): void {
+    // A rebuild never runs mid-drag, so this one carries the committed amend's price.
+    if (!this.activeDrag) this.unstackedOrderLineId = null;
     this.resolveChartLabelOffsets();
     // Clear existing elements and cache
     this.group.destroyChildren();
@@ -1573,6 +1588,7 @@ export class PriceLineManager {
           originalPrice: currentBound.price,
         };
         this.dragCancelled = false;
+        this.setUnstackedOrderLine(currentBound.lineId);
         this.selectLine(currentBound.lineId);
         this.applyFloatingLineOrder();
         this.options.onCursorChange?.('grabbing');
@@ -1619,7 +1635,8 @@ export class PriceLineManager {
 
         dragRect.y(dragStartY);
 
-        if (!this.dragCancelled && Math.abs(finalY - activeDrag.originalY) > 1) {
+        const committed = !this.dragCancelled && Math.abs(finalY - activeDrag.originalY) > 1;
+        if (committed) {
           // Dragging translates the whole group for smooth motion. The next
           // data-driven update must rebuild against the final price geometry
           // instead of reusing that temporary group transform.
@@ -1631,6 +1648,7 @@ export class PriceLineManager {
         }
         this.dragCancelled = false;
         this.activeDrag = null;
+        if (!committed) this.setUnstackedOrderLine(null);
         this.layer.batchDraw();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it
