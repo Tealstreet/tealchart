@@ -1847,8 +1847,8 @@ back as a direct child of a plain `GestureDetector`.
   near-price labels stack with every control reachable. Never ride the axis-tag stack: a tag gives way to tags with
   no label (last trade), which drew a buy one tick under last 26 pt low, tens of dollars under the market. Web's
   `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`),
-  and clips each label's 44 px controls halfway to the nearest stacked label that shares its x; a label across
-  the chart leaves the reach whole (TEAL-224). A label's slot is its drawn box plus that reach over its drag
+  and clips each 44 px control halfway to the nearest stacked label drawn across that control's own x; a label
+  elsewhere along the row leaves its reach whole (TEAL-224). A label's slot is its drawn box plus that reach over its drag
   handle and ✕/close/reverse only, and every other label's slot is cut out of a line's full-width hover row and
   TP/SL drag band (hover can promote a bracket above the labels). Line strokes do not listen. Hover and the
   context menu test those same slots first, so they pick the order a press there acts on (TEAL-222). Otherwise

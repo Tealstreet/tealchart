@@ -1860,6 +1860,38 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
+  // Codex review of #1592: one reach per label let a short neighbour over the drag handle
+  // also shorten the ✕ at the far end, which it never reaches.
+  it("keeps a ✕'s full reach when a stacked neighbour only overlaps the label's other end", () => {
+    const { manager, render, iconCenter, click, owner, dispose } = harness();
+    const bounds = (shortPrice: number) => {
+      const long = order('long', 300, { draggable: true });
+      long.chartLabel = {
+        ...long.chartLabel!,
+        segments: [{ ...long.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910.7 post-only reduce' }],
+      };
+      const short = order('short', shortPrice);
+      short.chartLabel = { ...short.chartLabel!, segments: [{ ...short.chartLabel!.segments[0], text: 'B' }], buttons: [] };
+      return [long, short];
+    };
+    try {
+      for (const shortPrice of [304, 305]) {
+        render(bounds(shortPrice));
+        const cancel = iconCenter('long');
+        expect(cancel.y).toBeCloseTo(300, 0);
+        expect(cancel.x).toBeGreaterThan(200);
+        // The short label stacks under the long one's left end only.
+        expect(manager.getOrderLineIdAtPoint(10, 320)).toBe('short');
+        // Its body still shortens the long label's drag handle, which it does overlap.
+        expect(owner({ x: 10, y: 318 })).toBeNull();
+        expect(click({ x: cancel.x, y: 318 })).toEqual(['long']);
+        expect(manager.getOrderLineIdAtPoint(cancel.x, 318)).toBe('long');
+      }
+    } finally {
+      dispose();
+    }
+  });
+
   // TEAL-224: a label with no 44 px controls reserved their reach anyway, and refused a
   // bracket drag in the strip under it that nothing else could take.
   it("leaves the strip under a label with no controls to a TP/SL line there", () => {

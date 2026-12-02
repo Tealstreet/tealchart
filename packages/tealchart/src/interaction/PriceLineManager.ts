@@ -337,6 +337,11 @@ interface TradeLabelButtonPlacement {
   bridged: boolean;
 }
 
+/** Names one 44 px control of a trade label: its drag handle, or a button by its drawn index. */
+function tradeLabelControlKey(lineId: string, control: 'drag' | number): string {
+  return `${lineId}:${control}`;
+}
+
 /** Each chart-label button's drawn x and width, after the segments and any TP/SL gap. */
 function resolveTradeLabelButtonPlacements({
   chartLabelX,
@@ -395,7 +400,7 @@ export class PriceLineManager {
   private labelBounds: PriceLineLabelBounds[] = [];
   /** Each trade line's chart-label offset from its line, from the trade-label stack. */
   private chartLabelOffsets = new Map<string, number>();
-  /** How far each trade label's 44 px controls may reach above and below its centre. */
+  /** How far each 44 px control (by `tradeLabelControlKey`) may reach above and below its label's centre. */
   private touchTargetReach = new Map<string, { up: number; down: number }>();
   /** The rects each trade label owns: its drawn box, and its 44 px controls' reach over their own x. */
   private tradeLabelSlots: Array<{ lineId: string; left: number; right: number; top: number; bottom: number }> = [];
@@ -878,7 +883,7 @@ export class PriceLineManager {
     const band = this.options.getMainPaneBand?.() ?? { top: margins.top, bottom: height - margins.bottom };
     const labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; priority?: number }> = [];
     const labelXRanges = new Map<string, { left: number; right: number }>();
-    const controlXRanges = new Map<string, Array<{ left: number; right: number }>>();
+    const controlXRanges = new Map<string, Array<{ key: string; left: number; right: number }>>();
     const priceAxisLabelX = this.options.width - margins.right;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
@@ -893,9 +898,10 @@ export class PriceLineManager {
         right: chartLabelX + chartLabelWidth + LABEL_SLOT_X_OVERHANG,
       });
       // Only the drag handle and the ✕/close/reverse buttons take presses beyond the drawn box.
-      const controls: Array<{ left: number; right: number }> = [];
+      const controls: Array<{ key: string; left: number; right: number }> = [];
       if (bound.draggable && segmentsWidth > 0) {
         controls.push({
+          key: tradeLabelControlKey(bound.lineId, 'drag'),
           left: chartLabelX - CONTROL_HIT_X_OVERHANG,
           right: chartLabelX + segmentsWidth + CONTROL_HIT_X_OVERHANG,
         });
@@ -904,6 +910,7 @@ export class PriceLineManager {
         const type = layout.orderedButtons[index].type;
         if (type !== 'cancel' && type !== 'close' && type !== 'reverse') return;
         controls.push({
+          key: tradeLabelControlKey(bound.lineId, index),
           left: placement.x - CONTROL_HIT_X_OVERHANG,
           right: placement.x + placement.width + CONTROL_HIT_X_OVERHANG,
         });
@@ -922,26 +929,28 @@ export class PriceLineManager {
     this.chartLabelOffsets.clear();
     for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
 
-    // Stacked labels sit closer than a 44 px control, so each label's controls stop
-    // halfway to the next label they share x with: past that, a click on one order's ✕
-    // hit the order stacked beside it, whichever was drawn on top. A label across the
-    // chart never competes for the press, so it leaves the reach whole (TEAL-224).
+    // Stacked labels sit closer than a 44 px control, so each control stops halfway to the
+    // next label drawn across its own x: past that, a click on one order's ✕ hit the order
+    // stacked beside it, whichever was drawn on top. A label elsewhere along the row never
+    // competes for the press, so it leaves that control's reach whole (TEAL-224).
     this.touchTargetReach.clear();
     this.tradeLabelSlots = [];
     const byCentre = [...labels].sort((a, b) => a.adjustedY - b.adjustedY);
-    const sharesX = (a: string, b: string) => {
-      const first = labelXRanges.get(a)!;
-      const second = labelXRanges.get(b)!;
-      return first.left < second.right && second.left < first.right;
+    const overlapsLabel = (range: { left: number; right: number }, lineId: string) => {
+      const other = labelXRanges.get(lineId)!;
+      return range.left < other.right && other.left < range.right;
     };
     byCentre.forEach((label, index) => {
-      const above = byCentre.slice(0, index).findLast((other) => sharesX(label.id, other.id));
-      const below = byCentre.slice(index + 1).find((other) => sharesX(label.id, other.id));
-      const reach = {
-        up: above ? Math.min(TOUCH_TARGET_HEIGHT / 2, (label.adjustedY - above.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
-        down: below ? Math.min(TOUCH_TARGET_HEIGHT / 2, (below.adjustedY - label.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
+      const reachOver = (range: { left: number; right: number }) => {
+        const above = byCentre.slice(0, index).findLast((other) => overlapsLabel(range, other.id));
+        const below = byCentre.slice(index + 1).find((other) => overlapsLabel(range, other.id));
+        return {
+          up: above ? Math.min(TOUCH_TARGET_HEIGHT / 2, (label.adjustedY - above.adjustedY) / 2) : TOUCH_TARGET_HEIGHT / 2,
+          down: below
+            ? Math.min(TOUCH_TARGET_HEIGHT / 2, (below.adjustedY - label.adjustedY) / 2)
+            : TOUCH_TARGET_HEIGHT / 2,
+        };
       };
-      this.touchTargetReach.set(label.id, reach);
       const halfLabel = (label.height - TRADE_LABEL_STACK_GAP) / 2;
       const xRange = labelXRanges.get(label.id)!;
       this.tradeLabelSlots.push({
@@ -952,6 +961,8 @@ export class PriceLineManager {
         bottom: label.adjustedY + halfLabel,
       });
       for (const control of controlXRanges.get(label.id)!) {
+        const reach = reachOver(control);
+        this.touchTargetReach.set(control.key, reach);
         this.tradeLabelSlots.push({
           lineId: label.id,
           left: control.left,
@@ -997,10 +1008,10 @@ export class PriceLineManager {
    * Clips a control's hit region, centred on its label, to that label's slot in the
    * stack. Read at hit-draw time, so the fast path's restacking applies too.
    */
-  private clipTouchTargetToLabelSlot(target: Konva.Rect, lineId: string): void {
+  private clipTouchTargetToLabelSlot(target: Konva.Rect, controlKey: string): void {
     target.hitFunc((context, shape) => {
       const half = shape.height() / 2;
-      const reach = this.touchTargetReach.get(lineId);
+      const reach = this.touchTargetReach.get(controlKey);
       const up = Math.min(half, reach?.up ?? half);
       const down = Math.min(half, reach?.down ?? half);
       context.beginPath();
@@ -1608,7 +1619,7 @@ export class PriceLineManager {
       });
       dragRect.setAttr('tealchartCursor', 'pointer');
       dragRect.dragDistance(0);
-      this.clipTouchTargetToLabelSlot(dragRect, bound.lineId);
+      this.clipTouchTargetToLabelSlot(dragRect, tradeLabelControlKey(bound.lineId, 'drag'));
 
       let dragStartY = 0;
 
@@ -2039,7 +2050,7 @@ export class PriceLineManager {
             listening: true,
           });
           hitRect.setAttr('tealchartCursor', 'pointer');
-          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId);
+          this.clipTouchTargetToLabelSlot(hitRect, tradeLabelControlKey(bound.lineId, i));
 
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;
@@ -2075,7 +2086,7 @@ export class PriceLineManager {
             listening: true,
           });
           hitRect.setAttr('tealchartCursor', 'pointer');
-          this.clipTouchTargetToLabelSlot(hitRect, bound.lineId);
+          this.clipTouchTargetToLabelSlot(hitRect, tradeLabelControlKey(bound.lineId, i));
 
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;
