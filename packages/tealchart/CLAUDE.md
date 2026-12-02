@@ -1858,7 +1858,7 @@ back as a direct child of a plain `GestureDetector`.
   nothing moves a held line and the drag prices off the live scale, so it would commit a price nobody saw. The canvas
   swaps branch on the React commit but the gesture-side layout's mapper restarts a frame later, so the bridge tags each
   layout with a revision and writes the drawn one to `drawnTradeLabelLayoutRevision` in a layout effect; while they
-  differ (`isNativeTradeLabelLayoutSettling`) a tap on any trade-line target and both drags do nothing, or a cancel
+  differ (`isNativeTradeLabelLayoutSettling`) a tap on any trade-line target, both drags and the order menus do nothing, or a cancel
   meant for one label lands on its neighbour in the stale stack. Line drawing stays on the plain static branch. The line
   itself stays on its price.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)

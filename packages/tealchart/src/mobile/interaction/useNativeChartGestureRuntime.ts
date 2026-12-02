@@ -569,6 +569,7 @@ export function useNativeChartGestureRuntime({
       tradeLineActionZones,
       tradeLineRows,
       tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     chartInteractionFrame,
@@ -583,6 +584,7 @@ export function useNativeChartGestureRuntime({
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
   ]);
 
   const orderLineMenuDoubleTapObjectId = useSharedValue('');
@@ -604,6 +606,7 @@ export function useNativeChartGestureRuntime({
       tradeLineActionZones,
       tradeLineRows,
       tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     chartInteractionFrame,
@@ -620,6 +623,7 @@ export function useNativeChartGestureRuntime({
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
   ]);
 
   const chartAxisPinchGesture = useMemo<GestureType>(() => {

@@ -19,6 +19,7 @@ import {
 import {
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  isNativeTradeLabelLayoutSettling,
   NATIVE_TRADE_LABEL_HIT_SLOP,
   nativeTradeLinePriceToY,
 } from './nativeTradeLineHitTest';
@@ -118,6 +119,7 @@ export interface NativeOrderLineContextMenuGestureInput {
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 /**
@@ -144,10 +146,14 @@ export function createNativeOrderLineContextMenuGesture({
   tradeLineActionZones,
   tradeLineRows,
   tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeOrderLineContextMenuGestureInput) {
   if (!frame) return Gesture.LongPress().enabled(false);
   const findRow = (x: number, y: number) => {
     'worklet';
+    // A menu binds its actions to the order it opens on, and while the layout trails a
+    // held/live switch the row found may be the neighbour of the label drawn here.
+    if (isNativeTradeLabelLayoutSettling(tradeLabelLayout?.value, drawnTradeLabelLayoutRevision)) return null;
     return findNativeOrderLineContextMenuRow({
       controlZones,
       frame,
@@ -213,6 +219,7 @@ export interface NativeOrderLineMenuDoubleTapGestureInput {
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 /**
@@ -247,10 +254,14 @@ export function createNativeOrderLineMenuDoubleTapGesture({
   tradeLineActionZones,
   tradeLineRows,
   tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeOrderLineMenuDoubleTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
   const findRow = (x: number, y: number) => {
     'worklet';
+    // A menu binds its actions to the order it opens on, and while the layout trails a
+    // held/live switch the row found may be the neighbour of the label drawn here.
+    if (isNativeTradeLabelLayoutSettling(tradeLabelLayout?.value, drawnTradeLabelLayoutRevision)) return null;
     return findNativeOrderLineContextMenuRow({
       controlZones,
       frame,
