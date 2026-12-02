@@ -122,7 +122,11 @@ describe('native trade-line controls on lines closer than a label (AGT-162)', ()
       { objectType: 'order', objectId: 'older', actionType: 'cancel', price: 50, x1: 60, x2: 80 },
       { objectType: 'order', objectId: 'newer', actionType: 'cancel', price: 50, x1: 60, x2: 80 },
     ];
-    expect(findNativeTradeLineActionZoneIndex({ ...at(50), zones: tied })).toBe(1);
+    const tiedRows: NativeTradeLineRow[] = [
+      { objectType: 'order', objectId: 'older', price: 50 },
+      { objectType: 'order', objectId: 'newer', price: 50 },
+    ];
+    expect(findNativeTradeLineActionZoneIndex({ ...at(50), zones: tied, rows: tiedRows })).toBe(1);
   });
 });
 
@@ -926,6 +930,64 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     // 49.5 is 9.5 from both centres; the later (topmost) entry wins, as before.
     expect(findNativeOrderDragZone({ ...at(60, 49.5), zones: dragZones })).toMatchObject({ objectId: 'buy' });
     expect(findNativeTradeLineRow(at(60, 49.5))).toMatchObject({ objectId: 'buy' });
+  });
+
+  // Labels share their left edge but not their width, so a short label's ✕ (with its slop)
+  // can sit over the text of a wider label stacked beside it, inside both slop bands.
+  describe.each([
+    ['short first', false],
+    ['wide first', true],
+  ])('a label control reaching over a stacked neighbour (%s)', (_order, reversed) => {
+    const widthRows: NativeTradeLineRow[] = [
+      { objectType: 'order', objectId: 'sell', price: 52, x1: 50, x2: 72 },
+      { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 95 },
+    ];
+    const widthZones = [
+      { ...zones[0], x1: 58, x2: 74 },
+      { ...zones[1], x1: 83, x2: 95 },
+    ] as NativeTradeLineActionZone[];
+    const arrange = <T,>(list: readonly T[]) => (reversed ? [...list].reverse() : [...list]);
+    const tap = (x: number, y: number, extra: readonly NativeTradeLineActionZone[] = []) => ({
+      ...at(x, y),
+      zones: arrange([...widthZones, ...extra]),
+      rows: arrange(widthRows),
+    });
+
+    it("never cancels the short label's order from the wide label's text", () => {
+      // y=52: sell's band reaches it (31-49 plus 8 slop) but buy's centre (59) is nearer.
+      expect(findNativeTradeLineRow(tap(65, 52))).toMatchObject({ objectId: 'buy' });
+      expect(findNativeTradeLineActionZone(tap(65, 52))).toBeNull();
+    });
+
+    it("still cancels from the short label's own ✕", () => {
+      expect(findNativeTradeLineActionZone(tap(65, 44))).toMatchObject({ objectId: 'sell', actionType: 'cancel' });
+      expect(findNativeTradeLineActionZone(tap(88, 59))).toMatchObject({ objectId: 'buy', actionType: 'cancel' });
+    });
+
+    it("never takes another order's TP/SL line from a label stacked onto it", () => {
+      // sell's TP line at price 41 runs through y=59, the centre of buy's label.
+      const sellTp = {
+        ...zones[0],
+        actionType: 'tp',
+        price: 41,
+        x1: 0,
+        x2: 120,
+        lineDrag: true,
+      } as NativeTradeLineActionZone;
+      expect(findNativeTradeLineActionZone(tap(60, 59, [sellTp]))).toBeNull();
+      expect(findNativeBracketDragZoneIndex(tap(60, 59, [sellTp]))).toBe(-1);
+      // A foreign line nearer the finger never shadows the touched label's own ✕: at y=63 the
+      // line (price 37) is 0.5 away and buy's ✕ centre 4, but the finger is on buy's label.
+      const nearBuy = { ...sellTp, price: 37 } as NativeTradeLineActionZone;
+      expect(findNativeTradeLineActionZone(tap(88, 63, [nearBuy]))).toMatchObject({
+        objectId: 'buy',
+        actionType: 'cancel',
+      });
+      expect(findNativeBracketDragZoneIndex(tap(88, 63, [nearBuy]))).toBe(-1);
+      // Clear of every label, the line is still its own order's.
+      const below = { ...sellTp, price: 15 } as NativeTradeLineActionZone;
+      expect(findNativeTradeLineActionZone(tap(60, 85, [below]))).toMatchObject({ objectId: 'sell', actionType: 'tp' });
+    });
   });
 
   // A position label stacked on an order's: the position has no drag zone, but the order's
