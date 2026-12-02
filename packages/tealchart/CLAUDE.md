@@ -1545,15 +1545,21 @@ order-line drag, whose live-gesture rule above still holds.
 
 **The order drag claims its line when the pan activates, never on touch-down
 (TEAL-211).** `onTouchesDown` only arms the touch and records the zone it went
-down on (`touchObjectId`); `onStart`, 2 pt in, claims that zone by id, sets
-`activeObjectId` and fires `beginOrderMove` (the host's `onMoving`). Claiming in
-`onBegin` lifted the touched label out of the trade-label stack under a still
-finger, so the stack re-resolved beneath it: a tap on one stacked label's text
-then found the neighbour nearest and its ✕ cancelled that order, a long-press on
-the lower label found no label, and every still press fired an `onMoving` that
-no `onMove` followed, which left the host's amend intent to expire. Do not
+down on (`touchObjectId`); `onStart`, 2 pt in, claims that zone by id and sets
+`activeObjectId`. Claiming in `onBegin` lifted the touched label out of the
+trade-label stack under a still finger, so the stack re-resolved beneath it: a
+tap on one stacked label's text then found the neighbour nearest and its ✕
+cancelled that order, and a long-press on the lower label found no label. Do not
 re-hit-test at the activation point: those 2 pt can cross onto the stacked
-neighbour. A long-press or double-tap that opens a menu retires the touch with
+neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
+the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
+and acts on lift only when the same order and action resolve there.
+**`beginOrderMove` (the host's `onMoving`) means an `onMove` can follow**, so the
+drag sends it only past `NATIVE_ORDER_MOVE_REPORT_DISTANCE`, beyond the hold's
+reach, or just before a commit (the lease refuses the repeat). Sent at
+activation, a short drag or a drifting hold whose menu opened left the host's
+amend intent to expire. A drag out past it and back, or a pan the system
+cancels, can still report without a commit; the host must recapture (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
 `retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
 disarmed so it never activates under the open menu. A drifting hold whose drag
 did activate opens the menu for the dragged line (unless it moved or lost its
