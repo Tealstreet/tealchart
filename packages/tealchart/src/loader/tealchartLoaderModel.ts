@@ -11,6 +11,8 @@ import type { ChartChromeTheme } from '../chromeTheme';
 import type { RenderOptions } from '../types';
 
 import { resolveChartChromeTheme } from '../chromeTheme';
+import { resolveLeftToolRailWidth, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
+import { TIME_AXIS_HEIGHT } from '../types';
 
 export const TEALCHART_LOADER_LABEL = 'Loading chart';
 
@@ -71,6 +73,65 @@ function buildLayout(): TealchartLoaderLayout {
 }
 
 export const TEALCHART_LOADER_LAYOUT: TealchartLoaderLayout = buildLayout();
+
+/**
+ * Where the loader centres: the empty canvas a loading chart shows. The candles
+ * are centred in this box, so it must exclude the chrome drawn over the canvas
+ * (top bar, an expanded tool rail, the time axis) but keep the price-axis lane,
+ * which is blank and unbordered until bars arrive.
+ */
+export interface TealchartLoaderInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * The web widget mounts its top bar and tool rail before any bars arrive. The
+ * loader is the widget's sibling and cannot see the per-chart rail preference,
+ * so it assumes the default expanded rail unless the host says otherwise.
+ */
+export function resolveTealchartWebLoaderInsets({
+  leftToolRailCollapsed = false,
+}: { leftToolRailCollapsed?: boolean } = {}): TealchartLoaderInsets {
+  return {
+    top: WEB_CHART_CHROME_METRICS.topBarHeight,
+    right: 0,
+    bottom: TIME_AXIS_HEIGHT,
+    left: resolveLeftToolRailWidth(WEB_CHART_CHROME_METRICS, leftToolRailCollapsed),
+  };
+}
+
+export interface TealchartLoaderRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The native host's loader box: the main pane, from the canvas's right edge
+ * (the axis lane is empty while loading) to the plot's left edge or, when the
+ * tool rail is expanded over it, the rail's right edge.
+ */
+export function resolveNativeTealchartLoaderRect({
+  contentLeft,
+  contentRight,
+  paneTop,
+  paneHeight,
+  leftToolRailRight,
+}: {
+  contentLeft: number;
+  contentRight: number;
+  paneTop: number;
+  paneHeight: number;
+  /** Right edge of the expanded tool rail; omit when it is collapsed or absent. */
+  leftToolRailRight?: number;
+}): TealchartLoaderRect {
+  const left = Math.max(contentLeft, leftToolRailRight ?? contentLeft);
+  return { left, top: paneTop, width: Math.max(0, contentRight - left), height: Math.max(0, paneHeight) };
+}
 
 /**
  * One cycle: candles draw in `STEP_MS` apart, each over `DRAW_MS`, hold, then

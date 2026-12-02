@@ -5,6 +5,7 @@ import React, { useMemo } from 'react';
 
 import {
   resolveTealchartLoaderTheme,
+  resolveTealchartWebLoaderInsets,
   TEALCHART_LOADER_CYCLE_MS,
   TEALCHART_LOADER_LABEL,
   TEALCHART_LOADER_LAYOUT,
@@ -17,6 +18,8 @@ import {
 export interface TealchartLoaderProps extends TealchartLoaderThemeInput {
   /** Shown in the loader's place when the chart could not load. */
   errorMessage?: string;
+  /** Pass when the chart's left tool rail is known to be collapsed; it is expanded by default. */
+  leftToolRailCollapsed?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -47,7 +50,6 @@ const LOADER_CSS = `
 
 const containerStyle: CSSProperties = {
   position: 'absolute',
-  inset: 0,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -59,16 +61,24 @@ const containerStyle: CSSProperties = {
  * candles in the chart's muted text colour. An overlay only; it gates nothing, so
  * the first real render is never held behind it. `errorMessage` replaces it on failure.
  */
-export function TealchartLoader({ chromeTheme, className, errorMessage, renderOptions, style }: TealchartLoaderProps) {
+export function TealchartLoader({
+  chromeTheme,
+  className,
+  errorMessage,
+  leftToolRailCollapsed,
+  renderOptions,
+  style,
+}: TealchartLoaderProps) {
   const colors = useMemo(
     () => resolveTealchartLoaderTheme({ chromeTheme, renderOptions }),
     [chromeTheme, renderOptions],
   );
   const rootClass = className ? `${CLASS} ${className}` : CLASS;
+  const rootStyle = { ...containerStyle, ...resolveTealchartWebLoaderInsets({ leftToolRailCollapsed }), ...style };
 
   if (errorMessage) {
     return (
-      <div className={rootClass} data-tealchart-loader="error" role="alert" style={{ ...containerStyle, ...style }}>
+      <div className={rootClass} data-tealchart-loader="error" role="alert" style={rootStyle}>
         <span style={{ color: colors.text, fontSize: 13 }}>{errorMessage}</span>
       </div>
     );
@@ -81,7 +91,7 @@ export function TealchartLoader({ chromeTheme, className, errorMessage, renderOp
       className={rootClass}
       data-tealchart-loader="loading"
       role="status"
-      style={{ ...containerStyle, ...style }}
+      style={rootStyle}
     >
       <style>{LOADER_CSS}</style>
       <svg
