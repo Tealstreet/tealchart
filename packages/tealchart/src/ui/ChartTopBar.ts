@@ -61,6 +61,7 @@ import { renderDrawingIcon } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement } from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory, type WebOverlayEnvironment } from './OverlayHost';
 import { LayoutSelector } from './LayoutSelector';
+import { appendTouchHitArea, isCoarsePointer } from './touchHitArea';
 import { IndicatorTemplateSelector, type IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
 
 /**
@@ -1786,6 +1787,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       },
     });
     this.setDrawingIconContent(btn, collapsed ? 'arrowMarkRight' : 'arrowMarkLeft', collapsed ? '>' : '<', 12);
+    // Grows over the chart beside the tab, the side with nothing else to press.
+    appendTouchHitArea(btn, { left: '0', top: '50%', transform: 'translateY(-50%)' });
     btn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1979,8 +1982,12 @@ export class ChartTopBar extends Component<ChartTopBarState> {
             attributes: { type: 'button', tabindex: '-1', 'aria-label': `${category.label} menu` },
           })
         : null;
+      appendTouchHitArea(categoryButton, { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' });
       if (caret) {
         caret.appendChild(this.createElement('span', { style: styles.drawingToolCategoryCaretGlyph }));
+        // On touch the arrow is never revealed and too narrow to aim at; the
+        // tool button under it opens the same menu (GLYDE-484).
+        if (isCoarsePointer()) caret.style.pointerEvents = 'none';
         // The caret is its own button — clicking it always opens the menu.
         caret.addEventListener('click', (event) => {
           event.stopPropagation();
