@@ -1143,3 +1143,79 @@ describe('a trade label stays on its price when its tag gives way to last trade'
     expect(labels[0].centerY).toBeCloseTo(priceToY(59910.6), 5);
   });
 });
+
+describe('a position label stays on its entry when indicator tags push its axis tag', () => {
+  // Sam's BTCUSDT chart (OTA v27): Long 0.966 at 60,372.0 under a Bollinger basis
+  // readout at 60,394.8 and last trade at 60,459.3. Its axis tag stacked below both,
+  // and the label rode it about 25 pt under the position line.
+  const phoneFrame = createNativeChartFrameFromPanes({
+    dimensions: { width: 390, height: 420, margins: { top: 24, right: 76, bottom: 32, left: 0 } },
+    panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 59900, yMax: 61100 }],
+  });
+  const phoneViewport: NativeViewportSharedValues = {
+    startTime: shared(0),
+    endTime: shared(1),
+    priceMin: shared(59900),
+    priceMax: shared(61100),
+  };
+  const priceToY = (price: number) => 24 + ((61100 - price) / 1200) * 364;
+  const yToPrice = (y: number) => 61100 - ((y - 24) / 364) * 1200;
+  const sources: NativePriceAxisTagSource[] = [
+    {
+      sourceType: 'priceLine',
+      tagId: 'priceLine:last-trade',
+      objectId: 'last-trade',
+      price: 60459.3,
+      height: 30,
+      fixed: true,
+    },
+    { sourceType: 'indicatorOutput', tagId: 'bb:upper', objectId: 'bb:upper', price: 60629.3, height: 18 },
+    { sourceType: 'indicatorOutput', tagId: 'bb:basis', objectId: 'bb:basis', price: 60394.8, height: 18 },
+    {
+      sourceType: 'position',
+      tagId: getNativeTradeLineTagId('position', 'long'),
+      objectId: 'long',
+      price: 60372,
+      height: 18,
+      priority: 90,
+    },
+  ];
+
+  it('draws and hits the label at 60,372.0 while its tag stacks under the readouts', () => {
+    const tags = resolveNativePriceAxisTagCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState(),
+      bracketDragState: bracketDragState(),
+      priceAxisTagHeight: 18,
+    });
+    const labels = resolveNativeTradeLabelCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState(),
+      tradeLabelHeight: 18,
+    });
+    const priceY = priceToY(60372);
+    const tagY = tags.find((tag) => tag.id === 'position:long')?.centerY ?? NaN;
+    expect(tagY - priceY).toBeGreaterThan(9);
+    // Indicator readouts and last trade never enter the label stack.
+    expect(labels.map((label) => label.id)).toEqual(['position:long']);
+    const labelY = getNativeTradeLabelCenterY(labels, 'position', 'long', priceY);
+    expect(yToPrice(labelY)).toBeCloseTo(60372, 5);
+
+    const rows: NativeTradeLineRow[] = [{ objectType: 'position', objectId: 'long', price: 60372, x1: 80, x2: 314 }];
+    const hit = (y: number) => ({
+      rows,
+      resolvedTradeLabels: labels,
+      x: 120,
+      y,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      tradeLabelHeight: 18,
+    });
+    expect(findNativeTradeLineRow(hit(priceY))).toMatchObject({ objectId: 'long' });
+    expect(findNativeTradeLineRow(hit(priceY + 25))).toBeNull();
+  });
+});

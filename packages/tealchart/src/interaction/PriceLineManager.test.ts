@@ -1814,3 +1814,51 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 });
+
+describe('PriceLineManager position label beside indicator readouts', () => {
+  // Sam's chart (OTA v27): Long 0.966 at 60,372.0 with a Bollinger basis readout at
+  // 60,394.8 and last trade at 60,459.3 just above. The host's tag de-overlap pushed
+  // the position's tag down; its label must stay on the entry.
+  it('keeps the position label and its hits on the entry price', () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    // One pixel per 3 USD around the entry, as on a phone-sized pane.
+    const priceToY = (price: number) => 300 + (60372 - price) / 3;
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY,
+      yToPrice: (y) => 60372 - (y - 300) * 3,
+    });
+    const lastTrade = { ...makeLastTradeBound(60459.3), originalY: priceToY(60459.3), adjustedY: priceToY(60459.3), height: 30 };
+    const readout: PriceLineLabelBounds = {
+      ...makeLastTradeBound(60394.8),
+      lineId: 'bb-basis',
+      originalY: priceToY(60394.8),
+      adjustedY: priceToY(60459.3) + 15 + 9,
+      fixed: false,
+      priority: 0,
+    };
+    const position = {
+      ...makePositionBound(60372),
+      originalY: priceToY(60372),
+      adjustedY: readout.adjustedY + 18,
+    };
+    try {
+      manager.update([lastTrade, readout, position]);
+      const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('position-1')!;
+      const labelGroup = group.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+      const box = labelGroup.getClientRect();
+      expect(box.y + box.height / 2).toBeCloseTo(priceToY(60372), 0);
+      expect(manager.updateHoverAt(box.x + 4, priceToY(60372))).toBe('passive');
+      expect(manager.updateHoverAt(box.x + 4, position.adjustedY + 6)).toBeNull();
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
