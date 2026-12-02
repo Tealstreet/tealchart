@@ -1428,6 +1428,74 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
   });
 });
 
+// Codex re-review of #1592: a held drop sits outside the stack, at its drop price, possibly
+// over stacked labels; hover and the menu must pick the order a press there acts on.
+describe('PriceLineManager held drop over stacked labels', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  it('gives hover and the menu to the order a press acts on, selected or not', () => {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderMove: vi.fn(),
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const order = (lineId: string, price: number): PriceLineLabelBounds => {
+      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100, draggable: true };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    };
+    const mismatches = () => {
+      layer.draw();
+      const found: string[] = [];
+      for (let y = 170; y <= 260; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) found.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      return found;
+    };
+    try {
+      manager.update([order('a', 200), order('b', 204), order('moved', 104)]);
+      const handle = groups()
+        .get('moved')!
+        .findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable()) as Konva.Rect;
+      const pointer = vi.spyOn(stage, 'getPointerPosition');
+      pointer.mockReturnValue({ x: 20, y: 104 });
+      handle.fire('dragstart');
+      pointer.mockReturnValue({ x: 20, y: 210 });
+      handle.fire('dragmove');
+      handle.fire('dragend');
+      expect(groups().get('moved')!.getAttr('lineY')).toBeCloseTo(210, 5);
+
+      expect(mismatches()).toEqual([]);
+      manager.clearSelectedLine();
+      expect(mismatches()).toEqual([]);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
+
 // TEAL-221: a dragged order kept the stack offset it had at dragstart, so its label
 // trailed 20 px off its line, and its neighbour stayed pushed aside by an order that had left.
 describe('PriceLineManager dragged order label', () => {
