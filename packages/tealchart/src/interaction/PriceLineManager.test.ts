@@ -1762,6 +1762,45 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
+  // Claude re-check of b4adada5: precedence came from the pointer-biased rect, 20 px
+  // above each label, so a point on another order's line opened this order's menu.
+  it("gives the line, not a label below it, the strip above that label", () => {
+    const { manager, render, dispose } = harness();
+    try {
+      render([order('other', 296, { lineLength: 10 }), order('lower', 314)]);
+      for (const y of [294, 298, 302]) expect(manager.getOrderLineIdAtPoint(40, y)).toBe('other');
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps a TP/SL line draggable along its length beside another order's label", () => {
+    const { groups, render, owner, dispose } = harness();
+    try {
+      const sl: PriceLineLabelBounds = {
+        lineId: 'upper-sl',
+        price: 315,
+        originalY: 315,
+        adjustedY: 315,
+        width: 60,
+        height: 18,
+        color: '#e5484d',
+        label: { primaryText: '315', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'upper', bracketType: 'sl' },
+      };
+      render([order('upper', 200), order('lower', 300), sl]);
+      groups().get('upper-sl')!.moveToTop();
+      groups().get('upper-sl')!.getLayer()!.draw();
+      expect(owner({ x: 600, y: 315 })).toBe('upper-sl');
+      expect(owner({ x: 120, y: 315 })).toBe('upper-sl');
+    } finally {
+      dispose();
+    }
+  });
+
   it("never lets a line's drawn stroke swallow another label's ✕", () => {
     const { render, iconCenter, click, dispose } = harness();
     try {

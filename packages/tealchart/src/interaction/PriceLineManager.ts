@@ -325,6 +325,28 @@ function getPillCornerRadius(isFirst: boolean, isLast: boolean): number | [numbe
 
 /** Space between stacked chart labels, the same gap native's label stack leaves. */
 const TRADE_LABEL_STACK_GAP = 2;
+/** How far a label's control hit rects reach past its drawn left and right edges. */
+const LABEL_SLOT_X_OVERHANG = 4;
+
+interface HitPiece {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** `piece` minus `cut`, as up to four rects (above, below, left of, right of the cut). */
+function subtractHitPiece(piece: HitPiece, cut: HitPiece): HitPiece[] {
+  if (cut.x1 <= piece.x0 || cut.x0 >= piece.x1 || cut.y1 <= piece.y0 || cut.y0 >= piece.y1) return [piece];
+  const kept: HitPiece[] = [];
+  const midY0 = Math.max(piece.y0, cut.y0);
+  const midY1 = Math.min(piece.y1, cut.y1);
+  if (cut.y0 > piece.y0) kept.push({ ...piece, y1: cut.y0 });
+  if (cut.y1 < piece.y1) kept.push({ ...piece, y0: cut.y1 });
+  if (cut.x0 > piece.x0) kept.push({ x0: piece.x0, y0: midY0, x1: cut.x0, y1: midY1 });
+  if (cut.x1 < piece.x1) kept.push({ x0: cut.x1, y0: midY0, x1: piece.x1, y1: midY1 });
+  return kept;
+}
 
 export class PriceLineManager {
   private layer: Konva.Layer;
@@ -344,7 +366,7 @@ export class PriceLineManager {
   /** How far each trade label's 44 px controls may reach above and below its centre. */
   private touchTargetReach = new Map<string, { up: number; down: number }>();
   /** The band each trade label owns: its 44 px controls' reach, and never less than the label itself. */
-  private tradeLabelSlots: Array<{ lineId: string; top: number; bottom: number }> = [];
+  private tradeLabelSlots: Array<{ lineId: string; left: number; right: number; top: number; bottom: number }> = [];
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -823,11 +845,19 @@ export class PriceLineManager {
     // Within the main pane: a label stacked past its bottom covers an indicator pane.
     const band = this.options.getMainPaneBand?.() ?? { top: margins.top, bottom: height - margins.bottom };
     const labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; priority?: number }> = [];
+    const labelXRanges = new Map<string, { left: number; right: number }>();
+    const priceAxisLabelX = this.options.width - margins.right;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
       if (bound.floatingLabel) continue;
       const lineY = priceToY(bound.price);
       if (!Number.isFinite(lineY)) continue;
+      const { chartLabelX, chartLabelWidth } = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
+      // The controls' hit rects overhang the drawn label by a couple of pixels.
+      labelXRanges.set(bound.lineId, {
+        left: chartLabelX - LABEL_SLOT_X_OVERHANG,
+        right: chartLabelX + chartLabelWidth + LABEL_SLOT_X_OVERHANG,
+      });
       labels.push({
         id: bound.lineId,
         originalY: lineY,
@@ -856,8 +886,11 @@ export class PriceLineManager {
       };
       this.touchTargetReach.set(label.id, reach);
       const halfLabel = (label.height - TRADE_LABEL_STACK_GAP) / 2;
+      const xRange = labelXRanges.get(label.id)!;
       this.tradeLabelSlots.push({
         lineId: label.id,
+        left: xRange.left,
+        right: xRange.right,
         top: label.adjustedY - Math.max(reach.up, halfLabel),
         bottom: label.adjustedY + Math.max(reach.down, halfLabel),
       });
@@ -867,27 +900,28 @@ export class PriceLineManager {
   /**
    * A line's own hit band (its passive hover row, a TP/SL line's drag band) runs the
    * width of the chart at its price, so it can lie over another line's stacked label
-   * and swallow a click on that label's ✕. It yields every other label's slot, as on
-   * native, where the label under the finger owns the touch (#1586).
+   * and swallow a click on that label's ✕. It yields every other label's slot (that
+   * label's box, widened to its controls' reach), as on native, where the label under
+   * the finger owns the touch (#1586). Elsewhere along its length the band is whole.
    */
   private yieldLineHitToOtherLabels(target: Konva.Rect, ownerLineId: string): void {
     target.hitFunc((context, shape) => {
-      const top = (shape.getParent()?.y() ?? 0) + shape.y();
-      let segments: Array<[number, number]> = [[0, shape.height()]];
+      const parent = shape.getParent();
+      const originX = (parent?.x() ?? 0) + shape.x();
+      const originY = (parent?.y() ?? 0) + shape.y();
+      let pieces: HitPiece[] = [{ x0: 0, y0: 0, x1: shape.width(), y1: shape.height() }];
       for (const slot of this.tradeLabelSlots) {
         if (slot.lineId === ownerLineId) continue;
-        const slotTop = slot.top - top;
-        const slotBottom = slot.bottom - top;
-        segments = segments.flatMap(([start, end]): Array<[number, number]> => {
-          if (slotBottom <= start || slotTop >= end) return [[start, end]];
-          const kept: Array<[number, number]> = [];
-          if (slotTop > start) kept.push([start, slotTop]);
-          if (slotBottom < end) kept.push([slotBottom, end]);
-          return kept;
-        });
+        const cut = {
+          x0: slot.left - originX,
+          y0: slot.top - originY,
+          x1: slot.right - originX,
+          y1: slot.bottom - originY,
+        };
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, cut));
       }
       context.beginPath();
-      for (const [start, end] of segments) context.rect(0, start, shape.width(), end - start);
+      for (const piece of pieces) context.rect(piece.x0, piece.y0, piece.x1 - piece.x0, piece.y1 - piece.y0);
       context.closePath();
       context.fillStrokeShape(shape);
     });
@@ -998,13 +1032,18 @@ export class PriceLineManager {
       const onLabel = x >= chartLabelX && x <= chartLabelX + chartLabelWidth && inRect(labelHitRect);
       if (!onLine && !onLabel) continue;
 
-      // A label under the pointer owns it over any line band, as its controls do: a
-      // nearer foreign line opened the menu for the order stacked beside the label.
-      const distance = onLabel ? Math.abs(y - labelCenterY) : Math.abs(y - lineY);
+      // A label drawn under the pointer owns it over any line band, as its controls do:
+      // a nearer foreign line opened the menu for the order stacked beside the label.
+      // Only the visible box counts; the pointer-tip bias above it competes by distance.
+      const onVisibleLabel = onLabel && Math.abs(y - labelCenterY) <= labelHeight / 2;
+      const distance = Math.min(
+        onLine ? Math.abs(y - lineY) : Infinity,
+        onLabel ? Math.abs(y - labelCenterY) : Infinity,
+      );
       const candidate = { distance, lineId: bound.lineId, zIndex: group?.zIndex() ?? -1 };
-      const best = onLabel ? nearestLabel : nearestLine;
+      const best = onVisibleLabel ? nearestLabel : nearestLine;
       if (!best || distance < best.distance || (distance === best.distance && candidate.zIndex > best.zIndex)) {
-        if (onLabel) nearestLabel = candidate;
+        if (onVisibleLabel) nearestLabel = candidate;
         else nearestLine = candidate;
       }
     }
