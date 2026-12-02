@@ -252,6 +252,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLabelHeight: 18,
     tradeLineActionZones: shared([]),
     tradeLineRows: shared([]),
+    tradeLineTapTarget: shared(''),
     ...overrides,
   } as never;
 }

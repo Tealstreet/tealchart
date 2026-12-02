@@ -527,7 +527,9 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       onDrawingSelectionTap: () => {},
       onSelectTradeLine: () => {},
       pricePrecision: 0.1,
-    } as never) as unknown as { handlers: { onEnd: (event: { x: number; y: number }, success: boolean) => void } };
+      tradeLineTapTarget: shared(''),
+    } as never) as unknown as { handlers: Record<string, (...args: unknown[]) => void> };
+    tap.handlers.onTouchesDown({ changedTouches: [{ x: 190, y: upperY }], allTouches: [{ x: 190, y: upperY }] });
     tap.handlers.onEnd({ x: 190, y: upperY }, true);
 
     const beginOrderMove = vi.fn();
