@@ -66,6 +66,16 @@ function getLiveNativePricePerPixel(sharedViewport: NativeViewportSharedValues, 
   return frame.mainPane.height > 0 ? range / frame.mainPane.height : 0;
 }
 
+/**
+ * A held static projection draws every trade line at its own price and nothing moves
+ * it, while a drag prices itself off the live scale: one begun there would commit a
+ * price the user never saw (#1591 review). Taps and the menu still work meanwhile.
+ */
+function isNativeTradeLineLayoutHeld(tradeLabelLayout: SharedValue<NativeTradeLabelLayout> | undefined): boolean {
+  'worklet';
+  return Boolean(tradeLabelLayout?.value.staticPriceScale);
+}
+
 export interface NativeOrderDragGestureInput {
   beginOrderMove: (objectId: string, price: number, gesture: NativeOrderMoveGesture) => void;
   commitOrderMove: (objectId: string, nextPrice: number, gesture: NativeOrderMoveGesture) => void;
@@ -138,16 +148,18 @@ export function createNativeOrderDragGesture({
         stateManager.fail();
         return;
       }
-      const zone = findNativeOrderDragZone({
-        zones: orderDragZones.value,
-        rows: tradeLineRows.value,
-        tradeLabelLayout: tradeLabelLayout?.value,
-        x: point.x,
-        y: point.y,
-        sharedViewport,
-        frame,
-        tradeLabelHeight,
-      });
+      const zone = isNativeTradeLineLayoutHeld(tradeLabelLayout)
+        ? null
+        : findNativeOrderDragZone({
+            zones: orderDragZones.value,
+            rows: tradeLineRows.value,
+            tradeLabelLayout: tradeLabelLayout?.value,
+            x: point.x,
+            y: point.y,
+            sharedViewport,
+            frame,
+            tradeLabelHeight,
+          });
       if (!zone && onSelectTradeLine) {
         const row = findNativeTradeLineRow({
           rows: tradeLineRows.value,
@@ -178,6 +190,7 @@ export function createNativeOrderDragGesture({
       if (!hasNativeOrderTouchState(orderDragState)) return;
       if (!orderDragState.touchArmed.value || orderDragState.active.value) return;
       orderDragState.touchArmed.value = false;
+      if (isNativeTradeLineLayoutHeld(tradeLabelLayout)) return;
       const zone = findNativeOrderDragZone({
         zones: orderDragZones.value,
         rows: tradeLineRows.value,
@@ -305,6 +318,7 @@ export function createNativeBracketDragGesture({
       });
       if (
         !zone ||
+        isNativeTradeLineLayoutHeld(tradeLabelLayout) ||
         !hasNativeBracketTouchState(bracketDragInteractionState) ||
         bracketDragInteractionState.touchSequence.value >= Number.MAX_SAFE_INTEGER
       ) {
@@ -327,7 +341,7 @@ export function createNativeBracketDragGesture({
         frame,
         tradeLabelHeight,
       });
-      if (!zone) return;
+      if (!zone || isNativeTradeLineLayoutHeld(tradeLabelLayout)) return;
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)(zone.objectType, zone.objectId);
       }
