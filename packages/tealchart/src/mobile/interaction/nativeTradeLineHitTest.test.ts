@@ -898,4 +898,27 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     expect(findNativeTradeLineRow(unstacked)).toBeNull();
     expect(findNativeTradeLineRow({ ...unstacked, y: 50 })).toMatchObject({ objectId: 'buy' });
   });
+
+  // Sell spans 31-49 and buy 50-68; each touch below sits inside both slop bands. The
+  // nearest label centre must win in either array order, or a drag moves (and a long-press,
+  // which resolves its row through findNativeTradeLineRow, opens) the other order.
+  describe.each([
+    ['sell first', (list: readonly unknown[]) => list],
+    ['buy first', (list: readonly unknown[]) => [...list].reverse()],
+  ])('on the visible edge of a stacked label (%s)', (_order, arrange) => {
+    const ordered = <T,>(list: readonly T[]) => arrange(list) as T[];
+    const edge = (y: number) => ({ ...at(60, y), zones: ordered(dragZones), rows: ordered(rows) });
+
+    it.each([
+      [49, 'sell'],
+      [50, 'buy'],
+    ])('y=%i drags, long-presses and taps the %s label', (y, objectId) => {
+      expect(findNativeOrderDragZone(edge(y))).toMatchObject({ objectId });
+      expect(findNativeTradeLineRow(edge(y))).toMatchObject({ objectId });
+      expect(findNativeTradeLineActionZone({ ...at(85, y), zones: ordered(zones), rows: ordered(rows) })).toMatchObject({
+        objectId,
+        actionType: 'cancel',
+      });
+    });
+  });
 });
