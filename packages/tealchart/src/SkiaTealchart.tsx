@@ -90,7 +90,7 @@ import {
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
 import { NativeTealchartLoader } from './loader/NativeTealchartLoader';
-import { resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
+import { resolveNativeTealchartLoaderRect, resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
 import {
   buildOrderLineContextMenuItems,
@@ -2661,12 +2661,16 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           pointerEvents="none"
           style={[
             styles.statusOverlay,
-            {
-              height: frame.mainPane.height,
-              left: frame.contentLeft,
-              top: frame.mainPane.top,
-              width: Math.max(0, frame.priceAxisLeft - frame.contentLeft),
-            },
+            resolveNativeTealchartLoaderRect({
+              contentLeft: frame.contentLeft,
+              contentRight: frame.contentRight,
+              paneTop: frame.mainPane.top,
+              paneHeight: frame.mainPane.height,
+              leftToolRailRight:
+                leftToolRailLayout && !leftToolRailLayout.collapsed
+                  ? leftToolRailLayout.railRect.x + leftToolRailLayout.railRect.width
+                  : undefined,
+            }),
           ]}
         >
           <NativeTealchartLoader
