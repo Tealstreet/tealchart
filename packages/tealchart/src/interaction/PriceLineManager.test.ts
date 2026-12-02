@@ -1691,6 +1691,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
         stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
+      stage,
       dispose: () => {
         manager.dispose();
         stage.destroy();
@@ -1809,6 +1810,209 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       const target = iconCenter('upper');
       expect(target.x).toBeGreaterThan(400);
       expect(click(target)).toEqual(['upper']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-222: hover and the order menu used the label box with a 20 px pointer bias above it,
+  // while a click used the 44 px drag and ✕ targets clipped to the label's slot. Under a
+  // label, a press dragged the order that the menu and hover could not find.
+  it('gives hover and the order menu to the order a press there would act on', () => {
+    const { manager, groups, render, dispose, stage } = harness();
+    try {
+      render([
+        { ...makeLastTradeBound(300), height: 30 },
+        order('upper', 294, { draggable: true }),
+        order('lower', 306, { draggable: true }),
+        order('lone', 420, { draggable: true }),
+      ]);
+      const mismatches: string[] = [];
+      for (let y = 250; y <= 460; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const clickOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          if (!clickOwner || clickOwner === 'last-trade') continue;
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (menuOwner !== clickOwner) mismatches.push(`(${x},${y}) press=${clickOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex re-review of #1592: a floating label draws above the stack with whole targets, but
+  // hover and the menu took the stacked slot under it first.
+  it('gives hover and the menu to a floating label drawn over a stacked one, as a press', () => {
+    const { manager, groups, render, iconCenter, click, dispose, stage } = harness();
+    try {
+      render([
+        order('stacked', 300, { draggable: true }),
+        order('neighbour', 304, { draggable: true }),
+        order('floating', 312, { draggable: true, floatingLabel: true }),
+      ]);
+      expect(click(iconCenter('floating'))).toEqual(['floating']);
+      const mismatches: string[] = [];
+      for (let y = 260; y <= 360; y += 1) {
+        for (let x = 0; x <= 140; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // CodeRabbit on #1592 (r4769869237): a tall label's box reaches past the halfway point that
+  // the short label under it splits its ✕ at, so the box slot came first and hover and the
+  // menu picked the tall order where a press cancelled the short one.
+  it('gives a hit target precedence over a taller neighbour box it reaches into', () => {
+    const { manager, groups, render, iconCenter, click, dispose, stage } = harness();
+    try {
+      const tall = order('tall', 300, { draggable: true });
+      tall.chartLabel = {
+        ...tall.chartLabel!,
+        segments: [{ ...tall.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910', font: '30px sans-serif' }],
+      };
+      render([tall, order('short', 302, { draggable: true })]);
+      const cancel = iconCenter('short');
+      expect(cancel.y).toBeCloseTo(329, 0);
+      expect(click({ x: cancel.x, y: 316 })).toEqual(['short']);
+      expect(manager.getOrderLineIdAtPoint(cancel.x, 316)).toBe('short');
+      const mismatches: string[] = [];
+      for (let y = 270; y <= 360; y += 1) {
+        for (let x = 0; x <= 200; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex delta review of #1592: a target slot stretched to the tall label's box, past its
+  // clipped drag handle. With the tall label selected, so drawn on top, that phantom edge won
+  // hover and the menu where a press cancelled the short order.
+  it("never lets a promoted label's target slot outgrow its clipped hit target", () => {
+    const { manager, groups, render, iconCenter, dispose, stage } = harness();
+    try {
+      const tall = order('tall', 300, { draggable: true });
+      tall.chartLabel = {
+        ...tall.chartLabel!,
+        segments: [{ ...tall.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910', font: '30px sans-serif' }],
+      };
+      render([tall, order('short', 302, { draggable: true })]);
+      manager.selectLine('tall');
+      stage.getLayers()[0].draw();
+      const cancel = iconCenter('short');
+      expect(groups().get('tall')!.zIndex()).toBeGreaterThan(groups().get('short')!.zIndex());
+      // The menu first: a press selects, and so promotes, the order it lands on.
+      expect(manager.getOrderLineIdAtPoint(cancel.x, 316)).toBe('short');
+      expect(stage.getIntersection({ x: cancel.x, y: 316 })?.getAttr('tealchartCursor')).toBe('pointer');
+      expect(groups().get('short')!.isAncestorOf(stage.getIntersection({ x: cancel.x, y: 316 })!)).toBe(true);
+      const mismatches: string[] = [];
+      for (let y = 270; y <= 360; y += 1) {
+        for (let x = 0; x <= 200; x += 2) {
+          const shape = stage.getIntersection({ x, y });
+          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
+          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-224: a label on the far side of the chart shortened a ✕ it could never compete with.
+  it("keeps a control's full reach beside a stacked label that never shares its x", () => {
+    const { render, iconCenter, click, dispose } = harness();
+    try {
+      render([order('left', 294), order('right', 300, { lineLength: 10 })]);
+      expect(iconCenter('right').y).toBeCloseTo(314, 0);
+      expect(iconCenter('right').x).toBeGreaterThan(400);
+      const leftCancel = iconCenter('left');
+      expect(leftCancel.y).toBeCloseTo(294, 0);
+      expect(click({ x: leftCancel.x, y: 294 + 20 })).toEqual(['left']);
+      expect(click({ x: leftCancel.x, y: 294 - 20 })).toEqual(['left']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex review of #1592: one reach per label let a short neighbour over the drag handle
+  // also shorten the ✕ at the far end, which it never reaches.
+  it("keeps a ✕'s full reach when a stacked neighbour only overlaps the label's other end", () => {
+    const { manager, render, iconCenter, click, owner, dispose } = harness();
+    const bounds = (shortPrice: number) => {
+      const long = order('long', 300, { draggable: true });
+      long.chartLabel = {
+        ...long.chartLabel!,
+        segments: [{ ...long.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910.7 post-only reduce' }],
+      };
+      const short = order('short', shortPrice);
+      short.chartLabel = {
+        ...short.chartLabel!,
+        segments: [{ ...short.chartLabel!.segments[0], text: 'B' }],
+        buttons: [],
+      };
+      return [long, short];
+    };
+    try {
+      for (const shortPrice of [304, 305]) {
+        render(bounds(shortPrice));
+        const cancel = iconCenter('long');
+        expect(cancel.y).toBeCloseTo(300, 0);
+        expect(cancel.x).toBeGreaterThan(200);
+        // The short label stacks under the long one's left end only.
+        expect(manager.getOrderLineIdAtPoint(10, 320)).toBe('short');
+        // Its body still shortens the long label's drag handle, which it does overlap.
+        expect(owner({ x: 10, y: 318 })).toBeNull();
+        expect(click({ x: cancel.x, y: 318 })).toEqual(['long']);
+        expect(manager.getOrderLineIdAtPoint(cancel.x, 318)).toBe('long');
+      }
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-224: a label with no 44 px controls reserved their reach anyway, and refused a
+  // bracket drag in the strip under it that nothing else could take.
+  it("leaves the strip under a label with no controls to a TP/SL line there", () => {
+    const { owner, render, dispose } = harness();
+    try {
+      const plain = { ...makeOrderBound(200), lineId: 'plain', height: 17, lineLength: 100 };
+      const sl: PriceLineLabelBounds = {
+        lineId: 'upper-sl',
+        price: 213,
+        originalY: 213,
+        adjustedY: 213,
+        width: 60,
+        height: 18,
+        color: '#e5484d',
+        label: { primaryText: '213', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'upper', bracketType: 'sl' },
+      };
+      render([order('upper', 100), plain, sl]);
+      expect(owner({ x: 30, y: 213 })).toBe('upper-sl');
     } finally {
       dispose();
     }
