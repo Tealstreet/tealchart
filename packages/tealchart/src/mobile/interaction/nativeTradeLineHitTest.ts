@@ -290,6 +290,7 @@ export function findNativeOrderDragZone(
 
 export function findNativeTradeLineActionZoneIndex({
   zones,
+  rows,
   resolvedPriceAxisTags,
   x,
   y,
@@ -332,6 +333,15 @@ export function findNativeTradeLineActionZoneIndex({
         bestDistance = distance;
       }
     }
+  }
+  if (best < 0) return -1;
+  // A short label's ✕ slop, or another order's TP/SL line, can reach over a neighbouring
+  // label stacked beside it. The label a tap would pick owns the touch: a control of any
+  // other line yields to it, so a tap on one order's text never cancels the next order.
+  const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
+  if (rowIndex >= 0) {
+    const row = rows[rowIndex];
+    if (row.objectType !== zones[best].objectType || row.objectId !== zones[best].objectId) return -1;
   }
   return best;
 }
