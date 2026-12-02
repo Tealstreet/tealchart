@@ -958,6 +958,16 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
       expect(findNativeTradeLineRow(touch(49))).toMatchObject({ objectType: 'position', objectId: 'pos' });
     });
 
+    it('drags only when a tap at the midpoint would pick the order too', () => {
+      // 49.5 is 9.5 from both centres, so the later (topmost) row wins the tap. Layout lists
+      // positions after orders ('order first'), so in practice the position wins and the
+      // drag is refused.
+      const tapped = findNativeTradeLineRow(touch(49.5));
+      const dragged = findNativeOrderDragZone(touch(49.5));
+      expect(tapped).toMatchObject(reversed ? { objectType: 'position' } : { objectType: 'order', objectId: 'buy' });
+      expect(dragged).toEqual(reversed ? null : expect.objectContaining({ objectId: 'buy' }));
+    });
+
     it('still drags the order from its own label edge', () => {
       expect(findNativeOrderDragZone(touch(50))).toMatchObject({ objectId: 'buy' });
       expect(findNativeTradeLineRow(touch(50))).toMatchObject({ objectType: 'order', objectId: 'buy' });

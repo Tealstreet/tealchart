@@ -270,16 +270,12 @@ export function findNativeOrderDragZoneIndex({
     }
   }
   if (best < 0) return -1;
-  // A different label nearer the finger (a position stacked on this order) owns the touch,
-  // as a tap there selects it, so no drag may move the order underneath.
+  // The label a tap or long-press here would pick owns the touch, ties included: when that is
+  // another label (a position stacked on this order), no drag may move the order underneath.
   const rowIndex = findNativeTradeLineRowIndex({ rows, resolvedPriceAxisTags, x, y, sharedViewport, frame, tradeLabelHeight });
   if (rowIndex >= 0) {
     const row = rows[rowIndex];
-    if (row.objectType !== 'order' || row.objectId !== zones[best].objectId) {
-      const rowPriceY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
-      const rowCenterY = getNativeTradeLabelCenterY(resolvedPriceAxisTags, row.objectType, row.objectId, rowPriceY);
-      if (Math.abs(y - rowCenterY) < bestDistance) return -1;
-    }
+    if (row.objectType !== 'order' || row.objectId !== zones[best].objectId) return -1;
   }
   return best;
 }
