@@ -155,13 +155,15 @@ export function createNativeCanvasTapGesture({
     }, 0);
   };
 
-  const resolveAt = (x: number, y: number) => {
+  // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
+  // first), so the target ignores it; the lift still refuses an action mid-bracket-drag.
+  const resolveAt = (x: number, y: number, atTouchDown = false) => {
     'worklet';
     const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
     return resolveNativeCanvasTap(
       { x, y },
       {
-        bracketDragActive: bracketDragActive.value,
+        bracketDragActive: atTouchDown ? false : bracketDragActive.value,
         chartInteractionEnabled,
         controlZones,
         resetViewVisible,
@@ -194,7 +196,7 @@ export function createNativeCanvasTapGesture({
     .onTouchesDown((event) => {
       const touch = event.allTouches[0];
       tradeLineTapTarget.value =
-        event.allTouches.length === 1 && touch ? tradeLineActionKey(resolveAt(touch.x, touch.y)) : '';
+        event.allTouches.length === 1 && touch ? tradeLineActionKey(resolveAt(touch.x, touch.y, true)) : '';
     })
     .onEnd((event, success) => {
       if (!success) return;
