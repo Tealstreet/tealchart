@@ -28,7 +28,7 @@ import {
   getNativeTradeLabelCenterY,
   isNativePriceAxisTagSourceSuppressedByBracketDrag,
   resolveNativePriceAxisTagCenters,
-  resolveNativeTradeLabelCenters,
+  resolveNativeTradeLabelLayout,
 } from './nativeTradeLineHitTest';
 
 const frame = createNativeChartFrameFromPanes({
@@ -871,14 +871,17 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     { objectId: 'sell', price: 52, x1: 50, x2: 80 },
     { objectId: 'buy', price: 48, x1: 50, x2: 80 },
   ];
-  const resolvedTradeLabels = [
-    { id: getNativeTradeLineTagId('order', 'sell'), originalY: 48, centerY: 40, height: 17 },
-    { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 59, height: 17 },
-  ];
+  const tradeLabelLayout = {
+    labels: [
+      { id: getNativeTradeLineTagId('order', 'sell'), originalY: 48, centerY: 40, height: 17 },
+      { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 59, height: 17 },
+    ],
+    staticPriceScale: null,
+  };
   const at = (x: number, y: number) => ({
     zones,
     rows,
-    resolvedTradeLabels,
+    tradeLabelLayout,
     x,
     y,
     sharedViewport,
@@ -900,7 +903,7 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
   });
 
   it('keeps hits on the price without a resolved stack', () => {
-    const { resolvedTradeLabels: _unused, ...unstacked } = at(60, 74);
+    const { tradeLabelLayout: _unused, ...unstacked } = at(60, 74);
     expect(findNativeTradeLineRow(unstacked)).toBeNull();
     expect(findNativeTradeLineRow({ ...unstacked, y: 50 })).toMatchObject({ objectId: 'buy' });
   });
@@ -1009,7 +1012,7 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     const touch = (y: number) => ({
       zones: [dragZones[1]],
       rows: reversed ? [...mixedRows].reverse() : mixedRows,
-      resolvedTradeLabels: mixedTags,
+      tradeLabelLayout: { labels: mixedTags, staticPriceScale: null },
       x: 60,
       y,
       sharedViewport,
@@ -1082,9 +1085,10 @@ describe('a trade label stays on its price when its tag gives way to last trade'
       bracketDragState: bracketDragState(),
       priceAxisTagHeight: 18,
     }),
-    labels: resolveNativeTradeLabelCenters({
+    labels: resolveNativeTradeLabelLayout({
       priceAxisTagSources: sources,
       sharedViewport: phoneViewport,
+      staticPriceScale: null,
       frame: phoneFrame,
       orderDragState: orderDragState(),
       tradeLabelHeight: 18,
@@ -1108,7 +1112,7 @@ describe('a trade label stays on its price when its tag gives way to last trade'
     const hit = (y: number) => ({
       zones,
       rows,
-      resolvedTradeLabels: labels,
+      tradeLabelLayout: labels,
       x: 210,
       y,
       sharedViewport: phoneViewport,
@@ -1132,13 +1136,14 @@ describe('a trade label stays on its price when its tag gives way to last trade'
 
   it('leaves a dragged order out of the label stack', () => {
     const sources = [order('upper', 59910.7), order('lower', 59910.6)];
-    const labels = resolveNativeTradeLabelCenters({
+    const labels = resolveNativeTradeLabelLayout({
       priceAxisTagSources: sources,
       sharedViewport: phoneViewport,
+      staticPriceScale: null,
       frame: phoneFrame,
       orderDragState: orderDragState('upper', 59950),
       tradeLabelHeight: 18,
-    });
+    }).labels;
     expect(labels.map((label) => label.id)).toEqual(['order:lower']);
     expect(labels[0].centerY).toBeCloseTo(priceToY(59910.6), 5);
   });
@@ -1190,9 +1195,10 @@ describe('a position label stays on its entry when indicator tags push its axis 
       bracketDragState: bracketDragState(),
       priceAxisTagHeight: 18,
     });
-    const labels = resolveNativeTradeLabelCenters({
+    const labels = resolveNativeTradeLabelLayout({
       priceAxisTagSources: sources,
       sharedViewport: phoneViewport,
+      staticPriceScale: null,
       frame: phoneFrame,
       orderDragState: orderDragState(),
       tradeLabelHeight: 18,
@@ -1201,14 +1207,14 @@ describe('a position label stays on its entry when indicator tags push its axis 
     const tagY = tags.find((tag) => tag.id === 'position:long')?.centerY ?? NaN;
     expect(tagY - priceY).toBeGreaterThan(9);
     // Indicator readouts and last trade never enter the label stack.
-    expect(labels.map((label) => label.id)).toEqual(['position:long']);
+    expect(labels.labels.map((label) => label.id)).toEqual(['position:long']);
     const labelY = getNativeTradeLabelCenterY(labels, 'position', 'long', priceY);
     expect(yToPrice(labelY)).toBeCloseTo(60372, 5);
 
     const rows: NativeTradeLineRow[] = [{ objectType: 'position', objectId: 'long', price: 60372, x1: 80, x2: 314 }];
     const hit = (y: number) => ({
       rows,
-      resolvedTradeLabels: labels,
+      tradeLabelLayout: labels,
       x: 120,
       y,
       sharedViewport: phoneViewport,
