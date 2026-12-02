@@ -1551,6 +1551,26 @@ describe('PriceLineManager dragged order label', () => {
       dispose();
     }
   });
+
+  // CodeRabbit on #1590: a host that renders the amend from inside onOrderMove rebuilt
+  // while the drag was still active, so the order never rejoined the stack.
+  it('restacks when the host renders the amend from inside onOrderMove', () => {
+    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
+      onOrderMove.mockImplementation(() => manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]));
+      drag('sell', 100, 102).end();
+      expect(onOrderMove).toHaveBeenCalledWith('sell', 102);
+      expect(labelCentre('sell')).toBeCloseTo(102, 0);
+      expect(labelCentre('buy')).toBeCloseTo(122, 0);
+
+      // Later position-only updates keep the stack.
+      manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]);
+      expect(labelCentre('buy')).toBeCloseTo(122, 0);
+    } finally {
+      dispose();
+    }
+  });
 });
 
 describe('PriceLineManager trade label beside a last-trade tag', () => {

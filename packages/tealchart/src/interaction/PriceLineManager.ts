@@ -962,8 +962,9 @@ export class PriceLineManager {
   }
 
   private render(): void {
-    // A rebuild never runs mid-drag, so this one carries the committed amend's price.
-    if (!this.activeDrag) this.unstackedOrderLineId = null;
+    // A rebuild never runs mid-drag (it would destroy the dragged node), so it carries the
+    // committed amend's price, even one the host renders from inside onOrderMove.
+    this.unstackedOrderLineId = null;
     this.resolveChartLabelOffsets();
     // Clear existing elements and cache
     this.group.destroyChildren();
