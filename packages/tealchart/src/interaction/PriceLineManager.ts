@@ -1081,14 +1081,19 @@ export class PriceLineManager {
     const slots = this.tradeLabelSlots.filter(
       (candidate) => x >= candidate.left && x < candidate.right && y >= candidate.top && y < candidate.bottom,
     );
-    // A floating label's target drawn above the slot, or under a bare box, takes the press.
-    const unstacked = this.findUnstackedTradeLabelTargetAt(x, y);
-    if (unstacked && slots.length > 0) {
-      const slotZIndex = this.cachedLineGroups.get(slots[0].lineId)?.zIndex() ?? -1;
-      if (!slots.some((slot) => slot.target) || unstacked.zIndex > slotZIndex) return unstacked.lineId;
+    // A press hits the topmost target, and a box takes none: a short label's ✕ reaches into a
+    // taller neighbour's box up to their halfway point. A floating label's target drawn above
+    // every stacked target there, or over bare boxes, takes the press.
+    let stacked: { lineId: string; zIndex: number } | null = null;
+    for (const slot of slots) {
+      if (!slot.target) continue;
+      const zIndex = this.cachedLineGroups.get(slot.lineId)?.zIndex() ?? -1;
+      if (!stacked || zIndex > stacked.zIndex) stacked = { lineId: slot.lineId, zIndex };
     }
+    const unstacked = this.findUnstackedTradeLabelTargetAt(x, y);
+    if (unstacked && (!stacked || unstacked.zIndex > stacked.zIndex)) return unstacked.lineId;
+    if (stacked) return stacked.lineId;
     if (slots.length > 0) return slots[0].lineId;
-    if (unstacked) return unstacked.lineId;
 
     type Hit = { distance: number; lineId: string; zIndex: number };
     let nearestLabel: Hit | null = null;
