@@ -1552,6 +1552,35 @@ describe('PriceLineManager dragged order label', () => {
     }
   });
 
+  // Codex review of #1590: a second drag before the first amend's rebuild replaced the
+  // first order's hold, restacking it from its old price while it sat at its drop price.
+  it('holds every committed order on its drop price through later drags until the rebuild', () => {
+    const { manager, labelCentre, drag, dispose } = harness();
+    try {
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104), draggableOrder('far', 400)]);
+      drag('buy', 120, 220).end();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+
+      const second = drag('far', 400, 500);
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+      second.end();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+
+      drag('sell', 100, 140);
+      manager.cancelDrag();
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('sell')).toBeCloseTo(100, 0);
+
+      // The rebuild carries both amends and restacks everything.
+      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 204), draggableOrder('far', 500)]);
+      expect(labelCentre('buy')).toBeCloseTo(204, 0);
+      expect(labelCentre('far')).toBeCloseTo(500, 0);
+    } finally {
+      dispose();
+    }
+  });
+
   // CodeRabbit on #1590: a host that renders the amend from inside onOrderMove rebuilt
   // while the drag was still active, so the order never rejoined the stack.
   it('restacks when the host renders the amend from inside onOrderMove', () => {

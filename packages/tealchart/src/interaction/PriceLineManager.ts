@@ -367,8 +367,8 @@ export class PriceLineManager {
   private touchTargetReach = new Map<string, { up: number; down: number }>();
   /** The band each trade label owns: its 44 px controls' reach, and never less than the label itself. */
   private tradeLabelSlots: Array<{ lineId: string; left: number; right: number; top: number; bottom: number }> = [];
-  /** A dragged order follows its line out of the label stack, until the next rebuild takes the amend. */
-  private unstackedOrderLineId: string | null = null;
+  /** Dragged orders follow their lines out of the label stack, until the next rebuild takes their amends. */
+  private unstackedOrderLineIds = new Set<string>();
   private crosshair: CrosshairState = { x: 0, y: 0, visible: false, color: '#787b86' };
 
   // Drag state
@@ -644,7 +644,7 @@ export class PriceLineManager {
     }
     activeDrag.onCancel?.();
     this.activeDrag = null;
-    if (activeDrag.type === 'order') this.setUnstackedOrderLine(null);
+    if (activeDrag.type === 'order') this.restackOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
   }
@@ -852,7 +852,7 @@ export class PriceLineManager {
     const priceAxisLabelX = this.options.width - margins.right;
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
-      if (bound.floatingLabel || bound.lineId === this.unstackedOrderLineId) continue;
+      if (bound.floatingLabel || this.unstackedOrderLineIds.has(bound.lineId)) continue;
       const lineY = priceToY(bound.price);
       if (!Number.isFinite(lineY)) continue;
       const { chartLabelX, chartLabelWidth } = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
@@ -951,9 +951,19 @@ export class PriceLineManager {
     return this.chartLabelOffsets.get(lineId) ?? 0;
   }
 
-  /** Takes an order out of the label stack, or puts it back (null), and moves every cached label to match. */
-  private setUnstackedOrderLine(lineId: string | null): void {
-    this.unstackedOrderLineId = lineId;
+  /** Takes a dragged order out of the label stack, and moves every cached label to match. */
+  private unstackOrderLine(lineId: string): void {
+    this.unstackedOrderLineIds.add(lineId);
+    this.applyChartLabelOffsets();
+  }
+
+  /** Puts back an order whose drag ended where it began. A committed one waits for the rebuild. */
+  private restackOrderLine(lineId: string): void {
+    this.unstackedOrderLineIds.delete(lineId);
+    this.applyChartLabelOffsets();
+  }
+
+  private applyChartLabelOffsets(): void {
     this.resolveChartLabelOffsets();
     for (const [groupLineId, group] of this.cachedLineGroups) {
       const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
@@ -962,9 +972,9 @@ export class PriceLineManager {
   }
 
   private render(): void {
-    // A rebuild never runs mid-drag (it would destroy the dragged node), so it carries the
+    // A rebuild never runs mid-drag (it would destroy the dragged node), so it carries every
     // committed amend's price, even one the host renders from inside onOrderMove.
-    this.unstackedOrderLineId = null;
+    this.unstackedOrderLineIds.clear();
     this.resolveChartLabelOffsets();
     // Clear existing elements and cache
     this.group.destroyChildren();
@@ -1589,7 +1599,7 @@ export class PriceLineManager {
           originalPrice: currentBound.price,
         };
         this.dragCancelled = false;
-        this.setUnstackedOrderLine(currentBound.lineId);
+        this.unstackOrderLine(currentBound.lineId);
         this.selectLine(currentBound.lineId);
         this.applyFloatingLineOrder();
         this.options.onCursorChange?.('grabbing');
@@ -1649,7 +1659,7 @@ export class PriceLineManager {
         }
         this.dragCancelled = false;
         this.activeDrag = null;
-        if (!committed) this.setUnstackedOrderLine(null);
+        if (!committed) this.restackOrderLine(currentBound.lineId);
         this.layer.batchDraw();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it

@@ -1851,9 +1851,10 @@ back as a direct child of a plain `GestureDetector`.
   a line's full-width hover row and TP/SL drag band (hover can promote a bracket above the labels). Line strokes
   do not listen, and hover/context menu give a label under the pointer precedence over any line. Otherwise one
   order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
-  `resolveNativeTradeLabelCenters`. The line itself stays on its price. A dragged order leaves the stack on both
-  runtimes: web's `setUnstackedOrderLine` restacks the others at dragstart and puts it back on cancel, or at the
-  rebuild that carries a committed amend (TEAL-221).
+  `resolveNativeTradeLabelCenters`. The line itself stays on its price.
+- A dragged order leaves the trade-label stack on both runtimes. Web's `unstackOrderLine` restacks the others at
+  dragstart; a cancel or a release where it began puts it back, and a committed drop stays out until the next
+  rebuild carries its amend, through any later drags (TEAL-221).
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.
