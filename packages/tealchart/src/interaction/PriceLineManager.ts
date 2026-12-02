@@ -966,7 +966,9 @@ export class PriceLineManager {
   }
 
   private findTradingLineAtPoint(x: number, y: number): string | null {
-    let nearest: { distance: number; lineId: string; zIndex: number } | null = null;
+    type Hit = { distance: number; lineId: string; zIndex: number };
+    let nearestLabel: Hit | null = null;
+    let nearestLine: Hit | null = null;
 
     for (const bound of this.labelBounds) {
       if ((bound.type !== 'order' && bound.type !== 'position') || !bound.chartLabel?.segments.length) continue;
@@ -996,17 +998,18 @@ export class PriceLineManager {
       const onLabel = x >= chartLabelX && x <= chartLabelX + chartLabelWidth && inRect(labelHitRect);
       if (!onLine && !onLabel) continue;
 
-      const distance = Math.min(
-        onLine ? Math.abs(y - lineY) : Infinity,
-        onLabel ? Math.abs(y - labelCenterY) : Infinity,
-      );
-      const zIndex = group?.zIndex() ?? -1;
-      if (!nearest || distance < nearest.distance || (distance === nearest.distance && zIndex > nearest.zIndex)) {
-        nearest = { distance, lineId: bound.lineId, zIndex };
+      // A label under the pointer owns it over any line band, as its controls do: a
+      // nearer foreign line opened the menu for the order stacked beside the label.
+      const distance = onLabel ? Math.abs(y - labelCenterY) : Math.abs(y - lineY);
+      const candidate = { distance, lineId: bound.lineId, zIndex: group?.zIndex() ?? -1 };
+      const best = onLabel ? nearestLabel : nearestLine;
+      if (!best || distance < best.distance || (distance === best.distance && candidate.zIndex > best.zIndex)) {
+        if (onLabel) nearestLabel = candidate;
+        else nearestLine = candidate;
       }
     }
 
-    return nearest?.lineId ?? null;
+    return (nearestLabel ?? nearestLine)?.lineId ?? null;
   }
 
   private resolveTradingLineChartLabelLayout(
@@ -1151,6 +1154,9 @@ export class PriceLineManager {
             stroke: bound.color,
             strokeWidth: bound.lineWidth || 1,
             dash: lineDash,
+            // Drawn only: the hit rects own every touch, and a stroke over a stacked
+            // label would swallow its controls.
+            listening: false,
           }),
         );
       }
@@ -1193,6 +1199,8 @@ export class PriceLineManager {
     });
     hitRect.setAttr('tealchartCursor', 'pointer');
     hitRect.dragDistance(0);
+    // Hover can promote the bracket above the trade labels, so the tier alone does not keep it off them.
+    this.yieldLineHitToOtherLabels(hitRect, bracketOf.lineId);
     const originalX = hitRect.x();
     const originalY = hitRect.y();
     const parentBound = () => {
@@ -1419,6 +1427,7 @@ export class PriceLineManager {
             stroke: bound.color,
             strokeWidth: bound.lineWidth || 1,
             dash: lineDash,
+            listening: false,
           }),
         );
       }
@@ -1433,6 +1442,7 @@ export class PriceLineManager {
             stroke: bound.color,
             strokeWidth: bound.lineWidth || 1,
             dash: lineDash,
+            listening: false,
           }),
         );
       }
@@ -1978,6 +1988,7 @@ export class PriceLineManager {
           stroke: bound.color,
           strokeWidth: bound.lineWidth || 1,
           dash: lineDash,
+          listening: false,
         }),
       );
     }

@@ -87,6 +87,16 @@ function createContainer(): HTMLDivElement {
   return container;
 }
 
+/** An x right of every listed line's chart label, where only the lines themselves are. */
+function offLabelsX(groups: Map<string, Konva.Group>, lineIds: string[]): number {
+  const rights = lineIds.map((lineId) => {
+    const labelGroup = groups.get(lineId)!.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+    const box = labelGroup.getClientRect();
+    return box.x + box.width;
+  });
+  return Math.max(...rights) + 8;
+}
+
 function makePositionBound(price: number): PriceLineLabelBounds {
   return {
     lineId: 'position-1',
@@ -1026,7 +1036,9 @@ describe('PriceLineManager trade line draw order', () => {
       groups = render();
       above(groups, ids[0], ids[1]);
 
-      expect(manager.updateHoverAt(400, 305)).toBe('passive');
+      // Off both labels, on the lines, so the painted order decides (a label under the
+      // pointer owns it outright).
+      expect(manager.updateHoverAt(offLabelsX(groups, ids), 305)).toBe('passive');
       above(groups, ids[1], ids[0]);
       manager.clearHover();
       above(groups, ids[0], ids[1]);
@@ -1096,9 +1108,9 @@ describe('PriceLineManager trade line draw order', () => {
 
     try {
       render();
-      const averageRect = groups.get(averageId)!.getAttr('contentRefs').segmentRects[0] as Konva.Rect;
-      const entryRect = groups.get(entryId)!.getAttr('contentRefs').segmentRects[0] as Konva.Rect;
-      const x = Math.max(averageRect.x(), entryRect.x()) + 4;
+      // Off both labels, on the lines, so the painted order decides (a label under the
+      // pointer owns it outright).
+      const x = offLabelsX(groups, [averageId, entryId]);
       above(averageId, entryId);
       expect(manager.updateHoverAt(x, 300)).toBe('passive');
       above(averageId, entryId);
@@ -1629,19 +1641,20 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     borderColor: '#000',
   } as never;
 
+  const order = (lineId: string, price: number, extra: Partial<PriceLineLabelBounds> = {}): PriceLineLabelBounds => {
+    const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100, ...extra };
+    bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+    return bound;
+  };
+
   // Codex review of #1588: buys at 294 and 306 either side of last trade stack their
   // labels at 294 and 314. The lower order's 44 px ✕ and then its full-width hover row
   // lay over the upper label, so a click on the upper ✕ cancelled the lower order, or nothing.
   function quotes(lowerPrice = 306): PriceLineLabelBounds[] {
-    const order = (lineId: string, price: number): PriceLineLabelBounds => {
-      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100 };
-      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
-      return bound;
-    };
     return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
   }
 
-  it('sends each ✕ click to its own order, on full renders and the fast path', () => {
+  function harness() {
     installRasterCanvas();
     const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
     const layer = new Konva.Layer();
@@ -1657,23 +1670,38 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       onOrderCancel,
     });
     const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
-    const iconCenter = (lineId: string) => {
-      const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
-      const box = icon.getClientRect();
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    return {
+      manager,
+      groups,
+      render: (bounds: PriceLineLabelBounds[]) => {
+        manager.update(bounds);
+        layer.draw();
+      },
+      iconCenter: (lineId: string) => {
+        const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+        const box = icon.getClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      },
+      owner: (point: { x: number; y: number }) => {
+        const shape = stage.getIntersection(point);
+        return [...groups()].find(([, group]) => shape && group.isAncestorOf(shape))?.[0] ?? null;
+      },
+      click: (point: { x: number; y: number }) => {
+        onOrderCancel.mockClear();
+        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        return onOrderCancel.mock.calls.map(([lineId]) => lineId);
+      },
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
     };
-    const owner = (point: { x: number; y: number }) => {
-      const shape = stage.getIntersection(point);
-      return [...groups()].find(([, group]) => shape && group.isAncestorOf(shape))?.[0] ?? null;
-    };
-    const click = (point: { x: number; y: number }) => {
-      onOrderCancel.mockClear();
-      stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
-      return onOrderCancel.mock.calls.map(([lineId]) => lineId);
-    };
+  }
+
+  it('sends each ✕ click to its own order, on full renders and the fast path', () => {
+    const { render, iconCenter, owner, click, dispose } = harness();
     try {
-      manager.update(quotes());
-      layer.draw();
+      render(quotes());
       expect(iconCenter('upper').y).toBeCloseTo(294, 0);
       expect(iconCenter('lower').y).toBeCloseTo(314, 0);
       expect(click(iconCenter('upper'))).toEqual(['upper']);
@@ -1685,16 +1713,65 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       expect(owner({ x: 400, y: 307 })).toBe('lower');
 
       // Restacked on the fast path: far apart, each ✕ still answers for its own order.
-      manager.update(quotes(400));
-      layer.draw();
+      render(quotes(400));
       expect(click(iconCenter('upper'))).toEqual(['upper']);
       expect(click(iconCenter('lower'))).toEqual(['lower']);
-      manager.update(quotes());
-      layer.draw();
+      render(quotes());
       expect(click(iconCenter('upper'))).toEqual(['upper']);
     } finally {
-      manager.dispose();
-      stage.destroy();
+      dispose();
+    }
+  });
+
+  it('gives hover and the order menu to the label under the pointer, not a nearer foreign line', () => {
+    const { manager, render, dispose } = harness();
+    try {
+      render(quotes());
+      // y=302 is inside the upper label (285-303) but 4 px from the lower order's line.
+      expect(manager.getOrderLineIdAtPoint(29, 302)).toBe('upper');
+      expect(manager.getOrderLineIdAtPoint(400, 306)).toBe('lower');
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps a promoted TP/SL line band off another order's label", () => {
+    const { groups, render, iconCenter, click, dispose } = harness();
+    try {
+      const tp: PriceLineLabelBounds = {
+        lineId: 'upper-tp',
+        price: 320,
+        originalY: 320,
+        adjustedY: 320,
+        width: 60,
+        height: 18,
+        color: '#12c48b',
+        label: { primaryText: '320', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'upper', bracketType: 'tp' },
+      };
+      render([...quotes(), tp]);
+      // Hover promotion can lift the bracket above every trade label.
+      groups().get('upper-tp')!.moveToTop();
+      groups().get('upper-tp')!.getLayer()!.draw();
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("never lets a line's drawn stroke swallow another label's ✕", () => {
+    const { render, iconCenter, click, dispose } = harness();
+    try {
+      // The upper label sits at the right; the lower order's thick line runs under its ✕.
+      render([order('upper', 294, { lineLength: 10 }), order('lower', 295, { lineWidth: 3 })]);
+      const target = iconCenter('upper');
+      expect(target.x).toBeGreaterThan(400);
+      expect(click(target)).toEqual(['upper']);
+    } finally {
+      dispose();
     }
   });
 });
