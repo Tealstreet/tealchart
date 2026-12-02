@@ -129,7 +129,7 @@ export interface NativeChartGestureRuntimeInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
   viewportGestureOwner: NativeViewportGestureOwnerState;
 }
 
@@ -227,7 +227,7 @@ export function useNativeChartGestureRuntime({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedPriceAxisTags,
+  resolvedTradeLabels,
   viewportGestureOwner,
 }: NativeChartGestureRuntimeInput): NativeChartGestureRuntime {
   const stableBeginNativeViewportInteraction = useLatestNativeCallback(beginNativeViewportInteraction);
@@ -316,7 +316,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
       viewportGestureOwner,
     });
   }, [
@@ -339,7 +339,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
     viewportGestureOwner,
   ]);
 
@@ -369,7 +369,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     bracketDragActive,
@@ -392,7 +392,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   const canvasTapGesture = useMemo<GestureType>(() => {
@@ -421,7 +421,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     bracketDragActive,
@@ -447,7 +447,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   const crosshairPanGesture = useMemo<GestureType>(() => {
@@ -463,7 +463,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     controlZones,
@@ -477,7 +477,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   const crosshairLongPressGesture = useMemo<GestureType>(() => {
@@ -493,7 +493,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     controlZones,
@@ -507,7 +507,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   // Shared by the order drag and the menu double-tap: the drag never commits on a line it names.
@@ -527,7 +527,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     stableBeginOrderMove,
@@ -543,7 +543,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
     orderLineMenuTapClaim,
   ]);
 
@@ -562,7 +562,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     chartInteractionFrame,
@@ -576,7 +576,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   const orderLineMenuDoubleTapObjectId = useSharedValue('');
@@ -597,7 +597,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     chartInteractionFrame,
@@ -613,7 +613,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   const chartAxisPinchGesture = useMemo<GestureType>(() => {
@@ -637,7 +637,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
       viewportGestureOwner,
     });
   }, [
@@ -660,7 +660,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
     viewportGestureOwner,
   ]);
 
@@ -678,7 +678,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
-      resolvedPriceAxisTags,
+      resolvedTradeLabels,
     });
   }, [
     bracketDragInteractionState,
@@ -693,7 +693,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedPriceAxisTags,
+    resolvedTradeLabels,
   ]);
 
   const selectedDrawingActionTapGesture = useMemo<GestureType>(() => {

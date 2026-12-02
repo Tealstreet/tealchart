@@ -2,6 +2,9 @@
 
 import type { PriceLineLabelBounds } from '../types';
 
+import type { Canvas } from '@napi-rs/canvas';
+
+import { createCanvas } from '@napi-rs/canvas';
 import Konva from 'konva';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -82,6 +85,16 @@ function createContainer(): HTMLDivElement {
   });
   document.body.appendChild(container);
   return container;
+}
+
+/** An x right of every listed line's chart label, where only the lines themselves are. */
+function offLabelsX(groups: Map<string, Konva.Group>, lineIds: string[]): number {
+  const rights = lineIds.map((lineId) => {
+    const labelGroup = groups.get(lineId)!.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+    const box = labelGroup.getClientRect();
+    return box.x + box.width;
+  });
+  return Math.max(...rights) + 8;
 }
 
 function makePositionBound(price: number): PriceLineLabelBounds {
@@ -1023,7 +1036,9 @@ describe('PriceLineManager trade line draw order', () => {
       groups = render();
       above(groups, ids[0], ids[1]);
 
-      expect(manager.updateHoverAt(400, 305)).toBe('passive');
+      // Off both labels, on the lines, so the painted order decides (a label under the
+      // pointer owns it outright).
+      expect(manager.updateHoverAt(offLabelsX(groups, ids), 305)).toBe('passive');
       above(groups, ids[1], ids[0]);
       manager.clearHover();
       above(groups, ids[0], ids[1]);
@@ -1093,9 +1108,9 @@ describe('PriceLineManager trade line draw order', () => {
 
     try {
       render();
-      const averageRect = groups.get(averageId)!.getAttr('contentRefs').segmentRects[0] as Konva.Rect;
-      const entryRect = groups.get(entryId)!.getAttr('contentRefs').segmentRects[0] as Konva.Rect;
-      const x = Math.max(averageRect.x(), entryRect.x()) + 4;
+      // Off both labels, on the lines, so the painted order decides (a label under the
+      // pointer owns it outright).
+      const x = offLabelsX(groups, [averageId, entryId]);
       above(averageId, entryId);
       expect(manager.updateHoverAt(x, 300)).toBe('passive');
       above(averageId, entryId);
@@ -1335,15 +1350,19 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
     borderColor: '#000',
   } as never;
 
-  function stackedOrders(lowerAdjustedY: number): PriceLineLabelBounds[] {
+  function stackedOrders(lowerAdjustedY: number, lowerPrice = 104): PriceLineLabelBounds[] {
     const order = (lineId: string, price: number, adjustedY: number): PriceLineLabelBounds => {
       const bound = { ...makeOrderBound(price), lineId, adjustedY, height: 17, lineLength: 100 };
       bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
       return bound;
     };
     // Two quotes four pixels apart, after the axis-tag de-overlap pushed their tags apart.
-    return [order('sell', 100, 91), order('buy', 104, lowerAdjustedY)];
+    return [order('sell', 100, 91), order('buy', lowerPrice, lowerAdjustedY)];
   }
+
+  // The 18 pt labels stack 20 pt apart, as native's do.
+  const SELL_Y = 100;
+  const BUY_Y = 120;
 
   function labelRect(group: Konva.Group): { top: number; bottom: number } {
     const rect = group.findOne(
@@ -1353,7 +1372,7 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
     return { top: y, bottom: y + height };
   }
 
-  it('draws each label at its tag offset, so neither covers the other or its cancel button', () => {
+  it('stacks the two labels against each other, so neither covers the other or its cancel button', () => {
     stubCanvasContext();
     const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
     const layer = new Konva.Layer();
@@ -1374,8 +1393,8 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
       const sell = labelRect(groups.get('sell')!);
       const buy = labelRect(groups.get('buy')!);
       expect(sell.bottom).toBeLessThanOrEqual(buy.top);
-      expect((sell.top + sell.bottom) / 2).toBeCloseTo(91, 0);
-      expect((buy.top + buy.bottom) / 2).toBeCloseTo(110, 0);
+      expect((sell.top + sell.bottom) / 2).toBeCloseTo(SELL_Y, 0);
+      expect((buy.top + buy.bottom) / 2).toBeCloseTo(BUY_Y, 0);
 
       // Each cancel button sits on its own label, clear of the other label.
       const cancelCenterY = (lineId: string) => {
@@ -1383,17 +1402,460 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
         const box = icon.getClientRect();
         return box.y + box.height / 2;
       };
-      expect(cancelCenterY('sell')).toBeCloseTo(91, 0);
-      expect(cancelCenterY('buy')).toBeCloseTo(110, 0);
+      expect(cancelCenterY('sell')).toBeCloseTo(SELL_Y, 0);
+      expect(cancelCenterY('buy')).toBeCloseTo(BUY_Y, 0);
       expect(cancelCenterY('buy')).toBeGreaterThan(sell.bottom);
-      expect(manager.getOrderLineIdAtPoint(300, 110)).toBe('buy');
-      expect(manager.getOrderLineIdAtPoint(300, 88)).toBe('sell');
+      expect(manager.getOrderLineIdAtPoint(40, BUY_Y)).toBe('buy');
+      expect(manager.getOrderLineIdAtPoint(40, SELL_Y - 3)).toBe('sell');
 
-      // A de-overlap change alone moves the cached label with its tag.
-      manager.update(stackedOrders(120));
-      expect(groups.get('buy')).toBeDefined();
-      const moved = labelRect((manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('buy')!);
-      expect((moved.top + moved.bottom) / 2).toBeCloseTo(120, 0);
+      // The labels follow their own stack, not the axis tags: a tag de-overlap
+      // change alone leaves them where they are.
+      manager.update(stackedOrders(130));
+      const centre = (lineId: string) => {
+        const rect = labelRect((manager as unknown as PriceLineManagerProbe).cachedLineGroups.get(lineId)!);
+        return (rect.top + rect.bottom) / 2;
+      };
+      expect(centre('buy')).toBeCloseTo(BUY_Y, 0);
+
+      // Once the prices move apart the labels sit on them again, on the cached fast path.
+      manager.update(stackedOrders(150, 150));
+      expect(centre('sell')).toBeCloseTo(100, 0);
+      expect(centre('buy')).toBeCloseTo(150, 0);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
+
+describe('PriceLineManager trade label beside a last-trade tag', () => {
+  // A resting buy one tick under last trade. Its axis tag gives way under the
+  // fixed two-line last-trade tag; its label used to ride that offset and read
+  // as an order well under the market.
+  function lastTradeAndOrder(): PriceLineLabelBounds[] {
+    const lastTrade = { ...makeLastTradeBound(300), height: 30, adjustedY: 300 };
+    const order = { ...makeOrderBound(301), height: 17, adjustedY: 300 + 15 + 2 + 8.5, lineLength: 100 };
+    return [lastTrade, order];
+  }
+
+  function labelCenterY(group: Konva.Group): number {
+    const rect = group.findOne(
+      (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3',
+    ) as Konva.Rect;
+    const { y, height } = rect.getClientRect();
+    return y + height / 2;
+  }
+
+  function setup() {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    return {
+      manager,
+      groups,
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  it('keeps the label and its hits on the order price while the axis tag stacks', () => {
+    const { manager, groups, dispose } = setup();
+    try {
+      manager.update(lastTradeAndOrder());
+      expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
+      expect(manager.getOrderLineIdAtPoint(300, 301)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(300, 325.5)).toBeNull();
+
+      // The cached fast path keeps it there too.
+      manager.update(lastTradeAndOrder());
+      expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe('PriceLineManager trade labels above an indicator pane', () => {
+  it('keeps a stacked label inside the main pane, on full renders and the fast path', () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      getMainPaneBand: () => ({ top: 0, bottom: 300 }),
+    });
+    const orders = (): PriceLineLabelBounds[] => [
+      { ...makeOrderBound(290), lineId: 'upper', lineLength: 100 },
+      { ...makeOrderBound(294), lineId: 'lower', lineLength: 100 },
+    ];
+    const labelBottom = (lineId: string) => {
+      const rect = (manager as unknown as PriceLineManagerProbe).cachedLineGroups
+        .get(lineId)!
+        .findOne((node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3') as Konva.Rect;
+      const { y, height } = rect.getClientRect();
+      return y + height;
+    };
+    try {
+      manager.update(orders());
+      expect(labelBottom('lower')).toBeLessThanOrEqual(301);
+      manager.update(orders());
+      expect(labelBottom('lower')).toBeLessThanOrEqual(301);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
+
+describe('PriceLineManager stacked label controls', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  // Codex review of #1588: two buys either side of last trade stack 20 px apart, inside
+  // a 44 px control, and a click on the upper ✕ cancelled the lower order.
+  function quotes(lowerPrice = 306): PriceLineLabelBounds[] {
+    const order = (lineId: string, price: number): PriceLineLabelBounds => {
+      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100 };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    };
+    return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
+  }
+
+  /** The vertical span a 44 px control actually takes clicks in, from its hit function. */
+  function hitSpan(target: Konva.Rect): { top: number; bottom: number } {
+    const absoluteTop = target.getAbsolutePosition().y;
+    let span = { top: absoluteTop, bottom: absoluteTop + target.height() };
+    const context = {
+      beginPath: () => {},
+      closePath: () => {},
+      fillStrokeShape: () => {},
+      rect: (_x: number, y: number, _width: number, height: number) => {
+        const top = target.getAbsolutePosition().y + y;
+        span = { top, bottom: top + height };
+      },
+    };
+    target.hitFunc()?.call(target, context as never, target);
+    return span;
+  }
+
+  function cancelTarget(group: Konva.Group): Konva.Rect {
+    return group.findOne(
+      (node: Konva.Node) => node instanceof Konva.Rect && node.height() === 44 && node.width() < 40,
+    ) as Konva.Rect;
+  }
+
+  it("never lets one label's ✕ take clicks on its neighbour's", () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const iconCenterY = (lineId: string) => {
+      const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+      const box = icon.getClientRect();
+      return box.y + box.height / 2;
+    };
+    try {
+      manager.update(quotes());
+      const upper = hitSpan(cancelTarget(groups().get('upper')!));
+      const lower = hitSpan(cancelTarget(groups().get('lower')!));
+      expect(upper.bottom).toBeLessThanOrEqual(lower.top);
+      expect(iconCenterY('upper')).toBeGreaterThan(upper.top);
+      expect(iconCenterY('upper')).toBeLessThan(upper.bottom);
+      expect(iconCenterY('lower')).toBeGreaterThan(lower.top);
+      expect(iconCenterY('lower')).toBeLessThan(lower.bottom);
+      // Off the stack the control keeps its full 44 px.
+      expect(upper.bottom - upper.top).toBeLessThan(44);
+      expect(upper.top).toBeCloseTo(294 - 22, 0);
+
+      // The fast path restacks: apart again, both get the full 44 px back.
+      manager.update(quotes(400));
+      const apart = hitSpan(cancelTarget(groups().get('lower')!));
+      expect(apart.bottom - apart.top).toBeCloseTo(44, 5);
+      expect(hitSpan(cancelTarget(groups().get('upper')!)).bottom).toBeCloseTo(294 + 22, 0);
+    } finally {
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+});
+
+/** Real raster contexts, so Konva's hit canvas answers which shape owns a point. */
+function installRasterCanvas(): void {
+  const backing = new WeakMap<HTMLCanvasElement, Canvas>();
+  for (const dimension of ['width', 'height'] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, dimension)!;
+    vi.spyOn(HTMLCanvasElement.prototype, dimension, 'set').mockImplementation(function (
+      this: HTMLCanvasElement,
+      value: number,
+    ) {
+      descriptor.set!.call(this, value);
+      const raster = backing.get(this);
+      if (raster) raster[dimension] = this[dimension];
+    });
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    if (!backing.has(this)) backing.set(this, createCanvas(this.width || 1, this.height || 1));
+    return backing.get(this)!.getContext('2d') as unknown as CanvasRenderingContext2D;
+  } as unknown as HTMLCanvasElement['getContext']);
+}
+
+describe('PriceLineManager stacked label clicks through the hit canvas', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  const order = (lineId: string, price: number, extra: Partial<PriceLineLabelBounds> = {}): PriceLineLabelBounds => {
+    const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100, ...extra };
+    bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+    return bound;
+  };
+
+  // Codex review of #1588: buys at 294 and 306 either side of last trade stack their
+  // labels at 294 and 314. The lower order's 44 px ✕ and then its full-width hover row
+  // lay over the upper label, so a click on the upper ✕ cancelled the lower order, or nothing.
+  function quotes(lowerPrice = 306): PriceLineLabelBounds[] {
+    return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
+  }
+
+  function harness() {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderCancel,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    return {
+      manager,
+      groups,
+      render: (bounds: PriceLineLabelBounds[]) => {
+        manager.update(bounds);
+        layer.draw();
+      },
+      iconCenter: (lineId: string) => {
+        const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+        const box = icon.getClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      },
+      owner: (point: { x: number; y: number }) => {
+        const shape = stage.getIntersection(point);
+        return [...groups()].find(([, group]) => shape && group.isAncestorOf(shape))?.[0] ?? null;
+      },
+      click: (point: { x: number; y: number }) => {
+        onOrderCancel.mockClear();
+        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        return onOrderCancel.mock.calls.map(([lineId]) => lineId);
+      },
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  it('sends each ✕ click to its own order, on full renders and the fast path', () => {
+    const { render, iconCenter, owner, click, dispose } = harness();
+    try {
+      render(quotes());
+      expect(iconCenter('upper').y).toBeCloseTo(294, 0);
+      expect(iconCenter('lower').y).toBeCloseTo(314, 0);
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+      // The upper label's body and the space just under it belong to the upper order too.
+      expect(owner({ x: 20, y: 294 })).toBe('upper');
+      expect(owner({ x: 20, y: 302 })).toBe('upper');
+      // The lower line keeps its hover row along its own price, clear of the upper label.
+      expect(owner({ x: 400, y: 307 })).toBe('lower');
+
+      // Restacked on the fast path: far apart, each ✕ still answers for its own order.
+      render(quotes(400));
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+      render(quotes());
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('gives hover and the order menu to the label under the pointer, not a nearer foreign line', () => {
+    const { manager, render, dispose } = harness();
+    try {
+      render(quotes());
+      // y=302 is inside the upper label (285-303) but 4 px from the lower order's line.
+      expect(manager.getOrderLineIdAtPoint(29, 302)).toBe('upper');
+      expect(manager.getOrderLineIdAtPoint(400, 306)).toBe('lower');
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps a promoted TP/SL line band off another order's label", () => {
+    const { groups, render, iconCenter, click, dispose } = harness();
+    try {
+      const tp: PriceLineLabelBounds = {
+        lineId: 'upper-tp',
+        price: 320,
+        originalY: 320,
+        adjustedY: 320,
+        width: 60,
+        height: 18,
+        color: '#12c48b',
+        label: { primaryText: '320', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'upper', bracketType: 'tp' },
+      };
+      render([...quotes(), tp]);
+      // Hover promotion can lift the bracket above every trade label.
+      groups().get('upper-tp')!.moveToTop();
+      groups().get('upper-tp')!.getLayer()!.draw();
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Claude re-check of b4adada5: precedence came from the pointer-biased rect, 20 px
+  // above each label, so a point on another order's line opened this order's menu.
+  it("gives the line, not a label below it, the strip above that label", () => {
+    const { manager, render, dispose } = harness();
+    try {
+      render([order('other', 296, { lineLength: 10 }), order('lower', 314)]);
+      for (const y of [294, 298, 302]) expect(manager.getOrderLineIdAtPoint(40, y)).toBe('other');
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps a TP/SL line draggable along its length beside another order's label", () => {
+    const { groups, render, owner, dispose } = harness();
+    try {
+      const sl: PriceLineLabelBounds = {
+        lineId: 'upper-sl',
+        price: 315,
+        originalY: 315,
+        adjustedY: 315,
+        width: 60,
+        height: 18,
+        color: '#e5484d',
+        label: { primaryText: '315', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'upper', bracketType: 'sl' },
+      };
+      render([order('upper', 200), order('lower', 300), sl]);
+      groups().get('upper-sl')!.moveToTop();
+      groups().get('upper-sl')!.getLayer()!.draw();
+      expect(owner({ x: 600, y: 315 })).toBe('upper-sl');
+      expect(owner({ x: 120, y: 315 })).toBe('upper-sl');
+    } finally {
+      dispose();
+    }
+  });
+
+  it("never lets a line's drawn stroke swallow another label's ✕", () => {
+    const { render, iconCenter, click, dispose } = harness();
+    try {
+      // The upper label sits at the right; the lower order's thick line runs under its ✕.
+      render([order('upper', 294, { lineLength: 10 }), order('lower', 295, { lineWidth: 3 })]);
+      const target = iconCenter('upper');
+      expect(target.x).toBeGreaterThan(400);
+      expect(click(target)).toEqual(['upper']);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe('PriceLineManager position label beside indicator readouts', () => {
+  // Sam's chart (OTA v27): Long 0.966 at 60,372.0 with a Bollinger basis readout at
+  // 60,394.8 and last trade at 60,459.3 just above. The host's tag de-overlap pushed
+  // the position's tag down; its label must stay on the entry.
+  it('keeps the position label and its hits on the entry price', () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    // One pixel per 3 USD around the entry, as on a phone-sized pane.
+    const priceToY = (price: number) => 300 + (60372 - price) / 3;
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY,
+      yToPrice: (y) => 60372 - (y - 300) * 3,
+    });
+    const lastTrade = { ...makeLastTradeBound(60459.3), originalY: priceToY(60459.3), adjustedY: priceToY(60459.3), height: 30 };
+    const readout: PriceLineLabelBounds = {
+      ...makeLastTradeBound(60394.8),
+      lineId: 'bb-basis',
+      originalY: priceToY(60394.8),
+      adjustedY: priceToY(60459.3) + 15 + 9,
+      fixed: false,
+      priority: 0,
+    };
+    const position = {
+      ...makePositionBound(60372),
+      originalY: priceToY(60372),
+      adjustedY: readout.adjustedY + 18,
+    };
+    try {
+      manager.update([lastTrade, readout, position]);
+      const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('position-1')!;
+      const labelGroup = group.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+      const box = labelGroup.getClientRect();
+      expect(box.y + box.height / 2).toBeCloseTo(priceToY(60372), 0);
+      expect(manager.updateHoverAt(box.x + 4, priceToY(60372))).toBe('passive');
+      expect(manager.updateHoverAt(box.x + 4, position.adjustedY + 6)).toBeNull();
     } finally {
       manager.dispose();
       stage.destroy();

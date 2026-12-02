@@ -48,6 +48,7 @@ export function AnimatedTradeLine({
   line,
   pricePrecision,
   resolvedPriceAxisTags,
+  resolvedTradeLabels,
   sharedViewport,
   staticProjection,
   axisFont,
@@ -62,6 +63,7 @@ export function AnimatedTradeLine({
   line: OrderLineRenderData | PositionLineRenderData;
   pricePrecision: number;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
+  resolvedTradeLabels: SharedValue<NativeResolvedPriceAxisTag[]>;
   sharedViewport: NativeViewportSharedValues;
   staticProjection?: NativeChartProjection | null;
   axisFont: ReturnType<typeof Skia.Font>;
@@ -80,17 +82,18 @@ export function AnimatedTradeLine({
   const lineY = useDerivedValue(() => clampNativeTradeLineY(rawY.value, frame));
   const color = line.lineColor;
   const dash = nativeTradeLineDashArray(line.lineStyle);
+  const tagId = getNativeTradeLineTagId(geometry.objectType, geometry.objectId);
   const axisTagCenterY = useDerivedValue(() =>
-    resolveNativePriceAxisTagCenterY(
-      resolvedPriceAxisTags.value,
-      getNativeTradeLineTagId(geometry.objectType, geometry.objectId),
-      lineY.value,
-    ),
+    resolveNativePriceAxisTagCenterY(resolvedPriceAxisTags.value, tagId, lineY.value),
   );
-  // The label rides its tag's de-overlapped centre, so labels a few ticks apart
-  // stack and every control stays tappable (GLYDE-462). The hit tests read the
+  // The label has its own stack, against other trade labels only, so labels a few
+  // ticks apart stack and every control stays tappable (GLYDE-462) while a tag that
+  // gives way to last trade leaves its label on the price. The hit tests read the
   // same stack through getNativeTradeLabelCenterY.
-  const labelY = useDerivedValue(() => axisTagCenterY.value - tradeLabelHeight / 2);
+  const labelCenterY = useDerivedValue(() =>
+    resolveNativePriceAxisTagCenterY(resolvedTradeLabels.value, tagId, lineY.value),
+  );
+  const labelY = useDerivedValue(() => labelCenterY.value - tradeLabelHeight / 2);
   const priceTagTextBaselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(tradeAxisTagHeight);
   const priceLabelY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2);
   const priceTextY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2 + priceTagTextBaselineOffset);
