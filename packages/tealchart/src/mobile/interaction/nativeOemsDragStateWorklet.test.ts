@@ -30,9 +30,13 @@ function loadDragState(): Record<string, unknown> {
 
 function onUI(worklet: Worklet): (...args: unknown[]) => unknown {
   const fn = new Function(`return (${worklet.__initData!.code})`)() as Worklet;
-  const closure = Object.values(worklet.__closure ?? {}).map((item) =>
-    typeof item === 'function' && (item as Worklet).__initData ? onUI(item as Worklet) : item,
-  );
+  const materialize = (item: unknown) =>
+    typeof item === 'function' && (item as Worklet).__initData ? onUI(item as Worklet) : item;
+  // Worklets 0.13 serializes closures as arrays; older plugins use named objects. Keep the shape.
+  const source = worklet.__closure ?? [];
+  const closure = Array.isArray(source)
+    ? source.map(materialize)
+    : Object.fromEntries(Object.entries(source).map(([key, item]) => [key, materialize(item)]));
   return (...args: unknown[]) => fn.apply({ __closure: closure }, args);
 }
 
