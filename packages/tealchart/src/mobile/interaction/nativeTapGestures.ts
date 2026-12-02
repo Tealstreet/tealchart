@@ -1,4 +1,4 @@
-import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
@@ -73,7 +73,7 @@ export interface NativeCanvasTapGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
 }
 
 /**
@@ -109,7 +109,7 @@ export function createNativeCanvasTapGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedTradeLabels,
+  tradeLabelLayout,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
@@ -172,7 +172,7 @@ export function createNativeCanvasTapGesture({
           tradeLabelHeight,
           tradeLineActionZones: tradeLineActionZones.value,
           tradeLineRows: tradeLineRows.value,
-          resolvedTradeLabels: resolvedTradeLabels?.value,
+          tradeLabelLayout: tradeLabelLayout?.value,
         },
       );
 
@@ -287,7 +287,7 @@ export interface NativePaneMaximizeTapGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
   controlZones?: readonly NativeGestureControlZone[];
   resetViewVisible?: SharedValue<boolean>;
   frame: NativeChartFrame | null;
@@ -322,7 +322,7 @@ export function createNativePaneMaximizeTapGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedTradeLabels,
+  tradeLabelLayout,
 }: NativePaneMaximizeTapGestureInput) {
   if (!frame || frame.panes.length <= 1) return Gesture.Tap().enabled(false);
 
@@ -358,7 +358,7 @@ export function createNativePaneMaximizeTapGesture({
             tradeLabelHeight,
             tradeLineActionZones: tradeLineActionZones.value,
             tradeLineRows: tradeLineRows.value,
-            resolvedTradeLabels: resolvedTradeLabels?.value,
+            tradeLabelLayout: tradeLabelLayout?.value,
           },
         );
         // `drawingThenCrosshair` still arms the double tap. If pane maximize wins,
@@ -375,7 +375,7 @@ export function createNativePaneMaximizeTapGesture({
             frame,
             resetViewVisible,
             rows: tradeLineRows.value,
-            resolvedTradeLabels: resolvedTradeLabels?.value,
+            tradeLabelLayout: tradeLabelLayout?.value,
             sharedViewport,
             tradeLabelHeight,
             tradeLineActionZones: tradeLineActionZones.value,

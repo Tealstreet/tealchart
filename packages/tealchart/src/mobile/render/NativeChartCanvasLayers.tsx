@@ -7,6 +7,7 @@ import type { Bar, OrderLineRenderData, PositionLineRenderData, RenderOptions } 
 import type { NativeCrosshairSharedValues } from '../interaction/nativeCrosshair';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
+import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
@@ -79,10 +80,11 @@ export interface NativeChartCanvasLayersProps {
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
-  resolvedTradeLabels: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
   sharedViewport: NativeViewportSharedValues;
   smallFont: ReturnType<typeof Skia.Font>;
   staticProjection?: NativeChartProjection | null;
+  staticTradeLabelLayout?: NativeTradeLabelLayout | null;
   textColor: string;
   textFont: ReturnType<typeof Skia.Font>;
   tradeAxisFont?: ReturnType<typeof Skia.Font>;
@@ -131,10 +133,11 @@ export function NativeChartCanvasLayersImpl({
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
-  resolvedTradeLabels,
+  tradeLabelLayout,
   sharedViewport,
   smallFont,
   staticProjection,
+  staticTradeLabelLayout,
   textColor,
   textFont,
   tradeAxisFont,
@@ -289,10 +292,11 @@ export function NativeChartCanvasLayersImpl({
             pricePrecision={pricePrecision}
             nowMs={nowMs}
             resolvedPriceAxisTags={resolvedPriceAxisTags}
-            resolvedTradeLabels={resolvedTradeLabels}
+            tradeLabelLayout={tradeLabelLayout}
             sharedViewport={sharedViewport}
             smallFont={smallFont}
             staticProjection={staticProjection}
+            staticTradeLabelLayout={staticTradeLabelLayout}
             textFont={textFont}
             tradeAxisFont={resolvedTradeAxisFont}
             tradeAxisTagHeight={resolvedTradeAxisTagHeight}

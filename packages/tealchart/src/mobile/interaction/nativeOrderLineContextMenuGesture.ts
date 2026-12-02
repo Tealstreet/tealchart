@@ -1,4 +1,4 @@
-import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -20,7 +20,7 @@ import {
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
   NATIVE_TRADE_LABEL_HIT_SLOP,
-  sharedPriceToNativeLineY,
+  nativeTradeLinePriceToY,
 } from './nativeTradeLineHitTest';
 
 /** The platform's usual hold; well under the crosshair's 2s long-press. */
@@ -46,7 +46,7 @@ export interface NativeOrderLineContextMenuHitInput {
   frame: NativeChartFrame;
   resetViewVisible?: SharedValue<boolean>;
   rows: readonly NativeTradeLineRow[];
-  resolvedTradeLabels?: readonly NativeResolvedPriceAxisTag[];
+  tradeLabelLayout?: NativeTradeLabelLayout;
   sharedViewport: NativeViewportSharedValues;
   tradeLabelHeight: number;
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
@@ -66,7 +66,7 @@ export function findNativeOrderLineContextMenuRow({
   frame,
   resetViewVisible,
   rows,
-  resolvedTradeLabels,
+  tradeLabelLayout,
   sharedViewport,
   tradeLabelHeight,
   tradeLineActionZones,
@@ -75,7 +75,7 @@ export function findNativeOrderLineContextMenuRow({
 }: NativeOrderLineContextMenuHitInput): NativeTradeLineRow | null {
   'worklet';
   if (isNativeReservedControlPoint({ controlZones, frame, resetViewVisible, x, y })) return null;
-  const hitArgs = { rows, resolvedTradeLabels, x, y, sharedViewport, frame, tradeLabelHeight };
+  const hitArgs = { rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight };
   if (findNativeTradeLineActionZone({ ...hitArgs, zones: tradeLineActionZones })) return null;
   const labelOrTag = findNativeTradeLineRow(hitArgs);
   if (labelOrTag) return labelOrTag.objectType === 'order' && labelOrTag.contextMenu ? labelOrTag : null;
@@ -93,7 +93,7 @@ export function findNativeOrderLineContextMenuRow({
       x > (row.contextMenuX2 ?? row.x2 ?? frame.priceAxisHitLeft)
     )
       continue;
-    const lineY = sharedPriceToNativeLineY(row.price, sharedViewport, frame);
+    const lineY = nativeTradeLinePriceToY(row.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(lineY, frame)) continue;
     const distance = Math.abs(y - lineY);
     if (distance > tradeLabelHeight / 2 + NATIVE_TRADE_LABEL_HIT_SLOP || distance > nearestDistance) continue;
@@ -117,7 +117,7 @@ export interface NativeOrderLineContextMenuGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
 }
 
 /**
@@ -143,7 +143,7 @@ export function createNativeOrderLineContextMenuGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedTradeLabels,
+  tradeLabelLayout,
 }: NativeOrderLineContextMenuGestureInput) {
   if (!frame) return Gesture.LongPress().enabled(false);
   const findRow = (x: number, y: number) => {
@@ -153,7 +153,7 @@ export function createNativeOrderLineContextMenuGesture({
       frame,
       resetViewVisible,
       rows: tradeLineRows.value,
-      resolvedTradeLabels: resolvedTradeLabels?.value,
+      tradeLabelLayout: tradeLabelLayout?.value,
       sharedViewport,
       tradeLabelHeight,
       tradeLineActionZones: tradeLineActionZones.value,
@@ -212,7 +212,7 @@ export interface NativeOrderLineMenuDoubleTapGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
-  resolvedTradeLabels?: SharedValue<NativeResolvedPriceAxisTag[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
 }
 
 /**
@@ -246,7 +246,7 @@ export function createNativeOrderLineMenuDoubleTapGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
-  resolvedTradeLabels,
+  tradeLabelLayout,
 }: NativeOrderLineMenuDoubleTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
   const findRow = (x: number, y: number) => {
@@ -256,7 +256,7 @@ export function createNativeOrderLineMenuDoubleTapGesture({
       frame,
       resetViewVisible,
       rows: tradeLineRows.value,
-      resolvedTradeLabels: resolvedTradeLabels?.value,
+      tradeLabelLayout: tradeLabelLayout?.value,
       sharedViewport,
       tradeLabelHeight,
       tradeLineActionZones: tradeLineActionZones.value,

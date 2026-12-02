@@ -2107,7 +2107,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     nativePriceAxisViewport,
   ]);
 
-  const { resolvedPriceAxisTags, resolvedTradeLabels } = useNativeSkiaSharedValueBridge({
+  const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout } = useNativeSkiaSharedValueBridge({
     bracketDragState: bracketDragInteractionState,
     frame,
     hasDataViewport: nativeRenderHasDataViewport,
@@ -2118,6 +2118,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     priceAxisTagSources,
     sharedPriceAxisTagSources,
     sharedViewport,
+    staticProjection: staticNativeRenderProjection,
     syncNativeOemsDragStateForSnapshot,
     tradeLabelHeight: TRADE_LABEL_HEIGHT,
     tradeLineActionZones,
@@ -2137,7 +2138,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
           rows: tradeLineRows.value,
-          resolvedTradeLabels: resolvedTradeLabels.value,
+          tradeLabelLayout: tradeLabelLayout.value,
           x,
           y,
           sharedViewport,
@@ -2147,7 +2148,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         findNativeOrderDragZone({
           zones: orderDragZones.value,
           rows: tradeLineRows.value,
-          resolvedTradeLabels: resolvedTradeLabels.value,
+          tradeLabelLayout: tradeLabelLayout.value,
           x,
           y,
           sharedViewport,
@@ -2156,7 +2157,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }) ||
         findNativeTradeLineRow({
           rows: tradeLineRows.value,
-          resolvedTradeLabels: resolvedTradeLabels.value,
+          tradeLabelLayout: tradeLabelLayout.value,
           x,
           y,
           sharedViewport,
@@ -2165,7 +2166,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }),
       );
     },
-    [frame, orderDragZones, resolvedTradeLabels, sharedViewport, tradeLineActionZones, tradeLineRows],
+    [frame, orderDragZones, tradeLabelLayout, sharedViewport, tradeLineActionZones, tradeLineRows],
   );
   const nativeResetViewButtonLayout = useMemo(
     () => (frame ? resolveNativeResetViewButtonLayout(frame) : null),
@@ -2464,7 +2465,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     tradeLabelHeight: TRADE_LABEL_HEIGHT,
     tradeLineActionZones,
     tradeLineRows,
-    resolvedTradeLabels,
+    tradeLabelLayout,
     viewportGestureOwner,
   });
   const nativeUserDrawingRenderEntries = useMemo(
@@ -2626,10 +2627,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
                 pricePrecision={nativePricePrecision}
                 nowMs={nativeCountdownNowMs}
                 resolvedPriceAxisTags={resolvedPriceAxisTags}
-                resolvedTradeLabels={resolvedTradeLabels}
+                tradeLabelLayout={tradeLabelLayout}
                 sharedViewport={sharedViewport}
                 smallFont={smallFont}
                 staticProjection={staticNativeRenderProjection}
+                staticTradeLabelLayout={staticTradeLabelLayout}
                 textColor={textColor}
                 textFont={textFont}
                 tradeAxisFont={tradeAxisFont}

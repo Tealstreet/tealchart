@@ -2,6 +2,7 @@ import type { DerivedValue, SharedValue } from 'react-native-reanimated';
 import type { NativeBracketDragInteractionState, NativeOrderDragInteractionState } from './nativeOemsDragState';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeLiveLastTradeSharedValue } from '../render/nativeLiveTail';
+import type { NativeChartProjection } from '../render/nativeProjection';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
@@ -11,8 +12,9 @@ import type {
   NativeTradeLineGeometry,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import { useDerivedValue } from 'react-native-reanimated';
 
 import {
@@ -23,7 +25,12 @@ import {
   syncNativePriceAxisTagSources,
   syncNativeTradeLineInteractionGeometry,
 } from './nativeInteractionSharedValues';
-import { resolveNativePriceAxisTagCenters, resolveNativeTradeLabelCenters } from './nativeTradeLineHitTest';
+import {
+  EMPTY_NATIVE_TRADE_LABEL_LAYOUT,
+  getNativeTradeLinePriceScale,
+  resolveNativePriceAxisTagCenters,
+  resolveNativeTradeLabelLayout,
+} from './nativeTradeLineHitTest';
 
 export interface NativeSkiaSharedValueBridgeInput {
   bracketDragState: NativeBracketDragInteractionState;
@@ -36,6 +43,8 @@ export interface NativeSkiaSharedValueBridgeInput {
   priceAxisTagSources: NativePriceAxisTagSource[];
   sharedPriceAxisTagSources: SharedValue<NativePriceAxisTagSource[]>;
   sharedViewport: NativeViewportSharedValues;
+  /** The projection a data load holds the canvas on, or null while it draws from the shared viewport. */
+  staticProjection: NativeChartProjection | null;
   syncNativeOemsDragStateForSnapshot: () => void;
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
@@ -45,8 +54,10 @@ export interface NativeSkiaSharedValueBridgeInput {
 
 export interface NativeSkiaSharedValueBridge {
   resolvedPriceAxisTags: DerivedValue<NativeResolvedPriceAxisTag[]>;
-  /** Trade labels de-overlapped among themselves; every label hit test reads these. */
-  resolvedTradeLabels: DerivedValue<NativeResolvedPriceAxisTag[]>;
+  /** Trade labels de-overlapped among themselves, on the scale being drawn; every label hit test reads this. */
+  tradeLabelLayout: DerivedValue<NativeTradeLabelLayout>;
+  /** The same layout as a plain value while a static projection holds, for the static draw branch. */
+  staticTradeLabelLayout: NativeTradeLabelLayout | null;
 }
 
 export function useNativeSkiaSharedValueBridge({
@@ -60,6 +71,7 @@ export function useNativeSkiaSharedValueBridge({
   priceAxisTagSources,
   sharedPriceAxisTagSources,
   sharedViewport,
+  staticProjection,
   syncNativeOemsDragStateForSnapshot,
   tradeLabelHeight,
   tradeLineActionZones,
@@ -79,17 +91,34 @@ export function useNativeSkiaSharedValueBridge({
         })
       : [],
   );
-  const resolvedTradeLabels = useDerivedValue(() =>
-    hasDataViewport && frame
-      ? resolveNativeTradeLabelCenters({
+  // The static draw branch is all plain values, so a held layout is resolved here
+  // on JS and handed to the hit tests unchanged: both read the same object.
+  const staticTradeLabelLayout = useMemo(
+    () =>
+      staticProjection && frame
+        ? resolveNativeTradeLabelLayout({
+            priceAxisTagSources,
+            sharedViewport,
+            staticPriceScale: getNativeTradeLinePriceScale(staticProjection),
+            frame,
+            tradeLabelHeight,
+          })
+        : null,
+    [frame, priceAxisTagSources, sharedViewport, staticProjection, tradeLabelHeight],
+  );
+  const tradeLabelLayout = useDerivedValue(() => {
+    if (staticTradeLabelLayout) return staticTradeLabelLayout;
+    return hasDataViewport && frame
+      ? resolveNativeTradeLabelLayout({
           priceAxisTagSources: sharedPriceAxisTagSources.value,
           sharedViewport,
+          staticPriceScale: null,
           frame,
           orderDragState,
           tradeLabelHeight,
         })
-      : [],
-  );
+      : EMPTY_NATIVE_TRADE_LABEL_LAYOUT;
+  });
 
   useLayoutEffect(() => {
     if (!hasDataViewport) {
@@ -128,5 +157,5 @@ export function useNativeSkiaSharedValueBridge({
     syncNativePriceAxisTagSources({ target: sharedPriceAxisTagSources, sources: priceAxisTagSources });
   }, [hasDataViewport, priceAxisTagSources, sharedPriceAxisTagSources]);
 
-  return { resolvedPriceAxisTags, resolvedTradeLabels };
+  return { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout };
 }

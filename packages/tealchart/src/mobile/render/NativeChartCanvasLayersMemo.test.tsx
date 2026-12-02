@@ -65,7 +65,7 @@ const props = {
   pricePrecision: 2,
   nowMs: shared(0),
   resolvedPriceAxisTags: shared([]),
-  resolvedTradeLabels: shared([]),
+  tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
   sharedViewport: { startTime: shared(0), endTime: shared(1) },
   smallFont: null,
   textColor: '#d1d4dc',
