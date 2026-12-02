@@ -427,6 +427,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelLayout,
       drawnTradeLabelLayoutRevision,
       tradeLineTapTarget,
+      bracketDragObjectId: bracketDragInteractionState.activeObjectId,
     });
   }, [
     bracketDragActive,
@@ -455,6 +456,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelLayout,
     drawnTradeLabelLayoutRevision,
     tradeLineTapTarget,
+    bracketDragInteractionState,
   ]);
 
   const crosshairPanGesture = useMemo<GestureType>(() => {

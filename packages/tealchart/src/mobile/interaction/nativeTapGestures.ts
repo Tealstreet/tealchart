@@ -78,6 +78,8 @@ export interface NativeCanvasTapGestureInput {
   drawnTradeLabelLayoutRevision?: SharedValue<number>;
   /** The trade-line control under the finger when this tap went down, '' when none. */
   tradeLineTapTarget: SharedValue<string>;
+  /** The line a TP/SL drag holds, kept through its preview after the finger lifts. */
+  bracketDragObjectId: SharedValue<string>;
 }
 
 /**
@@ -116,6 +118,7 @@ export function createNativeCanvasTapGesture({
   tradeLabelLayout,
   drawnTradeLabelLayoutRevision,
   tradeLineTapTarget,
+  bracketDragObjectId,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
@@ -156,14 +159,15 @@ export function createNativeCanvasTapGesture({
   };
 
   // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
-  // first), so the target ignores it; the lift still refuses an action mid-bracket-drag.
+  // first), so the target ignores it. The lift refuses an action while a TP/SL drag holds a line,
+  // its preview included: a drag that committed and released first must not also press a button.
   const resolveAt = (x: number, y: number, atTouchDown = false) => {
     'worklet';
     const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
     return resolveNativeCanvasTap(
       { x, y },
       {
-        bracketDragActive: atTouchDown ? false : bracketDragActive.value,
+        bracketDragActive: atTouchDown ? false : bracketDragActive.value || bracketDragObjectId.value !== '',
         chartInteractionEnabled,
         controlZones,
         resetViewVisible,
