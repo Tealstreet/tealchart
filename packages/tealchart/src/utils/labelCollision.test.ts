@@ -2,7 +2,12 @@ import type { LabelBounds } from './labelCollision';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { clearCollisionCache, resolveLabelCollisions, resolveLabelCollisionsWithinBounds } from './labelCollision';
+import {
+  clearCollisionCache,
+  fitLabelStackWithinBounds,
+  resolveLabelCollisions,
+  resolveLabelCollisionsWithinBounds,
+} from './labelCollision';
 
 /**
  * Helper: create a label with defaults
@@ -431,5 +436,29 @@ describe('fixed label is never overlapped', () => {
     // Something has to give when the stack does not fit; it is the movable
     // labels, which the caller then culls as off-screen.
     expect(Math.min(...labels.map((current) => current.adjustedY))).toBeLessThan(0);
+  });
+});
+
+describe('fitLabelStackWithinBounds', () => {
+  beforeEach(() => clearCollisionCache());
+
+  it('squeezes a stack taller than its band evenly into it, in order', () => {
+    const labels = Array.from({ length: 16 }, (_, index) => label(150 + index));
+    fitLabelStackWithinBounds(labels, 0, 300);
+    const sorted = [...labels].sort((a, b) => a.originalY - b.originalY);
+    sorted.forEach((current, index) => {
+      expect(current.adjustedY).toBeCloseTo((index + 0.5) * (300 / 16), 5);
+    });
+  });
+
+  it('leaves a stack that fits exactly where the bounded resolver puts it', () => {
+    const labels = [label(100), label(105), label(260)];
+    const expected = resolveLabelCollisionsWithinBounds(
+      labels.map((current) => ({ ...current })),
+      0,
+      300,
+    ).map((current) => current.adjustedY);
+    fitLabelStackWithinBounds(labels, 0, 300);
+    expect(labels.map((current) => current.adjustedY)).toEqual(expected);
   });
 });

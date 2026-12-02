@@ -1862,3 +1862,94 @@ describe('PriceLineManager position label beside indicator readouts', () => {
     }
   });
 });
+
+// TEAL-223: a stack taller than the main pane ran off its top, where those orders had no
+// reachable ✕. The resolver can't fit 20 px slots, so the stack squeezes into the pane.
+describe('PriceLineManager trade label stack taller than the main pane', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  const orders = (count: number): PriceLineLabelBounds[] =>
+    Array.from({ length: count }, (_, index) => {
+      const bound = { ...makeOrderBound(140 + index), lineId: `order-${index}`, height: 17, lineLength: 100 };
+      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+      return bound;
+    });
+
+  function harness() {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      getMainPaneBand: () => ({ top: 0, bottom: 300 }),
+      onOrderCancel,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    return {
+      render: (bounds: PriceLineLabelBounds[]) => {
+        manager.update(bounds);
+        layer.draw();
+      },
+      iconCenter: (lineId: string) => {
+        const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+        const box = icon.getClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      },
+      click: (point: { x: number; y: number }) => {
+        onOrderCancel.mockClear();
+        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        return onOrderCancel.mock.calls.map(([lineId]) => lineId);
+      },
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  it('keeps every label in the pane, in price order, with its own ✕ reachable', () => {
+    const { render, iconCenter, click, dispose } = harness();
+    try {
+      const bounds = orders(20);
+      render(bounds);
+      const centres = bounds.map((bound) => iconCenter(bound.lineId).y);
+      for (const centre of centres) {
+        expect(centre).toBeGreaterThanOrEqual(9);
+        expect(centre).toBeLessThanOrEqual(291);
+      }
+      for (let index = 1; index < centres.length; index += 1) {
+        expect(centres[index]).toBeGreaterThan(centres[index - 1]);
+      }
+      for (const bound of bounds) expect(click(iconCenter(bound.lineId))).toEqual([bound.lineId]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('keeps the usual 20 px spacing while the stack fits', () => {
+    const { render, iconCenter, dispose } = harness();
+    try {
+      const bounds = orders(14);
+      render(bounds);
+      const centres = bounds.map((bound) => iconCenter(bound.lineId).y);
+      for (let index = 1; index < centres.length; index += 1) {
+        expect(centres[index] - centres[index - 1]).toBeCloseTo(20, 5);
+      }
+    } finally {
+      dispose();
+    }
+  });
+});
