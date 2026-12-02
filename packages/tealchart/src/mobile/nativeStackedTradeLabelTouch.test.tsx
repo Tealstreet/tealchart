@@ -571,8 +571,10 @@ it('a drag out past the hold and back under the commit distance reports no move'
   expect(narrow.onMove).not.toHaveBeenCalled();
 });
 
-// Review on #1594: a commit refused after the drag began must not leave the host an intent.
-it('a drag whose line takes a new onMove mid-drag reports no move', async () => {
+// The adapter's onMove delegates to whatever the host set last, so a callback swapped mid-drag
+// takes the move, and the host still hears one onMoving right before it. A refused commit is
+// covered where the render data's callbacks are replaced (nativeOrderMoveRuntime.test.tsx).
+it('a drag whose line takes a new onMove mid-drag reports one move, to the new callback', async () => {
   const { narrow } = await mountStack();
   const stack = await readStack();
   const x = stack.narrowRow.x1! + 4;
@@ -592,7 +594,8 @@ it('a drag whose line takes a new onMove mid-drag reports no move', async () => 
   drag.onFinalize({}, true);
   await settle();
 
-  expect(narrow.onMoving).not.toHaveBeenCalled();
   expect(narrow.onMove).not.toHaveBeenCalled();
-  expect(replacement).not.toHaveBeenCalled();
+  expect(replacement).toHaveBeenCalledTimes(1);
+  expect(narrow.onMoving).toHaveBeenCalledTimes(1);
+  expect(narrow.onMoving.mock.invocationCallOrder[0]).toBeLessThan(replacement.mock.invocationCallOrder[0]);
 });

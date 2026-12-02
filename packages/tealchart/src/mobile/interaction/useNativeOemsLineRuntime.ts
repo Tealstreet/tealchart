@@ -190,7 +190,7 @@ export interface NativeOemsLineRuntime {
     bracketType: NativeTradeLineBracketType,
     gesture: NativeOrderMoveGesture,
   ) => void;
-  beginOrderMove: (objectId: string, price: number, gesture: NativeOrderMoveGesture) => void;
+  beginOrderMove: (objectId: string, gesture: NativeOrderMoveGesture) => void;
   clearNativeBracketDrag: () => void;
   clearNativeOrderDrag: () => void;
   commitBracketMove: (
@@ -420,7 +420,7 @@ export function useNativeOemsLineRuntime({
   );
 
   const beginOrderMove = useCallback(
-    (objectId: string, price: number, gesture: NativeOrderMoveGesture) => {
+    (objectId: string, gesture: NativeOrderMoveGesture) => {
       if (!orderMoveLifetime.active) return;
       if (!hasNativeOrderTouchState(orderDragState)) return;
       if (
@@ -433,8 +433,7 @@ export function useNativeOemsLineRuntime({
         return;
       const line = latestOrderLinesRef.current.find((candidate) => getNativeOrderObjectId(candidate) === objectId);
       const captured = line?.callbacks?.onMove ? { ...line, callbacks: { ...line.callbacks } } : undefined;
-      if (!orderMoveLease.begin(objectId, gesture, captured)) return;
-      line?.callbacks?.onMoving?.(price);
+      orderMoveLease.begin(objectId, gesture, captured);
     },
     [orderMoveLease, orderMoveLifetime, orderDragState],
   );

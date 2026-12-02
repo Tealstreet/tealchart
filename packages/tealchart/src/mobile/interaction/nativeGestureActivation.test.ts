@@ -1735,12 +1735,10 @@ describe('native gesture activation', () => {
       mockStateManager(),
     );
     orderDragGesture.handlers.onStart({ x: 80, y: centerY });
-    // TEAL-211: the host hears onMoving (beginOrderMove) only once an onMove can follow.
-    expect(beginOrderMove).not.toHaveBeenCalled();
+    expect(beginOrderMove).toHaveBeenCalledWith('order-1', expect.objectContaining({ sequence: 2 }));
     orderDragGesture.handlers.onUpdate({ translationY: 3 });
     orderDragGesture.handlers.onEnd({ translationX: 0, translationY: 3 }, true);
     expect(commitOrderMove).not.toHaveBeenCalled();
-    expect(beginOrderMove).not.toHaveBeenCalled();
     expect(orderDragState.active.value).toBe(false);
     expect(orderDragState.activeObjectId.value).toBe('');
 
@@ -1756,7 +1754,6 @@ describe('native gesture activation', () => {
       expect.any(Number),
       expect.objectContaining({ sequence: 3 }),
     );
-    expect(beginOrderMove).toHaveBeenCalledWith('order-1', price, expect.objectContaining({ sequence: 3 }));
     expect(beginOrderMove.mock.invocationCallOrder[0]).toBeLessThan(commitOrderMove.mock.invocationCallOrder[0]);
   });
 

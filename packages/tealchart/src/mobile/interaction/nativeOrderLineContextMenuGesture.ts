@@ -14,7 +14,6 @@ import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import {
   hasNativeOrderTouchState,
   NATIVE_BRACKET_DRAG_THRESHOLD,
-  NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL,
   retireNativeOrderDragTouch,
 } from './nativeOemsDragState';
 import {
@@ -27,6 +26,14 @@ import {
 
 /** The platform's usual hold; well under the crosshair's 2s long-press. */
 export const NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS = 500;
+/**
+ * Vertical travel a held finger may drift and still open the menu (TEAL-62). UIKit's long-press
+ * `allowableMovement` defaults to 10 pt and Android's touch slop is about 8 dp: a resting fingertip
+ * drifts a few points over half a second, while a drag crosses 10 pt within a few frames. Vertical
+ * only, because the order drag is vertical; the old 8 pt in any direction almost never held.
+ * Mobile's shared hold helper (TEAL-63) should reuse these numbers.
+ */
+export const NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL = 10;
 /** Sideways drift moves no order, so it gets more room; past this the press is a pan, not a hold. */
 export const NATIVE_ORDER_LINE_MENU_MAX_TRAVEL = 24;
 /**

@@ -85,19 +85,6 @@ export function hasNativeBracketTouchState(
 }
 
 export const NATIVE_BRACKET_DRAG_THRESHOLD = 5;
-/** The order drag's pan activates this far from touch-down; its translation starts there. */
-export const NATIVE_ORDER_DRAG_ACTIVATION_DISTANCE = 2;
-/**
- * Vertical travel a held finger may drift and still open the menu (TEAL-62). UIKit's long-press
- * `allowableMovement` defaults to 10 pt and Android's touch slop is about 8 dp: a resting fingertip
- * drifts a few points over half a second, while a drag crosses 10 pt within a few frames. Vertical
- * only, because the order drag is vertical; the old 8 pt in any direction almost never held.
- * Mobile's shared hold helper (TEAL-63) should reuse these numbers. Defined beside the order drag
- * state, which reports its move only past it (TEAL-211).
- */
-export const NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL = 10;
-/** Past this a hold can no longer open a menu, so the drag reports its move to the host. */
-export const NATIVE_ORDER_MOVE_REPORT_DISTANCE = NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL + NATIVE_ORDER_DRAG_ACTIVATION_DISTANCE;
 
 /** A touch armed on a drag zone that has not activated yet will not claim it when it does. */
 export function disarmNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
@@ -144,15 +131,6 @@ export function updateNativeOrderDragState(state: NativeOrderDragInteractionStat
   if (!state.active.value) return false;
   state.activePrice.value = state.startPrice.value - translationY * state.pricePerPixel.value;
   return true;
-}
-
-export function hasNativeOrderDragReachedReportDistance(state: NativeOrderDragInteractionState): boolean {
-  'worklet';
-  if (!state.active.value) return false;
-  const pricePerPixel = state.pricePerPixel.value;
-  // A degenerate scale reports on every update; the lease refuses all but the first.
-  if (!(pricePerPixel > 0)) return true;
-  return Math.abs(state.activePrice.value - state.startPrice.value) / pricePerPixel > NATIVE_ORDER_MOVE_REPORT_DISTANCE;
 }
 
 export interface NativeOrderDragCommitPayload {

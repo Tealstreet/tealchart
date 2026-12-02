@@ -31,9 +31,7 @@ import {
   getNativeBracketDragCommit,
   getNativeOrderDragCommit,
   hasNativeBracketTouchState,
-  hasNativeOrderDragReachedReportDistance,
   hasNativeOrderTouchState,
-  NATIVE_ORDER_DRAG_ACTIVATION_DISTANCE,
   releaseNativeBracketDragGesture,
   releaseNativeOrderDragGesture,
   updateNativeBracketDragState,
@@ -88,7 +86,7 @@ function isNativeTradeLineMoveRefused(
 }
 
 export interface NativeOrderDragGestureInput {
-  beginOrderMove: (objectId: string, price: number, gesture: NativeOrderMoveGesture) => void;
+  beginOrderMove: (objectId: string, gesture: NativeOrderMoveGesture) => void;
   commitOrderMove: (objectId: string, nextPrice: number, gesture: NativeOrderMoveGesture) => void;
   onSelectTradeLine?: (objectType: NativeTradeLineObjectType, objectId: string) => void;
   controlZones?: readonly NativeGestureControlZone[];
@@ -129,18 +127,9 @@ export function createNativeOrderDragGesture({
   drawnTradeLabelLayoutRevision,
 }: NativeOrderDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
-  // The host hears onMoving (via beginOrderMove) only once an onMove can follow: past where a
-  // menu could still retire the drag, or just before a commit. A held finger never reports.
-  const reportOrderMove = () => {
-    'worklet';
-    runOnJS(beginOrderMove)(orderDragState.activeObjectId.value, orderDragState.startPrice.value, {
-      sequence: orderDragState.touchSequence!.value,
-      startedAt: orderDragState.touchStartedAt!.value,
-    });
-  };
   return Gesture.Pan()
     .maxPointers(1)
-    .minDistance(NATIVE_ORDER_DRAG_ACTIVATION_DISTANCE)
+    .minDistance(2)
     .onTouchesDown((event, stateManager) => {
       if (!hasNativeOrderTouchState(orderDragState)) {
         stateManager.fail();
@@ -232,12 +221,14 @@ export function createNativeOrderDragGesture({
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)('order', zone.objectId);
       }
+      runOnJS(beginOrderMove)(zone.objectId, {
+        sequence: orderDragState.touchSequence.value,
+        startedAt: orderDragState.touchStartedAt.value,
+      });
     })
     .onUpdate((event) => {
       if (!hasNativeOrderTouchState(orderDragState)) return;
-      const reported = hasNativeOrderDragReachedReportDistance(orderDragState);
-      if (!updateNativeOrderDragState(orderDragState, event.translationY)) return;
-      if (!reported && hasNativeOrderDragReachedReportDistance(orderDragState)) reportOrderMove();
+      updateNativeOrderDragState(orderDragState, event.translationY);
     })
     .onEnd((event, success) => {
       // A cancelled pan (a second finger, the system) ends with success false and never moves the order.
@@ -254,8 +245,6 @@ export function createNativeOrderDragGesture({
       }
       // Gesture over, preview not - see `releaseNativeOrderDragGesture`.
       releaseNativeOrderDragGesture(orderDragState);
-      // A short flick commits before any update reached the report distance; a repeat is refused.
-      reportOrderMove();
       runOnJS(commitOrderMove)(payload.objectId, payload.price, {
         sequence: orderDragState.touchSequence.value,
         startedAt: orderDragState.touchStartedAt.value,

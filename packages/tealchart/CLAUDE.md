@@ -1554,12 +1554,14 @@ re-hit-test at the activation point: those 2 pt can cross onto the stacked
 neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
 the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
 and acts on lift only when the same order and action resolve there.
-**`beginOrderMove` (the host's `onMoving`) means an `onMove` can follow**, so the
-drag sends it only past `NATIVE_ORDER_MOVE_REPORT_DISTANCE`, beyond the hold's
-reach, or just before a commit (the lease refuses the repeat). Sent at
-activation, a short drag or a drifting hold whose menu opened left the host's
-amend intent to expire. A drag out past it and back, or a pan the system
-cancels, can still report without a commit; the host must recapture (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
+**The host's `onMoving` fires once, immediately before the `onMove` of an
+admitted move** — inside `startNativeOrderMoveAction`'s action callback, and
+nowhere else; `beginOrderMove` only takes the lease. Hosts capture their amend
+intent on `onMoving` and spend it on `onMove`, so one sent at activation, or at
+any point a commit could still be refused (a short drag, a drifting hold whose
+menu opened, a drag out and back, a cancelled pan, a conflicting pending action,
+replaced render-data callbacks), left that intent to expire and fail the next
+drag. Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
 `retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
 disarmed so it never activates under the open menu. A drifting hold whose drag
 did activate opens the menu for the dragged line (unless it moved or lost its

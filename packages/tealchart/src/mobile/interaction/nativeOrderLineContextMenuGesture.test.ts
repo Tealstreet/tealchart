@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { createNativeOrderDragGesture } from './nativeOemsDragGestures';
-import { NATIVE_BRACKET_DRAG_THRESHOLD, NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL } from './nativeOemsDragState';
+import { NATIVE_BRACKET_DRAG_THRESHOLD } from './nativeOemsDragState';
 import {
   createNativeOrderLineContextMenuGesture,
   createNativeOrderLineMenuDoubleTapGesture,
@@ -15,6 +15,7 @@ import {
   NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS,
   NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL,
   NATIVE_ORDER_LINE_MENU_MAX_TRAVEL,
+  NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL,
 } from './nativeOrderLineContextMenuGesture';
 
 vi.mock('react-native-worklets', () => ({

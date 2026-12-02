@@ -45,7 +45,12 @@ export function startNativeOrderMoveAction({
       ...originalState,
       price: nextPrice,
     },
-    callback: () => order.callbacks?.onMove?.(nextPrice),
+    // onMoving is the host's cue that an onMove follows (TEAL-211): sent only from the admitted
+    // action, so a refused or abandoned move leaves no amend intent behind.
+    callback: () => {
+      order.callbacks?.onMoving?.(nextPrice);
+      return order.callbacks?.onMove?.(nextPrice);
+    },
   });
 
   return {
