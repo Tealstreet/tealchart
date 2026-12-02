@@ -25,8 +25,10 @@ import {
   findNativeTradeLineActionZone,
   findNativeTradeLineActionZoneIndex,
   findNativeTradeLineRow,
+  getNativeTradeLabelCenterY,
   isNativePriceAxisTagSourceSuppressedByBracketDrag,
   resolveNativePriceAxisTagCenters,
+  resolveNativeTradeLabelCenters,
 } from './nativeTradeLineHitTest';
 
 const frame = createNativeChartFrameFromPanes({
@@ -1036,4 +1038,108 @@ describe('native hits follow stacked trade labels (GLYDE-462)', () => {
     });
   });
 
+});
+
+describe('a trade label stays on its price when its tag gives way to last trade', () => {
+  // Sam's BTCUSDT chart: last trade 59,910.8 with its two-line countdown tag, and a
+  // resting chase buy at 59,910.7. The buy's tag stacks under last trade's, which is
+  // fine on the axis, but its label rode that tag 26 pt down and read as an order
+  // tens of dollars under the market.
+  const phoneFrame = createNativeChartFrameFromPanes({
+    dimensions: { width: 390, height: 420, margins: { top: 24, right: 76, bottom: 32, left: 0 } },
+    panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 59800, yMax: 60000 }],
+  });
+  const phoneViewport: NativeViewportSharedValues = {
+    startTime: shared(0),
+    endTime: shared(1),
+    priceMin: shared(59800),
+    priceMax: shared(60000),
+  };
+  const priceToY = (price: number) => 24 + ((60000 - price) / 200) * 364;
+  const yToPrice = (y: number) => 60000 - ((y - 24) / 364) * 200;
+  const lastTrade: NativePriceAxisTagSource = {
+    sourceType: 'priceLine',
+    tagId: 'priceLine:last-trade',
+    objectId: 'last-trade',
+    price: 59910.8,
+    height: 30,
+    fixed: true,
+  };
+  const order = (objectId: string, price: number): NativePriceAxisTagSource => ({
+    sourceType: 'order',
+    tagId: getNativeTradeLineTagId('order', objectId),
+    objectId,
+    price,
+    height: 18,
+    priority: 90,
+  });
+  const resolve = (sources: NativePriceAxisTagSource[]) => ({
+    tags: resolveNativePriceAxisTagCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState(),
+      bracketDragState: bracketDragState(),
+      priceAxisTagHeight: 18,
+    }),
+    labels: resolveNativeTradeLabelCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState(),
+      tradeLabelHeight: 18,
+    }),
+  });
+
+  it('draws and hits the label at 59,910.7 while its tag stacks under last trade', () => {
+    const { tags, labels } = resolve([lastTrade, order('chase', 59910.7)]);
+    const priceY = priceToY(59910.7);
+    const tagY = tags.find((tag) => tag.id === 'order:chase')?.centerY ?? NaN;
+    // The axis tag may give way; the label may not.
+    expect(tagY - priceY).toBeGreaterThan(20);
+    const labelY = getNativeTradeLabelCenterY(labels, 'order', 'chase', priceY);
+    expect(labelY).toBeCloseTo(priceY, 5);
+    expect(yToPrice(labelY)).toBeCloseTo(59910.7, 5);
+
+    const zones: NativeTradeLineActionZone[] = [
+      { objectType: 'order', objectId: 'chase', actionType: 'cancel', price: 59910.7, x1: 200, x2: 220 },
+    ];
+    const rows: NativeTradeLineRow[] = [{ objectType: 'order', objectId: 'chase', price: 59910.7, x1: 80, x2: 314 }];
+    const hit = (y: number) => ({
+      zones,
+      rows,
+      resolvedTradeLabels: labels,
+      x: 210,
+      y,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      tradeLabelHeight: 18,
+    });
+    expect(findNativeTradeLineActionZone(hit(priceY))).toMatchObject({ objectId: 'chase', actionType: 'cancel' });
+    expect(findNativeTradeLineRow(hit(priceY))).toMatchObject({ objectId: 'chase' });
+    // Nothing is drawn where the label used to land, so nothing is hit there.
+    expect(findNativeTradeLineActionZone(hit(tagY))).toBeNull();
+    expect(findNativeTradeLineRow(hit(tagY))).toBeNull();
+  });
+
+  it('still stacks two near-price labels against each other (GLYDE-462)', () => {
+    const { labels } = resolve([lastTrade, order('upper', 59910.7), order('lower', 59910.6)]);
+    const upperY = getNativeTradeLabelCenterY(labels, 'order', 'upper', priceToY(59910.7));
+    const lowerY = getNativeTradeLabelCenterY(labels, 'order', 'lower', priceToY(59910.6));
+    expect(upperY).toBeCloseTo(priceToY(59910.7), 5);
+    expect(lowerY - upperY).toBeGreaterThanOrEqual(18);
+  });
+
+  it('leaves a dragged order out of the label stack', () => {
+    const sources = [order('upper', 59910.7), order('lower', 59910.6)];
+    const labels = resolveNativeTradeLabelCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState('upper', 59950),
+      tradeLabelHeight: 18,
+    });
+    expect(labels.map((label) => label.id)).toEqual(['order:lower']);
+    expect(labels[0].centerY).toBeCloseTo(priceToY(59910.6), 5);
+  });
 });

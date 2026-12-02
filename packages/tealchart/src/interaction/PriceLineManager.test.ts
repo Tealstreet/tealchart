@@ -1400,3 +1400,86 @@ describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
     }
   });
 });
+
+describe('PriceLineManager trade label beside a last-trade tag', () => {
+  // A resting buy one tick under last trade. Its axis tag gives way under the
+  // fixed two-line last-trade tag; its label used to ride that offset and read
+  // as an order well under the market.
+  function lastTradeAndOrder(): PriceLineLabelBounds[] {
+    const lastTrade = { ...makeLastTradeBound(300), height: 30, adjustedY: 300 };
+    const order = { ...makeOrderBound(301), height: 17, adjustedY: 300 + 15 + 2 + 8.5, lineLength: 100 };
+    return [lastTrade, order];
+  }
+
+  function labelCenterY(group: Konva.Group): number {
+    const rect = group.findOne(
+      (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3',
+    ) as Konva.Rect;
+    const { y, height } = rect.getClientRect();
+    return y + height / 2;
+  }
+
+  function verticalLines(group: Konva.Group): Array<{ x: number; x2: number; y1: number; y2: number; opacity: number }> {
+    return group
+      .find((node: Konva.Node) => node instanceof Konva.Line)
+      .map((node) => {
+        const line = node as Konva.Line;
+        const [x1, y1, x2, y2] = line.points();
+        const origin = line.getAbsolutePosition();
+        return { x: x1 + origin.x, x2: x2 + origin.x, y1: y1 + origin.y, y2: y2 + origin.y, opacity: line.opacity() };
+      })
+      .filter((line) => line.x === line.x2 && line.y1 !== line.y2 && line.opacity > 0);
+  }
+
+  function setup() {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    return {
+      manager,
+      groups,
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  it('keeps the label and its hits on the order price while the axis tag stacks', () => {
+    const { manager, groups, dispose } = setup();
+    try {
+      manager.update(lastTradeAndOrder());
+      expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
+      expect(manager.getOrderLineIdAtPoint(300, 301)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(300, 325.5)).toBeNull();
+
+      // The cached fast path keeps it there too.
+      manager.update(lastTradeAndOrder());
+      expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('ties the displaced axis tag to its line with a connector', () => {
+    const { manager, groups, dispose } = setup();
+    try {
+      manager.update(lastTradeAndOrder());
+      const connector = verticalLines(groups().get('order-1')!).find((line) => line.x === 720);
+      expect(connector).toBeDefined();
+      expect([connector!.y1, connector!.y2]).toEqual([301, 325.5]);
+    } finally {
+      dispose();
+    }
+  });
+});

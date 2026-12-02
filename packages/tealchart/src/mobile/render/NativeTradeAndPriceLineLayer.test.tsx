@@ -293,20 +293,22 @@ describe('native trade and price line layers', () => {
     const textFont = matchFont({ fontSize: 11 });
     const smallFont = matchFont({ fontSize: 10 });
     const projectedY = 24 + ((64000 - 63777) / 1000) * 364;
+    const stacked = [
+      {
+        id: getNativeTradeLineTagId('position', 'position-btc'),
+        originalY: 105,
+        centerY: 140,
+        height: 18,
+      },
+    ];
     const layer = AnimatedTradeLine({
       axisFont,
       frame,
       geometry,
       line: positionLine,
       pricePrecision: 0.1,
-      resolvedPriceAxisTags: shared([
-        {
-          id: getNativeTradeLineTagId('position', 'position-btc'),
-          originalY: 105,
-          centerY: 140,
-          height: 18,
-        },
-      ]),
+      resolvedPriceAxisTags: shared(stacked),
+      resolvedTradeLabels: shared(stacked),
       sharedViewport,
       smallFont,
       textFont,
@@ -328,6 +330,66 @@ describe('native trade and price line layers', () => {
     expect(horizontalLineYs).not.toContain(140);
     expect(sharedValueOf<number>(body.props.labelY)).toBe(140 - 9);
     expect(sharedValueOf<number>(axisTag.props.y)).toBe(140 - TRADE_AXIS_TAG_HEIGHT / 2);
+  });
+
+  describe('a label or tag pushed off its price', () => {
+    const projectedY = 24 + ((64000 - 63777) / 1000) * 364;
+    const tagId = getNativeTradeLineTagId('position', 'position-btc');
+    const render = (tagCenterY: number, labelCenterY?: number) =>
+      AnimatedTradeLine({
+        axisFont: matchFont({ fontSize: 11 }),
+        frame,
+        geometry,
+        line: positionLine,
+        pricePrecision: 0.1,
+        resolvedPriceAxisTags: shared([{ id: tagId, originalY: projectedY, centerY: tagCenterY, height: 18 }]),
+        resolvedTradeLabels: shared(
+          labelCenterY === undefined ? [] : [{ id: tagId, originalY: projectedY, centerY: labelCenterY, height: 18 }],
+        ),
+        sharedViewport,
+        smallFont: matchFont({ fontSize: 10 }),
+        textFont: matchFont({ fontSize: 11 }),
+        tradeAxisTagHeight: TRADE_AXIS_TAG_HEIGHT,
+        tradeLabelHeight: 18,
+      });
+    const verticalLines = (layer: ReactNode) =>
+      collectElementsByType(layer, SkiaLine)
+        .map((element) => ({
+          p1: sharedValueOf<{ x: number; y: number }>(element.props.p1),
+          p2: sharedValueOf<{ x: number; y: number }>(element.props.p2),
+          opacity: sharedValueOf<number | undefined>(element.props.opacity),
+        }))
+        .filter(({ p1, p2 }) => p1.x === p2.x);
+
+    // A tag that gave way to last trade must not carry the label with it: the label
+    // stays on the price the line is drawn at.
+    it('keeps the label on its price when only the axis tag stacks', () => {
+      const layer = render(projectedY + 26);
+      const body = collectElementsByType(layer, NativeTradeLineLabelBody)[0];
+      const axisTag = collectElementsByType(layer, NativePriceAxisTagBox)[0];
+      expect(sharedValueOf<number>(body.props.labelY)).toBeCloseTo(projectedY - 9, 5);
+      expect(sharedValueOf<number>(axisTag.props.y)).toBeCloseTo(projectedY + 26 - TRADE_AXIS_TAG_HEIGHT / 2, 5);
+    });
+
+    it('ties a displaced axis tag to its line with a connector', () => {
+      const connector = verticalLines(render(projectedY + 26)).find(({ p1 }) => p1.x === geometry.priceLabelX);
+      expect(connector).toBeDefined();
+      expect([connector?.p1.y, connector?.p2.y]).toEqual([projectedY, projectedY + 26]);
+      expect(connector?.opacity).toBeGreaterThan(0);
+    });
+
+    it('ties a stacked label to its line with a leader', () => {
+      const leader = verticalLines(render(projectedY, projectedY + 20)).find(
+        ({ p1 }) => p1.x === geometry.labelX - 1,
+      );
+      expect(leader).toBeDefined();
+      expect([leader?.p1.y, leader?.p2.y]).toEqual([projectedY, projectedY + 20]);
+      expect(leader?.opacity).toBeGreaterThan(0);
+    });
+
+    it('draws neither while the label and tag sit on the line', () => {
+      expect(verticalLines(render(projectedY, projectedY)).every(({ opacity }) => opacity === 0)).toBe(true);
+    });
   });
 
   it('wires current-price axis tag primary and countdown text surfaces', () => {
