@@ -1553,7 +1553,14 @@ cancelled that order, and a long-press on the lower label found no label. Do not
 re-hit-test at the activation point: those 2 pt can cross onto the stacked
 neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
 the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
-and acts on lift only when the same order and action resolve there.
+and acts on lift only when the same order and action resolve there. The TP/SL
+drag claims at touch-down too, so that target ignores the claim. At lift the
+tap presses nothing while a TP/SL drag that moved past its commit distance holds
+the touch (`hasNativeBracketDragPassedCommit`), or while a committed one still
+previews that same line (`isNativeBracketPreviewOf`). A press retires the touch's
+live TP/SL claim, because Android's up event can carry the pan past its commit
+distance in `onEnd` alone: whichever gesture hears the lift first does the one
+thing.
 **The host's `onMoving` fires once, immediately before the `onMove` of an
 admitted move** — inside `startNativeOrderMoveAction`'s action callback, and
 nowhere else; `beginOrderMove` only takes the lease. Hosts capture their amend

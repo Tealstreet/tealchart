@@ -33,7 +33,11 @@ import {
   resolveNativeCrosshairSnappedY,
 } from './nativeCrosshairContextMenu';
 import { isNativeGestureControlPoint, isNativeReservedControlPoint } from './nativeGestureControlZones';
-import { isNativeBracketDragHoldingTap } from './nativeOemsDragState';
+import {
+  clearNativeBracketDragState,
+  hasNativeBracketDragPassedCommit,
+  isNativeBracketPreviewOf,
+} from './nativeOemsDragState';
 import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
 import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuGesture';
 import {
@@ -158,15 +162,15 @@ export function createNativeCanvasTapGesture({
   };
 
   // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
-  // first), so the target ignores it. The lift refuses an action only while a TP/SL drag that
-  // moved, or committed and still previews, holds the touch: a drag must not also press a button.
+  // first), so the target ignores it. At lift a TP/SL drag that moved past its commit distance
+  // owns the touch, and the button under it does not also press.
   const resolveAt = (x: number, y: number, atTouchDown = false) => {
     'worklet';
     const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
     return resolveNativeCanvasTap(
       { x, y },
       {
-        bracketDragActive: atTouchDown ? false : isNativeBracketDragHoldingTap(bracketDragState),
+        bracketDragActive: atTouchDown ? false : hasNativeBracketDragPassedCommit(bracketDragState),
         chartInteractionEnabled,
         controlZones,
         resetViewVisible,
@@ -210,6 +214,11 @@ export function createNativeCanvasTapGesture({
         // The pan claims an order 2 pt in and lifts its label out of the stack, inside the tap's
         // own 8 pt: a control the lift brought under the finger is not the one it pressed.
         if (tradeLineActionKey(outcome) !== tradeLineTapTarget.value) return;
+        // A drag that committed and released first still previews this line; its buttons wait.
+        if (isNativeBracketPreviewOf(bracketDragState, outcome.objectType, outcome.objectId)) return;
+        // The tap heard the lift first, so it owns the touch: Android's up event can carry the
+        // pan past its commit distance in onEnd alone, and the bracket must not move as well.
+        if (bracketDragState.active.value) clearNativeBracketDragState(bracketDragState);
         runOnJS(onSelectTradeLine)(outcome.objectType, outcome.objectId);
         runOnJS(commitTradeLineAction)(outcome.objectType, outcome.objectId, outcome.actionType);
         return;
