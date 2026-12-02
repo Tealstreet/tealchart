@@ -80,7 +80,6 @@ export function AnimatedTradeLine({
   const lineY = useDerivedValue(() => clampNativeTradeLineY(rawY.value, frame));
   const color = line.lineColor;
   const dash = nativeTradeLineDashArray(line.lineStyle);
-  const labelY = useDerivedValue(() => lineY.value - tradeLabelHeight / 2);
   const axisTagCenterY = useDerivedValue(() =>
     resolveNativePriceAxisTagCenterY(
       resolvedPriceAxisTags.value,
@@ -88,6 +87,10 @@ export function AnimatedTradeLine({
       lineY.value,
     ),
   );
+  // The label rides its tag's de-overlapped centre, so labels a few ticks apart
+  // stack and every control stays tappable (GLYDE-462). The hit tests read the
+  // same stack through getNativeTradeLabelCenterY.
+  const labelY = useDerivedValue(() => axisTagCenterY.value - tradeLabelHeight / 2);
   const priceTagTextBaselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(tradeAxisTagHeight);
   const priceLabelY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2);
   const priceTextY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2 + priceTagTextBaselineOffset);

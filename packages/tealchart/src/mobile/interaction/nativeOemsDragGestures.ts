@@ -1,3 +1,4 @@
+import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -85,6 +86,7 @@ export interface NativeOrderDragGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }
 
 export function createNativeOrderDragGesture({
@@ -101,6 +103,7 @@ export function createNativeOrderDragGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  resolvedPriceAxisTags,
 }: NativeOrderDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -124,6 +127,7 @@ export function createNativeOrderDragGesture({
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
           rows: tradeLineRows.value,
+          resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
           x: point.x,
           y: point.y,
           sharedViewport,
@@ -137,6 +141,7 @@ export function createNativeOrderDragGesture({
       const zone = findNativeOrderDragZone({
         zones: orderDragZones.value,
         rows: tradeLineRows.value,
+        resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
         x: point.x,
         y: point.y,
         sharedViewport,
@@ -146,6 +151,7 @@ export function createNativeOrderDragGesture({
       if (!zone && onSelectTradeLine) {
         const row = findNativeTradeLineRow({
           rows: tradeLineRows.value,
+          resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
           x: point.x,
           y: point.y,
           sharedViewport,
@@ -175,6 +181,7 @@ export function createNativeOrderDragGesture({
       const zone = findNativeOrderDragZone({
         zones: orderDragZones.value,
         rows: tradeLineRows.value,
+        resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
         x: event.x,
         y: event.y,
         sharedViewport,
@@ -247,6 +254,7 @@ export interface NativeBracketDragGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }
 
 export function createNativeBracketDragGesture({
@@ -262,6 +270,7 @@ export function createNativeBracketDragGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  resolvedPriceAxisTags,
 }: NativeBracketDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -287,6 +296,7 @@ export function createNativeBracketDragGesture({
       const zone = findNativeBracketDragZone({
         zones: tradeLineActionZones.value,
         rows: tradeLineRows.value,
+        resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
         x: point.x,
         y: point.y,
         sharedViewport,
@@ -310,6 +320,7 @@ export function createNativeBracketDragGesture({
       const zone = findNativeBracketDragZone({
         zones: tradeLineActionZones.value,
         rows: tradeLineRows.value,
+        resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
         x: event.x,
         y: event.y,
         sharedViewport,

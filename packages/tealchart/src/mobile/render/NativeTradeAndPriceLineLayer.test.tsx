@@ -288,7 +288,7 @@ describe('native trade and price line layers', () => {
     expect(sharedValueOf<number>(axisTag.props.x)).toBeLessThan(frame.priceAxisLeft);
   });
 
-  it('uses resolved native price-axis tag centers only for trade-line axis tags', () => {
+  it('stacks a trade line label with its de-overlapped axis tag, leaving the line on its price (GLYDE-462)', () => {
     const axisFont = matchFont({ fontSize: 11 });
     const textFont = matchFont({ fontSize: 11 });
     const smallFont = matchFont({ fontSize: 10 });
@@ -326,7 +326,7 @@ describe('native trade and price line layers', () => {
 
     expect(horizontalLineYs[0]).toBeCloseTo(projectedY);
     expect(horizontalLineYs).not.toContain(140);
-    expect(sharedValueOf<number>(body.props.labelY)).toBeCloseTo(projectedY - 9);
+    expect(sharedValueOf<number>(body.props.labelY)).toBe(140 - 9);
     expect(sharedValueOf<number>(axisTag.props.y)).toBe(140 - TRADE_AXIS_TAG_HEIGHT / 2);
   });
 

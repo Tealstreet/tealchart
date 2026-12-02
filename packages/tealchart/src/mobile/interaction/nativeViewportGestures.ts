@@ -1,3 +1,4 @@
+import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { SharedValue } from 'react-native-reanimated';
 import type { Viewport } from '../../types';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
@@ -132,6 +133,7 @@ function canBeginNativeChartAxisPinch({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  resolvedPriceAxisTags,
 }: {
   event: NativeGestureTouchEvent;
   controlZones: readonly NativeGestureControlZone[];
@@ -142,6 +144,7 @@ function canBeginNativeChartAxisPinch({
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
 }): NativeTwoTouchVector | null {
   'worklet';
   const vector = getNativeTwoTouchVector(event);
@@ -161,6 +164,7 @@ function canBeginNativeChartAxisPinch({
         actionZones: tradeLineActionZones.value,
         orderDragZones: orderDragZones.value,
         rows: tradeLineRows.value,
+        resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
         x: point.x,
         y: point.y,
         sharedViewport,
@@ -197,6 +201,7 @@ export interface NativeChartPanGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
   viewportGestureOwner?: NativeViewportGestureOwnerState;
 }
 
@@ -222,6 +227,7 @@ export function createNativeChartPanGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  resolvedPriceAxisTags,
   viewportGestureOwner,
 }: NativeChartPanGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
@@ -268,6 +274,7 @@ export function createNativeChartPanGesture({
           actionZones: tradeLineActionZones.value,
           orderDragZones: orderDragZones.value,
           rows: tradeLineRows.value,
+          resolvedPriceAxisTags: resolvedPriceAxisTags?.value,
           x: point.x,
           y: point.y,
           sharedViewport,
@@ -452,6 +459,7 @@ export interface NativeChartAxisPinchGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  resolvedPriceAxisTags?: SharedValue<NativeResolvedPriceAxisTag[]>;
   viewportGestureOwner?: NativeViewportGestureOwnerState;
 }
 
@@ -475,6 +483,7 @@ export function createNativeChartAxisPinchGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  resolvedPriceAxisTags,
   viewportGestureOwner,
 }: NativeChartAxisPinchGestureInput) {
   if (!frame) return Gesture.Manual().enabled(false);
@@ -503,6 +512,7 @@ export function createNativeChartAxisPinchGesture({
         tradeLabelHeight,
         tradeLineActionZones,
         tradeLineRows,
+        resolvedPriceAxisTags,
       });
       if (!vector) {
         stateManager.fail();
