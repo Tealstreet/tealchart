@@ -738,12 +738,12 @@ export class PriceLineManager {
       }
       activeDrag.node.y(activeDrag.originalY);
     }
-    if (activeDrag.type === 'order' && !endedByStop) this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
     activeDrag.onCancel?.();
     this.activeDrag = null;
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
+    if (activeDrag.type === 'order' && !endedByStop) this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
   }
 
   getDragType(): 'order' | 'tpsl' | null {
