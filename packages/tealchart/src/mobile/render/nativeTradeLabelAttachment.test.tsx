@@ -251,6 +251,97 @@ describe('native trade labels stay attached to their lines (TEAL-272)', () => {
     expect(pressAt('order', getNativeOrderObjectId(orders[1]), 'cancel')).toBe('order:cancel');
   });
 
+  // Codex review of #1600 at 5cac2b15: six positions crowded at the top of a 100 pt pane. The
+  // held-only stack ran the sixth past the floor, the pinned pass then dropped it, and it fell
+  // back to its own price over the first label, so a tap on its close button closed the first.
+  it('keeps every crowded held label in the layout, so each press closes the label drawn there', async () => {
+    const crowdedFrame = createNativeChartFrameFromPanes({
+      dimensions: { width: 390, height: 132, margins: { bottom: 32, left: 62, right: 76, top: 0 } },
+      panes: [{ id: 'main', type: 'main', top: 0, height: 100, yMin: 0, yMax: 100 }],
+    });
+    const crowdedViewport: NativeViewportSharedValues = {
+      startTime: shared(0),
+      endTime: shared(100),
+      priceMin: shared(0),
+      priceMax: shared(100),
+    };
+    const api = new TealchartApi('BTCUSDT', '60');
+    for (let index = 0; index < 6; index += 1) {
+      const position = await api.createPositionLine();
+      // Price Ys 10..15 on this scale.
+      position
+        .setPrice(90 - index)
+        .setText(`Pos ${index}`)
+        .setQuantity('1');
+      position.onClose(vi.fn());
+    }
+    const positions = getTealchartApiLineRenderSnapshot(api).positionLines;
+    api.dispose();
+    const geometries = buildNativeTradeLineGeometries([], positions, {
+      dimensions: crowdedFrame.dimensions,
+      priceLabelLane: createNativePriceAxisLane(crowdedFrame),
+      pricePrecision: 0.1,
+      textWidth: (text) => text.length * 6.5,
+      smallTextWidth: (text) => text.length * 5.5,
+      positiveColor: '#00ff00',
+      negativeColor: '#ff0000',
+    });
+    const layout = resolveNativeTradeLabelLayout({
+      priceAxisTagSources: createNativePriceAxisTagSources({
+        extraPriceLines: [],
+        bracketPriceLines: [],
+        orderLines: [],
+        positionLines: positions,
+        tradeLineTagHeight: TRADE_TAG_HEIGHT,
+        tradeLineGeometries: geometries,
+      }),
+      sharedViewport: crowdedViewport,
+      staticPriceScale: null,
+      frame: crowdedFrame,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+    });
+
+    expect(layout.labels).toHaveLength(positions.length);
+    // No two labels drawn in the pane overlap: a press there must act on the one the user sees.
+    const drawn = geometries
+      .map((geometry) =>
+        getNativeTradeLabelCenterY(
+          layout,
+          'position',
+          geometry.objectId,
+          sharedPriceToNativeY(geometry.price, crowdedViewport, crowdedFrame),
+        ),
+      )
+      .filter((y) => y >= crowdedFrame.mainPane.top && y <= crowdedFrame.mainPane.bottom)
+      .sort((a, b) => a - b);
+    for (let index = 1; index < drawn.length; index += 1) {
+      expect(drawn[index] - drawn[index - 1]).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
+    }
+    const zones = geometries.flatMap((geometry) => geometry.actionZones);
+    const rows = createNativeTradeLineRows(geometries);
+    for (const geometry of geometries) {
+      const y = getNativeTradeLabelCenterY(
+        layout,
+        'position',
+        geometry.objectId,
+        sharedPriceToNativeY(geometry.price, crowdedViewport, crowdedFrame),
+      );
+      if (y < crowdedFrame.mainPane.top || y > crowdedFrame.mainPane.bottom) continue;
+      const close = geometry.actionZones.find((zone) => zone.actionType === 'close')!;
+      const hit = findNativeTradeLineActionZone({
+        zones,
+        rows,
+        tradeLabelLayout: layout,
+        x: (close.x1 + close.x2) / 2,
+        y,
+        sharedViewport: crowdedViewport,
+        frame: crowdedFrame,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      });
+      expect(hit && `${hit.objectId}:${hit.actionType}`).toBe(`${geometry.objectId}:close`);
+    }
+  });
+
   it('keeps it on its line on the held static scale too', async () => {
     const [stop, liquidation] = await orderLines([STOP, LIQUIDATION]);
     const projection = createNativeChartProjection({ frame, viewport });
