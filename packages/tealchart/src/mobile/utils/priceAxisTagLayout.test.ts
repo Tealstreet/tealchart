@@ -10,7 +10,9 @@ import {
   getNativePriceAxisSecondaryTextBaselineOffset,
   getNativePriceAxisSingleLineTextBaselineOffset,
   getNativePriceLineMeasurementText,
+  NATIVE_TRADE_TAG_OVERFLOW_ID,
   resolveNativePriceAxisTagStack,
+  resolveNativePriceAxisTagStackKeepingTradeTags,
 } from './priceAxisTagLayout';
 
 const textWidth = (text: string) => text.length * 7;
@@ -302,5 +304,72 @@ describe('native price axis tag overflow', () => {
     expect(bottom.centerY + bottom.height / 2).toBeLessThanOrEqual(600);
     // The distant tag keeps its place while the crowded pair closes up.
     expect(resolved.find((tag) => tag.id === 'order:3')?.centerY).toBe(300);
+  });
+});
+
+// TEAL-272: the axis tags are how an order covered by another label at the same price is
+// reached, so every trade tag stays on the plot, whatever else crowds the axis.
+describe('native price axis tags keeping every trade tag on the plot', () => {
+  const top = 24;
+  const floor = 388;
+  const trade = (id: string, y: number, height = 17) => ({ id, originalY: y, height, priority: 90, trade: true });
+  const readout = (id: string, y: number) => ({ id, originalY: y, height: 11, readout: true });
+  const inPlot = (tag: { centerY: number; height: number }) =>
+    tag.centerY - tag.height / 2 >= top - 0.5 && tag.centerY + tag.height / 2 <= floor + 0.5;
+
+  it('leaves a stack that fits exactly as the plain stack resolves it', () => {
+    const sources = [trade('order:a', 100), trade('order:b', 104), readout('bb', 300)];
+    expect(resolveNativePriceAxisTagStackKeepingTradeTags(sources, top, floor)).toEqual(
+      resolveNativePriceAxisTagStack(sources, top, floor),
+    );
+  });
+
+  // Codex review of #1601 at d7330f40: 31 readouts beside two same-price orders ran both order
+  // tags past the bottom of the canvas.
+  it('drops the indicator readouts before any trade tag leaves the plot', () => {
+    const readouts = Array.from({ length: 31 }, (_, index) => readout(`readout:${index}`, 199));
+    const sources = [...readouts, trade('order:covered', 200), trade('order:top', 200)];
+    expect(
+      resolveNativePriceAxisTagStack(sources, top, floor)
+        .filter((tag) => tag.id.startsWith('order:'))
+        .some((tag) => !inPlot(tag)),
+    ).toBe(true);
+
+    const resolved = resolveNativePriceAxisTagStackKeepingTradeTags(sources, top, floor);
+    const orders = resolved.filter((tag) => tag.id.startsWith('order:'));
+    expect(orders).toHaveLength(2);
+    for (const tag of orders) {
+      expect(tag.hidden).toBeUndefined();
+      expect(inPlot(tag)).toBe(true);
+    }
+    expect(Math.abs(orders[0].centerY - orders[1].centerY)).toBeGreaterThanOrEqual(17);
+    expect(resolved.filter((tag) => tag.id.startsWith('readout:')).every((tag) => tag.hidden)).toBe(true);
+    expect(resolved.some((tag) => tag.overflowIds)).toBe(false);
+  });
+
+  it('packs trade tags at their own height, in price order, when their gaps no longer fit', () => {
+    const sources = Array.from({ length: 20 }, (_, index) => trade(`order:${index}`, 200 + index * 0.01, 18));
+    const resolved = resolveNativePriceAxisTagStackKeepingTradeTags(sources, top, floor);
+    expect(resolved).toHaveLength(20);
+    const centres = sources.map((source) => resolved.find((tag) => tag.id === source.id)!.centerY);
+    for (const tag of resolved) expect(inPlot(tag)).toBe(true);
+    for (let index = 1; index < centres.length; index += 1) {
+      expect(centres[index] - centres[index - 1]).toBeGreaterThanOrEqual(18 - 0.001);
+    }
+  });
+
+  it('collapses the trade tags the plot cannot hold into one "+N" tag at the bottom edge', () => {
+    const sources = Array.from({ length: 30 }, (_, index) => trade(`order:${index}`, 100 + index, 18));
+    const resolved = resolveNativePriceAxisTagStackKeepingTradeTags(sources, top, floor);
+    const overflow = resolved.find((tag) => tag.id === NATIVE_TRADE_TAG_OVERFLOW_ID)!;
+    const shown = resolved.filter((tag) => tag.id.startsWith('order:') && !tag.hidden);
+    // 364 pt holds 20 tags of 18; one slot is the "+N" tag.
+    expect(shown).toHaveLength(19);
+    expect(overflow.overflowIds).toEqual(sources.slice(19).map((source) => source.id));
+    expect(overflow.centerY + overflow.height / 2).toBeCloseTo(floor, 5);
+    for (const tag of [...shown, overflow]) expect(inPlot(tag)).toBe(true);
+    for (const tag of shown)
+      expect(tag.centerY + tag.height / 2).toBeLessThanOrEqual(overflow.centerY - overflow.height / 2 + 0.001);
+    expect(resolved.filter((tag) => tag.hidden).map((tag) => tag.id)).toEqual(overflow.overflowIds);
   });
 });
