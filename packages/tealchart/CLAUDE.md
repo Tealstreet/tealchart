@@ -1900,11 +1900,12 @@ back as a direct child of a plain `GestureDetector`.
   `PriceLineManager.resolveTradeLabelSlots` records each slotted label's painted pieces on whole pixels (its body
   and inline buttons, then its TP/SL chips with their 1 px spacer; the gap between shows the label underneath) and its
   controls. `clipTouchTargetToLabelSlot` gives a control its own pieces minus any drawn above it, plus its invisible
-  44 px reach minus every other label's pieces. The reach (`resolveTradeLabelControlReach`) stops halfway to the next
+  44 px reach minus every other label's pieces. The reach (`measureTradeLabelControlReach`) stops halfway to the next
   visible label drawn across its x, and a label elsewhere along the row leaves it whole (TEAL-224). It is read with the
   current draw order: a label hidden under labels drawn above it reaches nowhere and limits no one, and on the same row
   the label drawn on top takes the whole reach (a hidden order at the same price once took half of the visible ✕'s).
-  All of it is computed at hit-draw time, so a hover or selection promotion applies at once. Hover and the context
+  All of it is read at hit-draw time, so a hover or selection promotion applies at once; `getTradeLabelHitGeometry`
+  builds it once per slot build and draw order rather than once per hit shape. Hover and the context
   menu ask the same questions first (`findTradingLineAtPoint`: a trade line's axis tag, then the topmost painted
   piece, then the reaches), so they pick the order a press there acts on (TEAL-222). Every slotted label's pieces and
   reaches are cut out of other lines' full-width hover rows and TP/SL drag bands, and line strokes do not listen. A
@@ -1914,8 +1915,9 @@ back as a direct child of a plain `GestureDetector`.
   the slop around the boxes does the nearest centre win (AGT-162). The drag and action-zone lookups take only the
   owner's zones, so a position drawn over an order refuses the order's drag. **A covered order stays reachable**, at
   any price, through its axis tag, which de-overlaps. On web the pointer over the price axis hovers it (`EventManager`
-  `onPriceAxisHover`), which promotes its line on top; hovering its line clear of the labels does too, unless another
-  line shares its price. On native, its axis-tag row is hit where the de-overlapped tag is drawn
+  `onPriceAxisHover`, skipped during a line drag), which promotes its line on top, and that hover stays while the
+  pointer crosses empty chart to the label, until another line is hovered (`axisTagHoveredLineId`). Hovering its line
+  clear of the labels works too, unless another line shares its price. On native, its axis-tag row is hit where the de-overlapped tag is drawn
   (`getNativeTradeLineRowCenterY` over `NativeTradeLabelLayout.axisTags`), and that tap selects it, which draws its
   label last, on top. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
   `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static

@@ -667,7 +667,9 @@ export class ChartCore {
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
       // A trade line's axis tag hovers its line, which brings a covered order's label on top.
       onPriceAxisHover: (x, y) => {
-        if (!this.priceLineManager?.updateHoverAt(x, y)) this.priceLineManager?.clearHover();
+        // A Konva line drag is not EventManager's, so its own state is checked here.
+        if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
+        if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
       isOverUnlockedUserDrawing: (x, y) => this.isOverUnlockedUserDrawing(x, y),
       onAutoScaleDisabled: (paneId: string) => this.options.onAutoScaleDisabled?.(paneId),
