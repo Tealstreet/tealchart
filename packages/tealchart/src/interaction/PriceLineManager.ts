@@ -59,6 +59,8 @@ export interface PriceLineManagerOptions {
   ) => boolean;
   /** Callback when order is moved via drag (final) */
   onOrderMove?: (orderId: string, newPrice: number) => void;
+  /** Fires after every order drag, including unchanged or cancelled releases. */
+  onOrderMoveEnd?: (orderId: string, committed: boolean) => void;
   /** Callback while order is being dragged */
   onOrderMoving?: (orderId: string, newPrice: number) => void;
   /** Callback when order cancel button is clicked */
@@ -404,6 +406,7 @@ function subtractHitPiece(piece: HitPiece, cut: HitPiece): HitPiece[] {
 }
 
 export class PriceLineManager {
+  readonly supportsOrderMoveEnd = true;
   private layer: Konva.Layer;
   private options: PriceLineManagerOptions;
 
@@ -722,6 +725,7 @@ export class PriceLineManager {
     const activeDrag = this.activeDrag;
     this.dragCancelled = true;
     activeDrag.node.stopDrag();
+    const endedByStop = this.activeDrag !== activeDrag;
     if (activeDrag.type === 'order') {
       if (activeDrag.group) {
         activeDrag.group.y(activeDrag.originalGroupY ?? 0);
@@ -734,6 +738,7 @@ export class PriceLineManager {
       }
       activeDrag.node.y(activeDrag.originalY);
     }
+    if (activeDrag.type === 'order' && !endedByStop) this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
     activeDrag.onCancel?.();
     this.activeDrag = null;
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
@@ -2049,7 +2054,6 @@ export class PriceLineManager {
           // data-driven update must rebuild against the final price geometry
           // instead of reusing that temporary group transform.
           this.needsFullRebuild = true;
-          this.options.onOrderMove?.(currentBound.lineId, finalPrice);
         } else {
           activeDrag.group.y(activeDrag.originalGroupY ?? 0);
           activeDrag.group.setAttr('lineY', activeDrag.originalY);
@@ -2057,6 +2061,11 @@ export class PriceLineManager {
         this.dragCancelled = false;
         this.activeDrag = null;
         if (!committed && !activeDrag.heldBeforeDrag) this.reslotOrderLine(currentBound.lineId);
+        try {
+          if (committed) this.options.onOrderMove?.(currentBound.lineId, finalPrice);
+        } finally {
+          this.options.onOrderMoveEnd?.(currentBound.lineId, committed);
+        }
         this.layer.batchDraw();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it

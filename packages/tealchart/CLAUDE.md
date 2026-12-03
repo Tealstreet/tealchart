@@ -107,6 +107,16 @@ Both serialized loaders use `src/test/transformNativeWorklet.ts`. Babel 7 core
 emits legacy type-argument fields that the Babel 8 TypeScript plugin no longer
 erases; remove them before Worklets serializes bodies. JSX uses its own plugin.
 
+## Web order drag completion
+
+`onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
+Web `PriceLineManager` reports every order drag end, including in-place,
+out-and-back and cancelled drags. A moved drag invokes `onMove` first, then
+`onMoveEnd(true)`; the boolean describes geometry, not the async amend result.
+Hosts retain their first `onMoving` capture until commit/end and must not renew
+it when a held drag resumes after a pause. Native's immediate pre-commit
+`onMoving` contract is unchanged.
+
 ## Architecture
 
 Live gap repair does not supersede an in-flight history reset. Ticks still publish;

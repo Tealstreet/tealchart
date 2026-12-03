@@ -2294,3 +2294,52 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
     }
   });
 });
+
+
+describe('PriceLineManager order drag completion (TEAL-270)', () => {
+  it.each([
+    ['in-place', [], false],
+    ['out-and-back', [220, 200], false],
+    ['moved', [220], true],
+    ['resumed after pause', [210, 220], true],
+    ['cancelled', [220], false],
+  ] as const)('reports %s after its previews and optional commit', (name, prices, committed) => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const events: unknown[] = [];
+    const manager = new PriceLineManager({
+      layer, width: 800, height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price, yToPrice: (y) => y,
+      onOrderMoving: (_id, price) => events.push(['preview', price]),
+      onOrderMove: (_id, price) => events.push(['move', price]),
+      onOrderMoveEnd: (_id, moved) => events.push(['end', moved]),
+    });
+    try {
+      manager.update([{ ...makeOrderBound(200), lineId: 'order', draggable: true }]);
+      const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('order')!;
+      const handle = group.findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable())!;
+      const pointer = vi.spyOn(stage, 'getPointerPosition');
+      pointer.mockReturnValue({ x: 20, y: 200 });
+      handle.fire('dragstart');
+      for (const price of prices) {
+        if (name === 'resumed after pause') vi.spyOn(Date, 'now').mockReturnValue(price === 210 ? 1000 : 17000);
+        pointer.mockReturnValue({ x: 20, y: price });
+        handle.fire('dragmove');
+      }
+      if (name === 'cancelled') manager.cancelDrag();
+      else handle.fire('dragend');
+      expect(events).toEqual([
+        ...prices.map((price) => ['preview', price]),
+        ...(committed ? [['move', prices.at(-1)]] : []),
+        ['end', committed],
+      ]);
+      handle.fire('dragend');
+      expect(events.filter((event) => (event as unknown[])[0] === 'end')).toHaveLength(1);
+    } finally {
+      manager.dispose(); stage.destroy(); vi.restoreAllMocks();
+    }
+  });
+});
