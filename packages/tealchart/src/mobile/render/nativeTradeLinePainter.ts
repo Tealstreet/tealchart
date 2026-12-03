@@ -8,8 +8,14 @@ import type { NativeTradeLineScene, NativeTradeLineSceneLine } from './nativeTra
 
 import { Skia } from '@shopify/react-native-skia';
 
-import { TRADE_LINE_ACCENT_RAIL_WIDTH } from '../../constants';
+import {
+  DEFAULT_TRADE_LINE_FILLED_SEGMENT_LIGHT_TEXT_COLOR,
+  DEFAULT_TRADE_LINE_LABEL_COLOR,
+  DEFAULT_TRADE_LINE_SEGMENT_BORDER_COLOR,
+  TRADE_LINE_ACCENT_RAIL_WIDTH,
+} from '../../constants';
 import { nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
+import { NATIVE_PRICE_AXIS_LANE_LEFT_INSET, NATIVE_PRICE_AXIS_LANE_RIGHT_INSET } from '../utils/nativePriceAxisLane';
 import {
   clampNativePriceAxisTagCenterY,
   findNativeResolvedPriceAxisTagCenterY,
@@ -54,8 +60,7 @@ export interface NativeTradeLinePlacement {
 
 /** A "+N" axis tag standing in for the trade tags the axis cannot hold (TEAL-272). */
 export interface NativeTradeAxisTagOverflow {
-  /** A collapsed line, whose tag colours it borrows. */
-  line: NativeTradeLineSceneLine;
+  colors: { backgroundColor: string; borderColor: string; textColor: string };
   y: number;
   tag: { x: number; width: number; text: string; textX: number };
 }
@@ -170,9 +175,15 @@ export function resolveHeldNativeTradeLinePlacement(
   };
 }
 
+function getNativeTradeLineTagColors(line: NativeTradeLineSceneLine) {
+  'worklet';
+  return { backgroundColor: line.tagBackgroundColor, borderColor: line.tagBorderColor, textColor: line.tagTextColor };
+}
+
 /**
  * The "+N" tags in the resolved stack, each sized and coloured like the tags it collapses:
  * the committed tag geometry on a held canvas, the grown live tag otherwise.
+ * A liquidation-only scene uses the axis lane and neutral colours without inventing an order.
  */
 export function resolveNativeTradeAxisTagOverflows(
   scene: NativeTradeLineScene,
@@ -197,7 +208,9 @@ export function resolveNativeTradeAxisTagOverflows(
         const tagWidth = held ? candidate.priceLabelWidth : candidate.liveTagWidth;
         if (line === null) {
           line = candidate;
-          right = held ? candidate.priceLabelX + candidate.priceLabelWidth : candidate.liveTagX + candidate.liveTagWidth;
+          right = held
+            ? candidate.priceLabelX + candidate.priceLabelWidth
+            : candidate.liveTagX + candidate.liveTagWidth;
         }
         width = Math.max(width, tagWidth);
       }
@@ -208,11 +221,20 @@ export function resolveNativeTradeAxisTagOverflows(
       width = held ? line.priceLabelWidth : line.liveTagWidth;
       right = held ? line.priceLabelX + line.priceLabelWidth : line.liveTagX + line.liveTagWidth;
     }
-    if (line === null) continue;
+    if (line === null) {
+      right = config.frame.priceAxisRight - NATIVE_PRICE_AXIS_LANE_RIGHT_INSET;
+      width = Math.max(0, right - config.frame.priceAxisLeft - NATIVE_PRICE_AXIS_LANE_LEFT_INSET);
+    }
     const text = `+${overflow.overflowCount}`;
     const x = right - width;
     overflows.push({
-      line,
+      colors: line
+        ? getNativeTradeLineTagColors(line)
+        : {
+            backgroundColor: DEFAULT_TRADE_LINE_LABEL_COLOR,
+            borderColor: DEFAULT_TRADE_LINE_SEGMENT_BORDER_COLOR,
+            textColor: DEFAULT_TRADE_LINE_FILLED_SEGMENT_LIGHT_TEXT_COLOR,
+          },
       y: overflow.centerY - config.tradeAxisTagHeight / 2,
       tag: { x, width, text, textX: x + Math.max(0, (width - text.length * config.priceCharacterWidth) / 2) },
     });
@@ -355,11 +377,6 @@ export function paintNativeTradeLineTag(
   );
 }
 
-function getNativeTradeLineTagColors(line: NativeTradeLineSceneLine) {
-  'worklet';
-  return { backgroundColor: line.tagBackgroundColor, borderColor: line.tagBorderColor, textColor: line.tagTextColor };
-}
-
 function recordNativeTradeLinePicture(paint: (canvas: SkCanvas) => void): SkPicture {
   'worklet';
   const recorder = Skia.PictureRecorder();
@@ -444,7 +461,7 @@ export function paintNativeTradeLines(
   for (const overflow of overflows) {
     canvas.save();
     canvas.translate(0, overflow.y);
-    paintNativeTradeLineTag(canvas, overflow.tag, getNativeTradeLineTagColors(overflow.line), fonts.axisFont, config, 1);
+    paintNativeTradeLineTag(canvas, overflow.tag, overflow.colors, fonts.axisFont, config, 1);
     canvas.restore();
   }
   if (dragTag) {

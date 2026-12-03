@@ -31,7 +31,7 @@ import {
   isNativeResolvedPriceAxisTagHidden,
   resolveNativePriceAxisTagStackKeepingTradeTags,
 } from '../utils/priceAxisTagLayout';
-import { getNativeBracketDragTagId, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
+import { getNativePriceLineTagId, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 
 export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
 /** Half-height of the band along an editable TP/SL line: thin, so pans across the line still pan. */
@@ -564,8 +564,29 @@ export function isNativeBracketActionType(
 
 export function findNativeBracketDragZoneIndex(args: Parameters<typeof findNativeTradeLineActionZoneIndex>[0]): number {
   'worklet';
-  // A bracket drag starts only from the control the tap resolver would choose, so a
-  // press aimed at a neighbouring line's ✕ can never begin a TP/SL drag (AGT-162).
+  // A TP/SL tag can drag only its unique editable bracket line. Other tags
+  // (including liquidations and overflow) keep blocking every underlying zone.
+  const tag = findNativeTradeAxisTagAt(args);
+  if (tag) {
+    const owner = getNativeTradeAxisTagOwner(tag);
+    if (!owner || tag.overflowCount !== undefined) return -1;
+    let match = -1;
+    for (let index = 0; index < args.zones.length; index += 1) {
+      const zone = args.zones[index];
+      if (
+        zone.lineDrag &&
+        isNativeBracketActionType(zone.actionType) &&
+        zone.objectType === owner.objectType &&
+        zone.objectId === owner.objectId &&
+        tag.id === getNativePriceLineTagId(`${zone.objectId}-${zone.actionType}`)
+      ) {
+        if (match !== -1) return -1;
+        match = index;
+      }
+    }
+    return match;
+  }
+  // Else a bracket drag starts only from the control the tap resolver would choose.
   const index = findNativeTradeLineActionZoneIndex(args);
   return index >= 0 && isNativeBracketActionType(args.zones[index].actionType) ? index : -1;
 }

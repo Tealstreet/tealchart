@@ -8,8 +8,9 @@ import { matchFont } from '@shopify/react-native-skia';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { resolveHeldNativePriceAxisTagCenters } from '../interaction/nativeTradeLineHitTest';
 import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
-import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
+import { createNativePriceAxisTagSources, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 
 interface RecordedPaint {
@@ -573,7 +574,11 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     const overflows = resolveNativeTradeAxisTagOverflows(scene, axisTags, config, false);
     expect(overflows).toHaveLength(1);
     expect(overflows[0]).toMatchObject({ y: 379.5 - TAG_HEIGHT / 2, tag: { text: '+2' } });
-    expect(overflows[0].line.objectId).toBe('low-1');
+    expect(overflows[0].colors).toEqual({
+      backgroundColor: scene.lines[1].tagBackgroundColor,
+      borderColor: scene.lines[1].tagBorderColor,
+      textColor: scene.lines[1].tagTextColor,
+    });
 
     const assets = recordNativeTradeLineAssets(scene, fonts as never, config, false);
     const placements = scene.lines.map((line) => live(line, { resolvedPriceAxisTags: axisTags }));
@@ -585,5 +590,45 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     expect(drawn).toContain('63,800.0');
     expect(drawn).not.toContain('63,100.0');
     expect(drawn).not.toContain('63,050.0');
+  });
+});
+
+describe('liquidation-only overflow (TEAL-297)', () => {
+  const sources = createNativePriceAxisTagSources({
+    extraPriceLines: Array.from({ length: 30 }, (_, index) => ({
+      id: `liq-${index}`,
+      type: 'liquidation' as const,
+      price: 63500 - index,
+      color: '#f7525f',
+      lineStyle: 'dashed' as const,
+      label: { primaryText: 'Liquidation' },
+    })),
+    bracketPriceLines: [],
+    orderLines: [],
+    positionLines: [],
+    tradeLineTagHeight: TAG_HEIGHT,
+  });
+  const axisTags = resolveHeldNativePriceAxisTagCenters({
+    priceAxisTagSources: sources,
+    staticPriceScale: { top: 24, height: 364, priceMin: 63000, priceMax: 64000 },
+    sharedViewport,
+    frame,
+  });
+
+  it.each([false, true])('paints the +N in an empty trade scene (held=%s)', (held) => {
+    const overflow = axisTags.find((tag) => tag.overflowCount !== undefined)!;
+    const scene = { lines: [] };
+    const overflows = resolveNativeTradeAxisTagOverflows(scene, axisTags, config, held);
+    expect(overflows).toHaveLength(1);
+    const assets = recordNativeTradeLineAssets(scene, fonts as never, config, held);
+    const { canvas, ops } = createRecordingCanvas();
+    paintNativeTradeLines(canvas as unknown as SkCanvas, assets, [], null, fonts as never, config, overflows);
+    expect(texts(ops)).toEqual([`+${overflow.overflowCount}`]);
+    const box = ops.find((op) => op.op === 'rrect');
+    expect(box).toMatchObject({ y: overflow.centerY - TAG_HEIGHT / 2, height: TAG_HEIGHT });
+    if (box?.op === 'rrect') {
+      expect(box.x).toBeGreaterThanOrEqual(frame.priceAxisLeft);
+      expect(box.x + box.width).toBeLessThanOrEqual(frame.priceAxisRight);
+    }
   });
 });
