@@ -60,10 +60,14 @@ import type { DirtyFlags } from './rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
 import type { ChartSettings, ChartStore, IndicatorInstance, PlotStyleOverride } from './state/chartState';
 import type { ChartThemeInput } from './theme';
+import type { StudyTemplateSaveLoadAdapter } from './transformer/saveLoadIntegration';
+import type { CreateStudyTemplateOptions, ReadStudyTemplateResult, TvStudyTemplate } from './transformer/studyTemplate';
 import type { IStudyApi } from './types';
-import type { ResolutionInput } from './utils/normalizeResolution';
-import type { ITealchartWebWidget, SaveChartErrorInfo, SaveChartToServerOptions } from './widgetContract';
 import type { CustomIndicatorEditorActions } from './ui/IndicatorsModal';
+import type { IndicatorTemplateCallbacks } from './ui/IndicatorTemplateSelector';
+import type { ResolutionInput } from './utils/normalizeResolution';
+import type { MarketSwitchPlacement } from './viewport/liveEdge';
+import type { ITealchartWebWidget, SaveChartErrorInfo, SaveChartToServerOptions } from './widgetContract';
 
 import { LOADING_OPACITY } from './constants';
 import {
@@ -135,22 +139,15 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
-import { supportsStudyTemplates, type StudyTemplateSaveLoadAdapter } from './transformer/saveLoadIntegration';
+import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
-import {
-  buildTvStudyTemplate,
-  readTvStudyTemplate,
-  type CreateStudyTemplateOptions,
-  type ReadStudyTemplateResult,
-  type TvStudyTemplate,
-} from './transformer/studyTemplate';
-import type { IndicatorTemplateCallbacks } from './ui/IndicatorTemplateSelector';
+import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
 import {
   Bar,
   ChartOverrides,
   ContextMenuCallback,
-  ContextMenuRenderContext,
   ContextMenuItem,
+  ContextMenuRenderContext,
   DEFAULT_RENDER_OPTIONS,
   GapDetectionErrorState,
   GapDetectionEvent,
@@ -171,7 +168,6 @@ import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
-import type { MarketSwitchPlacement } from './viewport/liveEdge';
 import { captureMarketSwitchPlacement, createLayoutPlacement, followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
@@ -892,7 +888,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     // request would write its bars and re-subscribe behind the transition.
     const resolveGeneration = this._resolveSymbolRequestId;
     const isSuperseded = () =>
-      this._disposed || requestId !== this._loadBarsRequestId || resolveGeneration !== this._resolveSymbolRequestId ||
+      this._disposed ||
+      requestId !== this._loadBarsRequestId ||
+      resolveGeneration !== this._resolveSymbolRequestId ||
       (repair !== null && (this._barGapRepair !== repair || !repair.inFlight));
     // A fresh page is a fresh paging state. Leaving these behind stranded the
     // backfill below: a request in flight from the last page never clears its
@@ -935,11 +933,17 @@ export class TealchartWidget implements ITealchartWebWidget {
         // Normalize on ingest — drop duplicate/out-of-order timestamps so candles
         // don't render as overlapping bodies (feeds occasionally emit dupes).
         const loaded = dedupeBarsByTime(normalizeDatafeedBars(bars, this._interval), 'history load');
-        const history = repair ? loaded : trimBarsToHistoryAnchor(loaded, intervalMs, this._warmupHistoryStartTime(loaded));
+        const history = repair
+          ? loaded
+          : trimBarsToHistoryAnchor(loaded, intervalMs, this._warmupHistoryStartTime(loaded));
         const historyTime = history.at(-1)?.time ?? 0;
         // Repair history may lag live candles that arrived while it was in flight.
         const normalizedBars = repair
-          ? dedupeBarsByTime([...this._bars, ...history, ...this._bars.filter(bar => bar.time >= repair.firstLiveTime)])
+          ? dedupeBarsByTime([
+              ...this._bars,
+              ...history,
+              ...this._bars.filter((bar) => bar.time >= repair.firstLiveTime),
+            ])
           : history;
 
         // Atomic data transition: set all state before markDirty so it renders in one frame
@@ -1388,8 +1392,12 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _reportDatafeedRecovery(decision: string, reason: string, retryInMs?: number): void {
     try {
       this._options.onDatafeedRecovery?.({
-        decision, reason, symbol: this._symbol, resolution: this._interval,
-        guid: this._barSubscriptionGuid ?? undefined, retryInMs,
+        decision,
+        reason,
+        symbol: this._symbol,
+        resolution: this._interval,
+        guid: this._barSubscriptionGuid ?? undefined,
+        retryInMs,
       });
     } catch {
       // Diagnostics cannot interrupt live bars or repair.
@@ -1403,9 +1411,12 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _settleBarGapRepair(repair: NonNullable<typeof this._barGapRepair>, historyTime?: number): void {
     if (
-      this._barGapRepair !== repair || this._barSubscriptionGuid !== repair.guid ||
-      this._disposed || !repair.inFlight
-    ) return;
+      this._barGapRepair !== repair ||
+      this._barSubscriptionGuid !== repair.guid ||
+      this._disposed ||
+      !repair.inFlight
+    )
+      return;
     repair.inFlight = false;
     if (historyTime !== undefined && historyTime >= repair.target) {
       this._reportDatafeedRecovery('repair-complete', 'history-caught-up');
@@ -1672,6 +1683,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       onRemoveIndicator: (indicatorId) => {
         this._handleRemoveIndicator(indicatorId);
       },
+      showVolume: this._renderOptions.showVolume !== false,
+      onToggleVolume: () => {
+        const current = this._renderOptions.showVolume !== false;
+        const next = !current;
+        this._mergeRenderOptions({ showVolume: next });
+        this._chartStore?.settings.setKey('showVolume', next);
+        this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
+      },
       getStudySourceOptions: (studyId) => this._tealScriptManager?.getSourceOptions(studyId) ?? [],
       getStudyInputDefinitions: (studyId) => {
         return this.getStudyInputDefinitions(studyId);
@@ -1711,7 +1730,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       onOrderCancel: (orderId) => this._chartApi.triggerOrderCancel(orderId),
       onPositionClose: (positionId) => this._chartApi.triggerPositionClose(positionId),
       onPositionReverse: (positionId) => this._chartApi.triggerPositionReverse(positionId),
-      onContextMenu: this._contextMenuCallback || undefined,
+      onContextMenu: this._wrapContextMenuWithVolume(this._contextMenuCallback),
       renderContextMenu: this._contextMenuRenderer || undefined,
       onContextMenuClose: this._contextMenuCloseHandler || undefined,
       onMouseDown: () => {
@@ -2110,7 +2129,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     let changed = false;
     const instances = this._chartStore.settings.get().indicators.map((instance) => {
       if (instance.sourceKind === 'builtin') return instance;
-      if (instance.sourceKind !== 'custom_tealchart_study' && !previous.some((entry) => entry.id === instance.builtinId))
+      if (
+        instance.sourceKind !== 'custom_tealchart_study' &&
+        !previous.some((entry) => entry.id === instance.builtinId)
+      )
         return instance;
       const definition = this._customTealscriptIndicators.find((entry) =>
         instance.sourceId ? entry.sourceId === instance.sourceId : entry.id === instance.builtinId,
@@ -2148,10 +2170,13 @@ export class TealchartWidget implements ITealchartWebWidget {
       }
 
       if (
-        instance.name === definition.name && instance.builtinId === definition.id &&
-        instance.sourceKind === definition.sourceKind && instance.sourceId === definition.sourceId &&
+        instance.name === definition.name &&
+        instance.builtinId === definition.id &&
+        instance.sourceKind === definition.sourceKind &&
+        instance.sourceId === definition.sourceId &&
         instance.sourceHash === definition.sourceHash
-      ) return instance;
+      )
+        return instance;
       changed = true;
       return {
         ...instance,
@@ -4551,10 +4576,33 @@ export class TealchartWidget implements ITealchartWebWidget {
   /** Register the context menu callback for right-click or the "+" button. */
   onContextMenu(callback: ContextMenuCallback): void {
     this._contextMenuCallback = callback;
-    // Update the UI's context menu callback so it can handle clicks
-    if (this._ui) {
-      this._ui.setContextMenuCallback(callback);
+    // Update the UI's context menu callback, wrapping with the volume toggle item
+    const wrapped = this._wrapContextMenuWithVolume(callback);
+    if (this._ui && wrapped) {
+      this._ui.setContextMenuCallback(wrapped);
     }
+  }
+
+  private _wrapContextMenuWithVolume(
+    hostCallback: ContextMenuCallback | null,
+  ): ((unixTime: number, price: number) => ContextMenuItem[]) | undefined {
+    // Only extend a host's menu: a callback here is what makes ChartCore draw the "+" button.
+    if (!hostCallback) return undefined;
+    return (unixTime: number, price: number) => {
+      const hostItems = hostCallback(unixTime, price) ?? [];
+      const showVolume = this._renderOptions.showVolume !== false;
+      const volumeItem: ContextMenuItem = {
+        position: 'top',
+        text: showVolume ? 'Hide Volume' : 'Show Volume',
+        click: () => {
+          const next = !showVolume;
+          this._mergeRenderOptions({ showVolume: next });
+          this._chartStore?.settings.setKey('showVolume', next);
+          this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
+        },
+      };
+      return [volumeItem, ...hostItems];
+    };
   }
 
   // ============================================================================
@@ -5122,14 +5170,16 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Persisted chart properties are re-applied on top: a theme change rebuilds
     // from theme + host options, which would otherwise silently drop the user's
     // saved colours while the store kept saving them.
-    this._setRenderOptions(applyChartOverridesToRenderOptions(
-      {
-        ...this._renderOptions,
-        ...chartThemeToRenderOptions(theme),
-        ...this._options.renderOptions,
-      },
-      this._chartStore?.settings.get().chartProperties ?? {},
-    ));
+    this._setRenderOptions(
+      applyChartOverridesToRenderOptions(
+        {
+          ...this._renderOptions,
+          ...chartThemeToRenderOptions(theme),
+          ...this._options.renderOptions,
+        },
+        this._chartStore?.settings.get().chartProperties ?? {},
+      ),
+    );
 
     if (this._ui) {
       this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
