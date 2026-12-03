@@ -1,23 +1,23 @@
+import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { MutableRefObject, ReactNode, RefObject } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
-import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { SharedValue } from 'react-native-reanimated';
 import type { UserDrawingAnchor, UserDrawingRenderEntry } from '../../drawings';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { Bar, RenderOptions } from '../../types';
 import type { NativeCrosshairSharedValues } from '../interaction/nativeCrosshair';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
-import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
+import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
-import type { NativeIndicatorTailSharedValue } from './nativeIndicatorTail';
 import type {
   NativeIndicatorOutputLiveLabelRegistration,
   NativeIndicatorOutputLiveLabelsSharedValue,
 } from './NativeIndicatorOutputAxisLabelLayer';
-import type { NativeLiveLastTradeSharedValue, NativeLiveTailSharedValue } from './nativeLiveTail';
 import type { NativeIndicatorPaneInfo } from './NativeIndicatorPlotLayer';
+import type { NativeIndicatorTailSharedValue } from './nativeIndicatorTail';
+import type { NativeLiveLastTradeSharedValue, NativeLiveTailSharedValue } from './nativeLiveTail';
 import type { NativePaneRange, NativePaneRangeOverrides } from './nativePaneRangeOverride';
 import type { NativePrimitiveClip } from './nativePrimitiveClip';
 import type { NativeChartProjection } from './nativeProjection';
@@ -77,7 +77,6 @@ export interface NativeChartCanvasLayersProps {
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
-  tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
   sharedViewport: NativeViewportSharedValues;
   smallFont: ReturnType<typeof Skia.Font>;
   staticProjection?: NativeChartProjection | null;
@@ -128,7 +127,6 @@ export function NativeChartCanvasLayersImpl({
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
-  tradeLabelLayout,
   sharedViewport,
   smallFont,
   staticProjection,
@@ -285,7 +283,6 @@ export function NativeChartCanvasLayersImpl({
             pricePrecision={pricePrecision}
             nowMs={nowMs}
             resolvedPriceAxisTags={resolvedPriceAxisTags}
-            tradeLabelLayout={tradeLabelLayout}
             sharedViewport={sharedViewport}
             smallFont={smallFont}
             staticProjection={staticProjection}

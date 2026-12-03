@@ -15,6 +15,7 @@ import {
   recordNativeTradeLineAssets,
   resolveHeldNativeTradeLinePlacement,
   resolveLiveNativeTradeLinePlacement,
+  resolveNativeTradeAxisTagOverflows,
   resolveNativeTradeLineDragTag,
 } from './nativeTradeLinePainter';
 
@@ -25,7 +26,7 @@ import {
  * line change re-rendered the canvas and its re-record read each of them back
  * from the JS thread with a synchronous UI-runtime call (TEAL-279). Now a line
  * change only writes `scene`: its labels and tags are re-recorded on the UI
- * thread, and every frame translates them to their stacked positions.
+ * thread, and every frame translates them to their lines and axis tags.
  *
  * `held` is set while a data load holds the canvas on a static projection. It is
  * all plain values on the commit channel, like the static plots beside it: mount
@@ -41,7 +42,6 @@ export function NativeTradeLinesPicture({
   resolvedPriceAxisTags,
   scene,
   sharedViewport,
-  tradeLabelLayout,
 }: {
   config: NativeTradeLinePaintConfig;
   draggedMaxWidth: SharedValue<number>;
@@ -51,7 +51,6 @@ export function NativeTradeLinesPicture({
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
   scene: SharedValue<NativeTradeLineScene>;
   sharedViewport: NativeViewportSharedValues;
-  tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
 }) {
   const assets = useDerivedValue(() =>
     recordNativeTradeLineAssets(held ? held.scene : scene.value, fonts, config, held !== null),
@@ -74,7 +73,6 @@ export function NativeTradeLinesPicture({
             dragPrice,
             resolvedPriceAxisTags: resolvedPriceAxisTags.value,
             sharedViewport,
-            tradeLabelLayout: tradeLabelLayout.value,
           }),
     );
     const dragged = findNativeTradeLineDragTarget(recorded.scene, dragObjectId);
@@ -89,9 +87,15 @@ export function NativeTradeLinesPicture({
           }),
         }
       : null;
+    const overflows = resolveNativeTradeAxisTagOverflows(
+      recorded.scene,
+      held ? held.layout.axisTags : resolvedPriceAxisTags.value,
+      config,
+      held !== null,
+    );
     const recorder = Skia.PictureRecorder();
     try {
-      paintNativeTradeLines(recorder.beginRecording(), recorded, placements, dragTag, fonts, config);
+      paintNativeTradeLines(recorder.beginRecording(), recorded, placements, dragTag, fonts, config, overflows);
       return recorder.finishRecordingAsPicture();
     } finally {
       recorder.dispose();

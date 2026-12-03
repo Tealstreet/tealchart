@@ -97,7 +97,6 @@ describe('NativeChartCanvasLayers', () => {
       pricePrecision: 0.1,
       nowMs: shared(0),
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
       sharedViewport,
       smallFont,
       textColor: '#f0f3fa',

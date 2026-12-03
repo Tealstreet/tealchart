@@ -553,34 +553,3 @@ export function resolveLabelCollisionsWithinBounds<T extends LabelBounds>(
 
   return labels;
 }
-
-/**
- * Like `resolveLabelCollisionsWithinBounds`, but a stack taller than its band is
- * squeezed evenly into it, in price order, instead of running past an edge. For
- * labels that must all stay on screen: an order label past the pane has no
- * reachable controls. Squeezed labels overlap; a stack that fits is unchanged.
- * Not for stacks with fixed labels, which the band clamp evicts by design.
- */
-export function fitLabelStackWithinBounds<T extends LabelBounds>(labels: T[], minY: number, maxY: number): T[] {
-  resolveLabelCollisionsWithinBounds(labels, minY, maxY);
-  const top = Math.min(minY, maxY);
-  const bandHeight = Math.abs(maxY - minY);
-  const stackHeight = labels.reduce((total, label) => total + label.height, 0);
-  if (stackHeight <= bandHeight) return labels;
-
-  // Each centre-to-centre gap (two adjacent half heights) shrinks by the same ratio,
-  // and the end labels sit flush with the band edges, as the band clamp puts them.
-  const sorted = [...labels].sort((a, b) => a.originalY - b.originalY);
-  const first = sorted[0];
-  const last = sorted[sorted.length - 1];
-  const naturalSpan = stackHeight - first.height / 2 - last.height / 2;
-  const fittedSpan = bandHeight - first.height / 2 - last.height / 2;
-  // A lone label, or a band shorter than its end labels, collapses onto the top.
-  const ratio = naturalSpan > 0 ? Math.max(0, fittedSpan / naturalSpan) : 0;
-  let centre = top + first.height / 2;
-  sorted.forEach((label, index) => {
-    if (index > 0) centre += ((sorted[index - 1].height + label.height) / 2) * ratio;
-    label.adjustedY = centre;
-  });
-  return labels;
-}

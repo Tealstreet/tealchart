@@ -200,7 +200,6 @@ describe('the native trade-line painter as serialized worklets', () => {
       dragPrice: 63600,
       resolvedPriceAxisTags: [],
       sharedViewport,
-      tradeLabelLayout: { labels: [], staticPriceScale: null },
     });
     const dragged = findDragged(scene, 'o');
     const tag = dragTag(dragged, { config, dragPrice: 63600, draggedMaxWidth: 0, sharedViewport });

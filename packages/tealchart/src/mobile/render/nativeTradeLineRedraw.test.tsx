@@ -143,7 +143,6 @@ const props = {
   pricePrecision: 1,
   nowMs: makeShared(() => 0),
   resolvedPriceAxisTags: makeShared(() => []),
-  tradeLabelLayout: makeShared(() => ({ labels: [], staticPriceScale: null })),
   sharedViewport,
   smallFont: font,
   textFont: font,

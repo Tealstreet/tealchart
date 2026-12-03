@@ -4,7 +4,7 @@ import type { ContextMenuItem, RenderOptions } from '../../types';
 
 import React from 'react';
 
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 const NATIVE_CONTEXT_MENU_MIN_WIDTH = 176;
 const NATIVE_CONTEXT_MENU_MAX_WIDTH = 236;
@@ -181,6 +181,8 @@ export function NativeCrosshairContextMenuOverlayImpl({
                 styles.menu,
                 { backgroundColor: menuBackgroundColor, borderColor },
                 { left: layout.left, top: layout.top, width: layout.width },
+                // A long list, such as a "+N" axis tag's orders, scrolls inside the chart.
+                { maxHeight: Math.max(0, dimensions.height - NATIVE_CONTEXT_MENU_MARGIN * 2) },
               ]
         }
         onLayout={
@@ -202,41 +204,45 @@ export function NativeCrosshairContextMenuOverlayImpl({
       >
         {menu.content}
 
-        {menu.items.map((item, index) => {
-          const enabled = item.enabled !== false;
-          return (
-            <Pressable
-              key={`${item.text}-${index}`}
-              accessibilityLabel={item.text}
-              accessibilityRole="menuitem"
-              accessibilityState={{ disabled: !enabled }}
-              disabled={!enabled}
-              style={({ pressed }) => [styles.item, pressed && enabled ? styles.itemPressed : null]}
-              onPress={(event) => {
-                stopPropagation(event);
-                if (!enabled) return;
-                try {
-                  item.click();
-                } finally {
-                  onClose();
-                }
-              }}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.itemText,
-                  {
-                    color: enabled ? textColor : disabledColor,
-                    opacity: enabled ? 1 : 0.7,
-                  },
-                ]}
-              >
-                {item.text}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {menu.items.length > 0 ? (
+          <ScrollView bounces={false}>
+            {menu.items.map((item, index) => {
+              const enabled = item.enabled !== false;
+              return (
+                <Pressable
+                  key={`${item.text}-${index}`}
+                  accessibilityLabel={item.text}
+                  accessibilityRole="menuitem"
+                  accessibilityState={{ disabled: !enabled }}
+                  disabled={!enabled}
+                  style={({ pressed }) => [styles.item, pressed && enabled ? styles.itemPressed : null]}
+                  onPress={(event) => {
+                    stopPropagation(event);
+                    if (!enabled) return;
+                    try {
+                      item.click();
+                    } finally {
+                      onClose();
+                    }
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.itemText,
+                      {
+                        color: enabled ? textColor : disabledColor,
+                        opacity: enabled ? 1 : 0.7,
+                      },
+                    ]}
+                  >
+                    {item.text}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
     </Pressable>
   );

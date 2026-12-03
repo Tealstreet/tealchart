@@ -25,6 +25,7 @@ import {
   createNativePriceAxisTagTextLayout,
   findNativeResolvedPriceAxisTagCenterY,
   getNativePriceAxisSingleLineTextBaselineOffset,
+  isNativeResolvedPriceAxisTagHidden,
   resolveNativePriceAxisTagStack,
 } from '../utils/priceAxisTagLayout';
 import { nativePaneValueToYWithRange, resolveNativePaneValueRange } from './nativePaneRangeOverride';
@@ -360,6 +361,10 @@ function NativeIndicatorOutputAxisTag({
       ? findNativeResolvedPriceAxisTagCenterY(resolvedPriceAxisTags.value, label.id, valueY.value)
       : valueY.value + (live.value?.labelOffsetFromValueY ?? labelOffsetFromValueY),
   );
+  // Dropped first when the axis cannot hold every trade tag (TEAL-272).
+  const opacity = useDerivedValue(() =>
+    resolvedPriceAxisTags && isNativeResolvedPriceAxisTagHidden(resolvedPriceAxisTags.value, label.id) ? 0 : 1,
+  );
   const tagY = useDerivedValue(() => labelCenterY.value - NATIVE_INDICATOR_OUTPUT_AXIS_TAG_HEIGHT / 2);
   const textY = useDerivedValue(() => tagY.value + baselineOffset);
   const guideY = useDerivedValue(() => Math.round(valueY.value) + 0.5);
@@ -374,7 +379,7 @@ function NativeIndicatorOutputAxisTag({
   const guideEnd = useDerivedValue(() => ({ x: group.x, y: guideY.value }), [group.x, guideY]);
 
   return (
-    <Group clip={clip}>
+    <Group clip={clip} opacity={opacity}>
       <SkiaLine p1={guideStart} p2={guideEnd} color={label.color} strokeWidth={1} opacity={0.65}>
         <DashPathEffect intervals={NATIVE_INDICATOR_OUTPUT_AXIS_GUIDE_DASH} />
       </SkiaLine>

@@ -209,18 +209,13 @@ async function mountStack() {
 
 /** The drawn label boxes and the narrow order's ✕, read from the chart's own layout. */
 async function readStack() {
-  const { getNativeTradeLabelCenterY, sharedPriceToNativeLineY } = await import('./interaction/nativeTradeLineHitTest');
+  const { sharedPriceToNativeLineY } = await import('./interaction/nativeTradeLineHitTest');
   const input = captured.input!;
   const rows = input.tradeLineRows.value.filter((row) => row.objectType === 'order' && row.contextMenu);
   expect(rows).toHaveLength(2);
   const [wideRow, narrowRow] = [...rows].sort((left, right) => right.price - left.price);
-  const centerOf = (row: typeof wideRow) =>
-    getNativeTradeLabelCenterY(
-      input.tradeLabelLayout!.value,
-      'order',
-      row.objectId,
-      sharedPriceToNativeLineY(row.price, input.sharedViewport, input.frame!),
-    );
+  // Every label is drawn on its own line (TEAL-272).
+  const centerOf = (row: typeof wideRow) => sharedPriceToNativeLineY(row.price, input.sharedViewport, input.frame!);
   const narrowCancel = input.tradeLineActionZones.value.find(
     (zone) => zone.objectId === narrowRow.objectId && zone.actionType === 'cancel',
   )!;
@@ -240,21 +235,24 @@ async function readStack() {
 
 const at = (x: number, y: number) => ({ changedTouches: [{ x, y }], allTouches: [{ x, y }] });
 
-it('the fixture stacks the narrow label under the wide one, its ✕ reaching under the wide label', async () => {
+it('the fixture draws the narrow label on its line, overlapping the wide one, its ✕ reaching under the wide label', async () => {
   await mountStack();
   const stack = await readStack();
-  expect(stack.narrowCenter - stack.wideCenter).toBeGreaterThanOrEqual(stack.labelHeight - 0.5);
+  // Labels sit on their lines and overlap (TEAL-272); the narrow order, made last, is drawn on top.
+  expect(stack.narrowCenter - stack.wideCenter).toBeGreaterThan(0);
+  expect(stack.narrowCenter - stack.wideCenter).toBeLessThan(stack.labelHeight);
   expect(stack.narrowCancel.x1).toBeLessThan(stack.wideCancel.x1);
   expect(stack.narrowCancel.x1).toBeGreaterThan(stack.wideRow.x1!);
 });
 
 // Item 1 (P1): the tap at (185, 343) was inside the wide label and outside its own ✕, and
 // cancelled the narrow order beneath it.
-it('a tap on a stacked label text cancels no order, the neighbour beneath it included', async () => {
+it('a tap on an overlapping label text cancels no order, the neighbour beneath it included', async () => {
   const { wide, narrow } = await mountStack();
   const stack = await readStack();
   const x = stack.narrowCancel.x1 + 2;
-  const y = stack.wideCenter + stack.labelHeight / 2 - 1;
+  // On the wide label's text, just above where the narrow label is drawn: within the narrow ✕'s slop.
+  const y = stack.narrowCenter - stack.labelHeight / 2 - 1;
   expect(x).toBeLessThan(stack.wideCancel.x1);
 
   const drag = captured.drag!.handlers;
@@ -278,11 +276,12 @@ it('a tap on a stacked label text cancels no order, the neighbour beneath it inc
 // Review on #1594: a tap may travel 8 pt and the pan activates at 2, so a tap that wobbles
 // claims the wide label's drag and lifts it out of the stack before the tap ends. The tap acts
 // only on the control that was under the finger when it went down.
-it.each(['tapFirst', 'dragFirst'] as const)('a wobbling tap on a stacked label text cancels no order (%s)', async (order) => {
+it.each(['tapFirst', 'dragFirst'] as const)('a wobbling tap on an overlapping label text cancels no order (%s)', async (order) => {
   const { wide, narrow } = await mountStack();
   const stack = await readStack();
   const x = stack.narrowCancel.x1 + 2;
-  const y = stack.wideCenter + stack.labelHeight / 2 - 1;
+  // On the wide label's text, just above where the narrow label is drawn: within the narrow ✕'s slop.
+  const y = stack.narrowCenter - stack.labelHeight / 2 - 1;
   const drag = captured.drag!.handlers;
   const tap = captured.tap!.handlers;
 
@@ -334,7 +333,7 @@ it('a tap on the narrow label’s ✕ cancels the narrow order', async () => {
 });
 
 // Item 2: a long-press on the lower label opened no menu.
-it('a still long-press on the lower stacked label opens that label’s menu', async () => {
+it('a still long-press on the lower overlapping label opens that label’s menu', async () => {
   const { onOrderLineContextMenuOpen } = await mountStack();
   const stack = await readStack();
   // The label's lower edge, where a finger as easily lands as on its middle.
@@ -358,14 +357,15 @@ it('a still long-press on the lower stacked label opens that label’s menu', as
   expect(onOrderLineContextMenuOpen).toHaveBeenCalledWith(stack.narrowRow.objectId);
   expect(await screen.findByRole('button', { name: 'Chase this order' })).toBeTruthy();
   const after = await readStack();
-  expect(after.narrowCenter - after.wideCenter).toBeGreaterThanOrEqual(after.labelHeight - 0.5);
+  expect(after.narrowCenter).toBe(stack.narrowCenter);
+  expect(after.wideCenter).toBe(stack.wideCenter);
 });
 
 // Item 2, a resting finger's drift: the drag activates, then the hold completes on the same label.
-it('a drifting long-press on the lower stacked label still opens that label’s menu', async () => {
+it('a drifting long-press on the lower overlapping label still opens that label’s menu', async () => {
   const { onOrderLineContextMenuOpen, narrow } = await mountStack();
   const stack = await readStack();
-  // Low on the label: the activated drag draws it at its own price, a stack slot above the finger.
+  // Low on the label, where a finger as easily lands.
   const x = stack.narrowRow.x1! + 4;
   const y = stack.narrowCenter + 4;
 
@@ -393,7 +393,7 @@ it('a drifting long-press on the lower stacked label still opens that label’s 
 
 // Items 2 and 4: a touch that never moves claims no drag. It leaves the stack alone, and tells
 // the host nothing moved, since no onMove will follow.
-it('a still press neither lifts its label out of the stack nor reports a move', async () => {
+it('a still press neither lifts its label nor reports a move', async () => {
   const { wide, narrow } = await mountStack();
   const stack = await readStack();
   const x = stack.narrowRow.x1! + 4;
@@ -454,15 +454,17 @@ it('a long-press then a drag reports one move with one moving, for the dragged o
   expect(wide.onMove).not.toHaveBeenCalled();
 });
 
-// The pan activates 2 pt from the touch-down; near the seam between two stacked labels those
+// The pan activates 2 pt from the touch-down; near the seam between two overlapping labels those
 // points can cross onto the neighbour, and the drag must still move the label touched.
 it('a drag that activates over the neighbouring label moves the label it went down on', async () => {
   const { narrow, wide } = await mountStack();
   const stack = await readStack();
   // Over both labels' bodies, so either drag zone could take the touch.
   const x = Math.max(stack.wideRow.x1!, stack.narrowRow.x1!) + 4;
-  const y = stack.wideCenter + stack.labelHeight / 2 - 1;
-  const seam = (stack.wideCenter + stack.narrowCenter) / 2;
+  // On the wide label's text, just above where the narrow label is drawn: within the narrow ✕'s slop.
+  const y = stack.narrowCenter - stack.labelHeight / 2 - 1;
+  // Where the narrow label's drawn box begins, over the wide one.
+  const seam = stack.narrowCenter - stack.labelHeight / 2;
   expect(y).toBeLessThan(seam);
   expect(y + 3).toBeGreaterThan(seam);
   const drag = captured.drag!.handlers;

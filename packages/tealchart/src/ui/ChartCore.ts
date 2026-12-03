@@ -577,12 +577,6 @@ export class ChartCore {
               this.viewport ?? TealchartRenderer.calculateViewport(this.bars),
               this.getUnifiedLayout(),
             ),
-          getMainPaneBand: () => {
-            const mainPane = this.renderer
-              .computePanesLayout(this.getUnifiedLayout(), this.options.height)
-              .find((pane) => pane.type === 'main');
-            return { top: this.margins.top, bottom: mainPane?.bottom ?? this.options.height - this.margins.bottom };
-          },
           onOrderMove: (orderId, newPrice) => this.handleOrderMove(orderId, newPrice),
           formatPrice: (price) => this.formatAxisTagPrice(price),
           growPriceAxisTagWidth: (bound, text) =>
@@ -671,6 +665,12 @@ export class ChartCore {
         return this.isOverKonvaInteractiveElement(x, y);
       },
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
+      // A trade line's axis tag hovers its line, which brings a covered order's label on top.
+      onPriceAxisHover: (x, y) => {
+        // A Konva line drag is not EventManager's, so its own state is checked here.
+        if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
+        if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
+      },
       isOverUnlockedUserDrawing: (x, y) => this.isOverUnlockedUserDrawing(x, y),
       onAutoScaleDisabled: (paneId: string) => this.options.onAutoScaleDisabled?.(paneId),
       isAutoScale: (paneId: string) => this.options.isAutoScale?.(paneId) ?? true,

@@ -28,8 +28,8 @@ import {
 import {
   EMPTY_NATIVE_TRADE_LABEL_LAYOUT,
   getNativeTradeLinePriceScale,
+  resolveHeldNativePriceAxisTagCenters,
   resolveNativePriceAxisTagCenters,
-  resolveNativeTradeLabelLayout,
 } from './nativeTradeLineHitTest';
 
 export interface NativeSkiaSharedValueBridgeInput {
@@ -46,7 +46,6 @@ export interface NativeSkiaSharedValueBridgeInput {
   /** The projection a data load holds the canvas on, or null while it draws from the shared viewport. */
   staticProjection: NativeChartProjection | null;
   syncNativeOemsDragStateForSnapshot: () => void;
-  tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineGeometries: readonly NativeTradeLineGeometry[];
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
@@ -54,7 +53,7 @@ export interface NativeSkiaSharedValueBridgeInput {
 
 export interface NativeSkiaSharedValueBridge {
   resolvedPriceAxisTags: DerivedValue<NativeResolvedPriceAxisTag[]>;
-  /** Trade labels de-overlapped among themselves, on the scale being drawn; every label hit test reads this. */
+  /** The scale trade labels are drawn on and their axis tags as drawn; every label hit test reads this. */
   tradeLabelLayout: DerivedValue<NativeTradeLabelLayout>;
   /** The same layout as a plain value while a static projection holds, for the static draw branch. */
   staticTradeLabelLayout: NativeTradeLabelLayout | null;
@@ -77,7 +76,6 @@ export function useNativeSkiaSharedValueBridge({
   sharedViewport,
   staticProjection,
   syncNativeOemsDragStateForSnapshot,
-  tradeLabelHeight,
   tradeLineActionZones,
   tradeLineGeometries,
   tradeLineRows,
@@ -95,21 +93,17 @@ export function useNativeSkiaSharedValueBridge({
         })
       : [],
   );
-  // The static draw branch is all plain values, so a held layout is resolved here
-  // on JS and handed to the hit tests unchanged: both read the same values.
-  const staticTradeLabelLayout = useMemo(
-    () =>
-      staticProjection && frame
-        ? resolveNativeTradeLabelLayout({
-            priceAxisTagSources,
-            sharedViewport,
-            staticPriceScale: getNativeTradeLinePriceScale(staticProjection),
-            frame,
-            tradeLabelHeight,
-          })
-        : null,
-    [frame, priceAxisTagSources, sharedViewport, staticProjection, tradeLabelHeight],
-  );
+  // The static draw branch is all plain values: it draws every label on its line on the held
+  // scale, and every axis tag where the held tag stack puts it. The hit tests read these same
+  // values (TEAL-220), so a tag stays a way to an order covered at the same price (TEAL-272).
+  const staticTradeLabelLayout = useMemo((): NativeTradeLabelLayout | null => {
+    if (!staticProjection || !frame) return null;
+    const staticPriceScale = getNativeTradeLinePriceScale(staticProjection);
+    return {
+      axisTags: resolveHeldNativePriceAxisTagCenters({ priceAxisTagSources, staticPriceScale, sharedViewport, frame }),
+      staticPriceScale,
+    };
+  }, [frame, priceAxisTagSources, sharedViewport, staticProjection]);
   // A new revision each time the canvas switches layout: held to live, live to held,
   // or one held layout to the next. Live frames between switches share one.
   const layoutRevision = useMemo(() => {
@@ -122,16 +116,10 @@ export function useNativeSkiaSharedValueBridge({
   }, [drawnTradeLabelLayoutRevision, layoutRevision]);
   const tradeLabelLayout = useDerivedValue((): NativeTradeLabelLayout => {
     if (staticTradeLabelLayout) return { ...staticTradeLabelLayout, revision: layoutRevision };
+    // Labels draw on their lines; only the axis tags move, and their hit rows follow them.
     const live =
       hasDataViewport && frame
-        ? resolveNativeTradeLabelLayout({
-            priceAxisTagSources: sharedPriceAxisTagSources.value,
-            sharedViewport,
-            staticPriceScale: null,
-            frame,
-            orderDragState,
-            tradeLabelHeight,
-          })
+        ? { axisTags: resolvedPriceAxisTags.value, staticPriceScale: null }
         : EMPTY_NATIVE_TRADE_LABEL_LAYOUT;
     return { ...live, revision: layoutRevision };
   });

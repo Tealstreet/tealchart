@@ -26,6 +26,8 @@ export interface NativePriceAxisTagSource {
   clampToPane?: boolean;
   priority?: number;
   fixed?: boolean;
+  /** A price line drawn for a trading object (liquidation, order or position type): a trade tag. */
+  tradeTag?: true;
   bracketRef?: NativeBracketPriceLineRef;
   live?: NativeLivePriceLineMatch;
 }
@@ -73,6 +75,10 @@ export function getNativePriceLineTagHeight(
     : priceLineTagHeight;
 }
 
+function isNativeTradePriceLineType(type: PriceLine['type']): boolean {
+  return type === 'liquidation' || type === 'order' || type === 'position';
+}
+
 function createNativePriceLineTagSource(
   line: NativeRenderablePriceLine,
   priceLineTagHeight: number,
@@ -87,6 +93,7 @@ function createNativePriceLineTagSource(
     ...(line.showAxisTag === true ? { clampToPane: true } : {}),
     priority: line.priority,
     ...(options?.fixed === true ? { fixed: true } : {}),
+    ...(isNativeTradePriceLineType(line.type) ? { tradeTag: true as const } : {}),
     ...(line.nativeBracketRef ? { bracketRef: line.nativeBracketRef } : {}),
     ...(line.nativeLive ? { live: line.nativeLive } : {}),
   };

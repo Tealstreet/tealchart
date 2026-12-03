@@ -10,7 +10,11 @@ import { Skia } from '@shopify/react-native-skia';
 
 import { TRADE_LINE_ACCENT_RAIL_WIDTH } from '../../constants';
 import { nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
-import { clampNativePriceAxisTagCenterY, findNativeResolvedPriceAxisTagCenterY } from '../utils/priceAxisTagLayout';
+import {
+  clampNativePriceAxisTagCenterY,
+  findNativeResolvedPriceAxisTagCenterY,
+  isNativeResolvedPriceAxisTagHidden,
+} from '../utils/priceAxisTagLayout';
 import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { getNativePriceAxisTagFloor, isNativeYInMainPane, sharedPriceToNativeY } from './nativeSharedViewport';
@@ -43,9 +47,17 @@ export interface NativeTradeLinePlacement {
   labelY: number;
   /** Top of the price-axis tag. */
   tagY: number;
-  /** A dragged line's tag is drawn by the floating drag tag instead. */
+  /** A dragged line's tag is drawn by the floating drag tag instead, and a collapsed one by its "+N" tag. */
   tagVisible: boolean;
   rightLineEndX: number;
+}
+
+/** A "+N" axis tag standing in for the trade tags the axis cannot hold (TEAL-272). */
+export interface NativeTradeAxisTagOverflow {
+  /** A collapsed line, whose tag colours it borrows. */
+  line: NativeTradeLineSceneLine;
+  y: number;
+  tag: { x: number; width: number; text: string; textX: number };
 }
 
 export interface NativeTradeLineDragTag {
@@ -97,7 +109,6 @@ export function resolveLiveNativeTradeLinePlacement(
     dragPrice: number;
     resolvedPriceAxisTags: readonly NativeResolvedPriceAxisTag[];
     sharedViewport: NativeViewportSharedValues;
-    tradeLabelLayout: NativeTradeLabelLayout;
   },
 ): NativeTradeLinePlacement {
   'worklet';
@@ -106,13 +117,6 @@ export function resolveLiveNativeTradeLinePlacement(
   const rawY = sharedPriceToNativeY(dragged ? input.dragPrice : line.price, input.sharedViewport, config.frame);
   const lineY = clampNativeTradeLineY(rawY, config.frame);
   const tagCenterY = findNativeResolvedPriceAxisTagCenterY(input.resolvedPriceAxisTags, line.tagId, lineY);
-  // The label has its own stack, against other trade labels only (GLYDE-462), while a
-  // tag that gives way to last trade leaves its label on the price. For the frame after
-  // a hold ends the layout is still the held one, on another scale: keep to the line.
-  const layout = input.tradeLabelLayout;
-  const labelCenterY = layout.staticPriceScale
-    ? lineY
-    : findNativeResolvedPriceAxisTagCenterY(layout.labels, line.tagId, lineY);
   const tagX = dragged
     ? line.priceLabelX +
       line.priceLabelWidth -
@@ -127,16 +131,17 @@ export function resolveLiveNativeTradeLinePlacement(
   return {
     visible: isNativeYInMainPane(rawY, config.frame),
     lineY,
-    labelY: labelCenterY - config.tradeLabelHeight / 2,
+    // The label sits on its own line, however close another is (TEAL-272): only the tag de-overlaps.
+    labelY: lineY - config.tradeLabelHeight / 2,
     tagY: tagCenterY - config.tradeAxisTagHeight / 2,
-    tagVisible: !dragged,
+    tagVisible: !dragged && !isNativeResolvedPriceAxisTagHidden(input.resolvedPriceAxisTags, line.tagId),
     rightLineEndX: Math.min(line.rightLineEndX, tagX - 2),
   };
 }
 
 /**
- * The held scale and stack, exactly as the hit tests read them, so a tap lands on
- * the label it sees while a data load holds the canvas (TEAL-220).
+ * The held scale and tag stack, exactly as the hit tests read them, so a tap lands on
+ * the label or tag it sees while a data load holds the canvas (TEAL-220, TEAL-272).
  */
 export function resolveHeldNativeTradeLinePlacement(
   line: NativeTradeLineSceneLine,
@@ -155,12 +160,64 @@ export function resolveHeldNativeTradeLinePlacement(
   return {
     visible: isNativeYInMainPane(rawY, config.frame),
     lineY,
-    labelY: findNativeResolvedPriceAxisTagCenterY(layout.labels, line.tagId, lineY) - config.tradeLabelHeight / 2,
-    tagY: lineY - config.tradeAxisTagHeight / 2,
+    labelY: lineY - config.tradeLabelHeight / 2,
+    tagY: findNativeResolvedPriceAxisTagCenterY(layout.axisTags, line.tagId, lineY) - config.tradeAxisTagHeight / 2,
     // A drag can be in flight while a data load holds the canvas.
-    tagVisible: !isNativeTradeLineDragged(line, input.dragObjectId),
+    tagVisible:
+      !isNativeTradeLineDragged(line, input.dragObjectId) &&
+      !isNativeResolvedPriceAxisTagHidden(layout.axisTags, line.tagId),
     rightLineEndX: line.rightLineEndX,
   };
+}
+
+/**
+ * The "+N" tags in the resolved stack, each sized and coloured like the tags it collapses:
+ * the committed tag geometry on a held canvas, the grown live tag otherwise.
+ */
+export function resolveNativeTradeAxisTagOverflows(
+  scene: NativeTradeLineScene,
+  axisTags: readonly NativeResolvedPriceAxisTag[],
+  config: NativeTradeLinePaintConfig,
+  held: boolean,
+): NativeTradeAxisTagOverflow[] {
+  'worklet';
+  const overflows: NativeTradeAxisTagOverflow[] = [];
+  for (let index = 0; index < axisTags.length; index += 1) {
+    const overflow = axisTags[index];
+    if (overflow.overflowCount === undefined) continue;
+    let line: NativeTradeLineSceneLine | null = null;
+    let right = 0;
+    let width = 0;
+    for (let tagIndex = 0; tagIndex < axisTags.length; tagIndex += 1) {
+      if (axisTags[tagIndex].collapsedInto !== overflow.id) continue;
+      // A collapsed TP/SL tag is sized and coloured from its order's tag.
+      const lineTagId = axisTags[tagIndex].ownerTagId ?? axisTags[tagIndex].id;
+      for (const candidate of scene.lines) {
+        if (candidate.tagId !== lineTagId) continue;
+        const tagWidth = held ? candidate.priceLabelWidth : candidate.liveTagWidth;
+        if (line === null) {
+          line = candidate;
+          right = held ? candidate.priceLabelX + candidate.priceLabelWidth : candidate.liveTagX + candidate.liveTagWidth;
+        }
+        width = Math.max(width, tagWidth);
+      }
+    }
+    // Only price-line trade tags (a liquidation) collapsed: borrow any trade line's tag geometry.
+    if (line === null && scene.lines.length > 0) {
+      line = scene.lines[0];
+      width = held ? line.priceLabelWidth : line.liveTagWidth;
+      right = held ? line.priceLabelX + line.priceLabelWidth : line.liveTagX + line.liveTagWidth;
+    }
+    if (line === null) continue;
+    const text = `+${overflow.overflowCount}`;
+    const x = right - width;
+    overflows.push({
+      line,
+      y: overflow.centerY - config.tradeAxisTagHeight / 2,
+      tag: { x, width, text, textX: x + Math.max(0, (width - text.length * config.priceCharacterWidth) / 2) },
+    });
+  }
+  return overflows;
 }
 
 /**
@@ -356,8 +413,8 @@ function drawNativeTradeLinePictureAt(canvas: SkCanvas, picture: SkPicture, y: n
 }
 
 /**
- * Every trade line in scene order - line, label, tag per line - then the dragged
- * order's floating tag above them all.
+ * Every trade line in scene order - line, label, tag per line - then the "+N" tags,
+ * then the dragged order's floating tag above them all.
  */
 export function paintNativeTradeLines(
   canvas: SkCanvas,
@@ -366,6 +423,7 @@ export function paintNativeTradeLines(
   dragTag: { line: NativeTradeLineSceneLine; tag: NativeTradeLineDragTag } | null,
   fonts: NativeTradeLineFonts,
   config: NativeTradeLinePaintConfig,
+  overflows: readonly NativeTradeAxisTagOverflow[] = [],
 ) {
   'worklet';
   const { lines } = assets.scene;
@@ -382,6 +440,12 @@ export function paintNativeTradeLines(
     }
     drawNativeTradeLinePictureAt(canvas, recorded.body, placement.labelY);
     if (placement.tagVisible) drawNativeTradeLinePictureAt(canvas, recorded.tag, placement.tagY);
+  }
+  for (const overflow of overflows) {
+    canvas.save();
+    canvas.translate(0, overflow.y);
+    paintNativeTradeLineTag(canvas, overflow.tag, getNativeTradeLineTagColors(overflow.line), fonts.axisFont, config, 1);
+    canvas.restore();
   }
   if (dragTag) {
     canvas.save();

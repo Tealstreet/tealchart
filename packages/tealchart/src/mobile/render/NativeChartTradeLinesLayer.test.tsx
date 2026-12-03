@@ -73,7 +73,6 @@ const extraPriceLines: NativeRenderablePriceLine[] = [
     showAxisTag: true,
   },
 ];
-const tradeLabelLayout = shared<NativeTradeLabelLayout>({ labels: [], staticPriceScale: null });
 const tradeLineScene = shared(EMPTY_NATIVE_TRADE_LINE_SCENE);
 const props = {
   axisFont: matchFont({ fontSize: 11 }),
@@ -93,7 +92,6 @@ const props = {
   smallFont: matchFont({ fontSize: 10 }),
   textFont: matchFont({ fontSize: 11 }),
   tradeLabelHeight: 18,
-  tradeLabelLayout,
   tradeLineScene,
 } as unknown as Parameters<typeof NativeChartTradeLinesLayer>[0];
 
@@ -109,7 +107,6 @@ describe('NativeChartTradeLinesLayer', () => {
     ]);
     const picture = rendered[1].props;
     expect(picture.scene).toBe(tradeLineScene);
-    expect(picture.tradeLabelLayout).toBe(tradeLabelLayout);
     expect(picture.orderDragState).toBe(orderDragState);
     expect(picture.held).toBeNull();
     expect(rendered[2].props.dragState).toBe(bracketDragState);
@@ -117,7 +114,7 @@ describe('NativeChartTradeLinesLayer', () => {
 
   it('re-mounts the picture for every held layout and scene, so none is drawn a propagation late', () => {
     const heldLayout = (priceMin: number): NativeTradeLabelLayout => ({
-      labels: [],
+      axisTags: [],
       staticPriceScale: { top: 24, height: 364, priceMin, priceMax: 64000 },
     });
     const first = heldLayout(63000);

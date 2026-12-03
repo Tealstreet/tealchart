@@ -82,6 +82,8 @@ export interface NativeTradeLineRow {
    */
   contextMenuX1?: number;
   contextMenuX2?: number;
+  /** The row is the line's price-axis tag, hit where the tag de-overlap draws it, not on the line. */
+  axisTag?: true;
 }
 
 export interface NativeTradeLineSegmentGeometry extends ChartLabelSegment {
@@ -819,7 +821,7 @@ export function createNativeOrderDragZones(geometries: readonly NativeTradeLineG
 export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGeometry[]): NativeTradeLineRow[] {
   return geometries.flatMap((geometry) => {
     const rows: NativeTradeLineRow[] = [];
-    const push = (x1: number, x2: number, contextMenu?: true) => {
+    const push = (x1: number, x2: number, contextMenu?: true, axisTag?: true) => {
       if (x2 <= x1) return;
       rows.push({
         objectType: geometry.objectType,
@@ -827,6 +829,7 @@ export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGe
         price: geometry.price,
         x1,
         x2,
+        ...(axisTag ? { axisTag } : {}),
         ...(contextMenu
           ? {
               contextMenu,
@@ -839,7 +842,7 @@ export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGe
 
     // The axis tag sits under the price-scale drag, so it never opens the menu; the line does.
     push(geometry.labelX, geometry.labelX + geometry.labelWidth, geometry.contextMenu);
-    push(geometry.priceLabelX, geometry.priceLabelX + geometry.priceLabelWidth);
+    push(geometry.priceLabelX, geometry.priceLabelX + geometry.priceLabelWidth, undefined, true);
 
     return rows;
   });

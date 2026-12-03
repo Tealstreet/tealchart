@@ -56,6 +56,7 @@ import type {
   Bar,
   ContextMenuCallback,
   ContextMenuCloseOptions,
+  ContextMenuItem,
   ContextMenuRenderContext,
   IBasicDataFeed,
   NativeContextMenuRenderResult,
@@ -193,6 +194,7 @@ import {
   pruneNativePaneHeightOverrides,
 } from './mobile/utils/nativePaneLayoutOverrides';
 import { createNativePriceAxisLaneWidth } from './mobile/utils/nativePriceAxisLane';
+import { getNativePriceLineTagId } from './mobile/utils/priceAxisTagSources';
 import {
   createNativeUserDrawingCoordinateSpaces,
   resolveNativeUserDrawingInputPoint,
@@ -212,6 +214,8 @@ import { IDLE_PANE_MAXIMIZE_STATE, togglePaneMaximize } from './utils/paneMaximi
 
 const STATIC_TOP_BAR_HEIGHT = 36;
 const TRADE_LABEL_HEIGHT = 18;
+/** Read as the "+N" axis tag picker's name by screen readers. */
+const TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL = 'Orders at the axis edge';
 const TRADE_AXIS_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
 const VOLUME_HEIGHT_RATIO = 0.15;
 const NATIVE_CHART_UI_DEFAULTS = { leftToolRailCollapsed: true };
@@ -2131,7 +2135,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     sharedViewport,
     staticProjection: staticNativeRenderProjection,
     syncNativeOemsDragStateForSnapshot,
-    tradeLabelHeight: TRADE_LABEL_HEIGHT,
     tradeLineActionZones,
     tradeLineGeometries,
     tradeLineRows,
@@ -2150,6 +2153,59 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         tradeLabelHeight: TRADE_LABEL_HEIGHT,
       }),
     [lineSnapshot.orderLines, lineSnapshot.positionLines, tradeAxisFont, tradeLineGeometries],
+  );
+  // The "+N" axis tag's picker (TEAL-272): the only way to an order whose tag the axis cannot
+  // hold. Picking one selects it, which draws its label on top for its own ✕ and drag.
+  const latestTradeLineSceneRef = useRef(tradeLineScene);
+  latestTradeLineSceneRef.current = tradeLineScene;
+  const latestNativePriceLinesRef = useRef(nativePriceLines);
+  latestNativePriceLinesRef.current = nativePriceLines;
+  const handleNativeTradeAxisTagOverflowTap = useCallback(
+    (tagIds: string[], anchorX: number, anchorY: number) => {
+      const lines = latestTradeLineSceneRef.current.lines;
+      const labelOf = (line: (typeof lines)[number]) =>
+        line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
+      const items: ContextMenuItem[] = [];
+      for (const tagId of tagIds) {
+        const line = lines.find((candidate) => candidate.tagId === tagId);
+        if (line) {
+          const { objectId, objectType } = line;
+          items.push({
+            position: 'top',
+            text: `${labelOf(line)} · ${line.priceLabelText}`,
+            click: () => handleNativeSelectTradeLine(objectType, objectId),
+          });
+          continue;
+        }
+        // A collapsed TP/SL tag: its row selects the order or position it belongs to.
+        const bracketLine = latestNativePriceLinesRef.current.find(
+          (candidate) => getNativePriceLineTagId(candidate.id) === tagId,
+        );
+        if (!bracketLine) continue;
+        const bracket = bracketLine.nativeBracketRef;
+        // A liquidation belongs to no order a pick could select; it is still listed.
+        if (!bracket) {
+          items.push({
+            position: 'top',
+            text: `${bracketLine.type === 'liquidation' ? 'Liquidation' : 'Price line'} · ${bracketLine.label.primaryText}`,
+            click: () => undefined,
+            enabled: false,
+          });
+          continue;
+        }
+        const owner = lines.find(
+          (candidate) => candidate.objectType === bracket.objectType && candidate.objectId === bracket.objectId,
+        );
+        items.push({
+          position: 'top',
+          text: `${bracket.bracketType.toUpperCase()}${owner ? ` of ${labelOf(owner)}` : ''} · ${bracketLine.label.primaryText}`,
+          click: () => handleNativeSelectTradeLine(bracket.objectType, bracket.objectId),
+        });
+      }
+      if (items.length === 0) return;
+      setNativeContextMenu({ accessibilityLabel: TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, anchorX, anchorY, items });
+    },
+    [handleNativeSelectTradeLine],
   );
   // Order and position lines reach the canvas only through this shared value, so a
   // line change re-records the lines and nothing else (TEAL-279).
@@ -2506,6 +2562,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onOrderLineContextMenu: handleNativeOrderLineContextMenu,
     onSelectTradeLine: handleNativeSelectTradeLine,
     onClearTradeLineSelection: handleNativeClearTradeLineSelection,
+    onTradeAxisTagOverflowTap: handleNativeTradeAxisTagOverflowTap,
     onOverlayAction: handleNativeOverlayAction,
     onSelectedDrawingAction: handleNativeSelectedDrawingAction,
     onSelectedDrawingActionPopoverGroupChange: setNativeSelectedActionPopoverGroupId,
@@ -2687,7 +2744,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               pricePrecision={nativePricePrecision}
               nowMs={nativeCountdownNowMs}
               resolvedPriceAxisTags={resolvedPriceAxisTags}
-              tradeLabelLayout={tradeLabelLayout}
               sharedViewport={sharedViewport}
               smallFont={smallFont}
               staticProjection={staticNativeRenderProjection}
