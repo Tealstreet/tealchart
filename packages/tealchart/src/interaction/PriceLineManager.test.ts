@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { computeProjectedPriceLineLabelBounds } from '../rendering/priceLineLayout';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
-import { orderLineToPriceLine } from '../utils/tradingPriceLines';
+import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { PriceLineManager } from './PriceLineManager';
 
 interface PriceLineManagerProbe {
@@ -2589,6 +2589,87 @@ describe('PriceLineManager labels stay attached to their lines (TEAL-272)', () =
     } finally {
       api.dispose();
       dispose();
+    }
+  });
+
+  // Sam's second screenshot: a short position's label drawn ~40 px off its line, under the
+  // "L [P]" order label just above it. A position label holds its line; orders stack around it.
+  it('keeps a position label on its line, and stacks the close order label around it', async () => {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const onPositionClose = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderCancel,
+      onPositionClose,
+    });
+    const api = new TealchartApi('BTCUSDT', '60');
+    try {
+      const order = await api.createOrderLine();
+      order
+        .setPrice(300)
+        .setText('L [P]')
+        .setQuantity('0.236')
+        .setBodyBackgroundColor('#12345a')
+        .setEditable(true)
+        .setCancellable(true);
+      order.onMove(vi.fn());
+      order.onCancel(vi.fn());
+      const position = await api.createPositionLine();
+      position.setPrice(304).setText('Short').setQuantity('3.068').setPnl('-166.40').setBodyBackgroundColor('#3a1010');
+      position.onClose(vi.fn());
+      const snapshot = getTealchartApiLineRenderSnapshot(api);
+      const bounds = computeProjectedPriceLineLabelBounds(
+        [
+          ...snapshot.orderLines.map((line) => orderLineToPriceLine(line, String, '#00ff00')),
+          ...snapshot.positionLines.map((line) => positionLineToPriceLine(line, String, '#00ff00', '#ff0000')),
+        ],
+        { panes: [mainPane], priceToY: (price) => price },
+        { font: () => '11px Arial', width: () => 84, height: () => 18 },
+      );
+      manager.update(bounds);
+      layer.draw();
+      const orderId = snapshot.orderLines[0].id;
+      const positionId = snapshot.positionLines[0].id;
+      const groups = (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+      const body = (lineId: string, fill: string) => {
+        const labelGroup = groups.get(lineId)!.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+        const rect = labelGroup.findOne(
+          (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === fill,
+        ) as Konva.Rect;
+        const box = rect.getClientRect();
+        return { top: box.y, bottom: box.y + box.height, centre: box.y + box.height / 2 };
+      };
+      expect(body(positionId, '#3a1010').centre).toBeCloseTo(304, 0);
+      expect(body(orderId, '#12345a').bottom).toBeLessThanOrEqual(body(positionId, '#3a1010').top);
+      const leader = groups.get(orderId)!.findOne((node: Konva.Node) => node.name() === 'trade-label-leader');
+      expect(leader?.visible()).toBe(true);
+      // Both labels keep their own controls where they are drawn.
+      const press = (lineId: string) => {
+        const icon = (groups.get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons!.find(
+          (icons) => icons?.length,
+        )![0];
+        const box = icon.getClientRect();
+        stage
+          .getIntersection({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+          ?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+      };
+      press(orderId);
+      expect(onOrderCancel.mock.calls.map(([lineId]) => lineId)).toEqual([orderId]);
+      press(positionId);
+      expect(onPositionClose.mock.calls.map(([lineId]) => lineId)).toEqual([positionId]);
+    } finally {
+      api.dispose();
+      manager.dispose();
+      stage.destroy();
     }
   });
 

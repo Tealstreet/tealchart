@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { SharedValue } from 'react-native-reanimated';
-import type { OrderLineRenderData } from '../../types';
+import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { LabelLeader } from '../../utils/labelAttachment';
 import type {
   NativeBracketDragInteractionState,
@@ -27,7 +27,11 @@ import {
   getNativePriceLineTagId,
   getNativeTradeLineTagId,
 } from '../utils/priceAxisTagSources';
-import { buildNativeTradeLineGeometries, getNativeOrderObjectId } from '../utils/tradeLineLayout';
+import {
+  buildNativeTradeLineGeometries,
+  getNativeOrderObjectId,
+  getNativePositionObjectId,
+} from '../utils/tradeLineLayout';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { NativeAnimatedLabelLeader, NativeStaticLabelLeader } from './NativeLabelLeader';
 import { AnimatedPriceLine } from './NativePriceLineLayer';
@@ -120,8 +124,8 @@ async function orderLines(lines: Line[]): Promise<OrderLineRenderData[]> {
   return rendered;
 }
 
-function geometriesFor(rendered: OrderLineRenderData[]) {
-  return buildNativeTradeLineGeometries(rendered, [], {
+function geometriesFor(rendered: OrderLineRenderData[], positions: PositionLineRenderData[] = []) {
+  return buildNativeTradeLineGeometries(rendered, positions, {
     dimensions: frame.dimensions,
     priceLabelLane: createNativePriceAxisLane(frame),
     pricePrecision: 0.1,
@@ -132,20 +136,20 @@ function geometriesFor(rendered: OrderLineRenderData[]) {
   });
 }
 
-function sourcesFor(rendered: OrderLineRenderData[]) {
+function sourcesFor(rendered: OrderLineRenderData[], positions: PositionLineRenderData[] = []) {
   return createNativePriceAxisTagSources({
     extraPriceLines: [],
     bracketPriceLines: [],
     orderLines: rendered,
-    positionLines: [],
+    positionLines: positions,
     tradeLineTagHeight: TRADE_TAG_HEIGHT,
-    tradeLineGeometries: geometriesFor(rendered),
+    tradeLineGeometries: geometriesFor(rendered, positions),
   });
 }
 
-function liveLayout(rendered: OrderLineRenderData[]): NativeTradeLabelLayout {
+function liveLayout(rendered: OrderLineRenderData[], positions: PositionLineRenderData[] = []): NativeTradeLabelLayout {
   return resolveNativeTradeLabelLayout({
-    priceAxisTagSources: sourcesFor(rendered),
+    priceAxisTagSources: sourcesFor(rendered, positions),
     sharedViewport,
     staticPriceScale: null,
     frame,
@@ -166,6 +170,34 @@ describe('native trade labels stay attached to their lines (TEAL-272)', () => {
     const layout = liveLayout([stop, liquidation]);
     expect(centre(layout, liquidation)).toBeCloseTo(lineY(liquidation.price), 5);
     expect(centre(layout, liquidation) - centre(layout, stop)).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
+  });
+
+  // Sam's second screenshot: "Short 3.068 / -166.40" drawn ~40 pt off its line, under the
+  // "L [P] 0.236" order label just above it (here 9 pt above, so the labels overlap by half).
+  // A position label holds its line; orders stack around it.
+  it('keeps a position label on its line, and stacks the close order label around it', async () => {
+    const api = new TealchartApi('BTCUSDT', '60');
+    const order = await api.createOrderLine();
+    order.setPrice(63690).setText('L [P]').setQuantity('0.236').setEditable(true).setCancellable(true);
+    order.onMove(vi.fn());
+    order.onCancel(vi.fn());
+    const position = await api.createPositionLine();
+    position.setPrice(63665.8).setText('Short').setQuantity('3.068').setPnl('-166.40');
+    position.onClose(vi.fn());
+    const snapshot = getTealchartApiLineRenderSnapshot(api);
+    api.dispose();
+    const [orderLine] = snapshot.orderLines;
+    const [positionLine] = snapshot.positionLines;
+    const layout = liveLayout([orderLine], [positionLine]);
+    const positionY = lineY(positionLine.price);
+    const positionCentre = getNativeTradeLabelCenterY(
+      layout,
+      'position',
+      getNativePositionObjectId(positionLine),
+      positionY,
+    );
+    expect(positionCentre).toBeCloseTo(positionY, 5);
+    expect(positionCentre - centre(layout, orderLine)).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
   });
 
   it('keeps it on its line on the held static scale too', async () => {
