@@ -1952,7 +1952,8 @@ back as a direct child of a plain `GestureDetector`.
   (`resolveNativePriceAxisTagStackKeepingTradeTags`): when the stack would push one off, the indicator readouts are
   dropped first; if that is not enough, only trade tags and the fixed last-trade tag keep the axis, trade tags in price
   order packed down to their own height, and a run that still cannot fit collapses its tags nearest the edge into one
-  "+N" tag there. An order's TP/SL tag is a trade tag: it packs and collapses with the rest and is never dropped; only
+  "+N" tag there. An order's TP/SL tag, and a price line typed liquidation, order or position (`tradeTag`), is a
+  trade tag: it packs and collapses with the rest and is never dropped; only
   tags that are no order's (readouts, plain price lines) are. Dropped and collapsed tags are `hidden`: neither drawn
   nor hit. A drawn trade tag is hit by its painted box, at the tag's own height, never the label band
   (`findNativeTradeAxisTagAt`): packed tags abut, and an 18 pt band selected the neighbour. A tap on one selects its

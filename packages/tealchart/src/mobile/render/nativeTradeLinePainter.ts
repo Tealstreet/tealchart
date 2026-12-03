@@ -202,6 +202,12 @@ export function resolveNativeTradeAxisTagOverflows(
         width = Math.max(width, tagWidth);
       }
     }
+    // Only price-line trade tags (a liquidation) collapsed: borrow any trade line's tag geometry.
+    if (line === null && scene.lines.length > 0) {
+      line = scene.lines[0];
+      width = held ? line.priceLabelWidth : line.liveTagWidth;
+      right = held ? line.priceLabelX + line.priceLabelWidth : line.liveTagX + line.liveTagWidth;
+    }
     if (line === null) continue;
     const text = `+${overflow.overflowCount}`;
     const x = right - width;

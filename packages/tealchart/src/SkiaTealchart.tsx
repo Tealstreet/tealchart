@@ -2181,8 +2181,18 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         const bracketLine = latestNativePriceLinesRef.current.find(
           (candidate) => getNativePriceLineTagId(candidate.id) === tagId,
         );
-        const bracket = bracketLine?.nativeBracketRef;
-        if (!bracketLine || !bracket) continue;
+        if (!bracketLine) continue;
+        const bracket = bracketLine.nativeBracketRef;
+        // A liquidation belongs to no order a pick could select; it is still listed.
+        if (!bracket) {
+          items.push({
+            position: 'top',
+            text: `${bracketLine.type === 'liquidation' ? 'Liquidation' : 'Price line'} · ${bracketLine.label.primaryText}`,
+            click: () => undefined,
+            enabled: false,
+          });
+          continue;
+        }
         const owner = lines.find(
           (candidate) => candidate.objectType === bracket.objectType && candidate.objectId === bracket.objectId,
         );

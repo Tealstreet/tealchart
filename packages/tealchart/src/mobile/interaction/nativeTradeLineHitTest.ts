@@ -242,7 +242,9 @@ export function getNativePriceAxisSourceCenterY({
 function getNativePriceAxisTagSourceRole(source: NativePriceAxisTagSource): 'trade' | 'readout' | undefined {
   'worklet';
   // An order's TP/SL tag is an order tag too: it is never dropped, only collapsed into "+N".
-  if (source.sourceType === 'order' || source.sourceType === 'position' || source.bracketRef) return 'trade';
+  if (source.sourceType === 'order' || source.sourceType === 'position' || source.bracketRef || source.tradeTag) {
+    return 'trade';
+  }
   if (source.sourceType === 'indicatorOutput') return 'readout';
   return undefined;
 }
