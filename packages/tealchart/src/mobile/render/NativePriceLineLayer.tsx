@@ -72,6 +72,7 @@ export function AnimatedPriceLine({
   resolvedPriceAxisTags,
   sharedViewport,
   staticProjection,
+  staticAxisTags,
   axisFont,
 }: {
   bracketDragState: NativeBracketDragSharedValues;
@@ -84,6 +85,8 @@ export function AnimatedPriceLine({
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
   sharedViewport: NativeViewportSharedValues;
   staticProjection?: NativeChartProjection | null;
+  /** The held tag stack a static projection draws tags at; each tag falls back to its line. */
+  staticAxisTags?: readonly NativeResolvedPriceAxisTag[];
   axisFont: ReturnType<typeof Skia.Font>;
 }) {
   const dash = priceLineDash(line.lineStyle);
@@ -191,8 +194,13 @@ export function AnimatedPriceLine({
 
   if (staticProjection) {
     const staticY = staticProjection.priceToY(line.price);
+    const staticTagCenterY = findNativeResolvedPriceAxisTagCenterY(
+      staticAxisTags ?? [],
+      getNativePriceLineTagId(line.id),
+      staticY,
+    );
     const staticLabelY =
-      clampNativePriceAxisTagCenterY(staticY, tagHeight, frame.mainPane.top, getNativePriceAxisTagFloor(frame)) -
+      clampNativePriceAxisTagCenterY(staticTagCenterY, tagHeight, frame.mainPane.top, getNativePriceAxisTagFloor(frame)) -
       tagHeight / 2;
     const staticLineOpacity = isNativePriceLineYVisible(staticY, frame) ? 1 : 0;
     const staticLineStart = { x: frame.contentLeft, y: staticY };

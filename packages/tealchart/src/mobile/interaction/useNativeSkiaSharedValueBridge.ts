@@ -28,6 +28,7 @@ import {
 import {
   EMPTY_NATIVE_TRADE_LABEL_LAYOUT,
   getNativeTradeLinePriceScale,
+  resolveHeldNativePriceAxisTagCenters,
   resolveNativePriceAxisTagCenters,
 } from './nativeTradeLineHitTest';
 
@@ -92,13 +93,17 @@ export function useNativeSkiaSharedValueBridge({
         })
       : [],
   );
-  // The static draw branch is all plain values: it draws every label and tag on its line,
-  // on the held scale, and the hit tests read that same scale (TEAL-220).
-  const staticTradeLabelLayout = useMemo(
-    (): NativeTradeLabelLayout | null =>
-      staticProjection ? { axisTags: [], staticPriceScale: getNativeTradeLinePriceScale(staticProjection) } : null,
-    [staticProjection],
-  );
+  // The static draw branch is all plain values: it draws every label on its line on the held
+  // scale, and every axis tag where the held tag stack puts it. The hit tests read these same
+  // values (TEAL-220), so a tag stays a way to an order covered at the same price (TEAL-272).
+  const staticTradeLabelLayout = useMemo((): NativeTradeLabelLayout | null => {
+    if (!staticProjection || !frame) return null;
+    const staticPriceScale = getNativeTradeLinePriceScale(staticProjection);
+    return {
+      axisTags: resolveHeldNativePriceAxisTagCenters({ priceAxisTagSources, staticPriceScale, sharedViewport, frame }),
+      staticPriceScale,
+    };
+  }, [frame, priceAxisTagSources, sharedViewport, staticProjection]);
   // A new revision each time the canvas switches layout: held to live, live to held,
   // or one held layout to the next. Live frames between switches share one.
   const layoutRevision = useMemo(() => {

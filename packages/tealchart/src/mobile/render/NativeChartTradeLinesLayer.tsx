@@ -87,6 +87,7 @@ export function NativeChartTradeLinesLayerImpl({
           resolvedPriceAxisTags={resolvedPriceAxisTags}
           sharedViewport={sharedViewport}
           staticProjection={staticProjection}
+          staticAxisTags={staticTradeLabelLayout?.axisTags}
         />
       ))}
 

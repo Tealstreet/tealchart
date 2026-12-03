@@ -236,6 +236,39 @@ export function resolveNativePriceAxisTagCenters({
   return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
+/**
+ * The axis-tag stack on a held static projection: the same sources and de-overlap as the
+ * live stack, priced on the held scale, with no drag or live tick (the static branch draws
+ * every line at its own price). The static branch draws tags here and the hit tests read the
+ * same values, so an order covered at the same price stays reachable from its tag (TEAL-272).
+ */
+export function resolveHeldNativePriceAxisTagCenters({
+  priceAxisTagSources,
+  staticPriceScale,
+  sharedViewport,
+  frame,
+}: {
+  priceAxisTagSources: readonly NativePriceAxisTagSource[];
+  staticPriceScale: NativeTradeLinePriceScale;
+  sharedViewport: NativeViewportSharedValues;
+  frame: NativeChartFrame;
+}): NativeResolvedPriceAxisTag[] {
+  if (!isNativeMainPaneVisible(frame)) return [];
+  const sources: NativePriceAxisTagCollisionSource[] = [];
+  for (const source of priceAxisTagSources) {
+    const priceY = nativeTradeLinePriceToY(source.price, staticPriceScale, sharedViewport, frame);
+    if (!source.clampToPane && !isNativeYInMainPane(priceY, frame)) continue;
+    sources.push({
+      id: source.tagId,
+      originalY: clampNativePriceAxisSourceY(source, priceY, frame),
+      height: source.height,
+      priority: source.priority,
+      fixed: source.fixed,
+    });
+  }
+  return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
+}
+
 export function findNativeTradeLineRowIndex({
   rows,
   tradeLabelLayout,

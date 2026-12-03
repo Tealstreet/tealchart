@@ -1921,9 +1921,10 @@ back as a direct child of a plain `GestureDetector`.
   (`getNativeTradeLineRowCenterY` over `NativeTradeLabelLayout.axisTags`), and that tap selects it, which draws its
   label last, on top. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
   `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static
-  projection, the bridge builds it from the held scale with no tags (the static branch draws each tag on its line),
-  and every hit test (labels, TP/SL bands, the order-line menu) reads that scale, so a tap lands where the label is
-  drawn (TEAL-220). No order or TP/SL drag begins while it is held: nothing moves a held line and the drag prices off
+  projection, the bridge builds it from the held scale, with the axis tags de-overlapped on that scale
+  (`resolveHeldNativePriceAxisTagCenters`; the static branches of trade and price lines draw tags there). Every hit
+  test (labels, tags, TP/SL bands, the order-line menu) reads those values, so a tap lands where the label or tag is
+  drawn (TEAL-220), and a covered order stays reachable from its tag through the hold. No order or TP/SL drag begins while it is held: nothing moves a held line and the drag prices off
   the live scale, so it would commit a price nobody saw. The canvas swaps branch on the React commit but the
   gesture-side layout's mapper restarts a frame later, so the bridge tags each layout with a revision and writes the
   drawn one to `drawnTradeLabelLayoutRevision` in a layout effect; while they differ

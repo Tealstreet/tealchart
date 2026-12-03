@@ -147,7 +147,12 @@ export function AnimatedTradeLine({
     );
     const staticLineY = clampNativeTradeLineY(staticRawY, frame);
     const staticLabelY = staticLineY - tradeLabelHeight / 2;
-    const staticAxisTagCenterY = staticLineY;
+    // Where the held tag stack puts this tag, as the tag hit rows read it (TEAL-272).
+    const staticAxisTagCenterY = findNativeResolvedPriceAxisTagCenterY(
+      staticTradeLabelLayout.axisTags,
+      tagId,
+      staticLineY,
+    );
     const staticPriceLabelY = staticAxisTagCenterY - tradeAxisTagHeight / 2;
     const staticPriceTextY = staticPriceLabelY + priceTagTextBaselineOffset;
     const staticPriceLabelText = geometry.priceLabelText;
