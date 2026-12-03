@@ -1,3 +1,4 @@
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { GestureType } from 'react-native-gesture-handler';
 import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
@@ -37,7 +38,10 @@ import {
   createNativeCrosshairPanGesture,
 } from './nativeCrosshairGestures';
 import { createNativeBracketDragGesture, createNativeOrderDragGesture } from './nativeOemsDragGestures';
-import { createNativeOrderLineContextMenuGesture } from './nativeOrderLineContextMenuGesture';
+import {
+  createNativeOrderLineContextMenuGesture,
+  createNativeOrderLineMenuDoubleTapGesture,
+} from './nativeOrderLineContextMenuGesture';
 import { createNativeOverlayActionTapGesture } from './nativeOverlayActionGestures';
 import { createNativeSelectedDrawingActionTapGesture } from './nativeSelectedDrawingActionGestures';
 import {
@@ -103,6 +107,7 @@ export interface NativeChartGestureRuntimeInput {
   onOrderLineContextMenu?: Parameters<typeof createNativeOrderLineContextMenuGesture>[0]['onOpen'];
   onSelectTradeLine: Parameters<typeof createNativeCanvasTapGesture>[0]['onSelectTradeLine'];
   onClearTradeLineSelection: Parameters<typeof createNativeCanvasTapGesture>[0]['onClearTradeLineSelection'];
+  onTradeAxisTagOverflowTap: Parameters<typeof createNativeCanvasTapGesture>[0]['onTradeAxisTagOverflowTap'];
   onOverlayAction?: (command: unknown) => void;
   onSelectedDrawingAction: Parameters<typeof createNativeSelectedDrawingActionTapGesture>[0]['onAction'];
   onSelectedDrawingActionPopoverGroupChange: Parameters<
@@ -125,6 +130,8 @@ export interface NativeChartGestureRuntimeInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
   viewportGestureOwner: NativeViewportGestureOwnerState;
 }
 
@@ -202,6 +209,7 @@ export function useNativeChartGestureRuntime({
   onOrderLineContextMenu = () => undefined,
   onSelectTradeLine,
   onClearTradeLineSelection,
+  onTradeAxisTagOverflowTap,
   onOverlayAction = () => undefined,
   onSelectedDrawingAction,
   onSelectedDrawingActionPopoverGroupChange,
@@ -222,6 +230,8 @@ export function useNativeChartGestureRuntime({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
   viewportGestureOwner,
 }: NativeChartGestureRuntimeInput): NativeChartGestureRuntime {
   const stableBeginNativeViewportInteraction = useLatestNativeCallback(beginNativeViewportInteraction);
@@ -242,7 +252,9 @@ export function useNativeChartGestureRuntime({
   const stableOnIndicatorPaneScale = useLatestNativeCallback(onIndicatorPaneScale ?? noopNativeIndicatorPaneScale);
   const stableOnIndicatorPaneScaleStart = useLatestNativeCallback(onIndicatorPaneScaleStart ?? (() => undefined));
   const stableOnPaneHeightsChange = useLatestNativeCallback(onPaneHeightsChange ?? noopNativePaneHeightsChange);
-  const stableOnPaneDividerResizeStart = useLatestNativeCallback(onPaneDividerResizeStart ?? noopNativePaneDividerResize);
+  const stableOnPaneDividerResizeStart = useLatestNativeCallback(
+    onPaneDividerResizeStart ?? noopNativePaneDividerResize,
+  );
   const stableOnPaneDividerResizeEnd = useLatestNativeCallback(onPaneDividerResizeEnd ?? noopNativePaneDividerResize);
   const stableOnLeftToolRailToggleTap = useLatestNativeCallback(onLeftToolRailToggleTap);
   const stableOnCanvasClick = useLatestNativeCallback(onCanvasClick);
@@ -261,6 +273,7 @@ export function useNativeChartGestureRuntime({
   const resetTapBlockedByContextMenuButton = useSharedValue(false);
   const resetTapMaxTravel = useSharedValue(0);
   const drawingCrosshairFallbackSuppressedUntilMs = useSharedValue(0);
+  const tradeLineTapTarget = useSharedValue('');
   const paneMaximizeCrosshairSnapshotActive = useSharedValue(false);
   const paneMaximizeCrosshairSnapshotVisible = useSharedValue(false);
   const paneMaximizeCrosshairSnapshotX = useSharedValue(0);
@@ -280,13 +293,7 @@ export function useNativeChartGestureRuntime({
       startY: resetTapStartY,
       startedOnButton: resetTapStartedOnButton,
     }),
-    [
-      resetTapBlockedByContextMenuButton,
-      resetTapMaxTravel,
-      resetTapStartX,
-      resetTapStartY,
-      resetTapStartedOnButton,
-    ],
+    [resetTapBlockedByContextMenuButton, resetTapMaxTravel, resetTapStartX, resetTapStartY, resetTapStartedOnButton],
   );
   const dataFrame = hasDataViewport ? frame : null;
   const chartInteractionFrame = drawingInputEnabled ? null : dataFrame;
@@ -314,6 +321,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
       viewportGestureOwner,
     });
   }, [
@@ -336,6 +344,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
     viewportGestureOwner,
   ]);
 
@@ -365,6 +374,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
     });
   }, [
     bracketDragActive,
@@ -387,11 +397,11 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
   ]);
 
   const canvasTapGesture = useMemo<GestureType>(() => {
     return createNativeCanvasTapGesture({
-      bracketDragActive,
       chartInteractionEnabled: !drawingInputEnabled,
       commitTradeLineAction: stableCommitTradeLineAction,
       controlZones,
@@ -409,15 +419,19 @@ export function useNativeChartGestureRuntime({
       onDrawingSelectionTap: stableOnDrawingSelectionTap,
       onSelectTradeLine,
       onClearTradeLineSelection,
+      onTradeAxisTagOverflowTap,
       orderDragZones,
       pricePrecision,
       sharedViewport,
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
+      tradeLineTapTarget,
+      bracketDragState: bracketDragInteractionState,
     });
   }, [
-    bracketDragActive,
     controlZones,
     resetViewVisible,
     crosshair,
@@ -437,9 +451,14 @@ export function useNativeChartGestureRuntime({
     stableOnDrawingTap,
     onSelectTradeLine,
     onClearTradeLineSelection,
+    onTradeAxisTagOverflowTap,
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
+    tradeLineTapTarget,
+    bracketDragInteractionState,
   ]);
 
   const crosshairPanGesture = useMemo<GestureType>(() => {
@@ -455,6 +474,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
     });
   }, [
     controlZones,
@@ -468,6 +488,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
   ]);
 
   const crosshairLongPressGesture = useMemo<GestureType>(() => {
@@ -483,6 +504,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
     });
   }, [
     controlZones,
@@ -496,8 +518,11 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
   ]);
 
+  // Shared by the order drag and the menu double-tap: the drag never commits on a line it names.
+  const orderLineMenuTapClaim = useSharedValue('');
   const orderDragGesture = useMemo<GestureType>(() => {
     return createNativeOrderDragGesture({
       beginOrderMove: stableBeginOrderMove,
@@ -508,10 +533,13 @@ export function useNativeChartGestureRuntime({
       frame: chartInteractionFrame,
       orderDragState,
       orderDragZones,
+      menuTapClaim: orderLineMenuTapClaim,
       sharedViewport,
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     stableBeginOrderMove,
@@ -527,14 +555,19 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
+    orderLineMenuTapClaim,
   ]);
 
   const orderLineMenuTouchObjectId = useSharedValue('');
+  const orderLineMenuTouchStartY = useSharedValue(0);
   const orderLineContextMenuGesture = useMemo<GestureType>(() => {
     return createNativeOrderLineContextMenuGesture({
       controlZones,
       frame: chartInteractionFrame,
       menuTouchObjectId: orderLineMenuTouchObjectId,
+      menuTouchStartY: orderLineMenuTouchStartY,
       onOpen: stableOnOrderLineContextMenu,
       orderDragState,
       resetViewVisible,
@@ -542,18 +575,62 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     chartInteractionFrame,
     controlZones,
     orderDragState,
     orderLineMenuTouchObjectId,
+    orderLineMenuTouchStartY,
     resetViewVisible,
     sharedViewport,
     stableOnOrderLineContextMenu,
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
+  ]);
+
+  const orderLineMenuDoubleTapObjectId = useSharedValue('');
+  const orderLineMenuDoubleTapStartX = useSharedValue(0);
+  const orderLineMenuDoubleTapStartY = useSharedValue(0);
+  const orderLineMenuDoubleTapGesture = useMemo<GestureType>(() => {
+    return createNativeOrderLineMenuDoubleTapGesture({
+      controlZones,
+      frame: chartInteractionFrame,
+      doubleTapObjectId: orderLineMenuDoubleTapObjectId,
+      doubleTapStartX: orderLineMenuDoubleTapStartX,
+      doubleTapStartY: orderLineMenuDoubleTapStartY,
+      menuTapClaim: orderLineMenuTapClaim,
+      onOpen: stableOnOrderLineContextMenu,
+      orderDragState,
+      resetViewVisible,
+      sharedViewport,
+      tradeLabelHeight,
+      tradeLineActionZones,
+      tradeLineRows,
+      tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
+    });
+  }, [
+    chartInteractionFrame,
+    controlZones,
+    orderDragState,
+    orderLineMenuDoubleTapObjectId,
+    orderLineMenuDoubleTapStartX,
+    orderLineMenuDoubleTapStartY,
+    orderLineMenuTapClaim,
+    resetViewVisible,
+    sharedViewport,
+    stableOnOrderLineContextMenu,
+    tradeLabelHeight,
+    tradeLineActionZones,
+    tradeLineRows,
+    tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
   ]);
 
   const chartAxisPinchGesture = useMemo<GestureType>(() => {
@@ -577,6 +654,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
       viewportGestureOwner,
     });
   }, [
@@ -599,6 +677,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
     viewportGestureOwner,
   ]);
 
@@ -616,6 +695,8 @@ export function useNativeChartGestureRuntime({
       tradeLabelHeight,
       tradeLineActionZones,
       tradeLineRows,
+      tradeLabelLayout,
+      drawnTradeLabelLayoutRevision,
     });
   }, [
     bracketDragInteractionState,
@@ -630,6 +711,8 @@ export function useNativeChartGestureRuntime({
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
   ]);
 
   const selectedDrawingActionTapGesture = useMemo<GestureType>(() => {
@@ -792,6 +875,7 @@ export function useNativeChartGestureRuntime({
         leftToolRailToggleTapGesture,
         orderDragGesture,
         orderLineContextMenuGesture,
+        orderLineMenuDoubleTapGesture,
         overlayActionTapGesture,
         paneMaximizeTapGesture,
         priceAxisResetTapGesture,
@@ -811,6 +895,7 @@ export function useNativeChartGestureRuntime({
       leftToolRailToggleTapGesture,
       orderDragGesture,
       orderLineContextMenuGesture,
+      orderLineMenuDoubleTapGesture,
       overlayActionTapGesture,
       paneMaximizeTapGesture,
       priceAxisResetTapGesture,

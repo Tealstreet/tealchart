@@ -1,4 +1,4 @@
-import type { NativeChartCanvasLayersProps } from './NativeChartCanvasLayers';
+import type { NativeChartCanvasProps } from './NativeChartCanvasLayers';
 
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ vi.mock('./NativeUserDrawingLayer', () => stubLayer('NativeUserDrawingLayer'));
 vi.mock('./NativeChartTradeLinesLayer', () => stubLayer('NativeChartTradeLinesLayer'));
 vi.mock('./NativeCrosshairLayer', () => stubLayer('NativeCrosshairLayer'));
 
-const { NativeChartCanvasLayers } = await import('./NativeChartCanvasLayers');
+const { NativeChartCanvas } = await import('./NativeChartCanvasLayers');
 
 function shared<T>(value: T) {
   return { value };
@@ -48,8 +48,6 @@ const props = {
   crosshair: { visible: shared(false), x: shared(0), y: shared(0) },
   extraPriceLines: [],
   frame,
-  getOrderObjectId: () => 'order',
-  getPositionObjectId: () => 'position',
   gridColor: '#222831',
   hasDataViewport: true,
   hasContextMenu: false,
@@ -57,7 +55,6 @@ const props = {
   indicatorPaneInfo: {},
   indicatorPlots: [],
   indicatorTotalBarCount: 0,
-  lineSnapshot: { orderLines: [], positionLines: [] },
   options: { downColor: '#f00', upColor: '#0f0' },
   plotOpacity: 1,
   orderDragState: shared(null),
@@ -70,47 +67,50 @@ const props = {
   textColor: '#d1d4dc',
   textFont: null,
   tradeLabelHeight: 18,
-  tradeLineGeometries: [],
+  tradeLineScene: shared({ lines: [] }),
+  canvasRef: { current: null },
+  style: { flex: 1 },
   userDrawingDraftAnchors: [],
   userDrawingRenderEntries: [],
   visibleBars: [],
   volumeHeight: 80,
-} as unknown as NativeChartCanvasLayersProps;
+} as unknown as NativeChartCanvasProps;
 
-describe('NativeChartCanvasLayers memoisation', () => {
+describe('NativeChartCanvas memoisation', () => {
   beforeEach(() => {
     layerRenders.mockClear();
   });
 
   it('does not mount an empty drawing worklet and removes it when drawings disappear', () => {
-    const { rerender } = render(<NativeChartCanvasLayers {...props} indicatorDrawings={[]} />);
+    const { rerender } = render(<NativeChartCanvas {...props} indicatorDrawings={[]} />);
     expect(layerRenders.mock.calls.filter(([name]) => name === 'NativeTealScriptDrawingLayer')).toHaveLength(0);
-    const drawings = [{ type: 'line', id: 'line-1' }] as NativeChartCanvasLayersProps['indicatorDrawings'];
-    rerender(<NativeChartCanvasLayers {...props} indicatorDrawings={drawings} />);
+    const drawings = [{ type: 'line', id: 'line-1' }] as NativeChartCanvasProps['indicatorDrawings'];
+    rerender(<NativeChartCanvas {...props} indicatorDrawings={drawings} />);
     expect(layerRenders.mock.calls.filter(([name]) => name === 'NativeTealScriptDrawingLayer')).toHaveLength(1);
     layerRenders.mockClear();
-    rerender(<NativeChartCanvasLayers {...props} indicatorDrawings={[]} />);
+    rerender(<NativeChartCanvas {...props} indicatorDrawings={[]} />);
     expect(layerRenders.mock.calls.filter(([name]) => name === 'NativeTealScriptDrawingLayer')).toHaveLength(0);
   });
 
   it('leaves the Skia subtree alone when the chart re-renders with the same props', () => {
     // The chart owner re-renders on UI state that has nothing to do with the
     // canvas - the reset-view button appearing, then dismissing itself 2.5s
-    // later. Reconciling every layer for that was the cost being paid.
-    const { rerender } = render(<NativeChartCanvasLayers {...props} />);
+    // later - and on every order-line change. A Canvas handed a new child
+    // re-records its whole scene graph, so the Canvas itself must bail out.
+    const { rerender } = render(<NativeChartCanvas {...props} />);
     const initialRenders = layerRenders.mock.calls.length;
     expect(initialRenders).toBeGreaterThan(0);
 
-    rerender(<NativeChartCanvasLayers {...props} />);
+    rerender(<NativeChartCanvas {...props} />);
 
     expect(layerRenders.mock.calls).toHaveLength(initialRenders);
   });
 
   it('still reconciles when a prop actually changes', () => {
-    const { rerender } = render(<NativeChartCanvasLayers {...props} />);
+    const { rerender } = render(<NativeChartCanvas {...props} />);
     const initialRenders = layerRenders.mock.calls.length;
 
-    rerender(<NativeChartCanvasLayers {...props} volumeHeight={40} />);
+    rerender(<NativeChartCanvas {...props} volumeHeight={40} />);
 
     expect(layerRenders.mock.calls.length).toBeGreaterThan(initialRenders);
   });

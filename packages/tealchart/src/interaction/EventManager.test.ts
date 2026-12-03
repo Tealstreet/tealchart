@@ -357,6 +357,32 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
+  // TEAL-272: a trade line's axis tag takes hover over the price axis, which is how a label
+  // covered by another at the same price is brought on top on web.
+  it('reports pointer moves over the price axis for axis-tag hover, and only there', () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      rafCallbacks.push(callback);
+      return rafCallbacks.length;
+    });
+    const flushRafFrame = () => {
+      for (const callback of rafCallbacks.splice(0)) callback(0);
+    };
+    const container = createContainer();
+    const onPriceAxisHover = vi.fn();
+    const manager = new EventManager(container, createCallbacks({ onPriceAxisHover }));
+
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 400, clientY: 200 }));
+    flushRafFrame();
+    expect(onPriceAxisHover).not.toHaveBeenCalled();
+
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 770, clientY: 210 }));
+    flushRafFrame();
+    expect(onPriceAxisHover).toHaveBeenCalledWith(770, 210);
+
+    manager.dispose();
+  });
+
   // Chrome the crosshair draws follows the cursor, so standing down for it hides
   // the crosshair, which takes the chrome away, which brings both back next move
   // - a flip per mousemove. It stays interactive, so a press on it cannot start

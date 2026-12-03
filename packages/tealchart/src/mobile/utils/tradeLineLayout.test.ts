@@ -769,9 +769,9 @@ describe('native trade line layout', () => {
 
     expect(createNativeTradeLineRows(geometries)).toEqual([
       { objectId: 'order-a', objectType: 'order', price: 100, x1: 156, x2: 332 },
-      { objectId: 'order-a', objectType: 'order', price: 100, x1: 336, x2: 386 },
+      { objectId: 'order-a', objectType: 'order', price: 100, x1: 336, x2: 386, axisTag: true },
       { objectId: 'position-b', objectType: 'position', price: 101, x1: 82, x2: 332 },
-      { objectId: 'position-b', objectType: 'position', price: 101, x1: 336, x2: 386 },
+      { objectId: 'position-b', objectType: 'position', price: 101, x1: 336, x2: 386, axisTag: true },
     ]);
   });
 

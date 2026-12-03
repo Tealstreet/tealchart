@@ -45,6 +45,14 @@ const PINE_APPROXIMATION_SCOPE_EXCLUSIONS = [
     reason: 'trading order-line UI rendering; not a TealScript/Pine output renderer.',
   },
   {
+    file: 'packages/tealchart/src/mobile/render/nativeTradeLinePainter.ts',
+    reason: 'trading order-line UI painter and placement; not a TealScript/Pine output renderer.',
+  },
+  {
+    file: 'packages/tealchart/src/mobile/render/nativeTradeLineScene.ts',
+    reason: 'trading order-line UI scene built from adapter render data; not a TealScript/Pine output renderer.',
+  },
+  {
     file: 'packages/tealchart/src/tealscript/TealscriptManager.ts',
     reason: 'worker/telemetry orchestration; fallback classification here reports backend state and does not normalize Pine values.',
   },

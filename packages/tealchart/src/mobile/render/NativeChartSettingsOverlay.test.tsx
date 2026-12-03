@@ -2,10 +2,13 @@ import type { ReactElement, ReactNode } from 'react';
 import type { ChartSettings } from '../../state/chartState';
 import type { ChartSettingsControlContext } from '../../settings/chartSettingsControls';
 
+import React from 'react';
+
 import { Switch, Text } from 'react-native';
 
+import { cleanup, render } from '@testing-library/react';
 import { NativeDrawingIcon } from './NativeDrawingIcon';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_CHART_SETTINGS } from '../../state/chartState';
 import {
@@ -70,7 +73,23 @@ function createContext(overrides: Partial<ChartSettings> = {}) {
   return { context, markLayoutDirty, getSettings: () => settings };
 }
 
+afterEach(() => cleanup());
+
+/**
+ * The view calls hooks (its floating overlay reports itself open), so it is rendered inside a
+ * component and its returned tree is walked, as before.
+ */
 function renderOverlay(context: ChartSettingsControlContext, onClose = vi.fn()) {
+  let tree: ReturnType<typeof NativeChartSettingsOverlayViewImpl> = null;
+  const Probe = () => {
+    tree = viewOf(context, onClose);
+    return null;
+  };
+  render(<Probe />);
+  return tree;
+}
+
+function viewOf(context: ChartSettingsControlContext, onClose: () => void) {
   return NativeChartSettingsOverlayViewImpl({
     activeBackgroundColor: '#20242a',
     activeTabId: 'symbol',

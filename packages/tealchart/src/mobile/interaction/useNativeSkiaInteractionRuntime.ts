@@ -97,6 +97,7 @@ export function useNativeSkiaInteractionRuntime({
   const sharedPriceAxisTagSources = useSharedValue<NativePriceAxisTagSource[]>([]);
   const orderDragActive = useSharedValue(false);
   const orderTouchArmed = useSharedValue(false);
+  const orderTouchObjectId = useSharedValue('');
   const orderTouchSequence = useSharedValue(0);
   const orderTouchStartedAt = useSharedValue(0);
   const orderDragStartPrice = useSharedValue(0);
@@ -190,6 +191,7 @@ export function useNativeSkiaInteractionRuntime({
   const orderDragState = useMemo<NativeOrderDragInteractionState>(
     () => ({
       touchArmed: orderTouchArmed,
+      touchObjectId: orderTouchObjectId,
       touchSequence: orderTouchSequence,
       touchStartedAt: orderTouchStartedAt,
       active: orderDragActive,
@@ -205,6 +207,7 @@ export function useNativeSkiaInteractionRuntime({
       orderDragPricePerPixel,
       orderDragStartPrice,
       orderTouchArmed,
+      orderTouchObjectId,
       orderTouchSequence,
       orderTouchStartedAt,
     ],

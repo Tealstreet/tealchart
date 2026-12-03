@@ -21,6 +21,7 @@ import type {
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
+import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
 import type { NativeAnalysisSelectorHandle } from './mobile/render/NativeAnalysisSelectorOverlay';
@@ -55,6 +56,7 @@ import type {
   Bar,
   ContextMenuCallback,
   ContextMenuCloseOptions,
+  ContextMenuItem,
   ContextMenuRenderContext,
   IBasicDataFeed,
   NativeContextMenuRenderResult,
@@ -90,7 +92,7 @@ import {
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
 import { NativeTealchartLoader } from './loader/NativeTealchartLoader';
-import { resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
+import { resolveNativeTealchartLoaderRect, resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
 import {
   buildOrderLineContextMenuItems,
@@ -126,7 +128,7 @@ import { useNativeTopBarActionRuntime } from './mobile/interaction/useNativeTopB
 import { useNativeUserDrawingRuntime } from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
-import { NativeChartCanvasLayers } from './mobile/render/NativeChartCanvasLayers';
+import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
 import { NativeAnalysisSelectorOverlay } from './mobile/render/NativeAnalysisSelectorOverlay';
 import { NativeChartLegendOverlay } from './mobile/render/NativeChartLegendOverlay';
 import {
@@ -164,7 +166,9 @@ import {
   shouldUseNativeStaticRenderProjectionForTransition,
 } from './mobile/render/nativeRenderTransition';
 import { NativeResetViewButtonOverlay } from './mobile/render/NativeResetViewButtonOverlay';
+import { measureNativeSkiaAxisCharacterWidth } from './mobile/render/nativeSkiaText';
 import { NativeTopBarOverlay } from './mobile/render/NativeTopBarOverlay';
+import { buildNativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
 import { NativeUserDrawingObjectTreePanel } from './mobile/render/NativeUserDrawingObjectTreePanel';
 import {
   NativeUserDrawingSelectionActionOverlay,
@@ -190,6 +194,7 @@ import {
   pruneNativePaneHeightOverrides,
 } from './mobile/utils/nativePaneLayoutOverrides';
 import { createNativePriceAxisLaneWidth } from './mobile/utils/nativePriceAxisLane';
+import { getNativePriceLineTagId } from './mobile/utils/priceAxisTagSources';
 import {
   createNativeUserDrawingCoordinateSpaces,
   resolveNativeUserDrawingInputPoint,
@@ -209,6 +214,8 @@ import { IDLE_PANE_MAXIMIZE_STATE, togglePaneMaximize } from './utils/paneMaximi
 
 const STATIC_TOP_BAR_HEIGHT = 36;
 const TRADE_LABEL_HEIGHT = 18;
+/** Read as the "+N" axis tag picker's name by screen readers. */
+const TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL = 'Orders at the axis edge';
 const TRADE_AXIS_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
 const VOLUME_HEIGHT_RATIO = 0.15;
 const NATIVE_CHART_UI_DEFAULTS = { leftToolRailCollapsed: true };
@@ -288,6 +295,12 @@ export interface SkiaTealchartProps {
    * long-press on no menu line never calls it.
    */
   onOrderLineContextMenuOpen?: (orderLineId: string) => void;
+  /**
+   * Called when the chart refuses an order or position line action, or a line callback throws
+   * synchronously: failures only the chart saw, which the host shows the trader (TEAL-232).
+   * A callback's own `false` or rejected promise is the host's answer and is not reported here.
+   */
+  onOemsActionFailed?: (failure: OemsActionFailure) => void;
   onViewportChange?: (viewport: Viewport) => void;
   onIntervalChange?: (interval: string) => void;
   onSymbolClick?: () => void;
@@ -300,6 +313,12 @@ export interface SkiaTealchartProps {
   onUserDrawingStateChange?: (state: UserDrawingState) => void;
   realtimeUpdateThrottleMs?: number;
   resizeFreeze?: boolean;
+  /**
+   * Share of the plot left empty right of the newest candle when the chart places it:
+   * first load, a return from the background, a cold launch's layout. 0.5 (centred)
+   * when unset; clamped to [0, 0.9] (TEAL-145).
+   */
+  liveEdgeRightMargin?: number;
 }
 
 function resolveNativeContextMenuRenderResult(
@@ -331,6 +350,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     renderContextMenu,
     onContextMenuClose,
     onOrderLineContextMenuOpen,
+    onOemsActionFailed,
     onViewportChange,
     onIntervalChange,
     onSymbolClick,
@@ -343,6 +363,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onUserDrawingStateChange,
     realtimeUpdateThrottleMs,
     resizeFreeze = false,
+    liveEdgeRightMargin,
     chartKey: propChartKey,
     uiPreferencesStorage,
     save_load_adapter,
@@ -578,11 +599,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     () => createNativePriceAxisLaneWidth({ pricePrecision: nativePricePrecision, measurementTexts: [] }),
     [nativePricePrecision],
   );
-  const [nativePriceAxisWidth, setNativePriceAxisWidth] = useState(createNativeInitialPriceAxisWidth);
-  useEffect(() => {
-    const nextWidth = createNativeInitialPriceAxisWidth();
-    setNativePriceAxisWidth((current) => Math.max(current, nextWidth));
-  }, [createNativeInitialPriceAxisWidth]);
+  const [grownNativePriceAxisWidth, setGrownNativePriceAxisWidth] = useState<{
+    marketKey: string;
+    settlingViewport: Viewport | null;
+    width: number;
+  }>();
+  const nativePriceAxisWidth = grownNativePriceAxisWidth?.width ?? createNativeInitialPriceAxisWidth();
   const nativeReleaseHoldTokenRef = useRef(0);
   const createNextNativeReleaseHoldToken = useCallback(() => {
     nativeReleaseHoldTokenRef.current += 1;
@@ -1258,6 +1280,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     frame,
     interval,
     isLoading,
+    liveEdgeRightMargin,
     loadedBarsInterval,
     onRequestMoreBars: requestMoreBars,
     onViewportChange: handleNativeViewportChangeForLayout,
@@ -1935,6 +1958,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     bracketDragInteractionState,
     chartApi,
     forceUpdate,
+    onOemsActionFailed,
     orderDragState,
     pricePrecision: nativePricePrecision,
   });
@@ -2066,13 +2090,39 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeIndicatorOutputLabels.value = null;
     }
   });
+  // Grow-only within a market. A new market or tick size first measures the viewport
+  // still on screen, often the previous market's, so the width follows the
+  // measurement until that viewport is replaced.
+  const nativePriceAxisMarketKey = `${nativeRenderSnapshot.barsContext?.symbol ?? ''}|${nativePricePrecision}`;
+  const nativePriceAxisViewport = nativeRenderProjection?.viewport ?? null;
   useLayoutEffect(() => {
     const nextWidth = Math.ceil(measuredPriceAxisWidth);
-    if (!Number.isFinite(nextWidth) || nextWidth <= nativePriceAxisWidth) return;
-    setNativePriceAxisWidth(nextWidth);
-  }, [measuredPriceAxisWidth, nativePriceAxisWidth]);
+    if (!Number.isFinite(nextWidth)) return;
+    const current = grownNativePriceAxisWidth;
+    const fittedWidth = Math.max(createNativeInitialPriceAxisWidth(), nextWidth);
+    if (current?.marketKey !== nativePriceAxisMarketKey) {
+      setGrownNativePriceAxisWidth({
+        marketKey: nativePriceAxisMarketKey,
+        settlingViewport: nativePriceAxisViewport,
+        width: fittedWidth,
+      });
+    } else if (current.settlingViewport !== null) {
+      const settlingViewport = current.settlingViewport === nativePriceAxisViewport ? nativePriceAxisViewport : null;
+      if (settlingViewport !== current.settlingViewport || fittedWidth !== current.width) {
+        setGrownNativePriceAxisWidth({ ...current, settlingViewport, width: fittedWidth });
+      }
+    } else if (nextWidth > current.width) {
+      setGrownNativePriceAxisWidth({ ...current, width: nextWidth });
+    }
+  }, [
+    createNativeInitialPriceAxisWidth,
+    grownNativePriceAxisWidth,
+    measuredPriceAxisWidth,
+    nativePriceAxisMarketKey,
+    nativePriceAxisViewport,
+  ]);
 
-  const { resolvedPriceAxisTags } = useNativeSkiaSharedValueBridge({
+  const nativeSkiaBridge = useNativeSkiaSharedValueBridge({
     bracketDragState: bracketDragInteractionState,
     frame,
     hasDataViewport: nativeRenderHasDataViewport,
@@ -2083,11 +2133,113 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     priceAxisTagSources,
     sharedPriceAxisTagSources,
     sharedViewport,
+    staticProjection: staticNativeRenderProjection,
     syncNativeOemsDragStateForSnapshot,
     tradeLineActionZones,
     tradeLineGeometries,
     tradeLineRows,
   });
+  const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision } =
+    nativeSkiaBridge;
+  const tradeLineScene = useMemo(
+    () =>
+      buildNativeTradeLineScene({
+        geometries: tradeLineGeometries,
+        getOrderObjectId,
+        getPositionObjectId,
+        orderLines: lineSnapshot.orderLines,
+        positionLines: lineSnapshot.positionLines,
+        priceCharacterWidth: measureNativeSkiaAxisCharacterWidth(tradeAxisFont),
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      }),
+    [lineSnapshot.orderLines, lineSnapshot.positionLines, tradeAxisFont, tradeLineGeometries],
+  );
+  // The "+N" axis tag's picker (TEAL-272): the only way to an order whose tag the axis cannot
+  // hold. Picking one selects it, which draws its label on top for its own ✕ and drag.
+  const latestTradeLineSceneRef = useRef(tradeLineScene);
+  latestTradeLineSceneRef.current = tradeLineScene;
+  const latestNativePriceLinesRef = useRef(nativePriceLines);
+  latestNativePriceLinesRef.current = nativePriceLines;
+  const handleNativeTradeAxisTagOverflowTap = useCallback(
+    (tagIds: string[], anchorX: number, anchorY: number) => {
+      const lines = latestTradeLineSceneRef.current.lines;
+      const labelOf = (line: (typeof lines)[number]) =>
+        line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
+      const items: ContextMenuItem[] = [];
+      for (const tagId of tagIds) {
+        const line = lines.find((candidate) => candidate.tagId === tagId);
+        if (line) {
+          const { objectId, objectType } = line;
+          items.push({
+            position: 'top',
+            text: `${labelOf(line)} · ${line.priceLabelText}`,
+            click: () => handleNativeSelectTradeLine(objectType, objectId),
+          });
+          continue;
+        }
+        // A collapsed TP/SL tag: its row selects the order or position it belongs to.
+        const bracketLine = latestNativePriceLinesRef.current.find(
+          (candidate) => getNativePriceLineTagId(candidate.id) === tagId,
+        );
+        if (!bracketLine) continue;
+        const bracket = bracketLine.nativeBracketRef;
+        // A liquidation belongs to no order a pick could select; it is still listed.
+        if (!bracket) {
+          items.push({
+            position: 'top',
+            text: `${bracketLine.type === 'liquidation' ? 'Liquidation' : 'Price line'} · ${bracketLine.label.primaryText}`,
+            click: () => undefined,
+            enabled: false,
+          });
+          continue;
+        }
+        const owner = lines.find(
+          (candidate) => candidate.objectType === bracket.objectType && candidate.objectId === bracket.objectId,
+        );
+        items.push({
+          position: 'top',
+          text: `${bracket.bracketType.toUpperCase()}${owner ? ` of ${labelOf(owner)}` : ''} · ${bracketLine.label.primaryText}`,
+          click: () => handleNativeSelectTradeLine(bracket.objectType, bracket.objectId),
+        });
+      }
+      if (items.length === 0) return;
+      setNativeContextMenu({ accessibilityLabel: TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, anchorX, anchorY, items });
+    },
+    [handleNativeSelectTradeLine],
+  );
+  // Order and position lines reach the canvas only through this shared value, so a
+  // line change re-records the lines and nothing else (TEAL-279).
+  const tradeLineSceneShared = useSharedValue(tradeLineScene);
+  useLayoutEffect(() => {
+    tradeLineSceneShared.value = tradeLineScene;
+  }, [tradeLineScene, tradeLineSceneShared]);
+  // A memoised element, so the memoised canvas is not handed a new child each render.
+  const paneDividerTarget = chartPanGestureState.paneDividerTarget;
+  const nativePaneDividerOverlay = useMemo(
+    () =>
+      nativePaneSnapshots.length > 0 && frame ? (
+        <NativePaneDividerResizeLayer
+          backgroundColor={backgroundColor}
+          bands={paneDividerBands}
+          paneGeometry={nativePaneGeometrySignature}
+          settleFrames={nativePaneDividerSettleFrames}
+          settledGeometry={nativePaneDividerPresentationTarget}
+          snapshots={nativePaneSnapshots}
+          target={paneDividerTarget}
+          width={frame.dimensions.width}
+        />
+      ) : null,
+    [
+      backgroundColor,
+      frame,
+      nativePaneDividerPresentationTarget,
+      nativePaneDividerSettleFrames,
+      nativePaneGeometrySignature,
+      nativePaneSnapshots,
+      paneDividerBands,
+      paneDividerTarget,
+    ],
+  );
   const nativeCountdownEnabled = useMemo(
     () => nativePriceLines.some((line) => line.countdownToTime !== undefined),
     [nativePriceLines],
@@ -2101,6 +2253,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
           rows: tradeLineRows.value,
+          tradeLabelLayout: tradeLabelLayout.value,
           x,
           y,
           sharedViewport,
@@ -2110,6 +2263,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         findNativeOrderDragZone({
           zones: orderDragZones.value,
           rows: tradeLineRows.value,
+          tradeLabelLayout: tradeLabelLayout.value,
           x,
           y,
           sharedViewport,
@@ -2118,6 +2272,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }) ||
         findNativeTradeLineRow({
           rows: tradeLineRows.value,
+          tradeLabelLayout: tradeLabelLayout.value,
           x,
           y,
           sharedViewport,
@@ -2126,7 +2281,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }),
       );
     },
-    [frame, orderDragZones, sharedViewport, tradeLineActionZones, tradeLineRows],
+    [frame, orderDragZones, tradeLabelLayout, sharedViewport, tradeLineActionZones, tradeLineRows],
   );
   const nativeResetViewButtonLayout = useMemo(
     () => (frame ? resolveNativeResetViewButtonLayout(frame) : null),
@@ -2407,6 +2562,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onOrderLineContextMenu: handleNativeOrderLineContextMenu,
     onSelectTradeLine: handleNativeSelectTradeLine,
     onClearTradeLineSelection: handleNativeClearTradeLineSelection,
+    onTradeAxisTagOverflowTap: handleNativeTradeAxisTagOverflowTap,
     onOverlayAction: handleNativeOverlayAction,
     onSelectedDrawingAction: handleNativeSelectedDrawingAction,
     onSelectedDrawingActionPopoverGroupChange: setNativeSelectedActionPopoverGroupId,
@@ -2425,6 +2581,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     tradeLabelHeight: TRADE_LABEL_HEIGHT,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
     viewportGestureOwner,
   });
   const nativeUserDrawingRenderEntries = useMemo(
@@ -2550,70 +2708,58 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           style={styles.liveChartLayer}
         >
           <NativeStableGestureDetector gesture={nativeChartGesture}>
-            <Canvas ref={canvasRef} style={styles.canvas}>
-              <NativeChartCanvasLayers
-                axisFont={axisFont}
-                backgroundColor={backgroundColor}
-                bars={nativeRenderBars}
-                bracketDragState={bracketDragState}
-                crosshair={crosshair}
-                extraPriceLines={nativePriceLines}
-                frame={frame}
-                getOrderObjectId={getOrderObjectId}
-                getPositionObjectId={getPositionObjectId}
-                gridColor={gridColor}
-                hasDataViewport={nativeRenderHasDataViewport}
-                hasContextMenu={hasNativeContextMenu}
-                barSlotGrid={nativeBarSlotGrid}
-                indicatorPaneInfo={nativeIndicatorPaneInfo}
-                indicatorPlots={nativeIndicatorPlots}
-                indicatorDrawings={nativeIndicatorDrawings}
-                paneRangeOverrides={paneRangeOverrides}
-                indicatorTotalBarCount={nativeRenderBars.length}
-                lineSnapshot={lineSnapshot}
-                liveIndicatorOutputLabelRegistry={nativeIndicatorOutputLabelRegistryRef}
-                liveIndicatorOutputLabels={nativeIndicatorOutputLabels}
-                liveIndicatorTail={nativeIndicatorTail}
-                liveLastTrade={nativeLiveTail.lastTrade}
-                liveMarket={nativeRenderLiveMarket}
-                liveTail={nativeLiveTail.tail}
-                mainPaneRange={nativeRenderMainPaneRange}
-                onDragPriceLabelWidth={growTradeLineDragPriceLabelWidth}
-                options={options}
-                plotOpacity={nativeCanvasLoading ? LOADING_OPACITY : 1}
-                orderDragState={orderDragState}
-                plotPrimitiveClip={plotPrimitiveClip}
-                pricePrecision={nativePricePrecision}
-                nowMs={nativeCountdownNowMs}
-                resolvedPriceAxisTags={resolvedPriceAxisTags}
-                sharedViewport={sharedViewport}
-                smallFont={smallFont}
-                staticProjection={staticNativeRenderProjection}
-                textColor={textColor}
-                textFont={textFont}
-                tradeAxisFont={tradeAxisFont}
-                tradeAxisTagHeight={TRADE_AXIS_TAG_HEIGHT}
-                tradeLabelHeight={TRADE_LABEL_HEIGHT}
-                tradeLineGeometries={tradeLineGeometries}
-                userDrawingDraftAnchorColor={nativeUserDrawingDraftAnchorColor}
-                userDrawingDraftAnchors={nativeUserDrawingDraftAnchors}
-                userDrawingRenderEntries={nativeUserDrawingRenderEntries}
-                visibleBars={visibleBars}
-                volumeHeight={volumeHeight}
-              />
-              {nativePaneSnapshots.length > 0 && frame ? (
-                <NativePaneDividerResizeLayer
-                  backgroundColor={backgroundColor}
-                  bands={paneDividerBands}
-                  paneGeometry={nativePaneGeometrySignature}
-                  settleFrames={nativePaneDividerSettleFrames}
-                  settledGeometry={nativePaneDividerPresentationTarget}
-                  snapshots={nativePaneSnapshots}
-                  target={chartPanGestureState.paneDividerTarget}
-                  width={frame.dimensions.width}
-                />
-              ) : null}
-            </Canvas>
+            <NativeChartCanvas
+              canvasRef={canvasRef}
+              overlay={nativePaneDividerOverlay}
+              style={styles.canvas}
+              axisFont={axisFont}
+              backgroundColor={backgroundColor}
+              bars={nativeRenderBars}
+              bracketDragState={bracketDragState}
+              crosshair={crosshair}
+              extraPriceLines={nativePriceLines}
+              frame={frame}
+              gridColor={gridColor}
+              hasDataViewport={nativeRenderHasDataViewport}
+              hasContextMenu={hasNativeContextMenu}
+              heldTradeLineScene={staticTradeLabelLayout ? tradeLineScene : null}
+              barSlotGrid={nativeBarSlotGrid}
+              indicatorPaneInfo={nativeIndicatorPaneInfo}
+              indicatorPlots={nativeIndicatorPlots}
+              indicatorDrawings={nativeIndicatorDrawings}
+              paneRangeOverrides={paneRangeOverrides}
+              indicatorTotalBarCount={nativeRenderBars.length}
+              liveIndicatorOutputLabelRegistry={nativeIndicatorOutputLabelRegistryRef}
+              liveIndicatorOutputLabels={nativeIndicatorOutputLabels}
+              liveIndicatorTail={nativeIndicatorTail}
+              liveLastTrade={nativeLiveTail.lastTrade}
+              liveMarket={nativeRenderLiveMarket}
+              liveTail={nativeLiveTail.tail}
+              mainPaneRange={nativeRenderMainPaneRange}
+              onDragPriceLabelWidth={growTradeLineDragPriceLabelWidth}
+              options={options}
+              plotOpacity={nativeCanvasLoading ? LOADING_OPACITY : 1}
+              orderDragState={orderDragState}
+              plotPrimitiveClip={plotPrimitiveClip}
+              pricePrecision={nativePricePrecision}
+              nowMs={nativeCountdownNowMs}
+              resolvedPriceAxisTags={resolvedPriceAxisTags}
+              sharedViewport={sharedViewport}
+              smallFont={smallFont}
+              staticProjection={staticNativeRenderProjection}
+              staticTradeLabelLayout={staticTradeLabelLayout}
+              textColor={textColor}
+              textFont={textFont}
+              tradeAxisFont={tradeAxisFont}
+              tradeAxisTagHeight={TRADE_AXIS_TAG_HEIGHT}
+              tradeLabelHeight={TRADE_LABEL_HEIGHT}
+              tradeLineScene={tradeLineSceneShared}
+              userDrawingDraftAnchorColor={nativeUserDrawingDraftAnchorColor}
+              userDrawingDraftAnchors={nativeUserDrawingDraftAnchors}
+              userDrawingRenderEntries={nativeUserDrawingRenderEntries}
+              visibleBars={visibleBars}
+              volumeHeight={volumeHeight}
+            />
           </NativeStableGestureDetector>
         </View>
       ) : null}
@@ -2622,12 +2768,16 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           pointerEvents="none"
           style={[
             styles.statusOverlay,
-            {
-              height: frame.mainPane.height,
-              left: frame.contentLeft,
-              top: frame.mainPane.top,
-              width: Math.max(0, frame.priceAxisLeft - frame.contentLeft),
-            },
+            resolveNativeTealchartLoaderRect({
+              contentLeft: frame.contentLeft,
+              contentRight: frame.contentRight,
+              paneTop: frame.mainPane.top,
+              paneHeight: frame.mainPane.height,
+              leftToolRailRight:
+                leftToolRailLayout && !leftToolRailLayout.collapsed
+                  ? leftToolRailLayout.railRect.x + leftToolRailLayout.railRect.width
+                  : undefined,
+            }),
           ]}
         >
           <NativeTealchartLoader

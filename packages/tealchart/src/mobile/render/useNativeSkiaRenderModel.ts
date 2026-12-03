@@ -33,6 +33,7 @@ import { buildLastTradePriceLine } from '../../utils/buildLastTradePriceLine';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
 import { createNativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 import { createNativeBracketPriceLines } from '../utils/nativeBracketPriceLines';
+import { reuseNativeRenderList } from '../utils/nativeLineSnapshotReuse';
 import {
   createNativePriceAxisLane,
   NATIVE_PRICE_AXIS_TAG_PADDING_X,
@@ -388,31 +389,34 @@ export function useNativeSkiaRenderModel({
     ],
     [lineSnapshot.orderLines, lineSnapshot.positionLines, options.upColor, pricePrecision, priceTickSize],
   );
-  const nativePriceLines = useMemo(
-    () =>
-      [...extraPriceLines, ...bracketPriceLines, ...(lastTradeLine ? [lastTradeLine] : [])].map(
-        (line: NativeRenderablePriceLine): NativeRenderablePriceLine => {
-          const nativeAxisTagWidth = priceLineAxisTagWidthCache.resolve(
-            getNativePriceLineTagId(line.id),
-            measureNativePriceLineAxisTagWidth(line, axisFont),
-          );
-          const nativeLive = line.nativeLive;
-          return {
-            ...line,
-            nativeAxisTagWidth,
-            ...(nativeLive
-              ? {
-                  nativeLive: {
-                    ...nativeLive,
-                    maxTextWidth: Math.max(0, nativeAxisTagWidth - NATIVE_PRICE_AXIS_TAG_PADDING_X * 2),
-                  },
-                }
-              : {}),
-          };
-        },
-      ),
-    [axisFont, bracketPriceLines, extraPriceLines, lastTradeLine, priceLineAxisTagWidthCache],
-  );
+  // Bracket lines are rebuilt on every order-line change. Handing back the previous
+  // list when nothing in it moved keeps the canvas from re-rendering (TEAL-279).
+  const previousNativePriceLinesRef = useRef<readonly NativeRenderablePriceLine[] | undefined>(undefined);
+  const nativePriceLines = useMemo(() => {
+    const lines = [...extraPriceLines, ...bracketPriceLines, ...(lastTradeLine ? [lastTradeLine] : [])].map(
+      (line: NativeRenderablePriceLine): NativeRenderablePriceLine => {
+        const nativeAxisTagWidth = priceLineAxisTagWidthCache.resolve(
+          getNativePriceLineTagId(line.id),
+          measureNativePriceLineAxisTagWidth(line, axisFont),
+        );
+        const nativeLive = line.nativeLive;
+        return {
+          ...line,
+          nativeAxisTagWidth,
+          ...(nativeLive
+            ? {
+                nativeLive: {
+                  ...nativeLive,
+                  maxTextWidth: Math.max(0, nativeAxisTagWidth - NATIVE_PRICE_AXIS_TAG_PADDING_X * 2),
+                },
+              }
+            : {}),
+        };
+      },
+    );
+    return reuseNativeRenderList(previousNativePriceLinesRef.current, lines);
+  }, [axisFont, bracketPriceLines, extraPriceLines, lastTradeLine, priceLineAxisTagWidthCache]);
+  previousNativePriceLinesRef.current = nativePriceLines;
   const nativeLastTradeLine = useMemo(
     () => nativePriceLines.find((line) => line.nativeLive) ?? lastTradeLine,
     [lastTradeLine, nativePriceLines],

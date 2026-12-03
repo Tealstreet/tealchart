@@ -371,8 +371,16 @@ describe('ChartTopBar drawing toolbar', () => {
     expect(categoryList?.style.overflowY).toBe('auto');
     expect(categoryList?.style.flexGrow).toBe('1');
     expect(categoryList?.style.flexShrink).toBe('1');
-    expect(categoryList?.style.minHeight).toBe('0px');
+    // A short chart cannot squeeze the categories to 0 px: the list keeps four rows and the
+    // rail body scrolls it together with the utility group.
+    expect(categoryList?.style.minHeight).toBe('144px');
     expect(categoryList?.style.maxHeight).toBe('');
+    const railBody = categoryList?.parentElement;
+    expect(railBody?.parentElement).toBe(categoryRail);
+    expect(railBody?.style.overflowY).toBe('auto');
+    expect(railBody?.style.minHeight).toBe('0px');
+    expect(railBody?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(true);
+    expect(categoryList?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(false);
     expect(shapesCategory?.getAttribute('aria-pressed')).toBe('true');
     expect(linesCategory?.getAttribute('aria-pressed')).toBe('false');
     expect(linesCategory?.getAttribute('aria-haspopup')).toBe('menu');

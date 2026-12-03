@@ -32,7 +32,7 @@ describe('ChartLegend layout', () => {
     expect(Number.parseFloat(caption.style.minWidth)).toBe(0);
     expect(caption.style.whiteSpace).toBe('normal');
     expect(caption.style.overflowWrap).toBe('anywhere');
-    expect(root.style.right).toBe('12px');
+    expect(root.style.right).toBe('66px');
     expect(main.style.maxWidth).toBe('100%');
     expect(main.style.flexWrap).toBe('wrap');
     expect((main.lastElementChild as HTMLElement).style.flexWrap).toBe('wrap');
@@ -71,7 +71,7 @@ describe('ChartLegend layout', () => {
     const mainRow = root.firstElementChild as HTMLElement;
     const ohlc = mainRow.lastElementChild as HTMLElement;
     // jsdom has no layout engine: pin the bounded wrapping contract, not fake pixel measurements.
-    expect(root.style.right).toBe('12px');
+    expect(root.style.right).toBe('66px');
     expect(width - Number.parseFloat(root.style.left) - Number.parseFloat(root.style.right)).toBeGreaterThan(0);
     expect(mainRow.style.maxWidth).toBe('100%');
     expect(mainRow.style.flexWrap).toBe('wrap');
@@ -226,6 +226,21 @@ describe('ChartLegend layout', () => {
     expect(legend.getElement().textContent).toContain('L0.123457');
     expect(legend.getElement().textContent).toContain('C1.23');
 
+    legend.unmount();
+  });
+
+  // GLYDE-462: at phone width the legend ran under the price-axis labels.
+  it('keeps clear of a price axis that widens', () => {
+    const host = document.createElement('div');
+    host.style.position = 'relative';
+    host.style.width = '390px';
+    document.body.appendChild(host);
+    const legend = new ChartLegend({ symbol: 'BTC-USDC', interval: '15' });
+    legend.mount(host);
+    legend.setPriceAxisWidth(80);
+    expect(legend.getElement().style.right).toBe('88px');
+    legend.setPriceAxisWidth(Number.NaN);
+    expect(legend.getElement().style.right).toBe('88px');
     legend.unmount();
   });
 });

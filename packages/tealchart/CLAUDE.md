@@ -201,6 +201,8 @@ web chrome has always worked this way.
 
 Grow small targets inward with hit slop only. Slop pushed past the canvas edge
 buys nothing, because the gesture layer never sees touches outside it.
+Web chrome does the same on a coarse pointer through `ui/touchHitArea.ts`: an
+invisible 44 px child, never a larger drawn control (GLYDE-484).
 
 **Web touch intent:** `EventManager` leaves a single-finger plot touch unclaimed
 until movement exceeds the tap threshold. Horizontal-dominant movement claims
@@ -1310,9 +1312,23 @@ claimed by `EventManager.onTradingLineContextMenu` before the chart menu, hit
 through `PriceLineManager.getOrderLineIdAtPoint`, shown by the keyboard-driven
 `ContextMenu`; a line without items still gets the chart menu. Native: a 500ms
 long-press anywhere on the line (`row.contextMenuX1..X2`, label included, as
-web's row hit rect) runs simultaneously with the order drag; moving past tap
-distance fails it, and opening it retires that touch's drag so the order cannot
-move afterwards. Taps and drags still hit the label box only; a label, price
+web's row hit rect) runs simultaneously with the order drag, which still starts
+at once. Only vertical drift past 10 pt (`NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL`,
+UIKit's `allowableMovement`) fails it, with 24 pt sideways; the old 8 pt in any
+direction almost never held, so a hold read as a drag (TEAL-62). Opening it
+retires that touch's drag: the line snaps back and nothing can amend afterwards.
+A double-tap on the same hit area opens the same menu beside the single tap,
+which still acts at once. Each tap is held to 5 pt from its OWN touch-down (RNGH's
+`maxDistance` runs from the first tap's). That alone cannot stop an amend: the pan
+restarts its translation where it activates, so a wobbling tap can report more.
+So while the touches are a double-tap candidate the line is claimed
+(`menuTapClaim`) and the order drag commits nothing while any claim is set (a
+menu-only order drawn over an editable one is claimed while the editable one is
+dragged), whichever `onEnd` runs first; a real drag travels past the tap bound, which drops the claim, and
+commits as before. A recognized double-tap retires the drag before it re-reads
+the line, so a line that moved or lost its menu mid-press cannot free the wobble
+once finalize drops the claim. A cancelled pan (`onEnd` with `success` false, as
+a second finger delivers) never commits an order or TP/SL move. The pane-maximize double-tap stands down on a menu line. Taps and drags still hit the label box only; a label, price
 tag or action button under the finger keeps the point. Only the label opening
 it was a live bug: a finger lands on the line, and nothing happened. It opens at
 activation (`onStart`, 500ms, finger still down), never on release, and only
@@ -1526,6 +1542,54 @@ snapshot, even during a real drag, which then simply ends. Other lines coming
 and going never retire it: keying on the whole line set killed a live TP/SL
 drag whenever an unrelated order filled. This does not extend to the
 order-line drag, whose live-gesture rule above still holds.
+
+**The order drag claims its line when the pan activates, never on touch-down
+(TEAL-211).** `onTouchesDown` only arms the touch and records the zone it went
+down on (`touchObjectId`); `onStart`, 2 pt in, claims that zone by id and sets
+`activeObjectId`. Claiming in `onBegin` changed what a still finger rested on
+(when labels stacked, it lifted the touched label out of the stack), so a tap on
+one label's text then found the neighbour and its ✕ cancelled that order, and a
+long-press on the lower label found no label. Do not re-hit-test at the
+activation point: those 2 pt can cross onto an overlapping neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
+the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
+and acts on lift only when the same order and action resolve there. The TP/SL
+drag claims at touch-down too, so that target ignores the claim. At lift the
+tap presses nothing while a TP/SL drag that moved past its commit distance holds
+the touch (`hasNativeBracketDragPassedCommit`), or while a committed one still
+previews that same line (`isNativeBracketPreviewOf`). A press retires the touch's
+live TP/SL claim, because Android's up event can carry the pan past its commit
+distance in `onEnd` alone: whichever gesture hears the lift first does the one
+thing.
+**The host's `onMoving` fires once, immediately before the `onMove` of an
+admitted move** — inside `startNativeOrderMoveAction`'s action callback, and
+nowhere else; `beginOrderMove` only takes the lease. Hosts capture their amend
+intent on `onMoving` and spend it on `onMove`, so one sent at activation, or at
+any point a commit could still be refused (a short drag, a drifting hold whose
+menu opened, a drag out and back, a cancelled pan, a conflicting pending action,
+replaced render-data callbacks), left that intent to expire and fail the next
+drag. `onMoving` must be synchronous, as TradingView's is: one that returns a
+promise refuses the move with a warning, since an amend deferred behind it could
+outlive its action's reservation (timeout, early confirmation) or its line
+(removed, replaced, unmounted). Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
+`retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
+disarmed so it never activates under the open menu. A drifting hold whose drag
+did activate opens the menu for the dragged line (unless it moved or lost its
+menu), because the drag draws it at its own price, off the finger. Tests that
+check this need derived values that update a frame late, as Reanimated's do:
+`nativeStackedTradeLabelTouch.test.tsx` models that, and the package mock, which
+recomputes on every read, hides the bug.
+
+**A failure only the chart saw goes to the host's `onOemsActionFailed`
+(TEAL-232).** `OemsActionManager`'s `onActionFailed` reports a callback that threw
+synchronously (`threw`, with its error) and a refusal chart code raises by
+throwing `OemsActionRefusedError` inside the callback (`refused`: the chart called
+no further host callback; the async `onMoving` above is the one today). Neither
+proves nothing was sent: that `onMoving` already ran, and may have started work.
+A callback's `false`, rejection, a conflicting pending action and a timeout are
+not reported: the host answered those itself, or nothing failed. `SkiaTealchart`
+passes the prop through `useNativeOemsLineRuntime`, whose ref holds it only
+from a layout effect until cleanup: neither a suspended render's listener nor an
+unmounted chart's hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
 
 ## Frame timing on native
 
@@ -1768,6 +1832,35 @@ renders replaces the published tail so an older one cannot override the commit.
 Extending the tail to another plot type means making its worklets read the tail
 first; until then `diffNativeIndicatorPlotTail` must keep refusing it.
 
+## Trade lines on native never re-render the canvas (TEAL-279)
+
+A `<Canvas>` re-records its whole scene graph whenever it renders with a new
+children element - twice: once on `resetAfterCommit`, once more in
+`SkiaSGRoot.render` - and each shared value bound to a Skia prop is read back
+from JS during that record with a synchronous UI-runtime call. Order lines used
+to be React props with about twenty derived values each, so one order change
+cost a full chart re-record plus 44 synchronous reads per resting line
+(~110 ms + 11 ms per order on a dev build).
+
+Now `SkiaTealchart` builds a plain `NativeTradeLineScene` and writes it to one
+shared value in a layout effect. `NativeTradeLinesPicture` re-records each line's
+label and tag on the UI thread when the scene changes, and each frame only
+translates them (`nativeTradeLinePainter.ts`). The canvas itself is
+`NativeChartCanvas`, memoised with everything in it, so an owner render whose
+canvas props did not change records nothing. Keep it that way:
+
+- **Line data never reaches the canvas as a prop.** `nativeTradeLineCanvasRender.test.tsx`
+  mounts the real chart and fails if a price, quantity or text change renders it.
+  Bracket price lines still are props, so `nativePriceLines` hands back the previous
+  list when nothing in it moved.
+- **Every canvas prop must keep its identity across owner renders**, including the
+  pane-divider `overlay` element, which is memoised for that reason.
+- `nativeTradeLineRedraw.test.tsx` drives react-native-skia's own reconciler with a
+  recorder that counts shared-value reads; `TEAL_279_BENCH=1` prints the table.
+- A held projection passes the layout and the scene as plain props, and each pair
+  re-mounts the picture (`key`), so its first picture is computed
+  in the render that switches branch and lands on that commit.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a
@@ -1827,6 +1920,59 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
+- **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
+  label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
+  them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed
+  #1600) patched its consequences; it was removed, with the TEAL-223 squeeze and `getMainPaneBand`. Do not
+  reintroduce it, and never let a label ride its axis tag's offset.
+  Overlapping labels are owned the way they are seen: **the label drawn on top owns what it paints.** Web:
+  `PriceLineManager.resolveTradeLabelSlots` records each slotted label's painted pieces on whole pixels (its body
+  and inline buttons, then its TP/SL chips with their 1 px spacer; the gap between shows the label underneath) and its
+  controls. `clipTouchTargetToLabelSlot` gives a control its own pieces minus any drawn above it, plus its invisible
+  44 px reach minus every other label's pieces. The reach (`measureTradeLabelControlReach`) stops halfway to the next
+  visible label drawn across its x, and a label elsewhere along the row leaves it whole (TEAL-224). It is read with the
+  current draw order: a label hidden under labels drawn above it reaches nowhere and limits no one, and on the same row
+  the label drawn on top takes the whole reach (a hidden order at the same price once took half of the visible ✕'s).
+  All of it is read at hit-draw time, so a hover or selection promotion applies at once; `getTradeLabelHitGeometry`
+  builds it once per slot build and draw order rather than once per hit shape. Hover and the context
+  menu ask the same questions first (`findTradingLineAtPoint`: a trade line's axis tag, then the topmost painted
+  piece, then the reaches), so they pick the order a press there acts on (TEAL-222). Every slotted label's pieces and
+  reaches are cut out of other lines' full-width hover rows and TP/SL drag bands, and line strokes do not listen. A
+  label outside the slots (floating, or a dragged or held order) draws above them with whole targets
+  (`findUnslottedTradeLabelTargetAt`). Test clicks through a real hit canvas (`@napi-rs/canvas`). Native: rows are in
+  draw order, and `findNativeTradeLineRowIndex` gives a touch inside a drawn label to the last row drawn there; only in
+  the slop around the boxes does the nearest centre win (AGT-162). The drag and action-zone lookups take only the
+  owner's zones, so a position drawn over an order refuses the order's drag. **A covered order stays reachable**, at
+  any price, through its axis tag, which de-overlaps. On web the pointer over the price axis hovers it (`EventManager`
+  `onPriceAxisHover`, skipped during a line drag), which promotes its line on top, and that hover stays while the
+  pointer crosses empty chart to the label, until another line is hovered (`axisTagHoveredLineId`). Hovering its line
+  clear of the labels works too, unless another line shares its price. On native, its axis-tag row is hit where the de-overlapped tag is drawn
+  (`getNativeTradeLineRowCenterY` over `NativeTradeLabelLayout.axisTags`), and that tap selects it, which draws its
+  label last, on top. Every trade tag stays on the canvas, live and held
+  (`resolveNativePriceAxisTagStackKeepingTradeTags`): when the stack would push one off, the indicator readouts are
+  dropped first; if that is not enough, only trade tags and the fixed last-trade tag keep the axis, trade tags in price
+  order packed down to their own height, and a run that still cannot fit collapses its tags nearest the edge into one
+  "+N" tag there. An order's TP/SL tag, and a price line typed liquidation, order or position (`tradeTag`), is a
+  trade tag: it packs and collapses with the rest and is never dropped; only
+  tags that are no order's (readouts, plain price lines) are. Dropped and collapsed tags are `hidden`: neither drawn
+  nor hit. A drawn trade tag is hit by its painted box, at the tag's own height, never the label band
+  (`findNativeTradeAxisTagAt`): packed tags abut, and an 18 pt band selected the neighbour. A tap on one selects its
+  order, a TP/SL tag's its owner. A drawn tag owns its pixels: the order-drag and action-zone lookups yield there,
+  so a TP/SL line's band reaching onto the axis neither takes a tap nor starts a drag. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
+  overlay), and picking an order, or a TP/SL of one, selects that order. A tap on any of them waits while the layout
+  settles. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
+  `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static
+  projection, the bridge builds it from the held scale, with the axis tags de-overlapped on that scale
+  (`resolveHeldNativePriceAxisTagCenters`; the static branches of trade and price lines draw tags there). Every hit
+  test (labels, tags, TP/SL bands, the order-line menu) reads those values, so a tap lands where the label or tag is
+  drawn (TEAL-220), and a covered order stays reachable from its tag through the hold. No order or TP/SL drag begins while it is held: nothing moves a held line and the drag prices off
+  the live scale, so it would commit a price nobody saw. The canvas swaps branch on the React commit but the
+  gesture-side layout's mapper restarts a frame later, so the bridge tags each layout with a revision and writes the
+  drawn one to `drawnTradeLabelLayoutRevision` in a layout effect; while they differ
+  (`isNativeTradeLabelLayoutSettling`) a tap on any trade-line target, both drags and the order menus do nothing.
+- A dragged order leaves the web label slots (`unslotOrderLine`) and draws above them with whole targets; a cancel or a
+  release where it began puts it back, and a committed drop stays out until the next rebuild carries its amend,
+  through any later drags (TEAL-221).
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.

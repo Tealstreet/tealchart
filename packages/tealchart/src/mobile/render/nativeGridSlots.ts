@@ -43,7 +43,9 @@ function getNativePriceSpacingAtIndex(magnitude: number, index: number): number 
   const powerOffset = Math.floor(index / 3) - 2;
   const multiplierIndex = index % 3;
   const multiplier = multiplierIndex === 0 ? 1 : multiplierIndex === 1 ? 2 : 5;
-  return multiplier * 10 ** (magnitude + powerOffset);
+  // A decimal literal, not multiplier * 10 ** n: 5 * 10 ** -6 is 0.0000049999999999999996,
+  // whose text gives tick labels 20 decimals and widens the price axis to fit them.
+  return Number(`${multiplier}e${magnitude + powerOffset}`);
 }
 
 /**

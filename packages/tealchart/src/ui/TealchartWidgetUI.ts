@@ -85,6 +85,7 @@ import { IndicatorDataWindow } from './IndicatorOutputReadouts';
 import { IndicatorPaneLegend } from './IndicatorPaneLegend';
 import { IndicatorSettingsModal } from './IndicatorSettingsModal';
 import { IndicatorsModal } from './IndicatorsModal';
+import { appendTouchHitArea } from './touchHitArea';
 
 function resolveUserDrawingTextDecorationLine(style: { textUnderline?: boolean; textLineThrough?: boolean }): string {
   if (style.textUnderline && style.textLineThrough) return 'underline line-through';
@@ -483,6 +484,7 @@ export class TealchartWidgetUI {
     });
     // Use mount() instead of getElement() to trigger onMount/render
     this.legend.mount(this.chartArea);
+    this.legend.setPriceAxisWidth(this.chartCore?.getPriceAxisWidth() ?? DEFAULT_MARGINS.right);
     if (options.showDataWindow === true) {
       this.dataWindow = new IndicatorDataWindow();
       this.chartArea.appendChild(this.dataWindow.getElement());
@@ -582,6 +584,8 @@ export class TealchartWidgetUI {
     // Shared icon set rather than a bespoke inline SVG, so the gear matches the
     // rest of the chrome.
     button.appendChild(icons.gear(14, 'currentColor'));
+    // On touch the corner cell grows inward over the axes to a 44 px target (GLYDE-484).
+    appendTouchHitArea(button, { right: '0', bottom: '0' });
 
     const open = () => this.chartSettingsModal?.open();
     button.addEventListener('click', open);
@@ -629,6 +633,7 @@ export class TealchartWidgetUI {
       onMouseDown: this.options.onMouseDown,
       onMouseUp: this.options.onMouseUp,
       onCrossHairMoved: this.options.onCrossHairMoved,
+      onPriceAxisWidthChange: (priceAxisWidth) => this.legend?.setPriceAxisWidth(priceAxisWidth),
       onIndicatorReadoutTimeChange: (time) => {
         this.readoutTime = time;
         const index = resolveIndicatorReadoutSourceIndex(this.chartCore?.getBars() ?? [], time);

@@ -12,6 +12,7 @@ import {
   WEB_CHART_CHROME_METRICS,
 } from '../layout/chartGeometry';
 import { formatPriceWithPrecision } from '../state/chartState';
+import { DEFAULT_MARGINS } from '../types';
 import { formatPriceByMagnitude } from '../utils/priceFormatters';
 import { safeToFixed } from '../utils/safeNumber';
 import { Component } from './Component';
@@ -117,12 +118,16 @@ function resolveLegendOrigin(
 
 const defaultLegendOrigin = resolveLegendOrigin(false);
 
+/** The legend stops this far short of the price axis so its text never runs under axis labels. */
+const LEGEND_PRICE_AXIS_GAP = 8;
+const legendRightInset = (priceAxisWidth: number) => `${priceAxisWidth + LEGEND_PRICE_AXIS_GAP}px`;
+
 const styles = {
   container: {
     position: 'absolute',
     top: defaultLegendOrigin.top,
     left: defaultLegendOrigin.left,
-    right: '12px',
+    right: legendRightInset(DEFAULT_MARGINS.right),
     zIndex: '4',
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
     fontSize: '12px',
@@ -344,6 +349,12 @@ export class ChartLegend extends Component<ChartLegendState> {
     if (showVolume === Boolean(this.options.showVolume)) return;
     this.options.showVolume = showVolume;
     this.updateVolumeRow();
+  }
+
+  /** Keeps the legend clear of the price axis as measured labels widen it (GLYDE-462). */
+  setPriceAxisWidth(priceAxisWidth: number): void {
+    if (!Number.isFinite(priceAxisWidth) || priceAxisWidth < 0) return;
+    this.el.style.right = legendRightInset(priceAxisWidth);
   }
 
   setChromeMetrics(chromeMetrics: ChartChromeMetrics): void {

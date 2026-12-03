@@ -6,7 +6,7 @@ import { AppState } from 'react-native';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { isViewportAtLiveEdge } from '../../viewport/liveEdge';
-import { centreNativeViewportOnNewestBar, NATIVE_REFOCUS_RECENTRE_WINDOW_MS } from './nativeLiveEdgeResume';
+import { NATIVE_REFOCUS_RECENTRE_WINDOW_MS, placeNativeViewportOnNewestBar } from './nativeLiveEdgeResume';
 import { useNativeViewportRuntime } from './useNativeViewportRuntime';
 
 vi.mock('react-native-worklets', () => ({
@@ -33,7 +33,7 @@ function shared<T>(value: T) {
 
 const appState = AppState as unknown as { emit(next: string): void };
 
-function renderRuntime(bars: Bar[], autoScaleEnabled = true) {
+function renderRuntime(bars: Bar[], autoScaleEnabled = true, liveEdgeRightMargin?: number) {
   const sharedViewport = { startTime: shared(0), endTime: shared(1), priceMin: shared(0), priceMax: shared(1) };
   return renderHook(
     (props: { bars: Bar[] }) =>
@@ -44,6 +44,7 @@ function renderRuntime(bars: Bar[], autoScaleEnabled = true) {
         frame: null,
         interval: '15',
         isLoading: false,
+        liveEdgeRightMargin,
         loadedBarsInterval: '15',
         onViewportChange: vi.fn(),
         onRequestMoreBars: vi.fn(),
@@ -95,12 +96,36 @@ describe('native refocus recentre (AGT-104)', () => {
 
   it('centres the newest bar keeping the width', () => {
     const view = { startTime: 5 * INTERVAL_MS, endTime: 11 * INTERVAL_MS, priceMin: 0, priceMax: 1 };
-    expect(centreNativeViewportOnNewestBar(view, makeBars(20))).toEqual({
+    expect(placeNativeViewportOnNewestBar(view, makeBars(20))).toEqual({
       ...view,
       startTime: 17 * INTERVAL_MS,
       endTime: 23 * INTERVAL_MS,
     });
-    expect(centreNativeViewportOnNewestBar(view, [])).toBeNull();
+    expect(placeNativeViewportOnNewestBar(view, [])).toBeNull();
+  });
+
+  it('places the newest bar at a host margin, clamped to [0, 0.9] (TEAL-145)', () => {
+    const view = { startTime: 0, endTime: 10 * INTERVAL_MS, priceMin: 0, priceMax: 1 };
+    const bars = makeBars(20);
+    expect(placeNativeViewportOnNewestBar(view, bars, 0.2)).toEqual({
+      ...view,
+      startTime: 12 * INTERVAL_MS,
+      endTime: 22 * INTERVAL_MS,
+    });
+    expect(placeNativeViewportOnNewestBar(view, bars, -1)?.endTime).toBe(20 * INTERVAL_MS);
+    expect(placeNativeViewportOnNewestBar(view, bars, 5)?.endTime).toBe(29 * INTERVAL_MS);
+  });
+
+  it('recentres at the host margin on refocus (TEAL-145)', () => {
+    const { result } = renderRuntime(makeBars(40), true, 0.1);
+    const history = { startTime: 10 * INTERVAL_MS, endTime: 20 * INTERVAL_MS, priceMin: 100, priceMax: 150 };
+    placeView(result, history);
+
+    act(() => appState.emit('background'));
+    act(() => appState.emit('active'));
+
+    expect(span(result.current.viewport)).toBe(span(history));
+    expect(result.current.viewport.endTime).toBe(41 * INTERVAL_MS);
   });
 
   it('recentres a view scrolled into history, at the same zoom', () => {

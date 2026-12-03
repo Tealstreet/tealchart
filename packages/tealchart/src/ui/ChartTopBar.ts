@@ -61,6 +61,7 @@ import { renderDrawingIcon } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement } from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory, type WebOverlayEnvironment } from './OverlayHost';
 import { LayoutSelector } from './LayoutSelector';
+import { appendTouchHitArea, isCoarsePointer } from './touchHitArea';
 import { IndicatorTemplateSelector, type IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
 
 /**
@@ -194,6 +195,8 @@ const DRAWING_RAIL_COLLAPSE_TAB_VISIBLE_WIDTH = LEFT_TOOL_RAIL_COLLAPSED_WIDTH;
 // The tab clears the rail entirely, so it stays reachable once the rail has
 // slid all the way off-canvas.
 const DRAWING_RAIL_COLLAPSE_TAB_OVERHANG = DRAWING_RAIL_COLLAPSE_TAB_WIDTH;
+// Four 34 px category buttons plus their 2 px gaps stay visible however short the chart.
+const DRAWING_RAIL_MIN_CATEGORY_LIST_HEIGHT = 4 * 36;
 
 // The left tool rail has 4px top+bottom padding (`drawingToolRail.padding`); flyouts
 // cap their height to that content box so long lists don't overflow over the time axis.
@@ -460,6 +463,22 @@ const styles = {
     transition: `transform ${DRAWING_RAIL_ANIMATION_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
   } as Partial<CSSStyleDeclaration>,
 
+  // Scrolls the category list and utility group together only when the chart is too
+  // short for both; otherwise the list scrolls alone and the utility group stays pinned.
+  drawingToolRailBody: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    flexGrow: '1',
+    flexShrink: '1',
+    flexBasis: 'auto',
+    minHeight: '0',
+    width: '100%',
+    overflowY: 'auto',
+    overflowX: 'hidden',
+    scrollbarWidth: 'none',
+  } as Partial<CSSStyleDeclaration>,
+
   drawingToolRailList: {
     display: 'flex',
     flexDirection: 'column',
@@ -468,7 +487,7 @@ const styles = {
     flexGrow: '1',
     flexShrink: '1',
     flexBasis: 'auto',
-    minHeight: '0',
+    minHeight: `${DRAWING_RAIL_MIN_CATEGORY_LIST_HEIGHT}px`,
     width: '100%',
     overflowY: 'auto',
     overflowX: 'hidden',
@@ -1184,7 +1203,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (this.drawingRailTooltipEl) this.drawingRailTooltipEl.style.display = 'none';
   }
 
-  private renderDrawingRailToggles(rail: HTMLElement, state?: UserDrawingState): void {
+  private renderDrawingRailToggles(railBody: HTMLElement, state?: UserDrawingState): void {
     const toggles = this.createElement('div', { style: styles.drawingRailToggleGroup });
 
     // Measure + zoom, promoted from the top bar into the rail to match TradingView.
@@ -1246,7 +1265,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
     this.appendDrawingRailActionButtons(toggles, state);
 
-    rail.appendChild(toggles);
+    railBody.appendChild(toggles);
   }
 
   private appendDrawingRailActionButtons(toggles: HTMLElement, state?: UserDrawingState): void {
@@ -1786,6 +1805,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       },
     });
     this.setDrawingIconContent(btn, collapsed ? 'arrowMarkRight' : 'arrowMarkLeft', collapsed ? '>' : '<', 12);
+    // Grows over the chart beside the tab, the side with nothing else to press.
+    appendTouchHitArea(btn, { left: '0', top: '50%', transform: 'translateY(-50%)' });
     btn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1979,8 +2000,12 @@ export class ChartTopBar extends Component<ChartTopBarState> {
             attributes: { type: 'button', tabindex: '-1', 'aria-label': `${category.label} menu` },
           })
         : null;
+      appendTouchHitArea(categoryButton, { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' });
       if (caret) {
         caret.appendChild(this.createElement('span', { style: styles.drawingToolCategoryCaretGlyph }));
+        // On touch the arrow is never revealed and too narrow to aim at; the
+        // tool button under it opens the same menu (GLYDE-484).
+        if (isCoarsePointer()) caret.style.pointerEvents = 'none';
         // The caret is its own button — clicking it always opens the menu.
         caret.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -2070,8 +2095,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       rail.appendChild(flyout);
     }
 
-    rail.appendChild(railList);
-    this.renderDrawingRailToggles(rail, drawingState);
+    const railBody = this.createElement('div', { style: styles.drawingToolRailBody });
+    railBody.appendChild(railList);
+    this.renderDrawingRailToggles(railBody, drawingState);
+    rail.appendChild(railBody);
 
     const closeOnOutsidePointer = (event: MouseEvent | TouchEvent) => {
       const target = event.target;

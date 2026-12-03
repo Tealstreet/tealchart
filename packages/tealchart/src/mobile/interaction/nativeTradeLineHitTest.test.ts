@@ -1,20 +1,14 @@
-import { describe, expect, it } from 'vitest';
 import type { SharedValue } from 'react-native-reanimated';
+import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
+import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
+import type { NativeOrderDragZone, NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tradeLineLayout';
+import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from './nativeOemsDragState';
+
+import { describe, expect, it } from 'vitest';
 
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { getNativePriceAxisTagFloor } from '../render/nativeSharedViewport';
-import type {
-  NativeBracketDragSharedValues,
-  NativeOrderDragSharedValues,
-} from './nativeOemsDragState';
-import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
-import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
-import type {
-  NativeOrderDragZone,
-  NativeTradeLineActionZone,
-  NativeTradeLineRow,
-} from '../utils/tradeLineLayout';
-
+import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import {
   canBeginNativeChartPan,
   findNativeBracketDragZone,
@@ -111,7 +105,7 @@ describe('native trade-line controls on lines closer than a label (AGT-162)', ()
     expect(findNativeTradeLineActionZone(at(39))).toMatchObject({ objectId: 'limit', actionType: 'tp' });
   });
 
-  it('never starts a bracket drag from a press nearest another line\'s ✕', () => {
+  it("never starts a bracket drag from a press nearest another line's ✕", () => {
     expect(findNativeBracketDragZoneIndex(at(46))).toBe(-1);
     expect(findNativeBracketDragZone(at(39))).toMatchObject({ objectId: 'limit', actionType: 'tp' });
   });
@@ -121,7 +115,11 @@ describe('native trade-line controls on lines closer than a label (AGT-162)', ()
       { objectType: 'order', objectId: 'older', actionType: 'cancel', price: 50, x1: 60, x2: 80 },
       { objectType: 'order', objectId: 'newer', actionType: 'cancel', price: 50, x1: 60, x2: 80 },
     ];
-    expect(findNativeTradeLineActionZoneIndex({ ...at(50), zones: tied })).toBe(1);
+    const tiedRows: NativeTradeLineRow[] = [
+      { objectType: 'order', objectId: 'older', price: 50 },
+      { objectType: 'order', objectId: 'newer', price: 50 },
+    ];
+    expect(findNativeTradeLineActionZoneIndex({ ...at(50), zones: tied, rows: tiedRows })).toBe(1);
   });
 });
 
@@ -172,9 +170,7 @@ describe('native trade-line hit testing', () => {
   });
 
   it('distinguishes action zones from bracket drag zones', () => {
-    const rows: NativeTradeLineRow[] = [
-      { objectType: 'position', objectId: 'position-1', price: 50 },
-    ];
+    const rows: NativeTradeLineRow[] = [{ objectType: 'position', objectId: 'position-1', price: 50 }];
     const zones: NativeTradeLineActionZone[] = [
       {
         objectType: 'position',
@@ -315,12 +311,8 @@ describe('native trade-line hit testing', () => {
   });
 
   it('blocks chart panning over OEMS labels and outside the plot', () => {
-    const rows: NativeTradeLineRow[] = [
-      { objectType: 'order', objectId: 'order-1', price: 50 },
-    ];
-    const orderZones: NativeOrderDragZone[] = [
-      { objectId: 'order-1', price: 50, x1: 10, x2: 80 },
-    ];
+    const rows: NativeTradeLineRow[] = [{ objectType: 'order', objectId: 'order-1', price: 50 }];
+    const orderZones: NativeOrderDragZone[] = [{ objectId: 'order-1', price: 50, x1: 10, x2: 80 }];
     const actionZones: NativeTradeLineActionZone[] = [
       {
         objectType: 'order',
@@ -389,9 +381,7 @@ describe('native trade-line hit testing', () => {
   });
 
   it('hits trade-line rows across the visible line span when label bounds are absent', () => {
-    const rows: NativeTradeLineRow[] = [
-      { objectType: 'order', objectId: 'order-1', price: 50 },
-    ];
+    const rows: NativeTradeLineRow[] = [{ objectType: 'order', objectId: 'order-1', price: 50 }];
 
     expect(
       findNativeTradeLineRow({
@@ -418,12 +408,8 @@ describe('native trade-line hit testing', () => {
   });
 
   it('keeps OEMS hit zones on true chart-space trade-line centers', () => {
-    const rows: NativeTradeLineRow[] = [
-      { objectType: 'order', objectId: 'order-1', price: 50 },
-    ];
-    const orderZones: NativeOrderDragZone[] = [
-      { objectId: 'order-1', price: 50, x1: 10, x2: 80 },
-    ];
+    const rows: NativeTradeLineRow[] = [{ objectType: 'order', objectId: 'order-1', price: 50 }];
+    const orderZones: NativeOrderDragZone[] = [{ objectId: 'order-1', price: 50, x1: 10, x2: 80 }];
     const actionZones: NativeTradeLineActionZone[] = [
       {
         objectType: 'order',
@@ -531,7 +517,11 @@ describe('native trade-line hit testing', () => {
         priceAxisTagHeight: 22,
       });
 
-    expect(resolveWith().map((tag) => tag.id).sort()).toEqual(['order:order-1', 'order:order-2']);
+    expect(
+      resolveWith()
+        .map((tag) => tag.id)
+        .sort(),
+    ).toEqual(['order:order-1', 'order:order-2']);
     expect(resolveWith('order-1').map((tag) => tag.id)).toEqual(['order:order-2']);
   });
 
@@ -609,9 +599,7 @@ describe('native trade-line hit testing', () => {
       const together = resolve([lastTradeSource(50), outputSource('main:indicator-output:bb:basis', 50)]);
 
       expect(centerOf(together, 'priceLine:last-trade')).toBe(centerOf(alone, 'priceLine:last-trade'));
-      expect(centerOf(together, 'main:indicator-output:bb:basis')).not.toBe(
-        centerOf(alone, 'priceLine:last-trade'),
-      );
+      expect(centerOf(together, 'main:indicator-output:bb:basis')).not.toBe(centerOf(alone, 'priceLine:last-trade'));
     });
 
     // An order outranks a readout - priority 90 against 0 - so the order holds
@@ -740,9 +728,7 @@ describe('native trade-line hit testing', () => {
       { objectType: 'order', objectId: 'offscreen-order', price: 200 },
       { objectType: 'position', objectId: 'offscreen-position', price: 200 },
     ];
-    const orderZones: NativeOrderDragZone[] = [
-      { objectId: 'offscreen-order', price: 200, x1: 10, x2: 80 },
-    ];
+    const orderZones: NativeOrderDragZone[] = [{ objectId: 'offscreen-order', price: 200, x1: 10, x2: 80 }];
     const actionZones: NativeTradeLineActionZone[] = [
       {
         objectType: 'order',
@@ -847,5 +833,302 @@ describe('native trade-line hit testing', () => {
         priceAxisTagHeight: 22,
       }),
     ).toEqual([]);
+  });
+});
+
+// TEAL-272: labels are drawn on their own lines and overlap; only the axis tags de-overlap.
+// A touch on a drawn label belongs to the label drawn on top there, so a press never acts on
+// an order hidden under the label the finger is on. Rows are in draw order, last on top.
+describe('native hits on overlapping trade labels (TEAL-272)', () => {
+  // Two quotes four points apart, on their lines at y=48 and y=52: their 18 pt labels overlap.
+  const rows: NativeTradeLineRow[] = [
+    { objectType: 'order', objectId: 'sell', price: 52, x1: 50, x2: 90 },
+    { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 90 },
+  ];
+  const zones: NativeTradeLineActionZone[] = [
+    { objectType: 'order', objectId: 'sell', actionType: 'cancel', price: 52, x1: 80, x2: 90 },
+    { objectType: 'order', objectId: 'buy', actionType: 'cancel', price: 48, x1: 80, x2: 90 },
+  ];
+  const dragZones: NativeOrderDragZone[] = [
+    { objectId: 'sell', price: 52, x1: 50, x2: 80 },
+    { objectId: 'buy', price: 48, x1: 50, x2: 80 },
+  ];
+  const tradeLabelLayout = { axisTags: [], staticPriceScale: null };
+  const touch = (x: number, y: number, topFirst: boolean) => {
+    const order = <T>(list: readonly T[]) => (topFirst ? [...list].reverse() : [...list]);
+    return {
+      zones: order(zones),
+      rows: order(rows),
+      tradeLabelLayout,
+      x,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: 18,
+    };
+  };
+
+  describe.each([
+    ['buy drawn on top', false, 'buy', 'sell'],
+    ['sell drawn on top', true, 'sell', 'buy'],
+  ])('%s', (_case, topFirst, top, covered) => {
+    const coveredY = covered === 'sell' ? 40 : 60;
+
+    it('gives a touch inside both labels to the label drawn on top, for tap, drag and long-press', () => {
+      expect(findNativeTradeLineRow(touch(60, 50, topFirst))).toMatchObject({ objectId: top });
+      expect(findNativeTradeLineActionZone(touch(85, 50, topFirst))).toMatchObject({
+        objectId: top,
+        actionType: 'cancel',
+      });
+      expect(findNativeOrderDragZone({ ...touch(60, 50, topFirst), zones: dragZones })).toMatchObject({
+        objectId: top,
+      });
+    });
+
+    it('gives the uncovered part of the label underneath to that label', () => {
+      expect(findNativeTradeLineRow(touch(60, coveredY, topFirst))).toMatchObject({ objectId: covered });
+      expect(findNativeTradeLineActionZone(touch(85, coveredY, topFirst))).toMatchObject({
+        objectId: covered,
+        actionType: 'cancel',
+      });
+    });
+  });
+
+  // Off every drawn box, in the slop around them, the nearest label still wins (AGT-162).
+  it('gives the slop above and below the labels to the nearest one', () => {
+    expect(findNativeTradeLineRow(touch(60, 35, false))).toMatchObject({ objectId: 'sell' });
+    expect(findNativeTradeLineRow(touch(60, 65, false))).toMatchObject({ objectId: 'buy' });
+    expect(findNativeTradeLineRow(touch(60, 75, false))).toBeNull();
+  });
+
+  // The way to a covered order: its axis tag. Tags de-overlap, and a tag row is hit where
+  // the tag is drawn, so a tap there selects that order and brings its label on top.
+  it('finds each order from its own de-overlapped axis tag', () => {
+    const tagRows: NativeTradeLineRow[] = [
+      ...rows,
+      { objectType: 'order', objectId: 'sell', price: 52, x1: 100, x2: 120, axisTag: true },
+      { objectType: 'order', objectId: 'buy', price: 48, x1: 100, x2: 120, axisTag: true },
+    ];
+    const axisTags = [
+      { id: getNativeTradeLineTagId('order', 'buy'), originalY: 52, centerY: 40, height: 18 },
+      { id: getNativeTradeLineTagId('order', 'sell'), originalY: 48, centerY: 60, height: 18 },
+    ];
+    const tap = (y: number) => ({
+      rows: tagRows,
+      tradeLabelLayout: { axisTags, staticPriceScale: null },
+      x: 110,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: 18,
+    });
+    expect(findNativeTradeLineRow(tap(40))).toMatchObject({ objectId: 'buy', axisTag: true });
+    expect(findNativeTradeLineRow(tap(60))).toMatchObject({ objectId: 'sell', axisTag: true });
+  });
+
+  // A position drawn over an order (positions draw after orders): the position has no drag
+  // zone, and the order's drag must not take a touch on the position drawn over it.
+  it('refuses the order drag on a position label drawn over it, and drags from the uncovered order', () => {
+    const mixedRows: NativeTradeLineRow[] = [
+      { objectType: 'order', objectId: 'buy', price: 48, x1: 50, x2: 90 },
+      { objectType: 'position', objectId: 'pos', price: 52, x1: 50, x2: 90 },
+    ];
+    const press = (y: number) => ({
+      zones: [dragZones[1]],
+      rows: mixedRows,
+      tradeLabelLayout,
+      x: 60,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: 18,
+    });
+    expect(findNativeOrderDragZone(press(50))).toBeNull();
+    expect(findNativeTradeLineRow(press(50))).toMatchObject({ objectType: 'position', objectId: 'pos' });
+    expect(findNativeOrderDragZone(press(60))).toMatchObject({ objectId: 'buy' });
+  });
+
+  // A foreign TP/SL line through a label never takes a touch on that label.
+  it("never takes another order's TP/SL line from a label drawn over it", () => {
+    const sellTp = {
+      ...zones[0],
+      actionType: 'tp',
+      price: 40,
+      x1: 0,
+      x2: 120,
+      lineDrag: true,
+    } as NativeTradeLineActionZone;
+    const withTp = (x: number, y: number) => ({ ...touch(x, y, false), zones: [...zones, sellTp] });
+    // y=60: on buy's label only, which the sell TP line runs through.
+    expect(findNativeTradeLineActionZone(withTp(60, 60))).toBeNull();
+    expect(findNativeBracketDragZoneIndex(withTp(60, 60))).toBe(-1);
+    // Clear of every label, the line is still its own order's.
+    const below = { ...sellTp, price: 15 } as NativeTradeLineActionZone;
+    expect(findNativeTradeLineActionZone({ ...touch(60, 85, false), zones: [...zones, below] })).toMatchObject({
+      objectId: 'sell',
+      actionType: 'tp',
+    });
+  });
+});
+
+describe('a trade label stays on its price when its tag gives way to last trade', () => {
+  // Sam's BTCUSDT chart: last trade 59,910.8 with its two-line countdown tag, and a
+  // resting chase buy at 59,910.7. The buy's tag stacks under last trade's, which is
+  // fine on the axis, but its label rode that tag 26 pt down and read as an order
+  // tens of dollars under the market.
+  const phoneFrame = createNativeChartFrameFromPanes({
+    dimensions: { width: 390, height: 420, margins: { top: 24, right: 76, bottom: 32, left: 0 } },
+    panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 59800, yMax: 60000 }],
+  });
+  const phoneViewport: NativeViewportSharedValues = {
+    startTime: shared(0),
+    endTime: shared(1),
+    priceMin: shared(59800),
+    priceMax: shared(60000),
+  };
+  const priceToY = (price: number) => 24 + ((60000 - price) / 200) * 364;
+  const yToPrice = (y: number) => 60000 - ((y - 24) / 364) * 200;
+  const lastTrade: NativePriceAxisTagSource = {
+    sourceType: 'priceLine',
+    tagId: 'priceLine:last-trade',
+    objectId: 'last-trade',
+    price: 59910.8,
+    height: 30,
+    fixed: true,
+  };
+  const order = (objectId: string, price: number): NativePriceAxisTagSource => ({
+    sourceType: 'order',
+    tagId: getNativeTradeLineTagId('order', objectId),
+    objectId,
+    price,
+    height: 18,
+    priority: 90,
+  });
+  const resolve = (sources: NativePriceAxisTagSource[]) => {
+    const tags = resolveNativePriceAxisTagCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState(),
+      bracketDragState: bracketDragState(),
+      priceAxisTagHeight: 18,
+    });
+    return { tags, layout: { axisTags: tags, staticPriceScale: null } };
+  };
+
+  it('hits the label at 59,910.7 while its tag stacks under last trade', () => {
+    const { tags, layout } = resolve([lastTrade, order('chase', 59910.7)]);
+    const priceY = priceToY(59910.7);
+    const tagY = tags.find((tag) => tag.id === 'order:chase')?.centerY ?? NaN;
+    // The axis tag may give way; the label may not.
+    expect(tagY - priceY).toBeGreaterThan(20);
+    expect(yToPrice(priceY)).toBeCloseTo(59910.7, 5);
+
+    const zones: NativeTradeLineActionZone[] = [
+      { objectType: 'order', objectId: 'chase', actionType: 'cancel', price: 59910.7, x1: 200, x2: 220 },
+    ];
+    const rows: NativeTradeLineRow[] = [{ objectType: 'order', objectId: 'chase', price: 59910.7, x1: 80, x2: 314 }];
+    const hit = (y: number) => ({
+      zones,
+      rows,
+      tradeLabelLayout: layout,
+      x: 210,
+      y,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      tradeLabelHeight: 18,
+    });
+    expect(findNativeTradeLineActionZone(hit(priceY))).toMatchObject({ objectId: 'chase', actionType: 'cancel' });
+    expect(findNativeTradeLineRow(hit(priceY))).toMatchObject({ objectId: 'chase' });
+    // Nothing is drawn where the label used to land, so nothing is hit there.
+    expect(findNativeTradeLineActionZone(hit(tagY))).toBeNull();
+    expect(findNativeTradeLineRow(hit(tagY))).toBeNull();
+  });
+
+  it('hits two near-price labels each on its own line, the later drawn on top', () => {
+    const { layout } = resolve([lastTrade, order('upper', 59910.7), order('lower', 59910.6)]);
+    const rows: NativeTradeLineRow[] = [
+      { objectType: 'order', objectId: 'upper', price: 59910.7, x1: 80, x2: 314 },
+      { objectType: 'order', objectId: 'lower', price: 59910.6, x1: 80, x2: 314 },
+    ];
+    const row = (y: number) =>
+      findNativeTradeLineRow({
+        rows,
+        tradeLabelLayout: layout,
+        x: 120,
+        y,
+        sharedViewport: phoneViewport,
+        frame: phoneFrame,
+        tradeLabelHeight: 18,
+      });
+    expect(row(priceToY(59910.7))).toMatchObject({ objectId: 'lower' });
+    expect(row(priceToY(59910.7) - 8.9)).toMatchObject({ objectId: 'upper' });
+  });
+});
+
+describe('a position label stays on its entry when indicator tags push its axis tag', () => {
+  // Sam's BTCUSDT chart (OTA v27): Long 0.966 at 60,372.0 under a Bollinger basis
+  // readout at 60,394.8 and last trade at 60,459.3. Its axis tag stacked below both,
+  // and the label rode it about 25 pt under the position line.
+  const phoneFrame = createNativeChartFrameFromPanes({
+    dimensions: { width: 390, height: 420, margins: { top: 24, right: 76, bottom: 32, left: 0 } },
+    panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 59900, yMax: 61100 }],
+  });
+  const phoneViewport: NativeViewportSharedValues = {
+    startTime: shared(0),
+    endTime: shared(1),
+    priceMin: shared(59900),
+    priceMax: shared(61100),
+  };
+  const priceToY = (price: number) => 24 + ((61100 - price) / 1200) * 364;
+  const yToPrice = (y: number) => 61100 - ((y - 24) / 364) * 1200;
+  const sources: NativePriceAxisTagSource[] = [
+    {
+      sourceType: 'priceLine',
+      tagId: 'priceLine:last-trade',
+      objectId: 'last-trade',
+      price: 60459.3,
+      height: 30,
+      fixed: true,
+    },
+    { sourceType: 'indicatorOutput', tagId: 'bb:upper', objectId: 'bb:upper', price: 60629.3, height: 18 },
+    { sourceType: 'indicatorOutput', tagId: 'bb:basis', objectId: 'bb:basis', price: 60394.8, height: 18 },
+    {
+      sourceType: 'position',
+      tagId: getNativeTradeLineTagId('position', 'long'),
+      objectId: 'long',
+      price: 60372,
+      height: 18,
+      priority: 90,
+    },
+  ];
+
+  it('hits the label at 60,372.0 while its tag stacks under the readouts', () => {
+    const tags = resolveNativePriceAxisTagCenters({
+      priceAxisTagSources: sources,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      orderDragState: orderDragState(),
+      bracketDragState: bracketDragState(),
+      priceAxisTagHeight: 18,
+    });
+    const layout = { axisTags: tags, staticPriceScale: null };
+    const priceY = priceToY(60372);
+    const tagY = tags.find((tag) => tag.id === 'position:long')?.centerY ?? NaN;
+    expect(tagY - priceY).toBeGreaterThan(9);
+    expect(yToPrice(priceY)).toBeCloseTo(60372, 5);
+
+    const rows: NativeTradeLineRow[] = [{ objectType: 'position', objectId: 'long', price: 60372, x1: 80, x2: 314 }];
+    const hit = (y: number) => ({
+      rows,
+      tradeLabelLayout: layout,
+      x: 120,
+      y,
+      sharedViewport: phoneViewport,
+      frame: phoneFrame,
+      tradeLabelHeight: 18,
+    });
+    expect(findNativeTradeLineRow(hit(priceY))).toMatchObject({ objectId: 'long' });
+    expect(findNativeTradeLineRow(hit(priceY + 25))).toBeNull();
   });
 });

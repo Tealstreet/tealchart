@@ -210,6 +210,8 @@ export interface ChartCoreOptions {
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Selected bar time for numeric indicator readouts; undefined returns to the latest bar. */
   onIndicatorReadoutTimeChange?: (time?: number) => void;
+  /** Fires when measured labels widen the price axis, so overlays can keep clear of it. */
+  onPriceAxisWidthChange?: (priceAxisWidth: number) => void;
   /** Called when pane heights change via divider drag */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
@@ -663,6 +665,12 @@ export class ChartCore {
         return this.isOverKonvaInteractiveElement(x, y);
       },
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
+      // A trade line's axis tag hovers its line, which brings a covered order's label on top.
+      onPriceAxisHover: (x, y) => {
+        // A Konva line drag is not EventManager's, so its own state is checked here.
+        if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
+        if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
+      },
       isOverUnlockedUserDrawing: (x, y) => this.isOverUnlockedUserDrawing(x, y),
       onAutoScaleDisabled: (paneId: string) => this.options.onAutoScaleDisabled?.(paneId),
       isAutoScale: (paneId: string) => this.options.isAutoScale?.(paneId) ?? true,
@@ -2830,6 +2838,10 @@ export class ChartCore {
     return getNumberFormatter(decimals).format(price);
   }
 
+  getPriceAxisWidth(): number {
+    return this.margins.right;
+  }
+
   private growPriceAxisWidthFromMeasuredLabels(): void {
     const measuredValueAxisWidth = this.renderer.getMeasuredValueAxisWidth();
     const measuredLineAxisWidth =
@@ -2847,6 +2859,7 @@ export class ChartCore {
     if (!Number.isFinite(nextRight) || nextRight <= this.margins.right) return;
 
     this.margins = { ...this.margins, right: nextRight };
+    this.options.onPriceAxisWidthChange?.(nextRight);
     const chartLabelMinX = this.getChartLabelMinX();
     this.renderer.setOptions({ chartLabelMinX, margins: this.margins });
     this.priceLineManager?.setDimensions(this.options.width, this.options.height, this.margins);

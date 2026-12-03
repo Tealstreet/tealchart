@@ -5,6 +5,8 @@ import React from 'react';
 
 import { Dimensions, Modal, Pressable, StyleSheet, View } from 'react-native';
 
+import { useNativeOverlayPresence } from './nativeOverlayPresence';
+
 export interface NativeFloatingAnchor {
   height: number;
   width: number;
@@ -107,6 +109,7 @@ export function NativeFloatingOverlay({
   onRequestClose,
   visible,
 }: NativeFloatingOverlayProps) {
+  useNativeOverlayPresence(visible);
   if (!visible) return null;
 
   return (
@@ -149,6 +152,7 @@ export function NativeAnchoredFloatingSurface({
   style,
   visible,
 }: NativeAnchoredFloatingSurfaceProps) {
+  useNativeOverlayPresence(visible);
   if (!visible) return null;
 
   const viewport = getNativeWindowDimensionsFallback(fallbackViewportWidth);

@@ -1,3 +1,4 @@
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -15,8 +16,12 @@ import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import { isNativeResetViewRevealTap } from './nativeResetViewButton';
 import {
   canBeginNativeChartPan,
+  findNativeTradeAxisTagAt,
+  getNativeTradeAxisTagOverflowIds,
+  getNativeTradeAxisTagOwner,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  isNativeTradeLineTarget,
 } from './nativeTradeLineHitTest';
 
 /**
@@ -54,6 +59,8 @@ export type NativeCanvasTapOutcome =
       objectType: NativeTradeLineObjectType;
       objectId: string;
     }
+  /** A "+N" tag collapsing trade tags the axis cannot hold: its tap lists their orders. */
+  | { kind: 'tradeAxisTagOverflow'; tagIds: string[]; centerY: number }
   | { kind: 'crosshairContextMenu' }
   /**
    * Drawings hit-test on the JS thread inside their own callback, so their
@@ -88,6 +95,9 @@ export interface NativeCanvasTapContext {
   tradeLabelHeight: number;
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
   tradeLineRows: readonly NativeTradeLineRow[];
+  tradeLabelLayout?: NativeTradeLabelLayout;
+  /** The layout trails what the canvas draws (isNativeTradeLabelLayoutSettling): trade-line taps wait. */
+  tradeLabelLayoutSettling?: boolean;
 }
 
 /**
@@ -113,12 +123,34 @@ export function resolveNativeCanvasTap(
     return { kind: 'none' };
   }
 
+  // For the frame the gesture-side layout trails a held/live switch, a label under
+  // the finger may be its neighbour in this layout, and its ✕ would cancel the wrong
+  // order: a tap on any trade-line target does nothing until the layout catches up.
+  if (
+    ctx.chartInteractionEnabled &&
+    ctx.tradeLabelLayoutSettling &&
+    isNativeTradeLineTarget({
+      actionZones: ctx.tradeLineActionZones,
+      orderDragZones: ctx.orderDragZones,
+      rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
+      x: point.x,
+      y: point.y,
+      sharedViewport: ctx.sharedViewport,
+      frame: ctx.frame,
+      tradeLabelHeight: ctx.tradeLabelHeight,
+    })
+  ) {
+    return { kind: 'none' };
+  }
+
   // Mid-bracket-drag the action buttons are not live, matching the gate the
   // trade-line tap applied for itself.
   if (ctx.chartInteractionEnabled && !ctx.bracketDragActive) {
     const zone = findNativeTradeLineActionZone({
       zones: ctx.tradeLineActionZones,
       rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -163,8 +195,25 @@ export function resolveNativeCanvasTap(
   if (isNativeResetViewRevealTap(ctx.frame, point.x, point.y)) return { kind: 'none' };
 
   if (ctx.chartInteractionEnabled) {
+    // A drawn axis tag selects its own order, a TP/SL tag its owner, and "+N" lists those it holds.
+    const tag = findNativeTradeAxisTagAt({
+      tradeLabelLayout: ctx.tradeLabelLayout,
+      x: point.x,
+      y: point.y,
+      frame: ctx.frame,
+    });
+    if (tag && ctx.tradeLabelLayout && tag.overflowCount !== undefined) {
+      return {
+        kind: 'tradeAxisTagOverflow',
+        tagIds: getNativeTradeAxisTagOverflowIds(ctx.tradeLabelLayout, tag),
+        centerY: tag.centerY,
+      };
+    }
+    const owner = tag ? getNativeTradeAxisTagOwner(tag) : null;
+    if (owner) return { kind: 'tradeLineSelect', objectType: owner.objectType, objectId: owner.objectId };
     const tradeLineRow = findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,
@@ -190,6 +239,7 @@ export function resolveNativeCanvasTap(
       actionZones: ctx.tradeLineActionZones,
       orderDragZones: ctx.orderDragZones,
       rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
       y: point.y,
       sharedViewport: ctx.sharedViewport,

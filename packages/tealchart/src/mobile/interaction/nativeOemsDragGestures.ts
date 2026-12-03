@@ -1,3 +1,4 @@
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -24,6 +25,7 @@ import {
   beginNativeOrderDragState,
   clearNativeBracketDragState,
   clearNativeOrderDragState,
+  disarmNativeOrderDragTouch,
   finalizeNativeBracketDragState,
   finalizeNativeOrderDragState,
   getNativeBracketDragCommit,
@@ -39,8 +41,10 @@ import { resolveNativePartialBracketLadderDirection } from './nativePartialBrack
 import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
+  findNativeOrderDragZoneByObjectId,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  isNativeTradeLabelLayoutSettling,
 } from './nativeTradeLineHitTest';
 
 interface NativeGestureTouchEvent {
@@ -65,8 +69,24 @@ function getLiveNativePricePerPixel(sharedViewport: NativeViewportSharedValues, 
   return frame.mainPane.height > 0 ? range / frame.mainPane.height : 0;
 }
 
+/**
+ * A held static projection draws every trade line at its own price and nothing moves
+ * it, while a drag prices itself off the live scale: one begun there would commit a
+ * price the user never saw (#1591 review). Nor does one begin for the frame the
+ * gesture-side layout trails a held/live switch, when the line under the finger may
+ * be its neighbour. Taps and the menu still work while held.
+ */
+function isNativeTradeLineMoveRefused(
+  tradeLabelLayout: SharedValue<NativeTradeLabelLayout> | undefined,
+  drawnTradeLabelLayoutRevision: SharedValue<number> | undefined,
+): boolean {
+  'worklet';
+  const layout = tradeLabelLayout?.value;
+  return Boolean(layout?.staticPriceScale) || isNativeTradeLabelLayoutSettling(layout, drawnTradeLabelLayoutRevision);
+}
+
 export interface NativeOrderDragGestureInput {
-  beginOrderMove: (objectId: string, price: number, gesture: NativeOrderMoveGesture) => void;
+  beginOrderMove: (objectId: string, gesture: NativeOrderMoveGesture) => void;
   commitOrderMove: (objectId: string, nextPrice: number, gesture: NativeOrderMoveGesture) => void;
   onSelectTradeLine?: (objectType: NativeTradeLineObjectType, objectId: string) => void;
   controlZones?: readonly NativeGestureControlZone[];
@@ -74,10 +94,19 @@ export interface NativeOrderDragGestureInput {
   frame: NativeChartFrame | null;
   orderDragState: NativeOrderDragInteractionState;
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
+  /**
+   * The order line a menu double-tap is still a candidate on (TEAL-62), '' when none. While it
+   * is set, on this drag's order or a menu-only one drawn over it, the drag never commits: a
+   * tap's wobble can carry the pan's translation, which restarts at activation, past the
+   * commit distance.
+   */
+  menuTapClaim?: SharedValue<string>;
   sharedViewport: NativeViewportSharedValues;
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 export function createNativeOrderDragGesture({
@@ -89,10 +118,13 @@ export function createNativeOrderDragGesture({
   frame,
   orderDragState,
   orderDragZones,
+  menuTapClaim,
   sharedViewport,
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeOrderDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -104,7 +136,7 @@ export function createNativeOrderDragGesture({
         return;
       }
       if (orderDragState.active.value) return;
-      orderDragState.touchArmed.value = false;
+      disarmNativeOrderDragTouch(orderDragState);
       if (!isNativeInitialSingleTouch(event)) {
         stateManager.fail();
         return;
@@ -116,6 +148,7 @@ export function createNativeOrderDragGesture({
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
           rows: tradeLineRows.value,
+          tradeLabelLayout: tradeLabelLayout?.value,
           x: point.x,
           y: point.y,
           sharedViewport,
@@ -126,18 +159,27 @@ export function createNativeOrderDragGesture({
         stateManager.fail();
         return;
       }
-      const zone = findNativeOrderDragZone({
-        zones: orderDragZones.value,
-        rows: tradeLineRows.value,
-        x: point.x,
-        y: point.y,
-        sharedViewport,
-        frame,
-        tradeLabelHeight,
-      });
-      if (!zone && onSelectTradeLine) {
+      const zone = isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)
+        ? null
+        : findNativeOrderDragZone({
+            zones: orderDragZones.value,
+            rows: tradeLineRows.value,
+            tradeLabelLayout: tradeLabelLayout?.value,
+            x: point.x,
+            y: point.y,
+            sharedViewport,
+            frame,
+            tradeLabelHeight,
+          });
+      // While the layout trails a switch the row found may be the neighbour: select nothing.
+      if (
+        !zone &&
+        onSelectTradeLine &&
+        !isNativeTradeLabelLayoutSettling(tradeLabelLayout?.value, drawnTradeLabelLayoutRevision)
+      ) {
         const row = findNativeTradeLineRow({
           rows: tradeLineRows.value,
+          tradeLabelLayout: tradeLabelLayout?.value,
           x: point.x,
           y: point.y,
           sharedViewport,
@@ -159,27 +201,27 @@ export function createNativeOrderDragGesture({
       orderDragState.touchSequence.value += 1;
       orderDragState.touchStartedAt.value = Date.now();
       orderDragState.touchArmed.value = true;
+      orderDragState.touchObjectId.value = zone.objectId;
     })
-    .onBegin((event) => {
+    // Claimed when the pan activates, not on touch-down (TEAL-211): a claim changes what a
+    // still finger rests on, so a still tap hit its neighbour's ✕, and a press that never
+    // moves fired onMoving with no onMove to follow. See CLAUDE.md.
+    .onStart(() => {
       if (!hasNativeOrderTouchState(orderDragState)) return;
       if (!orderDragState.touchArmed.value || orderDragState.active.value) return;
-      orderDragState.touchArmed.value = false;
-      const zone = findNativeOrderDragZone({
-        zones: orderDragZones.value,
-        rows: tradeLineRows.value,
-        x: event.x,
-        y: event.y,
-        sharedViewport,
-        frame,
-        tradeLabelHeight,
-      });
+      const objectId = orderDragState.touchObjectId.value;
+      disarmNativeOrderDragTouch(orderDragState);
+      if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
+      // The zone the finger went down on: the few points the pan travels to activate
+      // must not carry the touch onto an overlapping label beside it.
+      const zone = findNativeOrderDragZoneByObjectId(orderDragZones.value, objectId);
       if (!zone) return;
       // Claim the native state before either JS notification can rerender the chart.
       beginNativeOrderDragState(orderDragState, zone, getLiveNativePricePerPixel(sharedViewport, frame));
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)('order', zone.objectId);
       }
-      runOnJS(beginOrderMove)(zone.objectId, zone.price, {
+      runOnJS(beginOrderMove)(zone.objectId, {
         sequence: orderDragState.touchSequence.value,
         startedAt: orderDragState.touchStartedAt.value,
       });
@@ -188,13 +230,16 @@ export function createNativeOrderDragGesture({
       if (!hasNativeOrderTouchState(orderDragState)) return;
       updateNativeOrderDragState(orderDragState, event.translationY);
     })
-    .onEnd((event) => {
-      if (!hasNativeOrderTouchState(orderDragState)) {
+    .onEnd((event, success) => {
+      // A cancelled pan (a second finger, the system) ends with success false and never moves the order.
+      if (!success || !hasNativeOrderTouchState(orderDragState)) {
         clearNativeOrderDragState(orderDragState);
         return;
       }
       const payload = getNativeOrderDragCommit(orderDragState, event.translationY);
-      if (!payload) {
+      // Any claim stops the commit: the drag is one finger, so the claim is this touch's, and the
+      // double-tap may have claimed a menu-only order drawn over the editable one dragged here.
+      if (!payload || (menuTapClaim && menuTapClaim.value !== '')) {
         clearNativeOrderDragState(orderDragState);
         return;
       }
@@ -206,7 +251,7 @@ export function createNativeOrderDragGesture({
       });
     })
     .onFinalize((_event, success) => {
-      if (orderDragState.touchArmed) orderDragState.touchArmed.value = false;
+      disarmNativeOrderDragTouch(orderDragState);
       finalizeNativeOrderDragState(orderDragState, success);
     });
 }
@@ -236,6 +281,8 @@ export interface NativeBracketDragGestureInput {
   tradeLabelHeight: number;
   tradeLineActionZones: SharedValue<NativeTradeLineActionZone[]>;
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
+  tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
+  drawnTradeLabelLayoutRevision?: SharedValue<number>;
 }
 
 export function createNativeBracketDragGesture({
@@ -251,6 +298,8 @@ export function createNativeBracketDragGesture({
   tradeLabelHeight,
   tradeLineActionZones,
   tradeLineRows,
+  tradeLabelLayout,
+  drawnTradeLabelLayoutRevision,
 }: NativeBracketDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
   return Gesture.Pan()
@@ -276,6 +325,7 @@ export function createNativeBracketDragGesture({
       const zone = findNativeBracketDragZone({
         zones: tradeLineActionZones.value,
         rows: tradeLineRows.value,
+        tradeLabelLayout: tradeLabelLayout?.value,
         x: point.x,
         y: point.y,
         sharedViewport,
@@ -284,6 +334,7 @@ export function createNativeBracketDragGesture({
       });
       if (
         !zone ||
+        isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision) ||
         !hasNativeBracketTouchState(bracketDragInteractionState) ||
         bracketDragInteractionState.touchSequence.value >= Number.MAX_SAFE_INTEGER
       ) {
@@ -299,13 +350,14 @@ export function createNativeBracketDragGesture({
       const zone = findNativeBracketDragZone({
         zones: tradeLineActionZones.value,
         rows: tradeLineRows.value,
+        tradeLabelLayout: tradeLabelLayout?.value,
         x: event.x,
         y: event.y,
         sharedViewport,
         frame,
         tradeLabelHeight,
       });
-      if (!zone) return;
+      if (!zone || isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)(zone.objectType, zone.objectId);
       }
@@ -327,8 +379,10 @@ export function createNativeBracketDragGesture({
     .onUpdate((event) => {
       updateNativeBracketDragState(bracketDragInteractionState, event.translationX, event.translationY);
     })
-    .onEnd((event) => {
-      const payload = getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY);
+    .onEnd((event, success) => {
+      const payload = success
+        ? getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY)
+        : null;
       if (!payload) {
         clearNativeBracketDragState(bracketDragInteractionState);
         return;

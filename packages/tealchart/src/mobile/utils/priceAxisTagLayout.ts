@@ -34,6 +34,10 @@ export interface NativePriceAxisTagCollisionSource {
   height: number;
   priority?: number;
   fixed?: boolean;
+  /** Trade tags (orders, positions and their TP/SL) are guaranteed a place on the canvas; readouts give way first. */
+  role?: 'trade' | 'readout';
+  /** A TP/SL tag's order or position tag: the order its "+N" picker row selects. */
+  ownerTagId?: string;
 }
 
 export interface NativeResolvedPriceAxisTag {
@@ -42,7 +46,20 @@ export interface NativeResolvedPriceAxisTag {
   centerY: number;
   height: number;
   fixed?: boolean;
+  /** Not drawn and not hit: a readout or price-line tag dropped for an overflowing stack, or a collapsed trade tag. */
+  hidden?: true;
+  /** A trade tag collapsed into the "+N" tag with this id. */
+  collapsedInto?: string;
+  /** A trade tag: an order's or position's, or one of their TP/SL. A drawn one selects its order. */
+  trade?: true;
+  /** A TP/SL tag's order or position tag. */
+  ownerTagId?: string;
+  /** Set on a "+N" tag: how many trade tags it collapses. */
+  overflowCount?: number;
 }
+
+/** The "+N" tag that collapses the trade tags an overflowing axis cannot hold. */
+export const NATIVE_TRADE_AXIS_TAG_OVERFLOW_ID_PREFIX = 'tradeTagOverflow:';
 
 export function fitNativePriceAxisTextToWidth(
   text: string,
@@ -383,6 +400,279 @@ export function resolveNativePriceAxisTagStack(
     height: source.height,
     ...(source.fixed ? { fixed: true } : {}),
   }));
+}
+
+function isNativeTradeAxisTagOnCanvas(tag: NativeResolvedPriceAxisTag, minY: number, maxY: number): boolean {
+  'worklet';
+  return tag.centerY - tag.height / 2 >= minY - 0.5 && tag.centerY + tag.height / 2 <= maxY + 0.5;
+}
+
+function areNativeTradeAxisTagsOnCanvas(
+  resolved: readonly NativeResolvedPriceAxisTag[],
+  tradeIds: readonly string[],
+  minY: number,
+  maxY: number,
+): boolean {
+  'worklet';
+  for (let index = 0; index < resolved.length; index += 1) {
+    const tag = resolved[index];
+    if (tradeIds.indexOf(tag.id) >= 0 && !isNativeTradeAxisTagOnCanvas(tag, minY, maxY)) return false;
+  }
+  return true;
+}
+
+function hideNativePriceAxisTagSources(
+  sources: readonly NativePriceAxisTagCollisionSource[],
+  minY: number,
+  maxY: number,
+): NativeResolvedPriceAxisTag[] {
+  'worklet';
+  return sources.map((source) => ({
+    id: source.id,
+    originalY: source.originalY,
+    centerY: clampNativePriceAxisTagCenterY(source.originalY, source.height, minY, maxY),
+    height: source.height,
+    hidden: true as const,
+  }));
+}
+
+/**
+ * Trade tags packed into one run of the axis, `top` to `bottom`, in price order and at
+ * least a tag apart: the minimum tap height. Those that cannot fit collapse into one "+N"
+ * tag at `collapseAtTop ? top : bottom`, taking the tags nearest that edge.
+ */
+function packNativeTradeAxisTagRun(
+  tags: NativePriceAxisTagCollisionSource[],
+  top: number,
+  bottom: number,
+  collapseAtTop: boolean,
+  overflowId: string,
+): NativeResolvedPriceAxisTag[] {
+  'worklet';
+  if (tags.length === 0) return [];
+  const space = Math.max(0, bottom - top);
+  const overflowHeight = tags[0].height;
+  let total = 0;
+  for (let index = 0; index < tags.length; index += 1) total += tags[index].height;
+  let kept = tags;
+  let collapsed: NativePriceAxisTagCollisionSource[] = [];
+  if (total > space) {
+    // Keep the tags nearest the inner edge, leaving a slot for the "+N" tag.
+    const inner = collapseAtTop ? [...tags].reverse() : tags;
+    let used = overflowHeight;
+    let keepCount = 0;
+    while (keepCount < inner.length && used + inner[keepCount].height <= space) {
+      used += inner[keepCount].height;
+      keepCount += 1;
+    }
+    const keptInner = inner.slice(0, keepCount);
+    const collapsedInner = inner.slice(keepCount);
+    kept = collapseAtTop ? keptInner.reverse() : keptInner;
+    collapsed = collapseAtTop ? collapsedInner.reverse() : collapsedInner;
+  }
+  const run: { id: string; originalY: number; centerY: number; height: number; overflow: boolean }[] = kept.map(
+    (tag) => ({ id: tag.id, originalY: tag.originalY, centerY: tag.originalY, height: tag.height, overflow: false }),
+  );
+  if (collapsed.length > 0) {
+    const edge = collapseAtTop ? top : bottom;
+    const overflowTag = { id: overflowId, originalY: edge, centerY: edge, height: overflowHeight, overflow: true };
+    if (collapseAtTop) run.unshift(overflowTag);
+    else run.push(overflowTag);
+  }
+  // Down from the top edge, then up from the bottom one: the run fits, so both hold.
+  let floor = top;
+  for (let index = 0; index < run.length; index += 1) {
+    const tag = run[index];
+    tag.centerY = Math.max(tag.centerY, floor + tag.height / 2);
+    floor = tag.centerY + tag.height / 2;
+  }
+  let ceiling = bottom;
+  for (let index = run.length - 1; index >= 0; index -= 1) {
+    const tag = run[index];
+    tag.centerY = Math.min(tag.centerY, ceiling - tag.height / 2);
+    ceiling = tag.centerY - tag.height / 2;
+  }
+  const resolved: NativeResolvedPriceAxisTag[] = [];
+  let overflowCenterY = 0;
+  for (let index = 0; index < run.length; index += 1) {
+    const tag = run[index];
+    if (tag.overflow) {
+      overflowCenterY = tag.centerY;
+      resolved.push({
+        id: tag.id,
+        originalY: tag.originalY,
+        centerY: tag.centerY,
+        height: tag.height,
+        overflowCount: collapsed.length,
+      });
+    } else {
+      resolved.push({ id: tag.id, originalY: tag.originalY, centerY: tag.centerY, height: tag.height });
+    }
+  }
+  for (let index = 0; index < collapsed.length; index += 1) {
+    const tag = collapsed[index];
+    resolved.push({
+      id: tag.id,
+      originalY: tag.originalY,
+      centerY: overflowCenterY,
+      height: tag.height,
+      hidden: true,
+      collapsedInto: overflowId,
+      ...(tag.ownerTagId !== undefined ? { ownerTagId: tag.ownerTagId } : {}),
+    });
+  }
+  return resolved;
+}
+
+function resolveNativeAxisTagsKeepingTradeTags(
+  sources: readonly NativePriceAxisTagCollisionSource[],
+  minY: number,
+  maxY: number,
+  gap: number,
+): NativeResolvedPriceAxisTag[] {
+  'worklet';
+  const stacked = resolveNativePriceAxisTagStack(sources, minY, maxY, gap);
+  const tradeIds: string[] = [];
+  for (let index = 0; index < sources.length; index += 1) {
+    if (sources[index].role === 'trade') tradeIds.push(sources[index].id);
+  }
+  if (tradeIds.length === 0 || areNativeTradeAxisTagsOnCanvas(stacked, tradeIds, minY, maxY)) return stacked;
+
+  const inPane = sources.filter((source) => source.originalY >= minY && source.originalY <= maxY);
+  const readouts = inPane.filter((source) => source.role === 'readout');
+  const withoutReadouts = resolveNativePriceAxisTagStack(
+    inPane.filter((source) => source.role !== 'readout'),
+    minY,
+    maxY,
+    gap,
+  );
+  if (areNativeTradeAxisTagsOnCanvas(withoutReadouts, tradeIds, minY, maxY)) {
+    return [...withoutReadouts, ...hideNativePriceAxisTagSources(readouts, minY, maxY)];
+  }
+
+  const fixed = inPane
+    .filter((source) => source.fixed === true && source.role !== 'trade')
+    .map((source) => ({
+      id: source.id,
+      originalY: source.originalY,
+      centerY: clampNativePriceAxisTagCenterY(source.originalY, source.height, minY, maxY),
+      height: source.height,
+      fixed: true as const,
+    }))
+    .sort((a, b) => a.centerY - b.centerY);
+  const trade = inPane
+    .filter((source) => source.role === 'trade')
+    .sort((a, b) => {
+      if (a.originalY !== b.originalY) return a.originalY - b.originalY;
+      const priorityA = a.priority ?? 0;
+      const priorityB = b.priority ?? 0;
+      if (priorityA !== priorityB) return priorityB - priorityA;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+  const dropped = inPane.filter((source) => source.role !== 'trade' && source.fixed !== true);
+
+  const runs: { top: number; bottom: number; tags: NativePriceAxisTagCollisionSource[] }[] = [];
+  let tradeIndex = 0;
+  for (let segment = 0; segment <= fixed.length; segment += 1) {
+    const tags: NativePriceAxisTagCollisionSource[] = [];
+    while (
+      tradeIndex < trade.length &&
+      (segment === fixed.length || trade[tradeIndex].originalY < fixed[segment].centerY)
+    ) {
+      tags.push(trade[tradeIndex]);
+      tradeIndex += 1;
+    }
+    runs.push({
+      top: segment === 0 ? minY : fixed[segment - 1].centerY + fixed[segment - 1].height / 2,
+      bottom: segment === fixed.length ? maxY : fixed[segment].centerY - fixed[segment].height / 2,
+      tags,
+    });
+  }
+  // A run squeezed against the edge by the last-trade tag hands its tags to the next run,
+  // still in price order, rather than drawing them over that tag.
+  for (let index = 0; index < runs.length; index += 1) {
+    const run = runs[index];
+    if (run.tags.length === 0 || run.bottom - run.top >= run.tags[0].height || runs.length === 1) continue;
+    if (index + 1 < runs.length) runs[index + 1].tags = [...run.tags, ...runs[index + 1].tags];
+    else runs[index - 1].tags = [...runs[index - 1].tags, ...run.tags];
+    run.tags = [];
+  }
+
+  const resolved: NativeResolvedPriceAxisTag[] = [...fixed];
+  for (let index = 0; index < runs.length; index += 1) {
+    const run = runs[index];
+    // Above the last-trade tag a run collapses at the top edge, below it at the bottom.
+    const collapseAtTop = index === 0 && runs.length > 1;
+    resolved.push(
+      ...packNativeTradeAxisTagRun(
+        run.tags,
+        run.top,
+        run.bottom,
+        collapseAtTop,
+        `${NATIVE_TRADE_AXIS_TAG_OVERFLOW_ID_PREFIX}${index}`,
+      ),
+    );
+  }
+  return [...resolved, ...hideNativePriceAxisTagSources(dropped, minY, maxY)];
+}
+
+/**
+ * The axis-tag stack, with every trade tag (order, position, liquidation, alert, TP/SL) kept on
+ * the canvas so each stays a way to its order however its label is covered (TEAL-272).
+ *
+ * The ordinary stack lets an overflowing run leave the canvas. When that would take a
+ * trade tag with it, indicator readouts are dropped first. If trade tags still overflow,
+ * only they and the fixed last-trade tag keep the axis: trade tags in price order, packed
+ * down to their own height, each run between the fixed tag and an edge on its side of it.
+ * A run that cannot hold all of its tags collapses the rest into one "+N" tag at that edge,
+ * whose tap lists them.
+ */
+export function resolveNativePriceAxisTagStackKeepingTradeTags(
+  sources: readonly NativePriceAxisTagCollisionSource[],
+  minY: number,
+  maxY: number,
+  gap = 2,
+): NativeResolvedPriceAxisTag[] {
+  'worklet';
+  const resolved = resolveNativeAxisTagsKeepingTradeTags(sources, minY, maxY, gap);
+  // Mark each trade tag, and a TP/SL tag's order, so a tap on a drawn one selects that order.
+  for (let index = 0; index < resolved.length; index += 1) {
+    const tag = resolved[index];
+    for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
+      const source = sources[sourceIndex];
+      if (source.id !== tag.id) continue;
+      if (source.role === 'trade') {
+        tag.trade = true;
+        if (source.ownerTagId !== undefined) tag.ownerTagId = source.ownerTagId;
+      }
+      break;
+    }
+  }
+  return resolved;
+}
+
+/** True when the stack dropped this tag or collapsed it into a "+N" tag: it is neither drawn nor hit. */
+export function isNativeResolvedPriceAxisTagHidden(
+  resolved: readonly NativeResolvedPriceAxisTag[],
+  id: string,
+): boolean {
+  'worklet';
+  for (let index = 0; index < resolved.length; index += 1) {
+    if (resolved[index].id === id) return resolved[index].hidden === true;
+  }
+  return false;
+}
+
+export function findNativeResolvedPriceAxisTagHeight(
+  resolved: readonly NativeResolvedPriceAxisTag[],
+  id: string,
+  fallbackHeight: number,
+): number {
+  'worklet';
+  for (let index = 0; index < resolved.length; index += 1) {
+    if (resolved[index].id === id) return resolved[index].height;
+  }
+  return fallbackHeight;
 }
 
 export function findNativeResolvedPriceAxisTagCenterY(
