@@ -17,8 +17,10 @@ export const DEFAULT_NATIVE_PRICE_AXIS_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING
 export const DEFAULT_NATIVE_PRICE_AXIS_TWO_LINE_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_TWO_LINE_HEIGHT;
 export const NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 90;
 export const NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY = 95;
+/** A position's tag anchors over order tags, as on web, where positions rank 75 and orders 50. */
+export const NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY = 96;
 /** A passive trade line's tag (a liquidation line) anchors over any tag with controls (TEAL-272). */
-export const NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 96;
+export const NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 97;
 
 export interface NativePriceAxisTagSource {
   sourceType: 'priceLine' | 'indicatorOutput' | NativeTradeLineObjectType;
@@ -177,7 +179,9 @@ export function createNativePriceAxisTagSources(input: NativePriceAxisTagSources
       height: input.tradeLineTagHeight,
       priority: passive
         ? NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY
-        : selected
+        : objectType === 'position'
+          ? NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY
+          : selected
           ? NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY
           : NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
       ...(passive ? { passive: true } : {}),

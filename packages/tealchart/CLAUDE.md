@@ -1910,12 +1910,13 @@ back as a direct child of a plain `GestureDetector`.
   rebuild carries its amend, through any later drags (TEAL-221). Out of the stack, its targets compete with the
   slots in hover and the menu like a floating label's.
 - A label stays attached to its own line (TEAL-272, `utils/labelAttachment.ts`). Only labels whose x ranges overlap
-  stack (`groupLabelsByXOverlap`); others stay on their lines. A passive label (no drag handle, no buttons: a
-  liquidation line, which both hosts draw with `createOrderLine` and nothing else, or a read-only order) stacks only
-  against other passive labels, then holds that place while labels with controls stack around it: web
-  `stackTradeLabels`, native `resolveNativeTradeLabelGroup`. If holding it would push a label with controls out of the
-  pane, the group stacks as before (web squeezes, TEAL-223), because an unreachable ✕ is worse. Its axis tag anchors
-  the tag stack (`pinned` on web, priority 96 on native). Any label or axis tag still drawn more than 1 px off its
+  stack (`groupLabelsByXOverlap`); others stay on their lines. Position labels and passive labels (no drag handle,
+  no buttons: a liquidation line, which both hosts draw with `createOrderLine` and nothing else, or a read-only order)
+  hold their line (`holdsItsLine`): they stack only against each other, then keep that place while order labels with
+  controls stack around them: web `stackTradeLabels`, native `resolveNativeTradeLabelGroup`. If holding would push an
+  order label out of the pane, the group stacks as before (web squeezes, TEAL-223), because an unreachable ✕ is worse.
+  A passive line's axis tag anchors the tag stack (`pinned` on web, priority 97 on native); a position's tag outranks
+  order tags (75 vs 50 on web, 96 vs 90 on native). Any label or axis tag still drawn more than 1 px off its
   line gets a leader, an elbow from the line into the label's edge (`resolveLabelLeader`), on both runtimes and on
   the static branch.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)

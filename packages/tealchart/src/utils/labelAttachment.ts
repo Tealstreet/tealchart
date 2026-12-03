@@ -4,9 +4,9 @@ import type { ChartLineLabel, OrderLineRenderData, PositionLineRenderData, Price
  * Keeping a chart label attached to its own line (TEAL-272), shared by web and native.
  *
  * A trade label is stacked off its price only when it would otherwise cover a neighbour's
- * controls, and then a leader joins it back to its line. A label with nothing to press or
- * drag (a liquidation line, a read-only order) is pinned on its line: the labels with controls
- * give way around it, since moving them costs no one a misread price.
+ * controls, and then a leader joins it back to its line. Position labels and labels with
+ * nothing to press or drag (a liquidation line, a read-only order) hold their line: order
+ * labels with controls give way around them.
  */
 
 /** A label drawn further than this off its line gets a leader back to it. */
@@ -17,6 +17,15 @@ export const LABEL_LEADER_RUN = 6;
 /** No drag handle and no buttons: the label is only ever read, never pressed. */
 export function isPassiveTradeLabel(chartLabel: ChartLineLabel | undefined, draggable: boolean | undefined): boolean {
   return !draggable && !(chartLabel?.buttons?.length ?? 0);
+}
+
+/** Position labels and passive labels hold their line; order labels with controls stack around them. */
+export function holdsItsLine(
+  type: PriceLine['type'],
+  chartLabel: ChartLineLabel | undefined,
+  draggable: boolean | undefined,
+): boolean {
+  return type === 'position' || isPassiveTradeLabel(chartLabel, draggable);
 }
 
 /** A trade line whose label is passive. Its axis tag anchors the tag stack the same way. */

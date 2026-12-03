@@ -12,6 +12,7 @@ import {
   getNativePriceLineTagHeight,
   getNativePriceLineTagId,
   getNativeTradeLineTagId,
+  NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY,
   NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
   replaceNativeIndicatorOutputTagSources,
 } from './priceAxisTagSources';
@@ -120,7 +121,8 @@ describe('native price axis tag sources', () => {
         objectId: 'position-1',
         price: 98,
         height: 21,
-        priority: NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
+        // A position's tag outranks order tags, as on web (TEAL-272).
+        priority: NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY,
       },
     ]);
   });

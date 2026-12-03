@@ -15,7 +15,7 @@ import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '..
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
 import {
   groupLabelsByXOverlap,
-  isPassiveTradeLabel,
+  holdsItsLine,
   LABEL_LEADER_RUN,
   labelLeaderPoints,
   resolveLabelLeader,
@@ -921,7 +921,7 @@ export class PriceLineManager {
       adjustedY: number;
       height: number;
       priority?: number;
-      passive: boolean;
+      held: boolean;
     }> = [];
     const labelXRanges = new Map<string, { left: number; right: number }>();
     const controlXRanges = new Map<string, TradeLabelTarget[]>();
@@ -946,7 +946,7 @@ export class PriceLineManager {
         // The stack itself is gap-free; padding each label keeps their borders apart.
         height: getTradeLineLabelHeight(bound.chartLabel) + TRADE_LABEL_STACK_GAP,
         priority: bound.priority,
-        passive: isPassiveTradeLabel(bound.chartLabel, bound.draggable),
+        held: holdsItsLine(bound.type, bound.chartLabel, bound.draggable),
       });
     }
     // Only labels that share an x can cover each other, so only they stack (TEAL-272).
@@ -2460,22 +2460,22 @@ export class PriceLineManager {
 }
 
 /**
- * One group of trade labels that share an x. Passive labels stack among themselves first, then
- * hold those places while the labels with controls stack around them (TEAL-272). If that leaves
- * a label with controls outside the band, its ✕ could not be pressed, so the whole group is
- * squeezed into the band instead, as any stack taller than the pane is (TEAL-223); the leaders
- * keep every label joined to its line either way.
+ * One group of trade labels that share an x. Labels that hold their line (positions and passive
+ * labels) stack among themselves first, then keep those places while order labels with controls
+ * stack around them (TEAL-272). If that leaves an order label outside the band, its ✕ could not
+ * be pressed, so the whole group is squeezed into the band instead, as any stack taller than the
+ * pane is (TEAL-223); the leaders keep every label joined to its line either way.
  */
 function stackTradeLabels(
-  labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; passive: boolean }>,
+  labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; held: boolean }>,
   top: number,
   bottom: number,
 ): void {
-  const passive = labels.filter((label) => label.passive).map((label) => ({ ...label }));
-  resolveLabelCollisionsWithinBounds(passive, top, bottom);
-  const held = new Map(passive.map((label) => [label.id, label.adjustedY]));
+  const holding = labels.filter((label) => label.held).map((label) => ({ ...label }));
+  resolveLabelCollisionsWithinBounds(holding, top, bottom);
+  const heldAt = new Map(holding.map((label) => [label.id, label.adjustedY]));
   const pinned = labels.map((label) => {
-    const heldY = held.get(label.id);
+    const heldY = heldAt.get(label.id);
     return heldY === undefined
       ? { ...label, fixed: false }
       : { ...label, originalY: heldY, adjustedY: heldY, fixed: true };

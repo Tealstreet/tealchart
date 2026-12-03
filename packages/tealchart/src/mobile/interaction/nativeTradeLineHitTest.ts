@@ -242,32 +242,33 @@ export function resolveNativePriceAxisTagCenters({
 }
 
 /**
- * One group of trade labels that share an x (TEAL-272). Passive labels stack among themselves,
- * then hold those places while the labels with controls stack around them. If that would put a
- * label with controls past the pane, where its controls could not be reached, the group stacks
- * as it did before, every label free to move; the drawn leaders keep each joined to its line.
+ * One group of trade labels that share an x (TEAL-272). Labels that hold their line (positions
+ * and passive labels) stack among themselves, then keep those places while order labels with
+ * controls stack around them. If that would put an order label past the pane, where its controls
+ * could not be reached, the group stacks as it did before, every label free to move; the drawn
+ * leaders keep each joined to its line.
  */
 function resolveNativeTradeLabelGroup(
   sources: readonly NativePriceAxisTagCollisionSource[],
-  passive: readonly boolean[],
+  held: readonly boolean[],
   top: number,
   floor: number,
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
-  const passiveSources: NativePriceAxisTagCollisionSource[] = [];
+  const holding: NativePriceAxisTagCollisionSource[] = [];
   for (let index = 0; index < sources.length; index += 1) {
-    if (passive[index]) passiveSources.push(sources[index]);
+    if (held[index]) holding.push(sources[index]);
   }
-  if (passiveSources.length === 0) return resolveNativePriceAxisTagStack(sources, top, floor);
-  const held = resolveNativePriceAxisTagStack(passiveSources, top, floor);
+  if (holding.length === 0) return resolveNativePriceAxisTagStack(sources, top, floor);
+  const heldAt = resolveNativePriceAxisTagStack(holding, top, floor);
   const pinned: NativePriceAxisTagCollisionSource[] = [];
   for (let index = 0; index < sources.length; index += 1) {
     const source = sources[index];
-    if (!passive[index]) {
+    if (!held[index]) {
       pinned.push(source);
       continue;
     }
-    const centerY = findNativeResolvedPriceAxisTagCenterY(held, source.id, source.originalY);
+    const centerY = findNativeResolvedPriceAxisTagCenterY(heldAt, source.id, source.originalY);
     pinned.push({ id: source.id, originalY: centerY, height: source.height, priority: source.priority, fixed: true });
   }
   const resolved = resolveNativePriceAxisTagStack(pinned, top, floor);
@@ -287,9 +288,9 @@ function resolveNativeTradeLabelGroup(
  * tag gave way to a tag with no label, such as last trade: a buy 0.1 under last
  * was drawn a tag's height lower, reading tens of dollars under the market.
  *
- * Only labels that share an x can cover each other, so only they stack, and a passive
- * label (a liquidation line) keeps its line while the labels with controls give way
- * (TEAL-272). A label the stack still moves is joined back to its line by a leader.
+ * Only labels that share an x can cover each other, so only they stack, and position
+ * labels and passive labels (a liquidation line) keep their line while order labels with
+ * controls give way (TEAL-272). A label the stack still moves is joined back to its line by a leader.
  *
  * A held static projection resolves on its own scale with no drag state, since
  * its static branch draws every line at its own price whether dragged or not.
@@ -313,7 +314,7 @@ export function resolveNativeTradeLabelLayout({
   if (!isNativeMainPaneVisible(frame)) return { labels: [], staticPriceScale };
 
   const sources: NativePriceAxisTagCollisionSource[] = [];
-  const passive: boolean[] = [];
+  const held: boolean[] = [];
   const xRanges: LabelXRange[] = [];
   for (let index = 0; index < priceAxisTagSources.length; index += 1) {
     const source = priceAxisTagSources[index];
@@ -323,7 +324,7 @@ export function resolveNativeTradeLabelLayout({
     const priceY = nativeTradeLinePriceToY(source.price, staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
     sources.push({ id: source.tagId, originalY: priceY, height: tradeLabelHeight, priority: source.priority });
-    passive.push(source.passive === true);
+    held.push(source.sourceType === 'position' || source.passive === true);
     // A label whose x is not known yet shares every x, as before.
     xRanges.push({ left: source.labelLeft ?? -Infinity, right: source.labelRight ?? Infinity });
   }
@@ -334,14 +335,14 @@ export function resolveNativeTradeLabelLayout({
   const labels: NativeResolvedPriceAxisTag[] = [];
   for (let group = 0; group < sources.length; group += 1) {
     const groupSources: NativePriceAxisTagCollisionSource[] = [];
-    const groupPassive: boolean[] = [];
+    const groupHeld: boolean[] = [];
     for (let index = 0; index < sources.length; index += 1) {
       if (groups[index] !== group) continue;
       groupSources.push(sources[index]);
-      groupPassive.push(passive[index]);
+      groupHeld.push(held[index]);
     }
     if (groupSources.length === 0) continue;
-    const resolved = resolveNativeTradeLabelGroup(groupSources, groupPassive, top, floor);
+    const resolved = resolveNativeTradeLabelGroup(groupSources, groupHeld, top, floor);
     for (let index = 0; index < resolved.length; index += 1) labels.push(resolved[index]);
   }
 
