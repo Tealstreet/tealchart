@@ -3,10 +3,14 @@ import type { NativeViewportSharedValues } from '../render/nativeSharedViewport'
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
 import type { NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tradeLineLayout';
-import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from './nativeOemsDragState';
+import type {
+  NativeBracketDragInteractionState,
+  NativeBracketDragSharedValues,
+  NativeOrderDragSharedValues,
+} from './nativeOemsDragState';
 import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
@@ -17,8 +21,11 @@ import {
   NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
 } from '../utils/priceAxisTagSources';
 import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
+import { createNativeBracketDragGesture } from './nativeOemsDragGestures';
 import {
   findNativeBracketDragZone,
+  findNativeOrderDragZone,
+  findNativeTradeLineActionZone,
   findNativeTradeLineRow,
   resolveHeldNativePriceAxisTagCenters,
   resolveNativePriceAxisTagCenters,
@@ -133,7 +140,12 @@ function resolveLive(sources: readonly NativePriceAxisTagSource[]) {
 }
 
 function resolveHeld(sources: readonly NativePriceAxisTagSource[]) {
-  return resolveHeldNativePriceAxisTagCenters({ priceAxisTagSources: sources, staticPriceScale, sharedViewport, frame });
+  return resolveHeldNativePriceAxisTagCenters({
+    priceAxisTagSources: sources,
+    staticPriceScale,
+    sharedViewport,
+    frame,
+  });
 }
 
 function tagOf(axisTags: readonly NativeResolvedPriceAxisTag[], id: string) {
@@ -231,7 +243,9 @@ describe('two identical-price orders under 31 indicator readouts (Codex P1 at d7
 
 describe('more trade tags than the axis holds at their own height', () => {
   // 364 pt of axis holds 21 tags of 17 pt; with one slot for the "+N" tag, 20 stay.
-  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const orders = Array.from({ length: 30 }, (_, index) =>
+    orderSource(`o${String(index).padStart(2, '0')}`, 150 + index),
+  );
   const sources = [...orders, ...Array.from({ length: 5 }, (_, index) => readoutSource(index, 150))];
   const rows = rowsFor(sources);
 
@@ -275,7 +289,9 @@ describe('more trade tags than the axis holds at their own height', () => {
   });
 
   it('collapses above the last-trade tag at the top edge, keeping the last-trade tag in place', () => {
-    const above = Array.from({ length: 30 }, (_, index) => orderSource(`a${String(index).padStart(2, '0')}`, 300 + index * 0.1));
+    const above = Array.from({ length: 30 }, (_, index) =>
+      orderSource(`a${String(index).padStart(2, '0')}`, 300 + index * 0.1),
+    );
     const axisTags = resolveLive([...above, lastTradeSource(340)]);
     const lastTrade = axisTags.find((tag) => tag.id === 'priceLine:last-trade')!;
     const overflow = axisTags.find((tag) => tag.overflowCount !== undefined)!;
@@ -318,7 +334,8 @@ describe('TP/SL tags are trade tags', () => {
       ...Array.from({ length: 31 }, (_, index) => readoutSource(index, 199)),
     ];
     const axisTags = resolve(sources);
-    for (const id of ['priceLine:covered-tp', 'priceLine:top-sl']) expectOnCanvas(axisTags.find((tag) => tag.id === id));
+    for (const id of ['priceLine:covered-tp', 'priceLine:top-sl'])
+      expectOnCanvas(axisTags.find((tag) => tag.id === id));
     expectOnCanvas(tagOf(axisTags, 'covered'));
     expectOnCanvas(tagOf(axisTags, 'top'));
   });
@@ -327,7 +344,9 @@ describe('TP/SL tags are trade tags', () => {
     ['live', resolveLive],
     ['held', resolveHeld],
   ])('collapses TP/SL tags into "+N" with the orders, dropping only the plain price line, %s', (_case, resolve) => {
-    const orders = Array.from({ length: 20 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+    const orders = Array.from({ length: 20 }, (_, index) =>
+      orderSource(`o${String(index).padStart(2, '0')}`, 150 + index),
+    );
     const brackets = orders.map((source, index) => bracketSource(source.objectId, 'tp', 150.5 + index));
     const axisTags = resolve([...orders, ...brackets, plainPriceLine]);
     const overflow = axisTags.find((tag) => tag.overflowCount !== undefined)!;
@@ -353,7 +372,9 @@ describe('TP/SL tags are trade tags', () => {
 
 // Codex's review of cb0fe5df, and CodeRabbit r4782580397 / r4782580404.
 describe('a tap on a drawn axis tag', () => {
-  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const orders = Array.from({ length: 30 }, (_, index) =>
+    orderSource(`o${String(index).padStart(2, '0')}`, 150 + index),
+  );
   const rows = rowsFor(orders);
 
   it.each([
@@ -370,13 +391,19 @@ describe('a tap on a drawn axis tag', () => {
       const id = tag.id.slice('order:'.length);
       for (const offset of [-(tag.height / 2) + 0.25, 0, tag.height / 2 - 0.25]) {
         expect(tapAxisAt(layout, rows, tag.centerY + offset)?.objectId).toBe(id);
-        expect(tapCanvasAt(layout, rows, tag.centerY + offset)).toMatchObject({ kind: 'tradeLineSelect', objectId: id });
+        expect(tapCanvasAt(layout, rows, tag.centerY + offset)).toMatchObject({
+          kind: 'tradeLineSelect',
+          objectId: id,
+        });
       }
     }
   });
 
   it.each([
-    ['live', () => resolveLive([orderSource('limit', 200), bracketSource('limit', 'tp', 100), orderSource('other', 108)])],
+    [
+      'live',
+      () => resolveLive([orderSource('limit', 200), bracketSource('limit', 'tp', 100), orderSource('other', 108)]),
+    ],
     [
       'held',
       () => resolveHeld([orderSource('limit', 200), bracketSource('limit', 'tp', 100), orderSource('other', 108)]),
@@ -408,7 +435,9 @@ describe('a tap on a drawn axis tag', () => {
 // Claude's review of cb0fe5df: an editable SL line's band reached onto the axis, so a tap on
 // the "+N" tag's lower half selected o00 and a drag there moved o00's SL.
 describe('a drawn axis tag owns its own pixels', () => {
-  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const orders = Array.from({ length: 30 }, (_, index) =>
+    orderSource(`o${String(index).padStart(2, '0')}`, 150 + index),
+  );
   const layout: NativeTradeLabelLayout = { axisTags: resolveLive(orders), staticPriceScale: null };
   const overflow = layout.axisTags.find((tag) => tag.overflowCount !== undefined)!;
   const slLine: NativeTradeLineActionZone = {
@@ -416,6 +445,12 @@ describe('a drawn axis tag owns its own pixels', () => {
     objectId: 'o00',
     actionType: 'sl',
     price: priceAtY(overflow.centerY + 4),
+    entryPrice: priceAtY(200),
+    partialEnabled: false,
+    positionNotional: 0,
+    positionIsLong: true,
+    color: '#f7525f',
+    lineColor: '#f7525f',
     x1: frame.contentLeft,
     x2: frame.dimensions.width,
     lineDrag: true,
@@ -475,7 +510,9 @@ describe('a liquidation price-line tag is a trade tag', () => {
     positionLines: [],
     tradeLineTagHeight: TRADE_TAG_HEIGHT,
   });
-  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const orders = Array.from({ length: 30 }, (_, index) =>
+    orderSource(`o${String(index).padStart(2, '0')}`, 150 + index),
+  );
 
   it.each([
     ['live', resolveLive],
@@ -495,4 +532,200 @@ describe('a liquidation price-line tag is a trade tag', () => {
     const readouts = Array.from({ length: 31 }, (_, index) => readoutSource(index, 199));
     expectOnCanvas(resolveLive([...liquidation, ...readouts]).find((tag) => tag.id === liquidation[0].tagId));
   });
+});
+
+describe('liquidation tag ownership (TEAL-297)', () => {
+  const sources = [
+    ...createNativePriceAxisTagSources({
+      extraPriceLines: [
+        {
+          id: 'liq',
+          type: 'liquidation',
+          price: priceAtY(200),
+          color: '#f7525f',
+          lineStyle: 'dashed',
+          label: { primaryText: 'Liquidation' },
+        },
+      ],
+      bracketPriceLines: [],
+      orderLines: [],
+      positionLines: [],
+      tradeLineTagHeight: TRADE_TAG_HEIGHT,
+    }),
+    orderSource('neighbour', 201),
+    bracketSource('stop-owner', 'sl', 200),
+    bracketSource('stop-owner', 'tp', 260),
+  ];
+  const sl: NativeTradeLineActionZone = {
+    objectType: 'order',
+    objectId: 'stop-owner',
+    actionType: 'sl',
+    price: priceAtY(200),
+    entryPrice: priceAtY(250),
+    partialEnabled: false,
+    positionNotional: 0,
+    positionIsLong: true,
+    color: '#f7525f',
+    lineColor: '#f7525f',
+    x1: frame.contentLeft,
+    x2: frame.dimensions.width,
+    lineDrag: true,
+  };
+
+  it.each([
+    ['live', resolveLive],
+    ['held', resolveHeld],
+  ] as const)('never selects or drags through the liquidation tag, %s', (mode, resolve) => {
+    const layout: NativeTradeLabelLayout = {
+      axisTags: resolve(sources.slice(0, 2)),
+      staticPriceScale: mode === 'held' ? staticPriceScale : null,
+    };
+    const liq = layout.axisTags.find((tag) => tag.id === 'priceLine:liq')!;
+    const rows = rowsFor(sources);
+    const zones = [sl];
+    for (const offset of [-liq.height / 2 + 0.25, 0, liq.height / 2 - 0.25]) {
+      const y = liq.centerY + offset;
+      expect(tapCanvasAt(layout, rows, y, false, zones)).toEqual({ kind: 'none' });
+      const point = {
+        rows,
+        zones,
+        tradeLabelLayout: layout,
+        x: frame.priceAxisLeft + 10,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      };
+      expect(findNativeTradeLineActionZone(point)).toBeNull();
+      expect(findNativeBracketDragZone(point)).toBeNull();
+      expect(
+        findNativeOrderDragZone({
+          ...point,
+          zones: [{ objectId: 'neighbour', price: priceAtY(y), x1: frame.contentLeft, x2: frame.dimensions.width }],
+        }),
+      ).toBeNull();
+    }
+    const neighbour = tagOf(layout.axisTags, 'neighbour')!;
+    expect(tapCanvasAt(layout, rows, neighbour.centerY)).toEqual({
+      kind: 'tradeLineSelect',
+      objectType: 'order',
+      objectId: 'neighbour',
+    });
+  });
+
+  it('drags only the exact SL from its displaced tag, leaving liquidation pixels inert', () => {
+    const layout: NativeTradeLabelLayout = { axisTags: resolveLive(sources), staticPriceScale: null };
+    const tag = layout.axisTags.find((tag) => tag.id === 'priceLine:stop-owner-sl')!;
+    expect(tag.centerY).not.toBeCloseTo(200);
+    const foreign = { ...sl, objectId: 'foreign' };
+    const tp = { ...sl, actionType: 'tp' as const };
+    const cancel = { ...sl, actionType: 'cancel' as const, lineDrag: undefined };
+    const point = {
+      rows: rowsFor(sources),
+      zones: [sl, foreign, tp, cancel],
+      tradeLabelLayout: layout,
+      x: frame.priceAxisLeft + 10,
+      y: tag.centerY,
+      sharedViewport,
+      frame,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+    };
+    expect(findNativeBracketDragZone(point)).toBe(sl);
+    expect(findNativeBracketDragZone({ ...point, zones: [foreign, tp, cancel] })).toBeNull();
+    expect(findNativeTradeLineActionZone(point)).toBeNull();
+    expect(tapCanvasAt(layout, point.rows, tag.centerY, false, point.zones)).toEqual({
+      kind: 'tradeLineSelect',
+      objectType: 'order',
+      objectId: 'stop-owner',
+    });
+    expect(findNativeBracketDragZone({ ...point, x: 280, y: 200, zones: [sl] })).toBe(sl);
+    expect(findNativeBracketDragZone({ ...point, zones: [{ ...sl, lineDrag: undefined }] })).toBeNull();
+    expect(
+      findNativeBracketDragZone({
+        ...point,
+        tradeLabelLayout: {
+          ...layout,
+          axisTags: layout.axisTags.map((item) => (item === tag ? { ...item, hidden: true as const } : item)),
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it.each(['live', 'held', 'settling', 'liquidation'] as const)(
+    'admits and commits only the live SL tag gesture (%s)',
+    (mode) => {
+      const layout: NativeTradeLabelLayout = {
+        axisTags: resolveLive(sources),
+        staticPriceScale: mode === 'held' ? staticPriceScale : null,
+        revision: 1,
+      };
+      const tag = layout.axisTags.find(
+        (tag) => tag.id === (mode === 'liquidation' ? 'priceLine:liq' : 'priceLine:stop-owner-sl'),
+      )!;
+      const state: NativeBracketDragInteractionState = {
+        active: shared(false),
+        activeObjectId: shared(''),
+        activeObjectType: shared(''),
+        activeBracketType: shared(''),
+        activePrice: shared(0),
+        activeEntryPrice: shared(0),
+        activeDragStartX: shared(0),
+        activeDragStartY: shared(0),
+        activeDragCurrentX: shared(0),
+        activeDragCurrentY: shared(0),
+        activePositionNotional: shared(0),
+        activePositionIsLong: shared(true),
+        activePartialPercent: shared(100),
+        activePartialEnabled: shared(false),
+        activeLadderDirection: shared(1),
+        activeColor: shared(''),
+        activeLineColor: shared(''),
+        startPrice: shared(0),
+        pricePerPixel: shared(0),
+        touchSequence: shared(0),
+        touchStartedAt: shared(0),
+      };
+      const beginBracketMove = vi.fn();
+      const commitBracketMove = vi.fn();
+      const gesture = createNativeBracketDragGesture({
+        beginBracketMove,
+        commitBracketMove,
+        clearNativeBracketDrag: vi.fn(),
+        bracketDragInteractionState: state,
+        frame,
+        sharedViewport,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+        tradeLineActionZones: shared([sl]),
+        tradeLineRows: shared(rowsFor(sources)),
+        tradeLabelLayout: shared(layout),
+        drawnTradeLabelLayoutRevision: shared(mode === 'settling' ? 2 : 1),
+      }) as unknown as { handlers: Record<string, (...args: any[]) => void> };
+      const point = { x: frame.priceAxisLeft + 10, y: tag.centerY };
+      const fail = vi.fn();
+      gesture.handlers.onTouchesDown({ allTouches: [point], changedTouches: [point] }, { fail });
+      gesture.handlers.onBegin(point);
+      if (mode !== 'live') {
+        expect(fail).toHaveBeenCalledOnce();
+        expect(state.active.value).toBe(false);
+        expect(beginBracketMove).not.toHaveBeenCalled();
+        expect(commitBracketMove).not.toHaveBeenCalled();
+        return;
+      }
+      expect(fail).not.toHaveBeenCalled();
+      expect(state.activeObjectId.value).toBe('stop-owner');
+      expect(state.activeBracketType.value).toBe('sl');
+      expect(state.activePrice.value).toBe(sl.price);
+      gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
+      gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+      expect(beginBracketMove).toHaveBeenCalledOnce();
+      expect(commitBracketMove).toHaveBeenCalledExactlyOnceWith(
+        'order',
+        'stop-owner',
+        'sl',
+        sl.price - 20 * (1000 / 364),
+        undefined,
+        expect.objectContaining({ sequence: 1 }),
+      );
+    },
+  );
 });

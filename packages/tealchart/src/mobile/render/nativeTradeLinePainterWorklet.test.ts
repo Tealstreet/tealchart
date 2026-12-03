@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import * as constants from '../../constants';
 import { transformNativeWorklet } from '../../test/transformNativeWorklet';
 import * as hitTest from '../interaction/nativeTradeLineHitTest';
+import * as nativePriceAxisLane from '../utils/nativePriceAxisLane';
 import * as priceAxisTagLayout from '../utils/priceAxisTagLayout';
 import * as tradeLineLayout from '../utils/tradeLineLayout';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
@@ -68,6 +69,7 @@ function load(Skia: unknown): Record<string, unknown> {
     '../../constants': constants,
     '../interaction/nativeTradeLineHitTest': hitTest,
     '../utils/priceAxisTagLayout': priceAxisTagLayout,
+    '../utils/nativePriceAxisLane': nativePriceAxisLane,
     '../utils/tradeLineLayout': tradeLineLayout,
     './nativePriceFormat': priceFormat,
     './nativeSharedViewport': sharedViewportModule,
@@ -218,5 +220,43 @@ describe('the native trade-line painter as serialized worklets', () => {
     expect(calls.filter((call) => call === 'drawPath')).toHaveLength(5);
     expect(calls.filter((call) => call === 'drawLine')).toHaveLength(2);
     expect(calls.filter((call) => call === 'drawRRect')).toHaveLength(2);
+  });
+
+  it('paints liquidation-only overflow on the UI thread without a trade line', () => {
+    const module = load(createSkia([]));
+    const config = {
+      frame: { priceAxisLeft: 314, priceAxisRight: 390 },
+      pricePrecision: 0.1,
+      priceCharacterWidth: 7,
+      tradeAxisTagHeight: 17,
+      tradeAxisTagTextBaselineOffset: 12,
+      tradeLabelHeight: 18,
+    };
+    const overflows = onUI(module.resolveNativeTradeAxisTagOverflows as Worklet)(
+      { lines: [] },
+      [{ id: 'tradeTagOverflow:0', overflowCount: 3, centerY: 80, height: 17 }],
+      config,
+      false,
+    );
+    expect(overflows).toMatchObject([{ tag: { text: '+3', x: 315, width: 74 } }]);
+    const texts: string[] = [];
+    onUI(module.paintNativeTradeLines as Worklet)(
+      {
+        save() {},
+        restore() {},
+        translate() {},
+        drawRRect() {},
+        drawText(text: string) {
+          texts.push(text);
+        },
+      },
+      { scene: { lines: [] }, lines: [] },
+      [],
+      null,
+      { axisFont: {} },
+      config,
+      overflows,
+    );
+    expect(texts).toEqual(['+3']);
   });
 });

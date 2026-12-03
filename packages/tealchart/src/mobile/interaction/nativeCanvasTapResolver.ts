@@ -211,6 +211,7 @@ export function resolveNativeCanvasTap(
     }
     const owner = tag ? getNativeTradeAxisTagOwner(tag) : null;
     if (owner) return { kind: 'tradeLineSelect', objectType: owner.objectType, objectId: owner.objectId };
+    if (tag) return { kind: 'none' };
     const tradeLineRow = findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
       tradeLabelLayout: ctx.tradeLabelLayout,
