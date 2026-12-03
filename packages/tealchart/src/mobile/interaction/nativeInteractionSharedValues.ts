@@ -83,6 +83,9 @@ function areNativePriceAxisTagSourcesEqual(
       source.clampToPane === other.clampToPane &&
       source.priority === other.priority &&
       source.fixed === other.fixed &&
+      source.passive === other.passive &&
+      source.labelLeft === other.labelLeft &&
+      source.labelRight === other.labelRight &&
       source.bracketRef?.objectId === other.bracketRef?.objectId &&
       source.bracketRef?.objectType === other.bracketRef?.objectType &&
       source.bracketRef?.bracketType === other.bracketRef?.bracketType

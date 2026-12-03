@@ -12,6 +12,7 @@ import { DashPathEffect, Group, Skia, Line as SkiaLine } from '@shopify/react-na
 import { useDerivedValue } from 'react-native-reanimated';
 
 import { countdownTargetMs } from '../../utils/countdownTarget';
+import { LABEL_LEADER_RUN, resolveLabelLeader } from '../../utils/labelAttachment';
 import { resolvePriceAxisTagStyle } from '../../utils/priceAxisTagStyle';
 import { isNativeBracketPriceLineRefActive } from '../utils/nativeBracketPriceLines';
 import { NATIVE_PRICE_AXIS_TAG_PADDING_X } from '../utils/nativePriceAxisLane';
@@ -38,6 +39,7 @@ import {
   NativePriceAxisTagBox,
   NativePriceAxisTagStaticText,
 } from './NativePriceAxisTag';
+import { NativeAnimatedLabelLeader, NativeStaticLabelLeader } from './NativeLabelLeader';
 import { isNativeLiveLastTradeCurrent } from './nativeLiveTail';
 import { getNativePriceAxisTagFloor, isNativeMainPaneVisible, sharedPriceToNativeY } from './nativeSharedViewport';
 import { measureNativeSkiaAxisCharacterWidth, measureNativeSkiaTextWidth } from './nativeSkiaText';
@@ -174,6 +176,13 @@ export function AnimatedPriceLine({
       ) -
       tagHeight / 2,
   );
+  // A tag the stack holds off its line is joined back to it (TEAL-272).
+  const tagLeader = useDerivedValue(() =>
+    isNativePriceLineYVisible(y.value, frame)
+      ? resolveLabelLeader(y.value, labelY.value + tagHeight / 2, axisTag.x - LABEL_LEADER_RUN, axisTag.x)
+      : null,
+  );
+  const leaderStroke = { color: line.color, strokeWidth: line.lineWidth ?? 1, dash };
   const primaryTextY = useDerivedValue(() => labelY.value + primaryTextBaselineOffset);
   const secondaryTextY = useDerivedValue(() => labelY.value + secondaryTextBaselineOffset);
   const lineStart = useDerivedValue(() => ({ x: frame.contentLeft, y: y.value }));
@@ -195,6 +204,10 @@ export function AnimatedPriceLine({
       clampNativePriceAxisTagCenterY(staticY, tagHeight, frame.mainPane.top, getNativePriceAxisTagFloor(frame)) -
       tagHeight / 2;
     const staticLineOpacity = isNativePriceLineYVisible(staticY, frame) ? 1 : 0;
+    const staticTagLeader =
+      staticLineOpacity > 0
+        ? resolveLabelLeader(staticY, staticLabelY + tagHeight / 2, axisTag.x - LABEL_LEADER_RUN, axisTag.x)
+        : null;
     const staticLineStart = { x: frame.contentLeft, y: staticY };
     const staticLineEnd = { x: axisTag.x, y: staticY };
 
@@ -207,6 +220,7 @@ export function AnimatedPriceLine({
         </Group>
         {shouldRenderAxisTag && isNativeMainPaneVisible(frame) ? (
           <Group opacity={1}>
+            <NativeStaticLabelLeader leader={staticTagLeader} {...leaderStroke} />
             <NativePriceAxisTagBox
               x={axisTag.x}
               y={staticLabelY}
@@ -258,6 +272,7 @@ export function AnimatedPriceLine({
       </Group>
       {shouldRenderAxisTag ? (
         <Group opacity={tagOpacity}>
+          <NativeAnimatedLabelLeader leader={tagLeader} {...leaderStroke} />
           <NativePriceAxisTagBox
             x={axisTag.x}
             y={labelY}

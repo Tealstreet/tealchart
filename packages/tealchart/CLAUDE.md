@@ -1909,6 +1909,15 @@ back as a direct child of a plain `GestureDetector`.
   dragstart; a cancel or a release where it began puts it back, and a committed drop stays out until the next
   rebuild carries its amend, through any later drags (TEAL-221). Out of the stack, its targets compete with the
   slots in hover and the menu like a floating label's.
+- A label stays attached to its own line (TEAL-272, `utils/labelAttachment.ts`). Only labels whose x ranges overlap
+  stack (`groupLabelsByXOverlap`); others stay on their lines. A passive label (no drag handle, no buttons: a
+  liquidation line, which both hosts draw with `createOrderLine` and nothing else, or a read-only order) stacks only
+  against other passive labels, then holds that place while labels with controls stack around it: web
+  `stackTradeLabels`, native `resolveNativeTradeLabelGroup`. If holding it would push a label with controls out of the
+  pane, the group stacks as before (web squeezes, TEAL-223), because an unreachable ✕ is worse. Its axis tag anchors
+  the tag stack (`pinned` on web, priority 96 on native). Any label or axis tag still drawn more than 1 px off its
+  line gets a leader, an elbow from the line into the label's edge (`resolveLabelLeader`), on both runtimes and on
+  the static branch.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.

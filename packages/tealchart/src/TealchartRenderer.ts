@@ -74,6 +74,12 @@ import {
   Viewport,
 } from './types';
 import { countdownTargetMs } from './utils/countdownTarget';
+import {
+  isPassiveTradeLine,
+  LABEL_LEADER_RUN,
+  labelLeaderPoints,
+  resolveLabelLeader,
+} from './utils/labelAttachment';
 import { resolveLabelCollisionsWithinBounds } from './utils/labelCollision';
 import {
   PriceAxisTagDomain,
@@ -959,6 +965,7 @@ export class TealchartRenderer {
         floatingLabel: line.floatingLabel,
         priority: line.priority,
         fixed: line.id === 'last-trade',
+        pinned: isPassiveTradeLine(line),
         renderLineOnCanvas: line.renderLineOnCanvas,
         countdownToTime: line.countdownToTime,
         countdownThenTime: line.countdownThenTime,
@@ -1049,6 +1056,24 @@ export class TealchartRenderer {
     }
   }
 
+  /** Joins an axis tag the tag stack holds off its line back to that line (TEAL-272). */
+  private drawAxisTagLeader(bound: PriceLineLabelBounds, lineY: number, labelCenterY: number, tagX: number): void {
+    const leader = resolveLabelLeader(lineY, labelCenterY, tagX - LABEL_LEADER_RUN, tagX);
+    if (!leader) return;
+    const { ctx } = this;
+    const points = labelLeaderPoints(leader);
+    ctx.save();
+    ctx.strokeStyle = bound.color;
+    ctx.lineWidth = bound.lineWidth || 1;
+    if (bound.lineStyle === 'dashed') ctx.setLineDash([4, 4]);
+    else if (bound.lineStyle === 'dotted') ctx.setLineDash(TRADE_LINE_DOTTED_DASH_PATTERN);
+    ctx.beginPath();
+    ctx.moveTo(points[0], points[1]);
+    for (let index = 2; index < points.length; index += 2) ctx.lineTo(points[index], points[index + 1]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   /**
    * Draw a simple price line (type: 'price') with price axis label
    */
@@ -1087,6 +1112,7 @@ export class TealchartRenderer {
     if (bound.renderLineOnCanvas) {
       return;
     }
+    this.drawAxisTagLeader(bound, lineY, labelCenterY, labelX);
 
     // Draw label border with rounded corners. Unfilled keeps the dark backing
     // rather than going transparent, so the grid cannot read through the tag.
@@ -1285,6 +1311,7 @@ export class TealchartRenderer {
     // Draw price axis label.
     const priceAxisLabelX = options.width - margins.right;
     const priceAxisLabelY = labelCenterY - bound.height / 2;
+    this.drawAxisTagLeader(bound, lineY, labelCenterY, priceAxisLabelX);
 
     // Draw price axis label with background (for trading lines)
     const bgColor = bound.label.backgroundColor || color;
@@ -5503,6 +5530,7 @@ export class TealchartRenderer {
         floatingLabel: line.floatingLabel,
         priority: line.priority,
         fixed: line.id === 'last-trade',
+        pinned: isPassiveTradeLine(line),
         renderLineOnCanvas: line.renderLineOnCanvas,
         countdownToTime: line.countdownToTime,
         countdownThenTime: line.countdownThenTime,
@@ -5617,6 +5645,7 @@ export class TealchartRenderer {
     if (bound.renderLineOnCanvas || !drawLabels) {
       return;
     }
+    this.drawAxisTagLeader(bound, lineY, labelCenterY, labelX);
 
     // Label border. Unfilled keeps the dark backing rather than going
     // transparent, so the grid cannot read through the tag.
@@ -5844,18 +5873,7 @@ export class TealchartRenderer {
     const priceAxisLabelX = options.width - margins.right;
     const priceAxisLabelY = labelCenterY - bound.height / 2;
 
-    // Connector
-    if (drawLabels && Math.abs(labelCenterY - lineY) > 2) {
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = 0.5;
-      ctx.beginPath();
-      ctx.moveTo(priceAxisLabelX, lineY);
-      ctx.lineTo(priceAxisLabelX, labelCenterY);
-      ctx.stroke();
-      ctx.restore();
-    }
+    this.drawAxisTagLeader(bound, lineY, labelCenterY, priceAxisLabelX);
 
     // Filled label
     const bgColor = bound.label.backgroundColor || color;

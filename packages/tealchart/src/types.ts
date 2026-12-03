@@ -388,6 +388,8 @@ export interface PriceLineLabelBounds {
   priority?: number;
   /** If true, lower priority labels de-overlap around this label's projected Y. */
   fixed?: boolean;
+  /** A passive trade line's tag: it anchors its cluster, so tags with controls give way (TEAL-272). */
+  pinned?: boolean;
   /** If true, line is drawn on canvas, only label in Konva (for high-speed lines) */
   renderLineOnCanvas?: boolean;
   /** Countdown target time (ms) - PriceLineLayer computes secondaryText from this */

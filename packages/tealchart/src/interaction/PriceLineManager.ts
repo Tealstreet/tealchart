@@ -13,7 +13,15 @@ import Konva from 'konva';
 
 import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '../constants';
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
-import { fitLabelStackWithinBounds } from '../utils/labelCollision';
+import {
+  groupLabelsByXOverlap,
+  isPassiveTradeLabel,
+  LABEL_LEADER_RUN,
+  labelLeaderPoints,
+  resolveLabelLeader,
+  resolveTradeLabelLeaderAnchor,
+} from '../utils/labelAttachment';
+import { fitLabelStackWithinBounds, resolveLabelCollisionsWithinBounds } from '../utils/labelCollision';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
@@ -160,6 +168,10 @@ interface CachedLineContentRefs {
   buttonTexts?: Array<Konva.Text | undefined>;
   buttonIcons?: Array<Konva.Shape[] | undefined>;
   chartLabelGroup?: Konva.Group;
+  /** Joins the chart label back to its line while the stack holds it off it (TEAL-272). */
+  chartLabelLeader?: Konva.Line;
+  /** Joins the price-axis tag back to its line while the tag stack holds it off it. */
+  priceAxisLeader?: Konva.Line;
 }
 
 interface CountdownTextNodeRef {
@@ -841,6 +853,7 @@ export class PriceLineManager {
     refs.priceAxisRect?.y(localLabelTopY);
     // The chart label has its own stack against other trade labels (GLYDE-462).
     refs.chartLabelGroup?.y(this.getChartLabelOffset(bound.lineId));
+    this.updateLabelLeaders(group, bound.lineId, refs);
     if (refs.priceAxisSecondaryText) {
       refs.priceAxisPrimaryText?.y(localLabelTopY + 1);
       refs.priceAxisSecondaryText.y(localLabelTopY + bound.height / 2 - 1);
@@ -902,7 +915,14 @@ export class PriceLineManager {
     const { priceToY, margins, height } = this.options;
     // Within the main pane: a label stacked past its bottom covers an indicator pane.
     const band = this.options.getMainPaneBand?.() ?? { top: margins.top, bottom: height - margins.bottom };
-    const labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; priority?: number }> = [];
+    const labels: Array<{
+      id: string;
+      originalY: number;
+      adjustedY: number;
+      height: number;
+      priority?: number;
+      passive: boolean;
+    }> = [];
     const labelXRanges = new Map<string, { left: number; right: number }>();
     const controlXRanges = new Map<string, TradeLabelTarget[]>();
     const priceAxisLabelX = this.options.width - margins.right;
@@ -926,10 +946,18 @@ export class PriceLineManager {
         // The stack itself is gap-free; padding each label keeps their borders apart.
         height: getTradeLineLabelHeight(bound.chartLabel) + TRADE_LABEL_STACK_GAP,
         priority: bound.priority,
+        passive: isPassiveTradeLabel(bound.chartLabel, bound.draggable),
       });
     }
-    // Squeezed rather than run off the pane when it can't hold them all (TEAL-223).
-    fitLabelStackWithinBounds(labels, band.top, band.bottom);
+    // Only labels that share an x can cover each other, so only they stack (TEAL-272).
+    const groups = groupLabelsByXOverlap(labels.map((label) => labelXRanges.get(label.id)!));
+    for (const group of new Set(groups)) {
+      stackTradeLabels(
+        labels.filter((_, index) => groups[index] === group),
+        band.top,
+        band.bottom,
+      );
+    }
     this.chartLabelOffsets.clear();
     for (const label of labels) this.chartLabelOffsets.set(label.id, label.adjustedY - label.originalY);
 
@@ -1053,7 +1081,52 @@ export class PriceLineManager {
     for (const [groupLineId, group] of this.cachedLineGroups) {
       const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
       refs?.chartLabelGroup?.y(this.getChartLabelOffset(groupLineId));
+      if (refs) this.updateLabelLeaders(group, groupLineId, refs);
     }
+  }
+
+  /** The group-local Y of a cached line: its group translates on price updates, its nodes do not. */
+  private getLocalLineY(group: Konva.Group, price: number): number {
+    return ((group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(price)) - group.y();
+  }
+
+  /**
+   * A label the stack holds off its line, or a tag the axis stack holds off its price, gets an
+   * elbow back to its line so it never floats at a price it does not represent (TEAL-272).
+   */
+  private updateLabelLeaders(group: Konva.Group, lineId: string, refs: CachedLineContentRefs): void {
+    const bound = group.getAttr('boundData') as PriceLineLabelBounds | undefined;
+    if (!bound) return;
+    const localLineY = this.getLocalLineY(group, bound.price);
+    const place = (node: Konva.Line | undefined, labelY: number) => {
+      if (!node) return;
+      const leader = resolveLabelLeader(localLineY, labelY, node.getAttr('leaderX'), node.getAttr('leaderLabelX'));
+      node.visible(leader !== null);
+      if (leader) node.points(labelLeaderPoints(leader));
+    };
+    place(refs.chartLabelLeader, localLineY + this.getChartLabelOffset(lineId));
+    place(refs.priceAxisLeader, localLineY + bound.adjustedY - bound.originalY);
+  }
+
+  private createLabelLeader(
+    group: Konva.Group,
+    bound: PriceLineLabelBounds,
+    name: string,
+    anchor: { x: number; labelX: number },
+  ): Konva.Line {
+    const leader = new Konva.Line({
+      name,
+      points: [],
+      stroke: bound.color,
+      strokeWidth: bound.lineWidth || 1,
+      dash: bound.lineStyle === 'dashed' ? [4, 4] : bound.lineStyle === 'dotted' ? TRADE_LINE_DOTTED_DASH_PATTERN : [],
+      visible: false,
+      listening: false,
+    });
+    leader.setAttr('leaderX', anchor.x);
+    leader.setAttr('leaderLabelX', anchor.labelX);
+    group.add(leader);
+    return leader;
   }
 
   private render(): void {
@@ -1407,6 +1480,8 @@ export class PriceLineManager {
       const chartLabelCenterY = lineY + this.getChartLabelOffset(bound.lineId);
       this.renderTradingLine(lineGroup, bound, lineY, chartLabelCenterY, priceAxisLabelX, priceAxisLabelY, lineDash);
     }
+    const refs = lineGroup.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+    if (refs) this.updateLabelLeaders(lineGroup, bound.lineId, refs);
   }
 
   /**
@@ -1566,6 +1641,10 @@ export class PriceLineManager {
     });
     group.add(priceAxisRect);
     refs.priceAxisRect = priceAxisRect;
+    refs.priceAxisLeader = this.createLabelLeader(group, bound, 'axis-tag-leader', {
+      x: x - LABEL_LEADER_RUN,
+      labelX: x,
+    });
 
     if (secondaryText) {
       // Two-line label
@@ -2223,6 +2302,19 @@ export class PriceLineManager {
       }
 
       refs.chartLabelGroup = labelGroup;
+      refs.chartLabelLeader = this.createLabelLeader(
+        group,
+        bound,
+        'trade-label-leader',
+        resolveTradeLabelLeaderAnchor({
+          labelLeft: chartLabelX,
+          labelRight: chartLabelX + chartLabelWidth,
+          leftLineStart: lineStartX,
+          leftLineEnd: bound.extendLeft !== false ? chartLabelX - 1 : lineStartX,
+          rightLineStart: rightLineStartX,
+          rightLineEnd: rightLineEndX,
+        }),
+      );
       group.setAttr('contentRefs', refs);
     }
 
@@ -2258,6 +2350,10 @@ export class PriceLineManager {
     });
     group.add(priceAxisRect);
     refs.priceAxisRect = priceAxisRect;
+    refs.priceAxisLeader = this.createLabelLeader(group, bound, 'axis-tag-leader', {
+      x: priceAxisLabelX - LABEL_LEADER_RUN,
+      labelX: priceAxisLabelX,
+    });
 
     if (secondaryText) {
       const fontFamily = this.getTextFontFamily();
@@ -2361,4 +2457,40 @@ export class PriceLineManager {
   private setupKeyboardHandler(): void {
     document.addEventListener('keydown', this.handleKeyDown, true);
   }
+}
+
+/**
+ * One group of trade labels that share an x. Passive labels stack among themselves first, then
+ * hold those places while the labels with controls stack around them (TEAL-272). If that leaves
+ * a label with controls outside the band, its ✕ could not be pressed, so the whole group is
+ * squeezed into the band instead, as any stack taller than the pane is (TEAL-223); the leaders
+ * keep every label joined to its line either way.
+ */
+function stackTradeLabels(
+  labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; passive: boolean }>,
+  top: number,
+  bottom: number,
+): void {
+  const passive = labels.filter((label) => label.passive).map((label) => ({ ...label }));
+  resolveLabelCollisionsWithinBounds(passive, top, bottom);
+  const held = new Map(passive.map((label) => [label.id, label.adjustedY]));
+  const pinned = labels.map((label) => {
+    const heldY = held.get(label.id);
+    return heldY === undefined
+      ? { ...label, fixed: false }
+      : { ...label, originalY: heldY, adjustedY: heldY, fixed: true };
+  });
+  resolveLabelCollisionsWithinBounds(pinned, top, bottom);
+  const strands = pinned.some(
+    (label) =>
+      !label.fixed &&
+      (label.adjustedY - label.height / 2 < top - 0.5 || label.adjustedY + label.height / 2 > bottom + 0.5),
+  );
+  if (!strands) {
+    pinned.forEach((label, index) => (labels[index].adjustedY = label.adjustedY));
+    return;
+  }
+  for (const label of labels) label.adjustedY = label.originalY;
+  // Squeezed rather than run off the pane when it can't hold them all (TEAL-223).
+  fitLabelStackWithinBounds(labels, top, bottom);
 }

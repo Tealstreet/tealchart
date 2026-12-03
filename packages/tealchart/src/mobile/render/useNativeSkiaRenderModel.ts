@@ -429,6 +429,7 @@ export function useNativeSkiaRenderModel({
         priceLineTagHeight: priceAxisTagHeight,
         selectedTradeLine,
         tradeLineTagHeight: resolvedTradeAxisTagHeight,
+        tradeLineGeometries,
       }),
       // Only while the readouts are actually drawn. Publishing them with the
       // setting off would have the trade tags de-overlapping around tags
@@ -456,6 +457,7 @@ export function useNativeSkiaRenderModel({
       selectedTradeLine,
       showIndicatorOutputAxisLabels,
       resolvedTradeAxisTagHeight,
+      tradeLineGeometries,
     ],
   );
   const gridColor = options.gridColor;

@@ -28,6 +28,11 @@ export interface LabelBounds {
   priority?: number;
   /** Fixed labels keep their projected position; other labels de-overlap around them. */
   fixed?: boolean;
+  /**
+   * Anchors its cluster ahead of any priority, so the labels around it give way. Unlike `fixed`
+   * it still yields to a fixed label and to the band: a passive trade line's axis tag (TEAL-272).
+   */
+  pinned?: boolean;
 }
 
 // Memoization cache - keyed by hash of input positions
@@ -49,7 +54,7 @@ function getCacheKey(labels: LabelBounds[]): string {
   // Include id (if present) so different sets of lines with same geometry produce different keys.
   const segments = labels.map((l) => {
     const originalYKey = l.fixed ? l.originalY : Math.round(l.originalY * 10);
-    return `${l.id || ''}:${originalYKey}:${Math.round(l.height * 10)}:${l.priority ?? 0}:${l.fixed ? 1 : 0}`;
+    return `${l.id || ''}:${originalYKey}:${Math.round(l.height * 10)}:${l.priority ?? 0}:${l.fixed ? 1 : 0}:${l.pinned ? 1 : 0}`;
   });
   // Only sort when all labels have IDs — otherwise keep positional order
   // so index-based fallback in collision resolution stays consistent.
@@ -142,10 +147,12 @@ function stackCluster<T extends LabelBounds>(cluster: T[]): void {
     return;
   }
 
-  // Find anchor: fixed labels first, then highest priority, then lowest originalY.
+  // Find anchor: fixed labels first, then pinned, then highest priority, then lowest originalY.
   const anchor = cluster.reduce((best, curr) => {
     if (curr.fixed && !best.fixed) return curr;
     if (best.fixed && !curr.fixed) return best;
+    if (curr.pinned && !best.pinned) return curr;
+    if (best.pinned && !curr.pinned) return best;
     const bestPrio = best.priority ?? 0;
     const currPrio = curr.priority ?? 0;
     if (currPrio > bestPrio) return curr;
@@ -414,6 +421,7 @@ export function resolveLabelCollisions<T extends LabelBounds>(labels: T[]): T[] 
   // Locked labels never move, lower priority labels adjust around them
   const byPriorityDesc = [...labels].sort((a, b) => {
     if (a.fixed !== b.fixed) return a.fixed ? -1 : 1;
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
     const aPrio = a.priority ?? 0;
     const bPrio = b.priority ?? 0;
     if (bPrio !== aPrio) return bPrio - aPrio;

@@ -1,5 +1,6 @@
 import type { ComputedPane, PriceLine, PriceLineLabelBounds } from '../types';
 
+import { isPassiveTradeLine } from '../utils/labelAttachment';
 import { resolveLabelCollisionsWithinBounds } from '../utils/labelCollision';
 
 /** Coordinates are CSS pixels in the presentation container, independent of its data/viewport owner. */
@@ -57,6 +58,7 @@ export function computeProjectedPriceLineLabelBounds(
       floatingLabel: line.floatingLabel,
       priority: line.priority,
       fixed: line.id === 'last-trade',
+      pinned: isPassiveTradeLine(line),
       renderLineOnCanvas: line.renderLineOnCanvas,
       countdownToTime: line.countdownToTime,
       draggable: line.draggable,

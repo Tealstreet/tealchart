@@ -10,6 +10,7 @@ import type { NativeViewportSharedValues } from './nativeSharedViewport';
 import { DashPathEffect, Group, Skia, Line as SkiaLine } from '@shopify/react-native-skia';
 import { runOnJS, useAnimatedReaction, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
+import { LABEL_LEADER_RUN, resolveLabelLeader, resolveTradeLabelLeaderAnchor } from '../../utils/labelAttachment';
 import { resolvePriceAxisTagStyle } from '../../utils/priceAxisTagStyle';
 import { getNativeTradeLabelCenterY, nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
 import {
@@ -22,6 +23,7 @@ import {
   NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X,
   nativeTradeLineDashArray,
 } from '../utils/tradeLineLayout';
+import { NativeAnimatedLabelLeader, NativeStaticLabelLeader } from './NativeLabelLeader';
 import { NativePriceAxisTagAnimatedText, NativePriceAxisTagBox } from './NativePriceAxisTag';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { getNativePriceAxisTagFloor, isNativeYInMainPane, sharedPriceToNativeY } from './nativeSharedViewport';
@@ -99,6 +101,21 @@ export function AnimatedTradeLine({
     return resolveNativePriceAxisTagCenterY(layout.labels, tagId, lineY.value);
   });
   const labelY = useDerivedValue(() => labelCenterY.value - tradeLabelHeight / 2);
+  // A label or tag the stacks hold off the line is joined back to it (TEAL-272).
+  const labelLeaderAnchor = resolveTradeLabelLeaderAnchor({
+    labelLeft: geometry.labelX,
+    labelRight: geometry.labelX + geometry.labelWidth,
+    leftLineStart: geometry.leftLineStartX,
+    leftLineEnd: geometry.leftLineEndX,
+    rightLineStart: geometry.rightLineStartX,
+    rightLineEnd: geometry.rightLineEndX,
+  });
+  const labelLeader = useDerivedValue(() =>
+    geometry.labelWidth > 0
+      ? resolveLabelLeader(lineY.value, labelCenterY.value, labelLeaderAnchor.x, labelLeaderAnchor.labelX)
+      : null,
+  );
+  const leaderStroke = { color, strokeWidth: Math.max(1, line.lineWidth), dash };
   const priceTagTextBaselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(tradeAxisTagHeight);
   const priceLabelY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2);
   const priceTextY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2 + priceTagTextBaselineOffset);
@@ -116,6 +133,9 @@ export function AnimatedTradeLine({
     ),
   );
   const priceLabelX = useDerivedValue(() => priceLabelRight - priceLabelWidth.value);
+  const axisTagLeader = useDerivedValue(() =>
+    resolveLabelLeader(lineY.value, axisTagCenterY.value, priceLabelX.value - LABEL_LEADER_RUN, priceLabelX.value),
+  );
   const priceLabelTextX = useDerivedValue(
     () =>
       priceLabelX.value +
@@ -156,9 +176,17 @@ export function AnimatedTradeLine({
       frame,
     );
     const staticLineY = clampNativeTradeLineY(staticRawY, frame);
-    const staticLabelY =
-      getNativeTradeLabelCenterY(staticTradeLabelLayout, geometry.objectType, geometry.objectId, staticLineY) -
-      tradeLabelHeight / 2;
+    const staticLabelCenterY = getNativeTradeLabelCenterY(
+      staticTradeLabelLayout,
+      geometry.objectType,
+      geometry.objectId,
+      staticLineY,
+    );
+    const staticLabelY = staticLabelCenterY - tradeLabelHeight / 2;
+    const staticLabelLeader =
+      geometry.labelWidth > 0
+        ? resolveLabelLeader(staticLineY, staticLabelCenterY, labelLeaderAnchor.x, labelLeaderAnchor.labelX)
+        : null;
     const staticAxisTagCenterY = staticLineY;
     const staticPriceLabelY = staticAxisTagCenterY - tradeAxisTagHeight / 2;
     const staticPriceTextY = staticPriceLabelY + priceTagTextBaselineOffset;
@@ -194,6 +222,7 @@ export function AnimatedTradeLine({
             {dash && <DashPathEffect intervals={[...dash]} />}
           </SkiaLine>
         )}
+        <NativeStaticLabelLeader leader={staticLabelLeader} {...leaderStroke} />
         <NativeStaticTradeLineLabelBody
           geometry={geometry}
           labelY={staticLabelY}
@@ -251,6 +280,7 @@ export function AnimatedTradeLine({
           {dash && <DashPathEffect intervals={[...dash]} />}
         </SkiaLine>
       )}
+      <NativeAnimatedLabelLeader leader={labelLeader} {...leaderStroke} />
       <NativeTradeLineLabelBody
         geometry={geometry}
         labelY={labelY}
@@ -259,6 +289,7 @@ export function AnimatedTradeLine({
         tradeLabelHeight={tradeLabelHeight}
       />
       <Group opacity={axisTagOpacity}>
+        <NativeAnimatedLabelLeader leader={axisTagLeader} {...leaderStroke} />
         <NativePriceAxisTagBox
           x={priceLabelX}
           y={priceLabelY}

@@ -6,9 +6,10 @@ import type {
   NativeLivePriceLineMatch,
   NativeRenderablePriceLine,
 } from './nativeBracketPriceLines';
-import type { NativeSelectedTradeLine, NativeTradeLineObjectType } from './tradeLineLayout';
+import type { NativeSelectedTradeLine, NativeTradeLineGeometry, NativeTradeLineObjectType } from './tradeLineLayout';
 
 import { getIndicatorOutputAxisLabelSources } from '../../rendering/indicatorOutputAxisLabels';
+import { isPassiveTradeLineRenderData } from '../../utils/labelAttachment';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, NATIVE_PRICE_AXIS_TAG_TWO_LINE_HEIGHT } from '../../utils/priceAxisTagSizing';
 import { getNativeOrderObjectId, getNativePositionObjectId } from './tradeLineLayout';
 
@@ -16,6 +17,8 @@ export const DEFAULT_NATIVE_PRICE_AXIS_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING
 export const DEFAULT_NATIVE_PRICE_AXIS_TWO_LINE_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_TWO_LINE_HEIGHT;
 export const NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 90;
 export const NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY = 95;
+/** A passive trade line's tag (a liquidation line) anchors over any tag with controls (TEAL-272). */
+export const NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 96;
 
 export interface NativePriceAxisTagSource {
   sourceType: 'priceLine' | 'indicatorOutput' | NativeTradeLineObjectType;
@@ -28,6 +31,11 @@ export interface NativePriceAxisTagSource {
   fixed?: boolean;
   bracketRef?: NativeBracketPriceLineRef;
   live?: NativeLivePriceLineMatch;
+  /** A trade line whose label has nothing to press or drag; it stays on its line (TEAL-272). */
+  passive?: boolean;
+  /** A trade label's drawn x range: only labels that share an x stack against each other. */
+  labelLeft?: number;
+  labelRight?: number;
 }
 
 export interface NativePriceAxisTagSourcesInput {
@@ -39,6 +47,8 @@ export interface NativePriceAxisTagSourcesInput {
   priceLineTagHeight?: number;
   selectedTradeLine?: NativeSelectedTradeLine | null;
   tradeLineTagHeight: number;
+  /** Where each trade label is drawn, so the label stack knows which labels share an x. */
+  tradeLineGeometries?: readonly NativeTradeLineGeometry[];
 }
 
 export interface NativeIndicatorOutputTagSourcesInput {
@@ -149,30 +159,35 @@ export function createNativePriceAxisTagSources(input: NativePriceAxisTagSources
       ? [createNativePriceLineTagSource(input.lastTradeLine, priceLineTagHeight, { fixed: true })]
       : []),
   ];
-  const orderLineSources = input.orderLines.map((line) => {
-    const objectId = getNativeOrderObjectId(line);
-    const selected = input.selectedTradeLine?.objectType === 'order' && input.selectedTradeLine.objectId === objectId;
+  const tradeLineSource = (
+    objectType: NativeTradeLineObjectType,
+    objectId: string,
+    line: OrderLineRenderData | PositionLineRenderData,
+  ): NativePriceAxisTagSource => {
+    const selected = input.selectedTradeLine?.objectType === objectType && input.selectedTradeLine.objectId === objectId;
+    const passive = isPassiveTradeLineRenderData(line);
+    const geometry = input.tradeLineGeometries?.find(
+      (candidate) => candidate.objectType === objectType && candidate.objectId === objectId,
+    );
     return {
-      sourceType: 'order' as const,
-      tagId: getNativeTradeLineTagId('order', objectId),
+      sourceType: objectType,
+      tagId: getNativeTradeLineTagId(objectType, objectId),
       objectId,
       price: line.price,
       height: input.tradeLineTagHeight,
-      priority: selected ? NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY : NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
+      priority: passive
+        ? NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY
+        : selected
+          ? NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY
+          : NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
+      ...(passive ? { passive: true } : {}),
+      ...(geometry ? { labelLeft: geometry.labelX, labelRight: geometry.labelX + geometry.labelWidth } : {}),
     };
-  });
-  const positionLineSources = input.positionLines.map((line) => {
-    const objectId = getNativePositionObjectId(line);
-    const selected = input.selectedTradeLine?.objectType === 'position' && input.selectedTradeLine.objectId === objectId;
-    return {
-      sourceType: 'position' as const,
-      tagId: getNativeTradeLineTagId('position', objectId),
-      objectId,
-      price: line.price,
-      height: input.tradeLineTagHeight,
-      priority: selected ? NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY : NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
-    };
-  });
+  };
+  const orderLineSources = input.orderLines.map((line) => tradeLineSource('order', getNativeOrderObjectId(line), line));
+  const positionLineSources = input.positionLines.map((line) =>
+    tradeLineSource('position', getNativePositionObjectId(line), line),
+  );
 
   return [...priceLineSources, ...orderLineSources, ...positionLineSources];
 }
