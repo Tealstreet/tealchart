@@ -2137,8 +2137,35 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
       // On the covered order's tag, in the axis lane, where the tag de-overlap drew it.
       expect(manager.updateHoverAt(760, 320)).toBe('passive');
       expect(groups().get('covered')!.zIndex()).toBeGreaterThan(groups().get('top')!.zIndex());
+      // Codex review of #1601 at 568048ca: across the empty chart between the axis and the
+      // label, then along the shared line, the covered order stays on top.
+      for (const [x, y] of [
+        [719, 320],
+        [600, 310],
+        [400, 300],
+        [iconCenter('covered').x, iconCenter('covered').y],
+      ]) {
+        expect(manager.updateHoverAt(x, y)).toBe('passive');
+        expect(groups().get('covered')!.zIndex()).toBeGreaterThan(groups().get('top')!.zIndex());
+      }
       redraw();
       expect(click(iconCenter('covered'))).toEqual(['covered']);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('lets an axis-tag hover go once another line is hovered', () => {
+    const { manager, render, dispose } = harness();
+    try {
+      const covered = { ...order('covered', 300, { priority: 10 }), height: 18, adjustedY: 320 };
+      render([covered, { ...order('top', 300, { priority: 90 }), height: 18 }, { ...order('other', 450), height: 18 }]);
+      manager.updateHoverAt(760, 320);
+      expect(manager.updateHoverAt(719, 320)).toBe('passive');
+      expect(manager.updateHoverAt(30, 450)).toBe('passive');
+      expect(manager.getOrderLineIdAtPoint(30, 450)).toBe('other');
+      // Off every line again: the earlier tag hover is gone.
+      expect(manager.updateHoverAt(719, 320)).toBeNull();
     } finally {
       dispose();
     }
