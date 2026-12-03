@@ -2,7 +2,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
-import type { NativeTradeLineRow } from '../utils/tradeLineLayout';
+import type { NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tradeLineLayout';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from './nativeOemsDragState';
 import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 
@@ -14,6 +14,7 @@ import { getNativePriceAxisTagFloor } from '../render/nativeSharedViewport';
 import { getNativeTradeLineTagId, NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY } from '../utils/priceAxisTagSources';
 import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
 import {
+  findNativeBracketDragZone,
   findNativeTradeLineRow,
   resolveHeldNativePriceAxisTagCenters,
   resolveNativePriceAxisTagCenters,
@@ -154,7 +155,13 @@ function tapAxisAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y
   });
 }
 
-function tapCanvasAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y: number, settling = false) {
+function tapCanvasAt(
+  layout: NativeTradeLabelLayout,
+  rows: NativeTradeLineRow[],
+  y: number,
+  settling = false,
+  actionZones: NativeTradeLineActionZone[] = [],
+) {
   return resolveNativeCanvasTap(
     { x: frame.priceAxisLeft + 10, y },
     {
@@ -170,7 +177,7 @@ function tapCanvasAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[],
       pricePrecision: 0.1,
       sharedViewport,
       tradeLabelHeight: TRADE_LABEL_HEIGHT,
-      tradeLineActionZones: [],
+      tradeLineActionZones: actionZones,
       tradeLineRows: rows,
       tradeLabelLayout: layout,
       tradeLabelLayoutSettling: settling,
@@ -391,5 +398,55 @@ describe('a tap on a drawn axis tag', () => {
     // No row reaches it: the guard must see the "+N" tag itself.
     expect(tapCanvasAt(layout, [], overflow.centerY, true)).toEqual({ kind: 'none' });
     expect(tapCanvasAt(layout, [], overflow.centerY)).toMatchObject({ kind: 'tradeAxisTagOverflow' });
+  });
+});
+
+// Claude's review of cb0fe5df: an editable SL line's band reached onto the axis, so a tap on
+// the "+N" tag's lower half selected o00 and a drag there moved o00's SL.
+describe('a drawn axis tag owns its own pixels', () => {
+  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const layout: NativeTradeLabelLayout = { axisTags: resolveLive(orders), staticPriceScale: null };
+  const overflow = layout.axisTags.find((tag) => tag.overflowCount !== undefined)!;
+  const slLine: NativeTradeLineActionZone = {
+    objectType: 'order',
+    objectId: 'o00',
+    actionType: 'sl',
+    price: priceAtY(overflow.centerY + 4),
+    x1: frame.contentLeft,
+    x2: frame.dimensions.width,
+    lineDrag: true,
+  };
+
+  it('opens the picker, not an SL line reaching under the "+N" tag', () => {
+    for (const offset of [-(overflow.height / 2) + 0.25, 0, overflow.height / 2 - 0.25]) {
+      expect(tapCanvasAt(layout, [], overflow.centerY + offset, false, [slLine])).toMatchObject({
+        kind: 'tradeAxisTagOverflow',
+      });
+      expect(
+        findNativeBracketDragZone({
+          zones: [slLine],
+          rows: [],
+          tradeLabelLayout: layout,
+          x: frame.priceAxisLeft + 10,
+          y: overflow.centerY + offset,
+          sharedViewport,
+          frame,
+          tradeLabelHeight: TRADE_LABEL_HEIGHT,
+        }),
+      ).toBeNull();
+    }
+    // Off the tag, in the plot, the SL line is still dragged.
+    expect(
+      findNativeBracketDragZone({
+        zones: [slLine],
+        rows: [],
+        tradeLabelLayout: layout,
+        x: 200,
+        y: overflow.centerY + 4,
+        sharedViewport,
+        frame,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      }),
+    ).toMatchObject({ objectId: 'o00', actionType: 'sl' });
   });
 });
