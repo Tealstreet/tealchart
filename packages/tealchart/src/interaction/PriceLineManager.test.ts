@@ -2127,6 +2127,42 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
 
   // The way to an order hidden at the same price on web: its axis tag, which de-overlaps.
   // Hovering the tag brings its label on top, and its ✕ then cancels it.
+  it('opens the web overflow picker and raises exactly the picked order', () => {
+    const { manager, groups, render, iconCenter, click, redraw, dispose } = harness();
+    try {
+      const priceLines = Array.from({ length: 45 }, (_, index) => ({
+        ...order(`order-${String(index).padStart(2, '0')}`, 300),
+        id: `order-${String(index).padStart(2, '0')}`,
+      }));
+      priceLines.push({ ...priceLines[0], id: 'liquidation', lineId: 'liquidation', type: 'liquidation' });
+      const bounds = computeProjectedPriceLineLabelBounds(priceLines, {
+        panes: [{ id: 'main', type: 'main', heightRatio: 1, yMin: 0, yMax: 600,
+          fixedRange: false, top: 0, bottom: 600, height: 600 }],
+        priceToY: (price) => price,
+      }, { font: () => '11px Arial', width: () => 80, height: () => 17 });
+      render(bounds);
+      const overflow = bounds.find((bound) => bound.label.primaryText.startsWith('+'))!;
+      expect(overflow).toBeDefined();
+      const rect = groups().get(overflow.lineId)!.getAttr('contentRefs').priceAxisRect as Konva.Rect;
+      rect.fire('click', { evt: new MouseEvent('click', { button: 0 }) }, true);
+      const menu = document.querySelector('[role="menu"]')!;
+      expect(menu).not.toBeNull();
+      expect(menu.querySelector('[aria-disabled="true"]')?.textContent).toContain('Liquidation');
+      const row = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (item) => item.getAttribute('aria-disabled') !== 'true',
+      )!;
+      const pickedId = row.dataset.lineId ?? bounds.find((bound) =>
+        bound.axisTagCollapsedInto === overflow.lineId && bound.type === 'order')!.lineId;
+      row.click();
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      redraw();
+      expect(click(iconCenter(pickedId))).toEqual([pickedId]);
+      manager.clearHover();
+      redraw();
+      expect(click(iconCenter(pickedId))).toEqual([pickedId]);
+    } finally { dispose(); }
+  });
+
   it('reaches an order hidden at the same price through its axis tag', () => {
     const { manager, groups, iconCenter, click, render, redraw, dispose } = harness();
     try {

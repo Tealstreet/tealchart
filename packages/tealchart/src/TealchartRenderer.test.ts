@@ -4693,6 +4693,40 @@ describe('value axis label layout', () => {
     );
   });
 
+  it('keeps web trade tags on canvas and collapses overflow after dropping readouts', () => {
+    const renderer = new TealchartRenderer(createMockCtx(),
+      { backgroundColor: '#111418', height: 180, width: 800 },
+      { bottom: 32, right: 76, top: 24 });
+    const layout = { timeAxisHeight: TIME_AXIS_HEIGHT,
+      panes: [{ id: 'main', type: 'main' as const, heightRatio: 1, yMin: 0, yMax: 100, fixedRange: false }] };
+    const viewport = { startTime: 0, endTime: 60_000, priceMin: 0, priceMax: 100 };
+    const priceLines = Array.from({ length: 30 }, (_, index) => ({
+      id: `order-${index}`, price: 50, type: 'order' as const, color: '#2196F3',
+      label: { primaryText: `${index}` }, lineStyle: 'dotted' as const,
+    }));
+    const bounds = renderer.computePriceLineLabelBoundsWithLayout(priceLines, viewport, layout);
+    const computedPanes = renderer.computePanesLayout(layout, 180);
+    const bars = makeBars(1);
+    const frame = { bars, computedPanes, viewport,
+      indicatorPaneInfo: { study: { overlay: true } },
+      labelBoundsByPane: new Map([['main', bounds]]),
+      plots: Array.from({ length: 8 }, (_, index) => ({ id: `plot-${index}`, scriptId: 'study',
+        type: 'plot', values: [50], color: '#fff' })) } as any;
+    const labels = renderer.computeYAxisLabelsForPreparedFrame(frame, 'main');
+    expect(labels.filter((label) => label.kind === 'indicator-output')).toHaveLength(0);
+    const visible = bounds.filter((bound) => !bound.axisTagHidden).sort((a, b) => a.adjustedY - b.adjustedY);
+    expect(visible.some((bound) => bound.label.primaryText.startsWith('+'))).toBe(true);
+    for (let index = 0; index < visible.length; index++) {
+      const bound = visible[index];
+      expect(bound.adjustedY - bound.height / 2).toBeGreaterThanOrEqual(24);
+      expect(bound.adjustedY + bound.height / 2).toBeLessThanOrEqual(computedPanes[0].bottom);
+      if (index) expect(bound.adjustedY - bound.height / 2).toBeGreaterThanOrEqual(
+        visible[index - 1].adjustedY + visible[index - 1].height / 2);
+    }
+    expect(bounds.filter((bound) => bound.axisTagCollapsedInto).length +
+      visible.filter((bound) => bound.type === 'order').length).toBe(30);
+  });
+
   it('de-overlaps overlay indicator output tags from precomputed order label bounds', () => {
     const renderer = new TealchartRenderer(
       createMockCtx(),
