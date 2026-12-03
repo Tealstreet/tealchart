@@ -108,6 +108,14 @@ export const Skia = {
         drawRect: vi.fn((rect: { x: number; y: number; width: number; height: number }, activePaint: typeof paint) => {
           rects.push({ ...rect, color: activePaint.setColor.mock.lastCall?.[0] });
         }),
+        drawLine: vi.fn(),
+        drawPath: vi.fn(),
+        drawPicture: vi.fn(),
+        drawRRect: vi.fn(),
+        drawText: vi.fn(),
+        restore: vi.fn(),
+        save: vi.fn(),
+        translate: vi.fn(),
       })),
       finishRecordingAsPicture: vi.fn(() => ({ rects })),
       dispose: vi.fn(),

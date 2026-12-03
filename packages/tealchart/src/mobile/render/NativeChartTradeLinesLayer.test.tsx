@@ -1,232 +1,169 @@
-import type { ReactElement, ReactNode } from 'react';
-import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
+import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
-import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
+
+import { useEffect } from 'react';
 
 import { matchFont } from '@shopify/react-native-skia';
-import { describe, expect, it } from 'vitest';
+import { render } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
-import { AnimatedBracketDragPreview } from './NativeBracketDragPreviewLayer';
+import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
-import { NativeChartTradeLinesLayerImpl } from './NativeChartTradeLinesLayer';
-import { AnimatedPriceLine } from './NativePriceLineLayer';
-import { AnimatedTradeLine } from './NativeTradeLineLayer';
+import { EMPTY_NATIVE_TRADE_LINE_SCENE } from './nativeTradeLineScene';
+
+const rendered: { name: string; props: Record<string, unknown> }[] = [];
+
+// Each child is stubbed: this pins what the layer routes where, not what they draw.
+const mounted: Record<string, unknown>[] = [];
+
+function stub(name: string) {
+  return (props: Record<string, unknown>) => {
+    rendered.push({ name, props });
+    useEffect(() => {
+      if (name === 'NativeTradeLinesPicture') mounted.push(props);
+    }, []);
+    return null;
+  };
+}
+
+vi.mock('./NativePriceLineLayer', () => ({ AnimatedPriceLine: stub('AnimatedPriceLine') }));
+vi.mock('./NativeTradeLineLayer', () => ({ NativeTradeLinesPicture: stub('NativeTradeLinesPicture') }));
+// As Reanimated: a shared value keeps its identity, and a reaction runs on every
+// change with the previous prepared value.
+vi.mock('react-native-reanimated', async (original) => {
+  const actual = await original<Record<string, unknown>>();
+  const { useRef } = await import('react');
+  return {
+    ...actual,
+    runOnJS: (callback: unknown) => callback,
+    useSharedValue: (value: unknown) => useRef({ value }).current,
+    useAnimatedReaction: (prepare: () => unknown, react: (next: unknown, previous: unknown) => void) => {
+      const previous = useRef<unknown>(null);
+      const next = prepare();
+      react(next, previous.current);
+      previous.current = next;
+    },
+  };
+});
+vi.mock('./NativeBracketDragPreviewLayer', () => ({ AnimatedBracketDragPreview: stub('AnimatedBracketDragPreview') }));
+
+const { NativeChartTradeLinesLayer, NativeChartTradeLinesLayerImpl } = await import('./NativeChartTradeLinesLayer');
 
 function shared<T>(value: T) {
   return { value };
 }
 
-function walkElements(node: ReactNode, visitor: (element: ReactElement) => void): void {
-  if (node === null || node === undefined || typeof node === 'boolean') return;
-  if (Array.isArray(node)) {
-    for (const child of node) walkElements(child, visitor);
-    return;
-  }
-  if (typeof node !== 'object' || !('props' in node)) return;
-
-  const element = node as ReactElement;
-  visitor(element);
-  walkElements(element.props.children as ReactNode, visitor);
-}
-
 const frame = createNativeChartFrameFromPanes({
-  dimensions: {
-    width: 390,
-    height: 420,
-    margins: { bottom: 32, left: 62, right: 76, top: 24 },
-  },
+  dimensions: { width: 390, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
   panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 63000, yMax: 64000 }],
 });
 
-const sharedViewport = {
-  startTime: shared(0),
-  endTime: shared(100),
-  priceMin: shared(63000),
-  priceMax: shared(64000),
-};
-
-function createGeometry(objectType: 'order' | 'position', objectId: string): NativeTradeLineGeometry {
-  return {
-    objectType,
-    objectId,
-    price: objectType === 'order' ? 63500 : 63777,
-    fitting: {
-      mode: 'full',
-      hiddenActionTypes: [],
-      hiddenSegmentIndexes: [],
-      truncatedSegmentIndexes: [],
-    },
-    priceLabelText: objectType === 'order' ? '63,500.0' : '63,777.0',
-    priceLabelTextX: 302,
-    labelX: 80,
-    labelWidth: 120,
-    leftLineStartX: 62,
-    leftLineEndX: 78,
-    rightLineStartX: 202,
-    rightLineEndX: 300,
-    priceLabelX: 302,
-    priceLabelWidth: 84,
-    segments: [],
-    buttons: [],
-    dragZone: null,
-    actionZones: [],
-  };
-}
+const orderDragState = { activeObjectId: shared(''), activePrice: shared(0) } as unknown as NativeOrderDragSharedValues;
+const bracketDragState = { activeObjectId: shared('') } as unknown as NativeBracketDragSharedValues;
+const extraPriceLines: NativeRenderablePriceLine[] = [
+  {
+    id: 'oracle',
+    price: 63800,
+    color: '#8b929f',
+    lineStyle: 'solid',
+    type: 'price',
+    label: { primaryText: '63,800' },
+    renderLineOnCanvas: true,
+    showAxisTag: true,
+  },
+];
+const tradeLineScene = shared(EMPTY_NATIVE_TRADE_LINE_SCENE);
+const props = {
+  axisFont: matchFont({ fontSize: 11 }),
+  bracketDragState,
+  extraPriceLines,
+  frame,
+  nowMs: shared(0),
+  orderDragState,
+  pricePrecision: 0.1,
+  resolvedPriceAxisTags: shared([]),
+  sharedViewport: {
+    startTime: shared(0),
+    endTime: shared(100),
+    priceMin: shared(63000),
+    priceMax: shared(64000),
+  },
+  smallFont: matchFont({ fontSize: 10 }),
+  textFont: matchFont({ fontSize: 11 }),
+  tradeLabelHeight: 18,
+  tradeLineScene,
+} as unknown as Parameters<typeof NativeChartTradeLinesLayer>[0];
 
 describe('NativeChartTradeLinesLayer', () => {
-  it('routes price, order, position, and bracket-preview layers in native z-order', () => {
-    const axisFont = matchFont({ fontSize: 11 });
-    const textFont = matchFont({ fontSize: 11 });
-    const smallFont = matchFont({ fontSize: 10 });
-    const orderDragState: NativeOrderDragSharedValues = {
-      activeObjectId: shared(''),
-      activePrice: shared(0),
-    };
-    const bracketDragState: NativeBracketDragSharedValues = {
-      activeObjectId: shared(''),
-      activeObjectType: shared(''),
-      activeBracketType: shared(''),
-      activePrice: shared(0),
-      activeEntryPrice: shared(0),
-      activeDragStartX: shared(0),
-      activeDragCurrentX: shared(0),
-      activeDragStartY: shared(0),
-      activeDragCurrentY: shared(0),
-      activePositionNotional: shared(0),
-      activePositionIsLong: shared(true),
-      activePartialPercent: shared(100),
-      activePartialEnabled: shared(false),
-      activeColor: shared(''),
-    };
-    const extraPriceLines: NativeRenderablePriceLine[] = [
-      {
-        id: 'oracle',
-        price: 63800,
-        color: '#8b929f',
-        lineStyle: 'solid',
-        type: 'price',
-        label: { primaryText: '63,800' },
-        renderLineOnCanvas: true,
-        showAxisTag: true,
-      },
-    ];
-    const orderLine = { id: 'generated-order', orderId: 'exchange-order', price: 63500 } as OrderLineRenderData;
-    const missingOrderLine = { id: 'missing-order', orderId: 'missing-order', price: 63400 } as OrderLineRenderData;
-    const positionLine = {
-      id: 'generated-position',
-      positionId: 'position-btc',
-      price: 63777,
-    } as PositionLineRenderData;
+  it('routes price lines, the trade-line picture and the bracket preview in native z-order', () => {
+    rendered.length = 0;
+    render(<NativeChartTradeLinesLayer {...props} />);
 
-    const resolvedPriceAxisTags = shared([]);
-    const layer = NativeChartTradeLinesLayerImpl({
-      axisFont,
-      bracketDragState,
-      extraPriceLines,
-      frame,
-      getOrderObjectId: (line) => line.orderId ?? line.id,
-      getPositionObjectId: (line) => line.positionId ?? line.id,
-      lineSnapshot: {
-        orderLines: [orderLine, missingOrderLine],
-        positionLines: [positionLine],
-      },
-      nowMs: shared(0),
-      orderDragState,
-      pricePrecision: 0.1,
-      resolvedPriceAxisTags,
-      sharedViewport,
-      smallFont,
-      textFont,
-      tradeLabelHeight: 18,
-      tradeLineGeometries: [createGeometry('order', 'exchange-order'), createGeometry('position', 'position-btc')],
-    });
-    const rendered: ReactElement[] = [];
-    walkElements(layer, (element) => {
-      if (
-        element.type === AnimatedPriceLine ||
-        element.type === AnimatedTradeLine ||
-        element.type === AnimatedBracketDragPreview
-      ) {
-        rendered.push(element);
-      }
-    });
-
-    expect(rendered).toHaveLength(4);
-    expect(rendered.map((element) => element.type)).toEqual([
-      AnimatedPriceLine,
-      AnimatedTradeLine,
-      AnimatedTradeLine,
-      AnimatedBracketDragPreview,
+    expect(rendered.map((entry) => entry.name)).toEqual([
+      'AnimatedPriceLine',
+      'NativeTradeLinesPicture',
+      'AnimatedBracketDragPreview',
     ]);
-    expect(rendered[0].props.line.id).toBe('oracle');
-    expect(rendered[0].props.resolvedPriceAxisTags).toBe(resolvedPriceAxisTags);
-    expect(rendered[1].props.geometry.objectId).toBe('exchange-order');
-    expect(rendered[1].props.dragState).toBe(orderDragState);
-    expect(rendered[2].props.geometry.objectId).toBe('position-btc');
-    expect(rendered[2].props.dragState).toBeUndefined();
-    expect(rendered[3].props.dragState).toBe(bracketDragState);
+    const picture = rendered[1].props;
+    expect(picture.scene).toBe(tradeLineScene);
+    expect(picture.orderDragState).toBe(orderDragState);
+    expect(picture.held).toBeNull();
+    expect(rendered[2].props.dragState).toBe(bracketDragState);
   });
 
-  it('draws trade lines in promoted geometry order', () => {
-    const axisFont = matchFont({ fontSize: 11 });
-    const textFont = matchFont({ fontSize: 11 });
-    const smallFont = matchFont({ fontSize: 10 });
-    const orderDragState: NativeOrderDragSharedValues = {
-      activeObjectId: shared(''),
-      activePrice: shared(0),
-    };
-    const bracketDragState: NativeBracketDragSharedValues = {
-      activeObjectId: shared(''),
-      activeObjectType: shared(''),
-      activeBracketType: shared(''),
-      activePrice: shared(0),
-      activeEntryPrice: shared(0),
-      activeDragStartX: shared(0),
-      activeDragCurrentX: shared(0),
-      activeDragStartY: shared(0),
-      activeDragCurrentY: shared(0),
-      activePositionNotional: shared(0),
-      activePositionIsLong: shared(true),
-      activePartialPercent: shared(100),
-      activePartialEnabled: shared(false),
-      activeColor: shared(''),
-    };
-    const orderLine = { id: 'generated-order', orderId: 'exchange-order', price: 63500 } as OrderLineRenderData;
-    const positionLine = {
-      id: 'generated-position',
-      positionId: 'position-btc',
-      price: 63777,
-    } as PositionLineRenderData;
-
-    const layer = NativeChartTradeLinesLayerImpl({
-      axisFont,
-      bracketDragState,
-      extraPriceLines: [],
-      frame,
-      getOrderObjectId: (line) => line.orderId ?? line.id,
-      getPositionObjectId: (line) => line.positionId ?? line.id,
-      lineSnapshot: {
-        orderLines: [orderLine],
-        positionLines: [positionLine],
-      },
-      nowMs: shared(0),
-      orderDragState,
-      pricePrecision: 0.1,
-      resolvedPriceAxisTags: shared([]),
-      sharedViewport,
-      smallFont,
-      textFont,
-      tradeLabelHeight: 18,
-      tradeLineGeometries: [createGeometry('position', 'position-btc'), createGeometry('order', 'exchange-order')],
+  it('re-mounts the picture for every held layout and scene, so none is drawn a propagation late', () => {
+    const heldLayout = (priceMin: number): NativeTradeLabelLayout => ({
+      axisTags: [],
+      staticPriceScale: { top: 24, height: 364, priceMin, priceMax: 64000 },
     });
-    const rendered: ReactElement[] = [];
-    walkElements(layer, (element) => {
-      if (element.type === AnimatedTradeLine) {
-        rendered.push(element);
-      }
-    });
+    const first = heldLayout(63000);
+    const second = heldLayout(62900);
+    const scene = { lines: [] };
+    const nextScene = { lines: [] };
+    mounted.length = 0;
+    const { rerender } = render(<NativeChartTradeLinesLayer {...props} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} heldTradeLineScene={scene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} heldTradeLineScene={scene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={second} heldTradeLineScene={scene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={second} heldTradeLineScene={nextScene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} />);
 
-    expect(rendered.map((element) => element.props.geometry.objectId)).toEqual(['position-btc', 'exchange-order']);
+    expect(mounted.map((entry) => entry.held)).toEqual([
+      null,
+      { layout: first, scene },
+      { layout: second, scene },
+      { layout: second, scene: nextScene },
+      null,
+    ]);
+  });
+
+  it('reports the widest price a drag reached once, when the drag ends', () => {
+    const onDragPriceLabelWidth = vi.fn();
+    const drag = { activeObjectId: shared('o'), activePrice: shared(63_500) };
+    const sceneWithOrder = shared({ lines: [{ objectType: 'order', objectId: 'o' }] });
+    const layer = (price: number, objectId: string) => {
+      drag.activePrice.value = price;
+      drag.activeObjectId.value = objectId;
+      return (
+        <NativeChartTradeLinesLayerImpl
+          {...props}
+          onDragPriceLabelWidth={onDragPriceLabelWidth}
+          orderDragState={drag as unknown as NativeOrderDragSharedValues}
+          tradeLineScene={sceneWithOrder as never}
+        />
+      );
+    };
+    const { rerender } = render(layer(63_500, 'o'));
+    rerender(layer(163_500, 'o'));
+    rerender(layer(63_600, 'o'));
+    expect(onDragPriceLabelWidth).not.toHaveBeenCalled();
+
+    rerender(layer(63_600, ''));
+    // '163,500.0': nine characters at the mock font's 7 px digit, plus the tag padding.
+    expect(onDragPriceLabelWidth).toHaveBeenCalledExactlyOnceWith(
+      'o',
+      9 * 7 + NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X * 2,
+    );
   });
 });

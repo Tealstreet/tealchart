@@ -1832,6 +1832,35 @@ renders replaces the published tail so an older one cannot override the commit.
 Extending the tail to another plot type means making its worklets read the tail
 first; until then `diffNativeIndicatorPlotTail` must keep refusing it.
 
+## Trade lines on native never re-render the canvas (TEAL-279)
+
+A `<Canvas>` re-records its whole scene graph whenever it renders with a new
+children element - twice: once on `resetAfterCommit`, once more in
+`SkiaSGRoot.render` - and each shared value bound to a Skia prop is read back
+from JS during that record with a synchronous UI-runtime call. Order lines used
+to be React props with about twenty derived values each, so one order change
+cost a full chart re-record plus 44 synchronous reads per resting line
+(~110 ms + 11 ms per order on a dev build).
+
+Now `SkiaTealchart` builds a plain `NativeTradeLineScene` and writes it to one
+shared value in a layout effect. `NativeTradeLinesPicture` re-records each line's
+label and tag on the UI thread when the scene changes, and each frame only
+translates them (`nativeTradeLinePainter.ts`). The canvas itself is
+`NativeChartCanvas`, memoised with everything in it, so an owner render whose
+canvas props did not change records nothing. Keep it that way:
+
+- **Line data never reaches the canvas as a prop.** `nativeTradeLineCanvasRender.test.tsx`
+  mounts the real chart and fails if a price, quantity or text change renders it.
+  Bracket price lines still are props, so `nativePriceLines` hands back the previous
+  list when nothing in it moved.
+- **Every canvas prop must keep its identity across owner renders**, including the
+  pane-divider `overlay` element, which is memoised for that reason.
+- `nativeTradeLineRedraw.test.tsx` drives react-native-skia's own reconciler with a
+  recorder that counts shared-value reads; `TEAL_279_BENCH=1` prints the table.
+- A held projection passes the layout and the scene as plain props, and each pair
+  re-mounts the picture (`key`), so its first picture is computed
+  in the render that switches branch and lands on that commit.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
 import { NativeChartCanvasLayersImpl } from './NativeChartCanvasLayers';
+import { EMPTY_NATIVE_TRADE_LINE_SCENE } from './nativeTradeLineScene';
 import { NativeChartChromeLayer } from './NativeChartChromeLayer';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { NativeChartPrimitiveLayer } from './NativeChartPrimitiveLayer';
@@ -74,8 +75,6 @@ describe('NativeChartCanvasLayers', () => {
       },
       extraPriceLines: [],
       frame,
-      getOrderObjectId: (line) => line.id,
-      getPositionObjectId: (line) => line.id,
       gridColor: '#222831',
       hasDataViewport,
       hasContextMenu: false,
@@ -83,7 +82,6 @@ describe('NativeChartCanvasLayers', () => {
       indicatorPaneInfo: {},
       indicatorPlots: [],
       indicatorTotalBarCount: 0,
-      lineSnapshot: { orderLines: [], positionLines: [] },
       options: { upColor: '#12c48b', downColor: '#f04465' } as RenderOptions,
       plotOpacity: 1,
       orderDragState: {
@@ -99,13 +97,12 @@ describe('NativeChartCanvasLayers', () => {
       pricePrecision: 0.1,
       nowMs: shared(0),
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
       sharedViewport,
       smallFont,
       textColor: '#f0f3fa',
       textFont,
       tradeLabelHeight: 18,
-      tradeLineGeometries: [],
+      tradeLineScene: shared(EMPTY_NATIVE_TRADE_LINE_SCENE),
       userDrawingDraftAnchors: [],
       userDrawingRenderEntries: [],
       visibleBars: [],
