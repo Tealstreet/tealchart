@@ -64,7 +64,7 @@ export function computeProjectedPriceLineLabelBounds(
       bracketsEditable: line.bracketsEditable,
       bracketOf: line.bracketOf,
       actionState: line.actionState,
-      targetPaneId: line.targetPaneId,
+      targetPaneId: targetPane.id,
       // Trading object identity for OEMS callbacks
       orderId: line.orderId,
       positionId: line.positionId,
@@ -93,7 +93,7 @@ export function computeProjectedPriceLineLabelBounds(
     const targetPane = computedPanes.find((p) => p.id === targetPaneId) || mainPane;
     const paneTop = targetPane.type === 'main' ? (projection.mainPaneTop ?? mainPane.top) : targetPane.top;
     if (paneBounds.some(isTradeAxisTag)) {
-      layoutTradeAxisTags(paneBounds, paneTop, targetPane.bottom, [], targetPane.top);
+      layoutTradeAxisTags(paneBounds, paneTop, targetPane.bottom, [], targetPane.top, targetPane.id);
     } else {
       resolveLabelCollisionsWithinBounds(paneBounds, paneTop, targetPane.bottom);
     }

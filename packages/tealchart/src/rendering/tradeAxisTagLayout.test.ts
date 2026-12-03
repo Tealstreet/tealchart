@@ -88,7 +88,9 @@ describe('web trade axis layout', () => {
       { id: 'readout-top', originalY: 30, height: 12, role: 'readout' },
       { id: 'readout-bottom', originalY: 160, height: 12, role: 'readout' },
     ]);
-    expect(resolved.filter((bound) => bound.id.startsWith('readout')).every((bound) => bound.hidden)).toBe(true);
+    const readouts = resolved.filter((bound) => bound.id.startsWith('readout'));
+    expect(readouts).toHaveLength(2);
+    expect(readouts.every((bound) => bound.hidden)).toBe(true);
     expect(bounds.filter((bound) => bound.axisTagOverflowCount !== undefined)).toHaveLength(2);
     for (const [id, price, originalY] of originals) {
       const bound = bounds.find((bound) => bound.lineId === id)!;
@@ -120,7 +122,71 @@ describe('web trade axis layout', () => {
       })),
     );
     expect(bounds.every((bound) => !bound.axisTagHidden && bound.axisTagOverflowCount === undefined)).toBe(true);
-    expect(resolved.filter((bound) => bound.id.startsWith('readout')).every((bound) => bound.hidden)).toBe(true);
+    const readouts = resolved.filter((bound) => bound.id.startsWith('readout'));
+    expect(readouts).toHaveLength(5);
+    expect(readouts.every((bound) => bound.hidden)).toBe(true);
     expect(bounds.map((bound) => bound.adjustedY)).toEqual([8.5, 25.5, 42.5, 59.5, 76.5]);
+  });
+  it('scopes overflow membership to the resolved pane, including fallback pane IDs', () => {
+    const panes = [
+      {
+        id: 'main',
+        type: 'main' as const,
+        heightRatio: 0.5,
+        yMin: 0,
+        yMax: 100,
+        fixedRange: false,
+        top: 0,
+        bottom: 60,
+        height: 60,
+      },
+      {
+        id: 'study',
+        type: 'indicator' as const,
+        heightRatio: 0.5,
+        yMin: 0,
+        yMax: 100,
+        fixedRange: false,
+        top: 60,
+        bottom: 120,
+        height: 60,
+      },
+    ];
+    const lines = ['main', 'study', 'missing'].flatMap((targetPaneId) =>
+      Array.from({ length: 8 }, (_, index) => ({
+        id: `${targetPaneId}-${index}`,
+        price: 50,
+        type: 'order' as const,
+        targetPaneId,
+        color: '#fff',
+        label: { primaryText: `${index}` },
+        lineStyle: 'solid' as const,
+      })),
+    );
+    const bounds = computeProjectedPriceLineLabelBounds(
+      lines,
+      {
+        panes,
+        priceToY: (_price, pane) => pane.top + 30,
+      },
+      { font: () => '11px Arial', width: () => 80, height: () => 17 },
+    );
+    const triggers = bounds.filter((bound) => bound.axisTagOverflowCount !== undefined);
+    expect(triggers).toHaveLength(2);
+    expect(new Set(triggers.map((bound) => bound.lineId)).size).toBe(2);
+    for (const trigger of triggers) {
+      const members = bounds.filter((bound) => bound.axisTagCollapsedInto === trigger.lineId);
+      expect(members).toHaveLength(trigger.axisTagOverflowCount!);
+      expect(members.every((member) => member.targetPaneId === trigger.targetPaneId)).toBe(true);
+      expect(trigger.targetPaneId).toBe(trigger.lineId.includes('study') ? 'study' : 'main');
+    }
+    const originalIds = triggers.map((bound) => bound.lineId).sort();
+    for (const pane of panes) {
+      const paneBounds = bounds.filter((bound) => bound.targetPaneId === pane.id);
+      layoutTradeAxisTags(paneBounds, pane.top, pane.bottom, [], pane.top, pane.id);
+      expect(
+        paneBounds.filter((bound) => bound.axisTagOverflowCount !== undefined).map((bound) => bound.lineId),
+      ).toEqual(originalIds.filter((id) => id.includes(pane.id)));
+    }
   });
 });
