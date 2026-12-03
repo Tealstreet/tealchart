@@ -1,4 +1,4 @@
-import type { OemsActionSettlement } from '../../interaction/oemsActionManager';
+import type { OemsActionFailure, OemsActionSettlement } from '../../interaction/oemsActionManager';
 import type { TealchartApi } from '../../TealchartApi';
 import type { ExecutionLineRenderData, OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../utils/tradeLineLayout';
@@ -179,6 +179,8 @@ export interface NativeOemsLineRuntimeInput {
   bracketDragInteractionState: NativeBracketDragInteractionState;
   chartApi: TealchartApi;
   forceUpdate: () => void;
+  /** A refused or failed line action the chart caught before the host could report it (TEAL-232). */
+  onOemsActionFailed?: (failure: OemsActionFailure) => void;
   orderDragState: NativeOrderDragInteractionState;
   pricePrecision: number;
 }
@@ -215,6 +217,7 @@ export function useNativeOemsLineRuntime({
   bracketDragInteractionState,
   chartApi,
   forceUpdate,
+  onOemsActionFailed,
   orderDragState,
   pricePrecision,
 }: NativeOemsLineRuntimeInput): NativeOemsLineRuntime {
@@ -227,11 +230,20 @@ export function useNativeOemsLineRuntime({
   const onOemsActionSettledRef = useRef<
     ((settlement: OemsActionSettlement<NativeOemsTradingLineState>) => void) | null
   >(null);
+  // Held only while committed: neither a suspended render nor an unmounted chart hears a failure.
+  const onOemsActionFailedRef = useRef<typeof onOemsActionFailed>(undefined);
+  useLayoutEffect(() => {
+    onOemsActionFailedRef.current = onOemsActionFailed;
+    return () => {
+      onOemsActionFailedRef.current = undefined;
+    };
+  }, [onOemsActionFailed]);
   if (!oemsActionsRef.current) {
     oemsActionsRef.current = new OemsActionManager<NativeOemsTradingLineState>({
       priceTolerance: () => pricePrecisionRef.current,
       onChange: forceUpdate,
       onSettle: (settlement) => onOemsActionSettledRef.current?.(settlement),
+      onActionFailed: (failure) => onOemsActionFailedRef.current?.(failure),
     });
   }
   const oemsActions = oemsActionsRef.current;

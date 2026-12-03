@@ -21,6 +21,7 @@ import type {
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
+import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
 import type { NativeAnalysisSelectorHandle } from './mobile/render/NativeAnalysisSelectorOverlay';
@@ -288,6 +289,12 @@ export interface SkiaTealchartProps {
    * long-press on no menu line never calls it.
    */
   onOrderLineContextMenuOpen?: (orderLineId: string) => void;
+  /**
+   * Called when the chart refuses an order or position line action, or a line callback throws
+   * synchronously: failures only the chart saw, which the host shows the trader (TEAL-232).
+   * A callback's own `false` or rejected promise is the host's answer and is not reported here.
+   */
+  onOemsActionFailed?: (failure: OemsActionFailure) => void;
   onViewportChange?: (viewport: Viewport) => void;
   onIntervalChange?: (interval: string) => void;
   onSymbolClick?: () => void;
@@ -337,6 +344,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     renderContextMenu,
     onContextMenuClose,
     onOrderLineContextMenuOpen,
+    onOemsActionFailed,
     onViewportChange,
     onIntervalChange,
     onSymbolClick,
@@ -1944,6 +1952,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     bracketDragInteractionState,
     chartApi,
     forceUpdate,
+    onOemsActionFailed,
     orderDragState,
     pricePrecision: nativePricePrecision,
   });

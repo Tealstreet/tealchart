@@ -1580,6 +1580,18 @@ check this need derived values that update a frame late, as Reanimated's do:
 `nativeStackedTradeLabelTouch.test.tsx` models that, and the package mock, which
 recomputes on every read, hides the bug.
 
+**A failure only the chart saw goes to the host's `onOemsActionFailed`
+(TEAL-232).** `OemsActionManager`'s `onActionFailed` reports a callback that threw
+synchronously (`threw`, with its error) and a refusal chart code raises by
+throwing `OemsActionRefusedError` inside the callback (`refused`: the chart called
+no further host callback; the async `onMoving` above is the one today). Neither
+proves nothing was sent: that `onMoving` already ran, and may have started work.
+A callback's `false`, rejection, a conflicting pending action and a timeout are
+not reported: the host answered those itself, or nothing failed. `SkiaTealchart`
+passes the prop through `useNativeOemsLineRuntime`, whose ref holds it only
+from a layout effect until cleanup: neither a suspended render's listener nor an
+unmounted chart's hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
+
 ## Frame timing on native
 
 Two bugs lived here, and both are invisible on web because the browser's

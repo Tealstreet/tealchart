@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createOemsStateEquals, OemsActionManager } from './oemsActionManager';
+import { createOemsStateEquals, OemsActionManager, OemsActionRefusedError } from './oemsActionManager';
 
 describe('createOemsStateEquals', () => {
   // We send the price the user dragged to; the exchange rounds it to its own
@@ -164,5 +164,100 @@ describe('OemsActionManager removal ownership', () => {
     expect(second.accepted).toBe(false);
     expect(second.reason).toBe('conflicting-action');
     expect(submitted).toHaveBeenCalledTimes(1);
+  });
+});
+
+// TEAL-232: a failure only the chart saw reached nobody. The line snapped back and the trader
+// was given no reason. The host hears of it through `onActionFailed`; what the host's own
+// callback reports (`false`, a rejection) stays the host's to show.
+describe('OemsActionManager failure channel', () => {
+  const start = (manager: OemsActionManager, callback: () => unknown) =>
+    manager.startAction({
+      objectType: 'order',
+      objectId: 'order-1',
+      kind: 'orderCancel',
+      originalState: { visible: true },
+      confirmsRemoved: true,
+      callback: callback as () => undefined,
+    });
+
+  it('reports a host callback that throws, with its error', () => {
+    const onActionFailed = vi.fn();
+    const manager = new OemsActionManager({ onActionFailed });
+    const error = new Error('Order not found');
+
+    const result = start(manager, () => {
+      throw error;
+    });
+
+    expect(result).toMatchObject({ accepted: false, reason: 'callback-failed', error });
+    expect(onActionFailed).toHaveBeenCalledExactlyOnceWith({
+      objectType: 'order',
+      objectId: 'order-1',
+      kind: 'orderCancel',
+      reason: 'threw',
+      error,
+    });
+    manager.dispose();
+  });
+
+  it('reports a chart refusal as refused, not as a host failure', () => {
+    const onActionFailed = vi.fn();
+    const manager = new OemsActionManager({ onActionFailed });
+    const error = new OemsActionRefusedError('refused');
+
+    start(manager, () => {
+      throw error;
+    });
+
+    expect(onActionFailed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'refused', error }));
+    manager.dispose();
+  });
+
+  it('leaves a host refusal and a host rejection to the host', async () => {
+    const onActionFailed = vi.fn();
+    const onSettle = vi.fn();
+    const manager = new OemsActionManager({ onActionFailed, onSettle });
+
+    start(manager, () => false);
+    start(manager, () => Promise.reject(new Error('venue said no')));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onSettle).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }));
+    expect(onActionFailed).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('reports nothing for an action refused because another holds the object', () => {
+    const onActionFailed = vi.fn();
+    const manager = new OemsActionManager({ onActionFailed });
+    start(manager, () => new Promise(() => {}));
+
+    const second = start(manager, () => {
+      throw new Error('never called');
+    });
+
+    expect(second.reason).toBe('conflicting-action');
+    expect(onActionFailed).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('keeps the refusal intact when the failure listener itself throws', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const manager = new OemsActionManager({
+      onActionFailed: () => {
+        throw new Error('listener broke');
+      },
+    });
+
+    const result = start(manager, () => {
+      throw new Error('host broke');
+    });
+
+    expect(result).toMatchObject({ accepted: false, completedSynchronously: true, reason: 'callback-failed' });
+    expect(manager.getAction('order', 'order-1')).toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    manager.dispose();
   });
 });

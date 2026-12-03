@@ -82,6 +82,7 @@ export type { BuiltinIndicator } from './indicators';
 // React Native Skia component
 export { SkiaTealchart } from './SkiaTealchart';
 export type { SkiaTealchartHandle, SkiaTealchartProps } from './SkiaTealchart';
+export type { OemsActionFailure } from './interaction/oemsActionManager';
 // Loading placeholder: the native chart shows it during its own first load, and
 // a host can show the same one before the chart mounts.
 export { NativeTealchartLoader } from './loader/NativeTealchartLoader';

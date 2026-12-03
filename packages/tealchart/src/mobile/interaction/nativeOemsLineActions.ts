@@ -4,7 +4,7 @@ import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../ut
 import type { NativeTradeLineBracketType } from './nativeOemsDragState';
 import type { NativeOemsTradingLineState } from './nativeOemsLineState';
 
-import { isPromiseLike } from '../../interaction/oemsActionManager';
+import { isPromiseLike, OemsActionRefusedError } from '../../interaction/oemsActionManager';
 import { getNativeOrderObjectId, getNativePositionObjectId } from '../utils/tradeLineLayout';
 import {
   getNativeOrderLineState,
@@ -46,9 +46,9 @@ export function startNativeOrderMoveAction({
       ...originalState,
       price: nextPrice,
     },
-    // onMoving is the host's cue that an onMove follows (TEAL-211): sent only from the admitted
-    // action, so a refused or abandoned move leaves no amend intent behind. It is synchronous, as
-    // TradingView's is: an amend deferred behind a promise could outlive its reservation or line.
+    // onMoving cues the onMove that follows (TEAL-211), sent only from the admitted action, so a
+    // refused or abandoned move leaves no amend intent. It must be synchronous, as TradingView's is:
+    // a deferred amend could outlive its reservation or line. Refusals reach onActionFailed (TEAL-232).
     callback: () => {
       const moving = order.callbacks?.onMoving?.(nextPrice);
       if (isPromiseLike(moving)) {
@@ -56,7 +56,7 @@ export function startNativeOrderMoveAction({
         Promise.resolve(moving).then(undefined, (error: unknown) => {
           console.warn('[tealchart] The refused move\'s onMoving rejected:', error);
         });
-        return false;
+        throw new OemsActionRefusedError('onMoving returned a promise; it must be synchronous.');
       }
       return order.callbacks?.onMove?.(nextPrice);
     },
