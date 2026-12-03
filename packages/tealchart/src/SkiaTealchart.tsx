@@ -194,6 +194,7 @@ import {
   pruneNativePaneHeightOverrides,
 } from './mobile/utils/nativePaneLayoutOverrides';
 import { createNativePriceAxisLaneWidth } from './mobile/utils/nativePriceAxisLane';
+import { getNativePriceLineTagId } from './mobile/utils/priceAxisTagSources';
 import {
   createNativeUserDrawingCoordinateSpaces,
   resolveNativeUserDrawingInputPoint,
@@ -2157,19 +2158,38 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   // hold. Picking one selects it, which draws its label on top for its own ✕ and drag.
   const latestTradeLineSceneRef = useRef(tradeLineScene);
   latestTradeLineSceneRef.current = tradeLineScene;
+  const latestNativePriceLinesRef = useRef(nativePriceLines);
+  latestNativePriceLinesRef.current = nativePriceLines;
   const handleNativeTradeAxisTagOverflowTap = useCallback(
     (tagIds: string[], anchorX: number, anchorY: number) => {
       const lines = latestTradeLineSceneRef.current.lines;
+      const labelOf = (line: (typeof lines)[number]) =>
+        line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
       const items: ContextMenuItem[] = [];
       for (const tagId of tagIds) {
         const line = lines.find((candidate) => candidate.tagId === tagId);
-        if (!line) continue;
-        const { objectId, objectType } = line;
-        const text = line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
+        if (line) {
+          const { objectId, objectType } = line;
+          items.push({
+            position: 'top',
+            text: `${labelOf(line)} · ${line.priceLabelText}`,
+            click: () => handleNativeSelectTradeLine(objectType, objectId),
+          });
+          continue;
+        }
+        // A collapsed TP/SL tag: its row selects the order or position it belongs to.
+        const bracketLine = latestNativePriceLinesRef.current.find(
+          (candidate) => getNativePriceLineTagId(candidate.id) === tagId,
+        );
+        const bracket = bracketLine?.nativeBracketRef;
+        if (!bracketLine || !bracket) continue;
+        const owner = lines.find(
+          (candidate) => candidate.objectType === bracket.objectType && candidate.objectId === bracket.objectId,
+        );
         items.push({
           position: 'top',
-          text: `${text} · ${line.priceLabelText}`,
-          click: () => handleNativeSelectTradeLine(objectType, objectId),
+          text: `${bracket.bracketType.toUpperCase()}${owner ? ` of ${labelOf(owner)}` : ''} · ${bracketLine.label.primaryText}`,
+          click: () => handleNativeSelectTradeLine(bracket.objectType, bracket.objectId),
         });
       }
       if (items.length === 0) return;

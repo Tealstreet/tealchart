@@ -34,8 +34,10 @@ export interface NativePriceAxisTagCollisionSource {
   height: number;
   priority?: number;
   fixed?: boolean;
-  /** Trade tags are guaranteed a place on the canvas; readouts give way first. */
+  /** Trade tags (orders, positions and their TP/SL) are guaranteed a place on the canvas; readouts give way first. */
   role?: 'trade' | 'readout';
+  /** A TP/SL tag's order or position tag: the order its "+N" picker row selects. */
+  ownerTagId?: string;
 }
 
 export interface NativeResolvedPriceAxisTag {
@@ -48,6 +50,8 @@ export interface NativeResolvedPriceAxisTag {
   hidden?: true;
   /** A trade tag collapsed into the "+N" tag with this id. */
   collapsedInto?: string;
+  /** Carried from the source for a collapsed TP/SL tag. */
+  ownerTagId?: string;
   /** Set on a "+N" tag: how many trade tags it collapses. */
   overflowCount?: number;
 }
@@ -512,13 +516,14 @@ function packNativeTradeAxisTagRun(
       height: tag.height,
       hidden: true,
       collapsedInto: overflowId,
+      ...(tag.ownerTagId !== undefined ? { ownerTagId: tag.ownerTagId } : {}),
     });
   }
   return resolved;
 }
 
 /**
- * The axis-tag stack, with every trade tag (order, position, liquidation, alert) kept on
+ * The axis-tag stack, with every trade tag (order, position, liquidation, alert, TP/SL) kept on
  * the canvas so each stays a way to its order however its label is covered (TEAL-272).
  *
  * The ordinary stack lets an overflowing run leave the canvas. When that would take a

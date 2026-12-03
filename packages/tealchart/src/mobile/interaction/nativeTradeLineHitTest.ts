@@ -180,7 +180,8 @@ export function getNativePriceAxisSourceCenterY({
 
 function getNativePriceAxisTagSourceRole(source: NativePriceAxisTagSource): 'trade' | 'readout' | undefined {
   'worklet';
-  if (source.sourceType === 'order' || source.sourceType === 'position') return 'trade';
+  // An order's TP/SL tag is an order tag too: it is never dropped, only collapsed into "+N".
+  if (source.sourceType === 'order' || source.sourceType === 'position' || source.bracketRef) return 'trade';
   if (source.sourceType === 'indicatorOutput') return 'readout';
   return undefined;
 }
@@ -242,6 +243,9 @@ export function resolveNativePriceAxisTagCenters({
       priority: source.priority,
       fixed: source.fixed,
       role: getNativePriceAxisTagSourceRole(source),
+      ownerTagId: source.bracketRef
+        ? getNativeTradeLineTagId(source.bracketRef.objectType, source.bracketRef.objectId)
+        : undefined,
     });
   }
 
@@ -277,6 +281,9 @@ export function resolveHeldNativePriceAxisTagCenters({
       priority: source.priority,
       fixed: source.fixed,
       role: getNativePriceAxisTagSourceRole(source),
+      ownerTagId: source.bracketRef
+        ? getNativeTradeLineTagId(source.bracketRef.objectType, source.bracketRef.objectId)
+        : undefined,
     });
   }
   return resolveNativePriceAxisTagStackKeepingTradeTags(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));

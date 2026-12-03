@@ -190,8 +190,10 @@ export function resolveNativeTradeAxisTagOverflows(
     let width = 0;
     for (let tagIndex = 0; tagIndex < axisTags.length; tagIndex += 1) {
       if (axisTags[tagIndex].collapsedInto !== overflow.id) continue;
+      // A collapsed TP/SL tag is sized and coloured from its order's tag.
+      const lineTagId = axisTags[tagIndex].ownerTagId ?? axisTags[tagIndex].id;
       for (const candidate of scene.lines) {
-        if (candidate.tagId !== axisTags[tagIndex].id) continue;
+        if (candidate.tagId !== lineTagId) continue;
         const tagWidth = held ? candidate.priceLabelWidth : candidate.liveTagWidth;
         if (line === null) {
           line = candidate;
