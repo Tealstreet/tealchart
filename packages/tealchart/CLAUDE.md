@@ -291,6 +291,14 @@ native floating Modal. Titles label its rows and accessible status values. Nativ
 `scalesProperties.showStudyPlotLabels` through the shared render option; the
 default is false, and enabled titles participate in tag width measurement.
 
+Native legend live bars and plot results feed value-only external-store selectors
+(TEAL-284). Ticks never put raw bars/plots into the legend runtime's React state;
+only changed formatted OHLC/readout text or colors render their value groups.
+The latest raw publication remains available when the crosshair moves or the
+Data Window opens. A new committed plot array retires its previous live results;
+metadata, action controls and layout still follow committed props. Keep the
+full-legend render-count and displayed-output parity tests when changing this path.
+
 **Pine title labels (web):** The Scales setting “Indicator Name Label” persists
 as the canonical boolean `scalesProperties.showStudyPlotLabels`. It prepends
 authored output titles to numeric price tags and participates in normal axis

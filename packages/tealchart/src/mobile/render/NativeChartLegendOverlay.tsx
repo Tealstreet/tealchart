@@ -9,6 +9,7 @@ import type { NativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeLiveTailBar } from './nativeLiveTail';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
+import type { NativeLegendLiveSource } from './useNativeLegendLiveValue';
 
 import React from 'react';
 
@@ -42,6 +43,7 @@ import { NativeFloatingOverlay } from './NativeFloatingOverlay';
 import { NativeIndicatorStyleOverlay } from './NativeIndicatorStyleOverlay';
 import { isNativeMainPaneVisible } from './nativeSharedViewport';
 import { NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER, useNativeFontScale } from './nativeTextScaling';
+import { useNativeLegendLiveSource, useNativeLegendLiveValue } from './useNativeLegendLiveValue';
 
 export interface NativeLegendIndicator {
   id: string;
@@ -151,6 +153,7 @@ function isOverlayLegendIndicator(
 }
 
 interface NativeIndicatorLegendRowProps {
+  liveValues?: React.ReactNode;
   actionKeyPrefix: string;
   indicator: NativeLegendIndicator;
   mutedTextColor: string;
@@ -255,6 +258,7 @@ export function resolveNativeLegendActionTargets({
 }
 
 function renderNativeIndicatorLegendRow({
+  liveValues,
   actionKeyPrefix,
   indicator,
   mutedTextColor,
@@ -301,18 +305,7 @@ function renderNativeIndicatorLegendRow({
           </Text>
         ) : null}
       </View>
-      {readouts
-        .filter((readout) => readout.statusLine)
-        .map((readout) => (
-          <Text
-            maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
-            key={readout.plotId}
-            accessibilityLabel={`${readout.title}: ${readout.values.join(' · ')}`}
-            style={[styles.ohlcValue, { color: readout.color, marginRight: 4 }]}
-          >
-            {readout.values.join(' · ')}
-          </Text>
-        ))}
+      {liveValues ?? renderNativeStatusReadouts(readouts)}
       {onOpenStyle && editable ? (
         <Pressable
           accessibilityLabel={`Edit ${name} Style`}
@@ -471,7 +464,179 @@ function resolveNativeLegendActionOrigins({
   return origins;
 }
 
+type NativeOhlcProps = Pick<
+  NativeChartLegendOverlayProps,
+  'bars' | 'sourceIndex' | 'liveMarket' | 'liveTailBar' | 'pricePrecision' | 'downColor' | 'upColor'
+>;
+
+function resolveNativeOhlc({
+  bars,
+  sourceIndex,
+  liveMarket,
+  liveTailBar,
+  pricePrecision,
+  downColor,
+  upColor,
+}: NativeOhlcProps) {
+  const selectedIndex = sourceIndex ?? bars.length - 1;
+  const selectedBar = bars[selectedIndex] ?? null;
+  const latestBar =
+    selectedBar &&
+    selectedIndex === bars.length - 1 &&
+    liveTailBar &&
+    liveMarket &&
+    liveTailBar.market === liveMarket &&
+    liveTailBar.time === selectedBar.time
+      ? { ...selectedBar, ...liveTailBar }
+      : selectedBar;
+  const previousBar = bars[selectedIndex - 1] ?? null;
+  const change = latestBar && previousBar ? latestBar.close - previousBar.close : 0;
+  const valueColor = change < 0 ? downColor : upColor;
+  const ohlcItems: Array<readonly [string, string]> = latestBar
+    ? ([
+        ['O', formatNativeLegendPrice(latestBar.open, pricePrecision)],
+        ['H', formatNativeLegendPrice(latestBar.high, pricePrecision)],
+        ['L', formatNativeLegendPrice(latestBar.low, pricePrecision)],
+        ['C', formatNativeLegendPrice(latestBar.close, pricePrecision)],
+      ] as const)
+    : [];
+  return { valueColor, ohlcItems };
+}
+
+function renderNativeOhlc({ valueColor, ohlcItems }: ReturnType<typeof resolveNativeOhlc>, mutedTextColor: string) {
+  return (
+    ohlcItems.length > 0 && (
+      <View pointerEvents="none" style={styles.ohlcRow}>
+        {ohlcItems.map(([label, value]) => (
+          <View key={label} style={styles.ohlcItem}>
+            <Text
+              maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
+              style={[styles.ohlcLabel, { color: mutedTextColor }]}
+            >
+              {label}
+            </Text>
+            <Text
+              maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
+              style={[styles.ohlcValue, { color: valueColor }]}
+            >
+              {value}
+            </Text>
+          </View>
+        ))}
+      </View>
+    )
+  );
+}
+
+function equalNativeOhlc(left: ReturnType<typeof resolveNativeOhlc>, right: ReturnType<typeof resolveNativeOhlc>) {
+  return (
+    left.valueColor === right.valueColor &&
+    left.ohlcItems.length === right.ohlcItems.length &&
+    left.ohlcItems.every((item, index) => item[1] === right.ohlcItems[index][1])
+  );
+}
+
+function NativeLegendLiveOhlc({
+  source,
+  mutedTextColor,
+  ...props
+}: NativeOhlcProps &
+  Pick<NativeChartLegendOverlayProps, 'mutedTextColor'> & {
+    source: NativeLegendLiveSource<NativeLiveTailBar | null>;
+  }) {
+  const { bars, sourceIndex, liveMarket, liveTailBar, pricePrecision, downColor, upColor } = props;
+  const select = React.useCallback(
+    (value: NativeLiveTailBar | null | undefined) =>
+      resolveNativeOhlc({
+        bars,
+        sourceIndex,
+        liveMarket,
+        liveTailBar: value === undefined ? liveTailBar : value,
+        pricePrecision,
+        downColor,
+        upColor,
+      }),
+    [bars, sourceIndex, liveMarket, liveTailBar, pricePrecision, downColor, upColor],
+  );
+  const snapshot = useNativeLegendLiveValue(source, select, equalNativeOhlc);
+  return renderNativeOhlc(snapshot, mutedTextColor);
+}
+
+function renderNativeStatusReadouts(readouts: readonly IndicatorOutputReadout[]) {
+  return readouts
+    .filter((readout) => readout.statusLine)
+    .map((readout) => (
+      <Text
+        maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
+        key={readout.plotId}
+        accessibilityLabel={`${readout.title}: ${readout.values.join(' · ')}`}
+        style={[styles.ohlcValue, { color: readout.color, marginRight: 4 }]}
+      >
+        {readout.values.join(' · ')}
+      </Text>
+    ));
+}
+
+function renderNativeDataWindowReadouts(readouts: readonly IndicatorOutputReadout[], textColor: string) {
+  return readouts
+    .filter((readout) => readout.dataWindow)
+    .map((readout) => (
+      <View key={readout.plotId} style={styles.row}>
+        <Text style={{ color: textColor, marginRight: 8 }}>{readout.title}</Text>
+        <Text style={[styles.ohlcValue, { color: readout.color }]}>{readout.values.join(' · ')}</Text>
+      </View>
+    ));
+}
+
+function equalNativeReadouts(left: readonly IndicatorOutputReadout[], right: readonly IndicatorOutputReadout[]) {
+  return (
+    left.length === right.length &&
+    left.every((item, index) => {
+      const other = right[index];
+      return (
+        item.plotId === other.plotId &&
+        item.title === other.title &&
+        item.color === other.color &&
+        item.values.length === other.values.length &&
+        item.values.every((value, at) => value === other.values[at])
+      );
+    })
+  );
+}
+
+function NativeLegendLiveReadouts({
+  bars,
+  plots,
+  sourceIndex,
+  indicatorPaneInfo,
+  pricePrecision,
+  source,
+  indicatorId,
+  dataWindow,
+  textColor,
+}: Pick<
+  NativeChartLegendOverlayProps,
+  'bars' | 'plots' | 'sourceIndex' | 'indicatorPaneInfo' | 'pricePrecision' | 'textColor'
+> & { source: NativeLegendLiveSource<readonly PlotOutput[]>; indicatorId: string; dataWindow: boolean }) {
+  const select = React.useCallback(
+    (value: readonly PlotOutput[] | undefined) =>
+      getIndicatorOutputReadouts({
+        plots: (value ?? plots ?? []).filter((plot) => (plot.scriptId ?? 'unknown') === indicatorId),
+        totalBarCount: bars.length,
+        sourceIndex,
+        indicatorPaneInfo,
+        pricePrecision,
+      }).filter((readout) => (dataWindow ? readout.dataWindow : readout.statusLine)),
+    [plots, bars.length, sourceIndex, indicatorPaneInfo, pricePrecision, indicatorId, dataWindow],
+  );
+  // A new committed plot array supersedes the tail painted over the previous one.
+  const readouts = useNativeLegendLiveValue(source, select, equalNativeReadouts);
+  return dataWindow ? renderNativeDataWindowReadouts(readouts, textColor) : renderNativeStatusReadouts(readouts);
+}
+
 interface NativeChartLegendOverlayViewProps extends NativeChartLegendOverlayProps {
+  liveTailSource?: NativeLegendLiveSource<NativeLiveTailBar | null>;
+  livePlotSource?: NativeLegendLiveSource<readonly PlotOutput[]>;
   onActionButtonLayout: (
     key: string,
     action: NativeLegendActionType,
@@ -482,6 +647,8 @@ interface NativeChartLegendOverlayViewProps extends NativeChartLegendOverlayProp
 }
 
 function NativeChartLegendOverlayView({
+  liveTailSource,
+  livePlotSource,
   activeIndicators = [],
   bars,
   liveMarket,
@@ -511,6 +678,8 @@ function NativeChartLegendOverlayView({
   upColor,
 }: NativeChartLegendOverlayViewProps) {
   const selectedIndex = sourceIndex ?? bars.length - 1;
+  // Tail publications change final samples only; metadata changes arrive in committed
+  // plots. Controls and layout can therefore stay on the committed metadata.
   const readouts = getIndicatorOutputReadouts({
     plots,
     totalBarCount: bars.length,
@@ -518,30 +687,9 @@ function NativeChartLegendOverlayView({
     indicatorPaneInfo,
     pricePrecision,
   });
-  const selectedBar = bars[selectedIndex] ?? null;
-  const latestBar =
-    selectedBar &&
-    selectedIndex === bars.length - 1 &&
-    liveTailBar &&
-    liveMarket &&
-    liveTailBar.market === liveMarket &&
-    liveTailBar.time === selectedBar.time
-      ? { ...selectedBar, ...liveTailBar }
-      : selectedBar;
-  const previousBar = bars[selectedIndex - 1] ?? null;
-  const change = latestBar && previousBar ? latestBar.close - previousBar.close : 0;
-  const valueColor = change < 0 ? downColor : upColor;
   const left = getNativeLegendLeft(frame, leftToolRailLayout);
   const maxWidth = Math.max(120, frame.priceAxisHitLeft - left - 8);
   const top = frame.mainPane.top + 6;
-  const ohlcItems: Array<readonly [string, number]> = latestBar
-    ? ([
-        ['O', latestBar.open],
-        ['H', latestBar.high],
-        ['L', latestBar.low],
-        ['C', latestBar.close],
-      ] as const)
-    : [];
   const overlayIndicators = resolveNativeOverlayLegendIndicators(activeIndicators, indicatorPaneInfo);
   const indicatorPanes = resolveNativeIndicatorPaneLegends({ activeIndicators, frame, indicatorPaneInfo });
 
@@ -566,25 +714,23 @@ function NativeChartLegendOverlayView({
             </Text>
           </View>
           {isLoading && <NativeLegendLoadingDots color={mutedTextColor} />}
-          {ohlcItems.length > 0 && (
-            <View pointerEvents="none" style={styles.ohlcRow}>
-              {ohlcItems.map(([label, value]) => (
-                <View key={label} style={styles.ohlcItem}>
-                  <Text
-                    maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
-                    style={[styles.ohlcLabel, { color: mutedTextColor }]}
-                  >
-                    {label}
-                  </Text>
-                  <Text
-                    maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
-                    style={[styles.ohlcValue, { color: valueColor }]}
-                  >
-                    {formatNativeLegendPrice(value, pricePrecision)}
-                  </Text>
-                </View>
-              ))}
-            </View>
+          {liveTailSource ? (
+            <NativeLegendLiveOhlc
+              bars={bars}
+              liveMarket={liveMarket}
+              liveTailBar={liveTailBar}
+              sourceIndex={sourceIndex}
+              pricePrecision={pricePrecision}
+              downColor={downColor}
+              upColor={upColor}
+              mutedTextColor={mutedTextColor}
+              source={liveTailSource}
+            />
+          ) : (
+            renderNativeOhlc(
+              resolveNativeOhlc({ bars, liveMarket, liveTailBar, sourceIndex, pricePrecision, downColor, upColor }),
+              mutedTextColor,
+            )
           )}
           {overlayIndicators.map((indicator) =>
             renderNativeIndicatorLegendRow({
@@ -597,6 +743,19 @@ function NativeChartLegendOverlayView({
               onToggleIndicator,
               paneInfo: indicatorPaneInfo[indicator.id],
               readouts: readouts.filter((readout) => readout.scriptId === indicator.id),
+              liveValues: livePlotSource ? (
+                <NativeLegendLiveReadouts
+                  bars={bars}
+                  plots={plots}
+                  sourceIndex={sourceIndex}
+                  indicatorPaneInfo={indicatorPaneInfo}
+                  pricePrecision={pricePrecision}
+                  source={livePlotSource}
+                  indicatorId={indicator.id}
+                  textColor={textColor}
+                  dataWindow={false}
+                />
+              ) : undefined,
               onOpenDataWindow,
               onOpenStyle,
               editable: plots.some((plot) => plot.scriptId === indicator.id && plot.editable !== false),
@@ -615,14 +774,24 @@ function NativeChartLegendOverlayView({
         >
           <ScrollView style={{ backgroundColor, padding: 16, borderRadius: 8, maxWidth: '90%', maxHeight: '80%' }}>
             <Text style={{ color: textColor, fontWeight: '600', marginBottom: 8 }}>Data Window</Text>
-            {readouts
-              .filter((readout) => readout.scriptId === dataWindowIndicatorId && readout.dataWindow)
-              .map((readout) => (
-                <View key={readout.plotId} style={styles.row}>
-                  <Text style={{ color: textColor, marginRight: 8 }}>{readout.title}</Text>
-                  <Text style={[styles.ohlcValue, { color: readout.color }]}>{readout.values.join(' · ')}</Text>
-                </View>
-              ))}
+            {livePlotSource ? (
+              <NativeLegendLiveReadouts
+                bars={bars}
+                plots={plots}
+                sourceIndex={sourceIndex}
+                indicatorPaneInfo={indicatorPaneInfo}
+                pricePrecision={pricePrecision}
+                source={livePlotSource}
+                indicatorId={dataWindowIndicatorId}
+                textColor={textColor}
+                dataWindow
+              />
+            ) : (
+              renderNativeDataWindowReadouts(
+                readouts.filter((readout) => readout.scriptId === dataWindowIndicatorId),
+                textColor,
+              )
+            )}
             <Pressable
               accessibilityLabel="Close Data Window"
               accessibilityRole="button"
@@ -655,6 +824,19 @@ function NativeChartLegendOverlayView({
               onToggleIndicator,
               paneInfo: indicatorPaneInfo[indicator.id],
               readouts: readouts.filter((readout) => readout.scriptId === indicator.id),
+              liveValues: livePlotSource ? (
+                <NativeLegendLiveReadouts
+                  bars={bars}
+                  plots={plots}
+                  sourceIndex={sourceIndex}
+                  indicatorPaneInfo={indicatorPaneInfo}
+                  pricePrecision={pricePrecision}
+                  source={livePlotSource}
+                  indicatorId={indicator.id}
+                  textColor={textColor}
+                  dataWindow={false}
+                />
+              ) : undefined,
               onOpenDataWindow,
               onOpenStyle,
               editable: plots.some((plot) => plot.scriptId === indicator.id && plot.editable !== false),
@@ -718,26 +900,13 @@ export function NativeLegendLoadingDots({ color }: { color: string }) {
 
 function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
   const fontScale = useNativeFontScale();
+  const liveTailSource = useNativeLegendLiveSource(props.subscribeLiveTail);
+  const livePlotSource = useNativeLegendLiveSource(props.subscribeLivePlots, props.plots);
   const [styleIndicatorId, setStyleIndicatorId] = React.useState<string>();
   const openStyle = React.useCallback((id: string) => setStyleIndicatorId(id), []);
   const closeStyle = React.useCallback(() => setStyleIndicatorId(undefined), []);
   const [dataWindowIndicatorId, setDataWindowIndicatorId] = React.useState<string>();
   const [sourceIndex, setSourceIndex] = React.useState<number>();
-  const [liveTailBar, setLiveTailBar] = React.useState<NativeLiveTailBar | null>(null);
-  const committedPlotsRef = React.useRef(props.plots);
-  committedPlotsRef.current = props.plots;
-  const [livePlots, setLivePlots] = React.useState<{
-    base: readonly PlotOutput[] | undefined;
-    plots: readonly PlotOutput[];
-  } | null>(null);
-  const { subscribeLivePlots, subscribeLiveTail } = props;
-  React.useEffect(() => subscribeLiveTail?.(setLiveTailBar), [subscribeLiveTail]);
-  React.useEffect(
-    () => subscribeLivePlots?.((plots) => setLivePlots({ base: committedPlotsRef.current, plots })),
-    [subscribeLivePlots],
-  );
-  // Live plots only stand in for the commit they were painted over; a new commit wins.
-  const plots = livePlots && livePlots.base === props.plots ? livePlots.plots : props.plots;
   const openDataWindow = React.useCallback((id: string) => setDataWindowIndicatorId(id), []);
   const closeDataWindow = React.useCallback(() => setDataWindowIndicatorId(undefined), []);
   const barTimes = React.useMemo(() => props.bars.map((bar) => ({ time: bar.time })), [props.bars]);
@@ -886,8 +1055,8 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
         // change, leaving the legend stretched until a relaunch (AGT-154).
         key={fontScale}
         {...props}
-        plots={plots}
-        liveTailBar={liveTailBar}
+        liveTailSource={liveTailSource}
+        livePlotSource={livePlotSource}
         sourceIndex={sourceIndex}
         dataWindowIndicatorId={dataWindowIndicatorId}
         onOpenDataWindow={openDataWindow}
