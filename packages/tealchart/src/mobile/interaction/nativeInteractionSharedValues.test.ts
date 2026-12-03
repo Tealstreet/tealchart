@@ -75,9 +75,9 @@ describe('native interaction shared values', () => {
     expect(actionZones.value).toHaveLength(1);
     expect(rows.value).toEqual([
       { objectType: 'order', objectId: 'order-1', price: 100, x1: 20, x2: 80 },
-      { objectType: 'order', objectId: 'order-1', price: 100, x1: 90, x2: 140 },
+      { objectType: 'order', objectId: 'order-1', price: 100, x1: 90, x2: 140, axisTag: true },
       { objectType: 'position', objectId: 'position-1', price: 110, x1: 22, x2: 82 },
-      { objectType: 'position', objectId: 'position-1', price: 110, x1: 92, x2: 142 },
+      { objectType: 'position', objectId: 'position-1', price: 110, x1: 92, x2: 142, axisTag: true },
     ]);
   });
 
@@ -111,7 +111,7 @@ describe('native interaction shared values', () => {
     expect(rows.value).not.toBe(firstRows);
     expect(rows.value).toEqual([
       { objectType: 'order', objectId: 'order-1', price: 100, x1: 34, x2: 94 },
-      { objectType: 'order', objectId: 'order-1', price: 100, x1: 104, x2: 154 },
+      { objectType: 'order', objectId: 'order-1', price: 100, x1: 104, x2: 154, axisTag: true },
     ]);
   });
 

@@ -2,12 +2,7 @@ import type { LabelBounds } from './labelCollision';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  clearCollisionCache,
-  fitLabelStackWithinBounds,
-  resolveLabelCollisions,
-  resolveLabelCollisionsWithinBounds,
-} from './labelCollision';
+import { clearCollisionCache, resolveLabelCollisions, resolveLabelCollisionsWithinBounds } from './labelCollision';
 
 /**
  * Helper: create a label with defaults
@@ -436,56 +431,5 @@ describe('fixed label is never overlapped', () => {
     // Something has to give when the stack does not fit; it is the movable
     // labels, which the caller then culls as off-screen.
     expect(Math.min(...labels.map((current) => current.adjustedY))).toBeLessThan(0);
-  });
-});
-
-describe('fitLabelStackWithinBounds', () => {
-  beforeEach(() => clearCollisionCache());
-
-  it('squeezes a stack taller than its band evenly into it, in order', () => {
-    const labels = Array.from({ length: 16 }, (_, index) => label(150 + index));
-    fitLabelStackWithinBounds(labels, 0, 300);
-    const sorted = [...labels].sort((a, b) => a.originalY - b.originalY);
-    // The end labels sit flush with the band; the 20 px spacing shrinks to 280 / 15.
-    sorted.forEach((current, index) => {
-      expect(current.adjustedY).toBeCloseTo(10 + index * (280 / 15), 5);
-    });
-  });
-
-  it('leaves a stack that fits exactly where the bounded resolver puts it', () => {
-    const labels = [label(100), label(105), label(260)];
-    const expected = resolveLabelCollisionsWithinBounds(
-      labels.map((current) => ({ ...current })),
-      0,
-      300,
-    ).map((current) => current.adjustedY);
-    fitLabelStackWithinBounds(labels, 0, 300);
-    expect(labels.map((current) => current.adjustedY)).toEqual(expected);
-  });
-
-  // Codex review of #1593: spacing by each preceding full height pushed the last label of a
-  // mixed-height stack past the band.
-  it.each([
-    ['tall first', [40, 20, 20, 20]],
-    ['tall last', [20, 20, 20, 40]],
-  ])('keeps every label of a mixed-height stack inside its band (%s)', (_, heights) => {
-    const labels = heights.map((height, index) => label(10 + index, height));
-    fitLabelStackWithinBounds(labels, 0, 80);
-    for (const current of labels) {
-      expect(current.adjustedY - current.height / 2).toBeGreaterThanOrEqual(-1e-9);
-      expect(current.adjustedY + current.height / 2).toBeLessThanOrEqual(80 + 1e-9);
-    }
-    for (let index = 1; index < labels.length; index += 1) {
-      expect(labels[index].adjustedY).toBeGreaterThan(labels[index - 1].adjustedY);
-    }
-  });
-
-  it('never produces a non-finite position in a band shorter than one label', () => {
-    const lone = [label(5)];
-    fitLabelStackWithinBounds(lone, 0, 12);
-    expect(lone[0].adjustedY).toBe(10);
-    const pair = [label(5), label(6)];
-    fitLabelStackWithinBounds(pair, 0, 12);
-    for (const current of pair) expect(Number.isFinite(current.adjustedY)).toBe(true);
   });
 });

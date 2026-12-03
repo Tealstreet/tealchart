@@ -1341,93 +1341,6 @@ describe('PriceLineManager order-line context-menu hit test', () => {
   });
 });
 
-describe('PriceLineManager stacked trade labels (GLYDE-462)', () => {
-  const cancel = {
-    type: 'cancel',
-    icon: '×',
-    backgroundColor: '#000',
-    iconColor: '#fff',
-    borderColor: '#000',
-  } as never;
-
-  function stackedOrders(lowerAdjustedY: number, lowerPrice = 104): PriceLineLabelBounds[] {
-    const order = (lineId: string, price: number, adjustedY: number): PriceLineLabelBounds => {
-      const bound = { ...makeOrderBound(price), lineId, adjustedY, height: 17, lineLength: 100 };
-      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
-      return bound;
-    };
-    // Two quotes four pixels apart, after the axis-tag de-overlap pushed their tags apart.
-    return [order('sell', 100, 91), order('buy', lowerPrice, lowerAdjustedY)];
-  }
-
-  // The 18 pt labels stack 20 pt apart, as native's do.
-  const SELL_Y = 100;
-  const BUY_Y = 120;
-
-  function labelRect(group: Konva.Group): { top: number; bottom: number } {
-    const rect = group.findOne(
-      (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3',
-    ) as Konva.Rect;
-    const { y, height } = rect.getClientRect();
-    return { top: y, bottom: y + height };
-  }
-
-  it('stacks the two labels against each other, so neither covers the other or its cancel button', () => {
-    stubCanvasContext();
-    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
-    const layer = new Konva.Layer();
-    stage.add(layer);
-    const onOrderCancel = vi.fn();
-    const manager = new PriceLineManager({
-      layer,
-      width: 800,
-      height: 600,
-      margins: { top: 0, right: 80, bottom: 0, left: 0 },
-      priceToY: (price) => price,
-      yToPrice: (y) => y,
-      onOrderCancel,
-    });
-    try {
-      manager.update(stackedOrders(110));
-      const groups = (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
-      const sell = labelRect(groups.get('sell')!);
-      const buy = labelRect(groups.get('buy')!);
-      expect(sell.bottom).toBeLessThanOrEqual(buy.top);
-      expect((sell.top + sell.bottom) / 2).toBeCloseTo(SELL_Y, 0);
-      expect((buy.top + buy.bottom) / 2).toBeCloseTo(BUY_Y, 0);
-
-      // Each cancel button sits on its own label, clear of the other label.
-      const cancelCenterY = (lineId: string) => {
-        const icon = (groups.get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
-        const box = icon.getClientRect();
-        return box.y + box.height / 2;
-      };
-      expect(cancelCenterY('sell')).toBeCloseTo(SELL_Y, 0);
-      expect(cancelCenterY('buy')).toBeCloseTo(BUY_Y, 0);
-      expect(cancelCenterY('buy')).toBeGreaterThan(sell.bottom);
-      expect(manager.getOrderLineIdAtPoint(40, BUY_Y)).toBe('buy');
-      expect(manager.getOrderLineIdAtPoint(40, SELL_Y - 3)).toBe('sell');
-
-      // The labels follow their own stack, not the axis tags: a tag de-overlap
-      // change alone leaves them where they are.
-      manager.update(stackedOrders(130));
-      const centre = (lineId: string) => {
-        const rect = labelRect((manager as unknown as PriceLineManagerProbe).cachedLineGroups.get(lineId)!);
-        return (rect.top + rect.bottom) / 2;
-      };
-      expect(centre('buy')).toBeCloseTo(BUY_Y, 0);
-
-      // Once the prices move apart the labels sit on them again, on the cached fast path.
-      manager.update(stackedOrders(150, 150));
-      expect(centre('sell')).toBeCloseTo(100, 0);
-      expect(centre('buy')).toBeCloseTo(150, 0);
-    } finally {
-      manager.dispose();
-      stage.destroy();
-    }
-  });
-});
-
 // Codex re-review of #1592: a held drop sits outside the stack, at its drop price, possibly
 // over stacked labels; hover and the menu must pick the order a press there acts on.
 describe('PriceLineManager held drop over stacked labels', () => {
@@ -1552,24 +1465,6 @@ describe('PriceLineManager dragged order label', () => {
     };
   }
 
-  it('rides its own line while dragged, and the label it pushed aside returns to its price', () => {
-    const { manager, labelCentre, lineY, drag, dispose } = harness();
-    try {
-      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
-      expect(labelCentre('sell')).toBeCloseTo(100, 0);
-      expect(labelCentre('buy')).toBeCloseTo(120, 0);
-
-      const gesture = drag('sell', 100, 300);
-      expect(lineY('sell')).toBeCloseTo(300, 5);
-      expect(labelCentre('sell')).toBeCloseTo(300, 0);
-      // The stack no longer holds the dragged order, so the buy sits on its own price.
-      expect(labelCentre('buy')).toBeCloseTo(104, 0);
-      gesture.end();
-    } finally {
-      dispose();
-    }
-  });
-
   it('drops a stacked label onto its line as the drag starts', () => {
     const { manager, labelCentre, drag, dispose } = harness();
     try {
@@ -1578,43 +1473,6 @@ describe('PriceLineManager dragged order label', () => {
       expect(labelCentre('buy')).toBeCloseTo(204, 0);
       expect(labelCentre('sell')).toBeCloseTo(100, 0);
       gesture.end();
-    } finally {
-      dispose();
-    }
-  });
-
-  it('restacks when a drag is cancelled or released where it began', () => {
-    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
-    try {
-      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
-
-      drag('buy', 120, 220);
-      manager.cancelDrag();
-      expect(labelCentre('buy')).toBeCloseTo(120, 0);
-      expect(labelCentre('sell')).toBeCloseTo(100, 0);
-
-      drag('sell', 100, 100).end();
-      expect(onOrderMove).not.toHaveBeenCalled();
-      expect(labelCentre('sell')).toBeCloseTo(100, 0);
-      expect(labelCentre('buy')).toBeCloseTo(120, 0);
-    } finally {
-      dispose();
-    }
-  });
-
-  it('keeps a committed order on its drop price until the amend restacks it', () => {
-    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
-    try {
-      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
-      drag('sell', 100, 300).end();
-      expect(onOrderMove).toHaveBeenCalledWith('sell', 300);
-      expect(labelCentre('sell')).toBeCloseTo(300, 0);
-      expect(labelCentre('buy')).toBeCloseTo(104, 0);
-
-      // The amend lands back beside the buy: both stack again.
-      manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]);
-      expect(labelCentre('sell')).toBeCloseTo(102, 0);
-      expect(labelCentre('buy')).toBeCloseTo(122, 0);
     } finally {
       dispose();
     }
@@ -1666,25 +1524,6 @@ describe('PriceLineManager dragged order label', () => {
     }
   });
 
-  // CodeRabbit on #1590: a host that renders the amend from inside onOrderMove rebuilt
-  // while the drag was still active, so the order never rejoined the stack.
-  it('restacks when the host renders the amend from inside onOrderMove', () => {
-    const { manager, onOrderMove, labelCentre, drag, dispose } = harness();
-    try {
-      manager.update([draggableOrder('sell', 100), draggableOrder('buy', 104)]);
-      onOrderMove.mockImplementation(() => manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]));
-      drag('sell', 100, 102).end();
-      expect(onOrderMove).toHaveBeenCalledWith('sell', 102);
-      expect(labelCentre('sell')).toBeCloseTo(102, 0);
-      expect(labelCentre('buy')).toBeCloseTo(122, 0);
-
-      // Later position-only updates keep the stack.
-      manager.update([draggableOrder('sell', 102), draggableOrder('buy', 104)]);
-      expect(labelCentre('buy')).toBeCloseTo(122, 0);
-    } finally {
-      dispose();
-    }
-  });
 });
 
 describe('PriceLineManager trade label beside a last-trade tag', () => {
@@ -1742,131 +1581,6 @@ describe('PriceLineManager trade label beside a last-trade tag', () => {
       expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
     } finally {
       dispose();
-    }
-  });
-});
-
-describe('PriceLineManager trade labels above an indicator pane', () => {
-  it('keeps a stacked label inside the main pane, on full renders and the fast path', () => {
-    stubCanvasContext();
-    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
-    const layer = new Konva.Layer();
-    stage.add(layer);
-    const manager = new PriceLineManager({
-      layer,
-      width: 800,
-      height: 600,
-      margins: { top: 0, right: 80, bottom: 0, left: 0 },
-      priceToY: (price) => price,
-      yToPrice: (y) => y,
-      getMainPaneBand: () => ({ top: 0, bottom: 300 }),
-    });
-    const orders = (): PriceLineLabelBounds[] => [
-      { ...makeOrderBound(290), lineId: 'upper', lineLength: 100 },
-      { ...makeOrderBound(294), lineId: 'lower', lineLength: 100 },
-    ];
-    const labelBottom = (lineId: string) => {
-      const rect = (manager as unknown as PriceLineManagerProbe).cachedLineGroups
-        .get(lineId)!
-        .findOne((node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === '#2196F3') as Konva.Rect;
-      const { y, height } = rect.getClientRect();
-      return y + height;
-    };
-    try {
-      manager.update(orders());
-      expect(labelBottom('lower')).toBeLessThanOrEqual(301);
-      manager.update(orders());
-      expect(labelBottom('lower')).toBeLessThanOrEqual(301);
-    } finally {
-      manager.dispose();
-      stage.destroy();
-    }
-  });
-});
-
-describe('PriceLineManager stacked label controls', () => {
-  const cancel = {
-    type: 'cancel',
-    icon: '×',
-    backgroundColor: '#000',
-    iconColor: '#fff',
-    borderColor: '#000',
-  } as never;
-
-  // Codex review of #1588: two buys either side of last trade stack 20 px apart, inside
-  // a 44 px control, and a click on the upper ✕ cancelled the lower order.
-  function quotes(lowerPrice = 306): PriceLineLabelBounds[] {
-    const order = (lineId: string, price: number): PriceLineLabelBounds => {
-      const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100 };
-      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
-      return bound;
-    };
-    return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
-  }
-
-  /** The vertical span a 44 px control actually takes clicks in, from its hit function. */
-  function hitSpan(target: Konva.Rect): { top: number; bottom: number } {
-    const absoluteTop = target.getAbsolutePosition().y;
-    let span = { top: absoluteTop, bottom: absoluteTop + target.height() };
-    const context = {
-      beginPath: () => {},
-      closePath: () => {},
-      fillStrokeShape: () => {},
-      rect: (_x: number, y: number, _width: number, height: number) => {
-        const top = target.getAbsolutePosition().y + y;
-        span = { top, bottom: top + height };
-      },
-    };
-    target.hitFunc()?.call(target, context as never, target);
-    return span;
-  }
-
-  function cancelTarget(group: Konva.Group): Konva.Rect {
-    return group.findOne(
-      (node: Konva.Node) => node instanceof Konva.Rect && node.height() === 44 && node.width() < 40,
-    ) as Konva.Rect;
-  }
-
-  it("never lets one label's ✕ take clicks on its neighbour's", () => {
-    stubCanvasContext();
-    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
-    const layer = new Konva.Layer();
-    stage.add(layer);
-    const manager = new PriceLineManager({
-      layer,
-      width: 800,
-      height: 600,
-      margins: { top: 0, right: 80, bottom: 0, left: 0 },
-      priceToY: (price) => price,
-      yToPrice: (y) => y,
-    });
-    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
-    const iconCenterY = (lineId: string) => {
-      const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
-      const box = icon.getClientRect();
-      return box.y + box.height / 2;
-    };
-    try {
-      manager.update(quotes());
-      const upper = hitSpan(cancelTarget(groups().get('upper')!));
-      const lower = hitSpan(cancelTarget(groups().get('lower')!));
-      expect(upper.bottom).toBeLessThanOrEqual(lower.top);
-      expect(iconCenterY('upper')).toBeGreaterThan(upper.top);
-      expect(iconCenterY('upper')).toBeLessThan(upper.bottom);
-      expect(iconCenterY('lower')).toBeGreaterThan(lower.top);
-      expect(iconCenterY('lower')).toBeLessThan(lower.bottom);
-      // Off the stack the control keeps its full 44 px.
-      expect(upper.bottom - upper.top).toBeLessThan(44);
-      expect(upper.top).toBeCloseTo(294 - 22, 0);
-
-      // The fast path restacks: apart again, both get the full 44 px back.
-      manager.update(quotes(400));
-      const apart = hitSpan(cancelTarget(groups().get('lower')!));
-      expect(apart.bottom - apart.top).toBeCloseTo(44, 5);
-      expect(hitSpan(cancelTarget(groups().get('upper')!)).bottom).toBeCloseTo(294 + 22, 0);
-    } finally {
-      manager.dispose();
-      stage.destroy();
     }
   });
 });
@@ -1957,43 +1671,6 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       },
     };
   }
-
-  it('sends each ✕ click to its own order, on full renders and the fast path', () => {
-    const { render, iconCenter, owner, click, dispose } = harness();
-    try {
-      render(quotes());
-      expect(iconCenter('upper').y).toBeCloseTo(294, 0);
-      expect(iconCenter('lower').y).toBeCloseTo(314, 0);
-      expect(click(iconCenter('upper'))).toEqual(['upper']);
-      expect(click(iconCenter('lower'))).toEqual(['lower']);
-      // The upper label's body and the space just under it belong to the upper order too.
-      expect(owner({ x: 20, y: 294 })).toBe('upper');
-      expect(owner({ x: 20, y: 302 })).toBe('upper');
-      // The lower line keeps its hover row along its own price, clear of the upper label.
-      expect(owner({ x: 400, y: 307 })).toBe('lower');
-
-      // Restacked on the fast path: far apart, each ✕ still answers for its own order.
-      render(quotes(400));
-      expect(click(iconCenter('upper'))).toEqual(['upper']);
-      expect(click(iconCenter('lower'))).toEqual(['lower']);
-      render(quotes());
-      expect(click(iconCenter('upper'))).toEqual(['upper']);
-    } finally {
-      dispose();
-    }
-  });
-
-  it('gives hover and the order menu to the label under the pointer, not a nearer foreign line', () => {
-    const { manager, render, dispose } = harness();
-    try {
-      render(quotes());
-      // y=302 is inside the upper label (285-303) but 4 px from the lower order's line.
-      expect(manager.getOrderLineIdAtPoint(29, 302)).toBe('upper');
-      expect(manager.getOrderLineIdAtPoint(400, 306)).toBe('lower');
-    } finally {
-      dispose();
-    }
-  });
 
   it("keeps a promoted TP/SL line band off another order's label", () => {
     const { groups, render, iconCenter, click, dispose } = harness();
@@ -2130,126 +1807,6 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
-  // CodeRabbit on #1592 (r4769869237): a tall label's box reaches past the halfway point that
-  // the short label under it splits its ✕ at, so the box slot came first and hover and the
-  // menu picked the tall order where a press cancelled the short one.
-  it('gives a hit target precedence over a taller neighbour box it reaches into', () => {
-    const { manager, groups, render, iconCenter, click, dispose, stage } = harness();
-    try {
-      const tall = order('tall', 300, { draggable: true });
-      tall.chartLabel = {
-        ...tall.chartLabel!,
-        segments: [{ ...tall.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910', font: '30px sans-serif' }],
-      };
-      render([tall, order('short', 302, { draggable: true })]);
-      const cancel = iconCenter('short');
-      expect(cancel.y).toBeCloseTo(329, 0);
-      expect(click({ x: cancel.x, y: 316 })).toEqual(['short']);
-      expect(manager.getOrderLineIdAtPoint(cancel.x, 316)).toBe('short');
-      const mismatches: string[] = [];
-      for (let y = 270; y <= 360; y += 1) {
-        for (let x = 0; x <= 200; x += 2) {
-          const shape = stage.getIntersection({ x, y });
-          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
-          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
-          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
-          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
-        }
-      }
-      expect(mismatches).toEqual([]);
-    } finally {
-      dispose();
-    }
-  });
-
-  // Codex delta review of #1592: a target slot stretched to the tall label's box, past its
-  // clipped drag handle. With the tall label selected, so drawn on top, that phantom edge won
-  // hover and the menu where a press cancelled the short order.
-  it("never lets a promoted label's target slot outgrow its clipped hit target", () => {
-    const { manager, groups, render, iconCenter, dispose, stage } = harness();
-    try {
-      const tall = order('tall', 300, { draggable: true });
-      tall.chartLabel = {
-        ...tall.chartLabel!,
-        segments: [{ ...tall.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910', font: '30px sans-serif' }],
-      };
-      render([tall, order('short', 302, { draggable: true })]);
-      manager.selectLine('tall');
-      stage.getLayers()[0].draw();
-      const cancel = iconCenter('short');
-      expect(groups().get('tall')!.zIndex()).toBeGreaterThan(groups().get('short')!.zIndex());
-      // The menu first: a press selects, and so promotes, the order it lands on.
-      expect(manager.getOrderLineIdAtPoint(cancel.x, 316)).toBe('short');
-      expect(stage.getIntersection({ x: cancel.x, y: 316 })?.getAttr('tealchartCursor')).toBe('pointer');
-      expect(groups().get('short')!.isAncestorOf(stage.getIntersection({ x: cancel.x, y: 316 })!)).toBe(true);
-      const mismatches: string[] = [];
-      for (let y = 270; y <= 360; y += 1) {
-        for (let x = 0; x <= 200; x += 2) {
-          const shape = stage.getIntersection({ x, y });
-          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
-          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
-          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
-          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
-        }
-      }
-      expect(mismatches).toEqual([]);
-    } finally {
-      dispose();
-    }
-  });
-
-  // TEAL-224: a label on the far side of the chart shortened a ✕ it could never compete with.
-  it("keeps a control's full reach beside a stacked label that never shares its x", () => {
-    const { render, iconCenter, click, dispose } = harness();
-    try {
-      render([order('left', 294), order('right', 300, { lineLength: 10 })]);
-      expect(iconCenter('right').y).toBeCloseTo(314, 0);
-      expect(iconCenter('right').x).toBeGreaterThan(400);
-      const leftCancel = iconCenter('left');
-      expect(leftCancel.y).toBeCloseTo(294, 0);
-      expect(click({ x: leftCancel.x, y: 294 + 20 })).toEqual(['left']);
-      expect(click({ x: leftCancel.x, y: 294 - 20 })).toEqual(['left']);
-    } finally {
-      dispose();
-    }
-  });
-
-  // Codex review of #1592: one reach per label let a short neighbour over the drag handle
-  // also shorten the ✕ at the far end, which it never reaches.
-  it("keeps a ✕'s full reach when a stacked neighbour only overlaps the label's other end", () => {
-    const { manager, render, iconCenter, click, owner, dispose } = harness();
-    const bounds = (shortPrice: number) => {
-      const long = order('long', 300, { draggable: true });
-      long.chartLabel = {
-        ...long.chartLabel!,
-        segments: [{ ...long.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910.7 post-only reduce' }],
-      };
-      const short = order('short', shortPrice);
-      short.chartLabel = {
-        ...short.chartLabel!,
-        segments: [{ ...short.chartLabel!.segments[0], text: 'B' }],
-        buttons: [],
-      };
-      return [long, short];
-    };
-    try {
-      for (const shortPrice of [304, 305]) {
-        render(bounds(shortPrice));
-        const cancel = iconCenter('long');
-        expect(cancel.y).toBeCloseTo(300, 0);
-        expect(cancel.x).toBeGreaterThan(200);
-        // The short label stacks under the long one's left end only.
-        expect(manager.getOrderLineIdAtPoint(10, 320)).toBe('short');
-        // Its body still shortens the long label's drag handle, which it does overlap.
-        expect(owner({ x: 10, y: 318 })).toBeNull();
-        expect(click({ x: cancel.x, y: 318 })).toEqual(['long']);
-        expect(manager.getOrderLineIdAtPoint(cancel.x, 318)).toBe('long');
-      }
-    } finally {
-      dispose();
-    }
-  });
-
   // TEAL-224: a label with no 44 px controls reserved their reach anyway, and refused a
   // bracket drag in the strip under it that nothing else could take.
   it("leaves the strip under a label with no controls to a TP/SL line there", () => {
@@ -2326,9 +1883,10 @@ describe('PriceLineManager position label beside indicator readouts', () => {
   });
 });
 
-// TEAL-223: a stack taller than the main pane ran off its top, where those orders had no
-// reachable ✕. The resolver can't fit 20 px slots, so the stack squeezes into the pane.
-describe('PriceLineManager trade label stack taller than the main pane', () => {
+// TEAL-272 (Sam): chart labels must not de-overlap, only the axis tags. Every order, position,
+// liquidation and alert label is drawn at its own line, so close labels overlap, and whichever
+// label is drawn on top owns its whole box, for the press, hover and the menu alike.
+describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
   const cancel = {
     type: 'cancel',
     icon: '×',
@@ -2337,12 +1895,17 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
     borderColor: '#000',
   } as never;
 
-  const orders = (count: number): PriceLineLabelBounds[] =>
-    Array.from({ length: count }, (_, index) => {
-      const bound = { ...makeOrderBound(140 + index), lineId: `order-${index}`, height: 17, lineLength: 100 };
-      bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
-      return bound;
-    });
+  const order = (lineId: string, price: number, extra: Partial<PriceLineLabelBounds> = {}): PriceLineLabelBounds => {
+    const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100, draggable: true, ...extra };
+    bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+    return bound;
+  };
+
+  interface DrawnRefs {
+    segmentRects?: Konva.Rect[];
+    buttonRects?: Konva.Rect[];
+    buttonIcons?: Array<Konva.Shape[] | undefined>;
+  }
 
   function harness() {
     installRasterCanvas();
@@ -2357,28 +1920,46 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
       margins: { top: 0, right: 80, bottom: 0, left: 0 },
       priceToY: (price) => price,
       yToPrice: (y) => y,
-      getMainPaneBand: () => ({ top: 0, bottom: 300 }),
       onOrderCancel,
     });
     const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const refs = (lineId: string) => groups().get(lineId)!.getAttr('contentRefs') as DrawnRefs;
+    /** The label as drawn: its segment and button boxes. */
+    const drawnBox = (lineId: string) => {
+      const rects = [...(refs(lineId).segmentRects ?? []), ...(refs(lineId).buttonRects ?? [])].map((rect) =>
+        rect.getClientRect({ skipStroke: true }),
+      );
+      const top = Math.min(...rects.map((rect) => rect.y));
+      const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+      const left = Math.min(...rects.map((rect) => rect.x));
+      const right = Math.max(...rects.map((rect) => rect.x + rect.width));
+      return { top, bottom, left, right, centre: (top + bottom) / 2 };
+    };
+    const iconCenter = (lineId: string) => {
+      const box = refs(lineId).buttonIcons![0]![0].getClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const pressOwner = (point: { x: number; y: number }) => {
+      const shape = stage.getIntersection(point);
+      if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) return null;
+      return [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0] ?? null;
+    };
     return {
       manager,
-      stage,
       groups,
+      drawnBox,
+      iconCenter,
+      pressOwner,
       render: (bounds: PriceLineLabelBounds[]) => {
         manager.update(bounds);
         layer.draw();
-      },
-      iconCenter: (lineId: string) => {
-        const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
-        const box = icon.getClientRect();
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       },
       click: (point: { x: number; y: number }) => {
         onOrderCancel.mockClear();
         stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
+      redraw: () => layer.draw(),
       dispose: () => {
         manager.dispose();
         stage.destroy();
@@ -2386,69 +1967,124 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
     };
   }
 
-  it('keeps every label in the pane, in price order, with its own ✕ reachable', () => {
-    const { render, iconCenter, click, dispose } = harness();
+  it('draws every label at its own line however close, on full renders and the fast path', () => {
+    const { render, drawnBox, dispose } = harness();
     try {
-      const bounds = orders(20);
-      render(bounds);
-      const centres = bounds.map((bound) => iconCenter(bound.lineId).y);
-      for (const centre of centres) {
-        expect(centre).toBeGreaterThanOrEqual(9);
-        expect(centre).toBeLessThanOrEqual(291);
-      }
-      for (let index = 1; index < centres.length; index += 1) {
-        expect(centres[index]).toBeGreaterThan(centres[index - 1]);
-      }
-      for (const bound of bounds) expect(click(iconCenter(bound.lineId))).toEqual([bound.lineId]);
+      render([order('upper', 300), order('lower', 304)]);
+      expect(drawnBox('upper').centre).toBeCloseTo(300, 0);
+      expect(drawnBox('lower').centre).toBeCloseTo(304, 0);
+      // A price move takes the fast path; the labels still ride their own lines.
+      render([order('upper', 300), order('lower', 302)]);
+      expect(drawnBox('lower').centre).toBeCloseTo(302, 0);
     } finally {
       dispose();
     }
   });
 
-  // Codex review of #1593: squeezed bodies overlap, and an unclipped ✕ background or an
-  // overlapping slot gave the press to one order and the menu to another.
-  it.each([
-    ['upper drawn on top', 1],
-    ['lower drawn on top', -1],
-  ])('gives each squeezed strip to one order, for the press and the menu alike (%s)', (_, priorityStep) => {
-    const { manager, stage, groups, render, iconCenter, click, dispose } = harness();
+  it('keeps de-overlapping the axis tags while the labels stay on their lines', async () => {
+    const { render, drawnBox, dispose } = harness();
+    const api = new TealchartApi('BTCUSDT', '60');
     try {
-      const bounds = orders(20).map((bound, index) => ({
-        ...bound,
-        draggable: true,
-        priority: 50 + (priorityStep > 0 ? -index : index),
-      }));
+      for (const price of [300, 304]) {
+        const line = await api.createOrderLine();
+        line.setPrice(price).setText('Buy').setQuantity('1').setCancellable(true);
+        line.onCancel(vi.fn());
+      }
+      const bounds = computeProjectedPriceLineLabelBounds(
+        getTealchartApiLineRenderSnapshot(api).orderLines.map((line) => orderLineToPriceLine(line, String, '#00ff00')),
+        {
+          panes: [
+            {
+              id: 'main',
+              type: 'main',
+              heightRatio: 1,
+              yMin: 0,
+              yMax: 600,
+              fixedRange: false,
+              top: 0,
+              bottom: 600,
+              height: 600,
+            },
+          ],
+          priceToY: (price) => price,
+        },
+        { font: () => '11px Arial', width: () => 84, height: () => 18 },
+      );
+      expect(Math.abs(bounds[1].adjustedY - bounds[0].adjustedY)).toBeGreaterThanOrEqual(18);
       render(bounds);
+      for (const bound of bounds) expect(drawnBox(bound.lineId).centre).toBeCloseTo(bound.price, 0);
+    } finally {
+      api.dispose();
+      dispose();
+    }
+  });
+
+  it.each([
+    ['the upper label drawn on top', 1],
+    ['the lower label drawn on top', -1],
+  ])('gives every pixel of overlapping labels to the label drawn there, for press, hover and menu (%s)', (_, step) => {
+    const { manager, groups, drawnBox, pressOwner, render, dispose } = harness();
+    try {
+      const prices = [300, 305, 311];
+      render(prices.map((price, index) => order(`order-${index}`, price, { priority: 50 + step * index })));
+      const ids = prices.map((_, index) => `order-${index}`);
+      const topmostBoxAt = (x: number, y: number) => {
+        let top: { id: string; z: number } | null = null;
+        for (const id of ids) {
+          const box = drawnBox(id);
+          if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) continue;
+          const z = groups().get(id)!.zIndex();
+          if (!top || z > top.z) top = { id, z };
+        }
+        return top?.id ?? null;
+      };
       const mismatches: string[] = [];
-      for (let y = 0; y <= 300; y += 1) {
+      for (let y = 270; y <= 340; y += 1) {
         for (let x = 0; x <= 140; x += 2) {
-          const shape = stage.getIntersection({ x, y });
-          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
-          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
-          const menuOwner = manager.getOrderLineIdAtPoint(x, y);
-          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+          const press = pressOwner({ x, y });
+          const menu = manager.getOrderLineIdAtPoint(x, y);
+          const drawn = topmostBoxAt(x + 0.5, y + 0.5);
+          if (press && press !== menu) mismatches.push(`(${x},${y}) press=${press} menu=${menu}`);
+          // On a drawn label, the label drawn there and nothing else takes the press.
+          if (drawn && press && press !== drawn) mismatches.push(`(${x},${y}) press=${press} drawn=${drawn}`);
         }
       }
       expect(mismatches).toEqual([]);
-      // Every ✕ keeps a strip of its own around its centre.
-      for (const bound of bounds) {
-        const cancel = iconCenter(bound.lineId);
-        for (const dy of [-6, 6]) expect(click({ x: cancel.x, y: cancel.y + dy })).toEqual([bound.lineId]);
-      }
     } finally {
       dispose();
     }
   });
 
-  it('keeps the usual 20 px spacing while the stack fits', () => {
-    const { render, iconCenter, dispose } = harness();
+  // Each ✕ drawn uncovered cancels its own order, and a ✕'s invisible 44 px reach never takes
+  // a click inside another label: the lower order's ✕ reaches up over the upper label here.
+  it("sends each visible ✕ to its own order, and keeps a ✕'s reach out of other labels", () => {
+    const { iconCenter, drawnBox, click, render, dispose } = harness();
     try {
-      const bounds = orders(14);
-      render(bounds);
-      const centres = bounds.map((bound) => iconCenter(bound.lineId).y);
-      for (let index = 1; index < centres.length; index += 1) {
-        expect(centres[index] - centres[index - 1]).toBeCloseTo(20, 5);
-      }
+      render([order('upper', 300), order('lower', 314)]);
+      expect(click(iconCenter('upper'))).toEqual(['upper']);
+      expect(click(iconCenter('lower'))).toEqual(['lower']);
+      // Inside the upper label only, within the lower ✕'s 44 px.
+      const y = drawnBox('lower').top - 1;
+      expect(y).toBeGreaterThan(iconCenter('lower').y - 22);
+      expect(click({ x: iconCenter('upper').x, y })).toEqual(['upper']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // GLYDE-462's complaint, with labels left overlapping: a covered order must stay reachable.
+  // Hovering its own line promotes it on top, and its ✕ then cancels it.
+  it('reaches a covered order by hovering its line, which brings its label on top', () => {
+    const { manager, groups, iconCenter, click, render, redraw, dispose } = harness();
+    try {
+      render([order('covered', 301, { priority: 50 }), order('top', 300, { priority: 60 })]);
+      expect(groups().get('top')!.zIndex()).toBeGreaterThan(groups().get('covered')!.zIndex());
+      expect(click(iconCenter('covered'))).toEqual(['top']);
+      // Along the line, clear of every label.
+      expect(manager.updateHoverAt(400, 301.4)).toBe('passive');
+      expect(groups().get('covered')!.zIndex()).toBeGreaterThan(groups().get('top')!.zIndex());
+      redraw();
+      expect(click(iconCenter('covered'))).toEqual(['covered']);
     } finally {
       dispose();
     }

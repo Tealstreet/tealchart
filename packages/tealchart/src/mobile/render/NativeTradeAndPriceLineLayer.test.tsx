@@ -161,7 +161,6 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
       sharedViewport,
       smallFont,
       textFont,
@@ -202,7 +201,6 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
       sharedViewport,
       smallFont: matchFont({ fontSize: 10 }),
       textFont: matchFont({ fontSize: 11 }),
@@ -275,7 +273,6 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.000001,
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
       sharedViewport,
       smallFont,
       textFont,
@@ -291,7 +288,9 @@ describe('native trade and price line layers', () => {
     expect(sharedValueOf<number>(axisTag.props.x)).toBeLessThan(frame.priceAxisLeft);
   });
 
-  it('stacks a trade line label with its de-overlapped axis tag, leaving the line on its price (GLYDE-462)', () => {
+  // TEAL-272: only the axis tag de-overlaps. The label stays on its line, however far
+  // the tag stack moved the tag.
+  it('keeps a trade line label on its line while its axis tag is de-overlapped', () => {
     const axisFont = matchFont({ fontSize: 11 });
     const textFont = matchFont({ fontSize: 11 });
     const smallFont = matchFont({ fontSize: 10 });
@@ -311,7 +310,6 @@ describe('native trade and price line layers', () => {
       line: positionLine,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared(stacked),
-      tradeLabelLayout: shared({ labels: stacked, staticPriceScale: null }),
       sharedViewport,
       smallFont,
       textFont,
@@ -330,8 +328,7 @@ describe('native trade and price line layers', () => {
     const axisTag = collectElementsByType(layer, NativePriceAxisTagBox)[0];
 
     expect(horizontalLineYs[0]).toBeCloseTo(projectedY);
-    expect(horizontalLineYs).not.toContain(140);
-    expect(sharedValueOf<number>(body.props.labelY)).toBe(140 - 9);
+    expect(sharedValueOf<number>(body.props.labelY)).toBeCloseTo(projectedY - 9);
     expect(sharedValueOf<number>(axisTag.props.y)).toBe(140 - TRADE_AXIS_TAG_HEIGHT / 2);
   });
 
@@ -346,7 +343,6 @@ describe('native trade and price line layers', () => {
         line: positionLine,
         pricePrecision: 0.1,
         resolvedPriceAxisTags: shared([{ id: tagId, originalY: projectedY, centerY: tagCenterY, height: 18 }]),
-        tradeLabelLayout: shared({ labels: [], staticPriceScale: null }),
         sharedViewport,
         smallFont: matchFont({ fontSize: 10 }),
         textFont: matchFont({ fontSize: 11 }),

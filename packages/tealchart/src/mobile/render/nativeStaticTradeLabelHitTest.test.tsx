@@ -31,7 +31,6 @@ import {
   canBeginNativeChartPan,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
-  resolveNativeTradeLabelLayout,
 } from '../interaction/nativeTradeLineHitTest';
 import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaSharedValueBridge';
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
@@ -150,9 +149,9 @@ function geometryFor(id: string, price: number): NativeTradeLineGeometry {
   };
 }
 
-// Two positions a tick apart: their labels overlap at their prices, so the trade-label
-// stack pulls them apart, and each must be tappable where it is drawn.
-const lines = [positionLine('upper', 63501), positionLine('lower', 63500)];
+// Two positions a label apart, each drawn on its own line (TEAL-272); each must be tappable
+// where it is drawn, on the held scale.
+const lines = [positionLine('upper', 63560), positionLine('lower', 63500)];
 const geometries = lines.map((line) => geometryFor(line.id, line.price));
 const sources: NativePriceAxisTagSource[] = lines.map((line) => ({
   sourceType: 'position',
@@ -186,7 +185,6 @@ function renderHeldChart(heldViewport: typeof liveViewport) {
       sharedViewport,
       staticProjection,
       syncNativeOemsDragStateForSnapshot: () => {},
-      tradeLabelHeight: TRADE_LABEL_HEIGHT,
       tradeLineActionZones: shared<NativeTradeLineActionZone[]>([]),
       tradeLineGeometries: geometries,
       tradeLineRows,
@@ -201,7 +199,6 @@ function renderHeldChart(heldViewport: typeof liveViewport) {
       line,
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout,
       sharedViewport,
       smallFont: matchFont({ fontSize: 10 }),
       staticTradeLabelLayout,
@@ -248,10 +245,11 @@ describe('native trade labels drawn on a held static projection', () => {
   it.each([
     ['the held viewport matches the live one', liveViewport],
     ['live autoscale has moved the price range under the hold', { ...liveViewport, priceMin: 62900, priceMax: 63900 }],
-  ])('draws stacked labels where a tap finds them when %s', (_case, heldViewport) => {
-    const { canPanAt, drawnLabelCenters, tapLabelAt } = renderHeldChart(heldViewport);
+  ])('draws labels on their held lines, where a tap finds them, when %s', (_case, heldViewport) => {
+    const { canPanAt, drawnLabelCenters, staticProjection, tapLabelAt } = renderHeldChart(heldViewport);
 
-    expect.soft(Math.abs(drawnLabelCenters[0] - drawnLabelCenters[1])).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
+    expect.soft(drawnLabelCenters[0]).toBeCloseTo(staticProjection.priceToY(lines[0].price), 5);
+    expect.soft(drawnLabelCenters[1]).toBeCloseTo(staticProjection.priceToY(lines[1].price), 5);
     expect.soft(tapLabelAt(drawnLabelCenters[0])).toBe('upper');
     expect.soft(tapLabelAt(drawnLabelCenters[1])).toBe('lower');
     // A pan starting on a drawn label stays the label's.
@@ -259,9 +257,9 @@ describe('native trade labels drawn on a held static projection', () => {
   });
 
   // The UI-thread layout catches up a frame after the hold ends. Until it does, the live
-  // branch's line is already on the live scale, so the label must not sit in the held stack.
-  it('keeps a live label on its line while the layout still carries the held stack', () => {
-    const { sharedViewport, tradeLabelLayout } = renderHeldChart({ ...liveViewport, priceMin: 62900, priceMax: 63900 });
+  // branch's line is already on the live scale, and its label must be drawn on it.
+  it('keeps a live label on its line while the layout still carries the held scale', () => {
+    const { sharedViewport } = renderHeldChart({ ...liveViewport, priceMin: 62900, priceMax: 63900 });
     const layer = AnimatedTradeLine({
       axisFont: matchFont({ fontSize: 11 }),
       frame,
@@ -269,7 +267,6 @@ describe('native trade labels drawn on a held static projection', () => {
       line: lines[1],
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared(tradeLabelLayout),
       sharedViewport,
       smallFont: matchFont({ fontSize: 10 }),
       staticTradeLabelLayout: null,
@@ -384,11 +381,10 @@ function freshBracketDrag(): NativeBracketDragInteractionState {
 }
 
 describe('a destructive touch while the held/live switch is mid-transition', () => {
-  // Two order labels a tick apart, and a held scale one label height off the live one, so
-  // the label drawn under the finger sits exactly where the OTHER layout stacks its
-  // neighbour. Until the gesture-side layout catches up, a cancel there would cancel the
+  // Two order labels a label apart, and a held scale shifted by their pitch, so the label
+  // drawn under the finger sits exactly where the OTHER layout draws its neighbour. Until the gesture-side layout catches up, a cancel there would cancel the
   // order underneath (TEAL-220, the lead's ruling on Codex's P2).
-  const orders = [positionLine('upper', 63501), positionLine('lower', 63500)];
+  const orders = [positionLine('upper', 63560), positionLine('lower', 63500)];
   const cancelZone = (id: string, price: number): NativeTradeLineActionZone => ({
     objectType: 'order',
     objectId: id,
@@ -417,23 +413,8 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
     price: line.price,
     height: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
   }));
-  // The live stack's pitch between the two labels, in price: the held scale moves by this much.
-  const livePitchY = (() => {
-    const { labels } = resolveNativeTradeLabelLayout({
-      priceAxisTagSources: orderSources,
-      sharedViewport: {
-        startTime: shared(liveViewport.startTime),
-        endTime: shared(liveViewport.endTime),
-        priceMin: shared(liveViewport.priceMin),
-        priceMax: shared(liveViewport.priceMax),
-      },
-      staticPriceScale: null,
-      frame,
-      tradeLabelHeight: TRADE_LABEL_HEIGHT,
-    });
-    return labels[1].centerY - labels[0].centerY;
-  })();
-  const labelShift = livePitchY / (frame.mainPane.height / (liveViewport.priceMax - liveViewport.priceMin));
+  // The two lines' pitch, in price: the held scale moves by this much.
+  const labelShift = orders[0].price - orders[1].price;
 
   function renderSwitch(from: typeof liveViewport | null, to: typeof liveViewport | null) {
     const sharedViewport: NativeViewportSharedValues = {
@@ -458,7 +439,6 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       sharedViewport,
       staticProjection: held ? createNativeChartProjection({ frame, viewport: held }) : null,
       syncNativeOemsDragStateForSnapshot: () => {},
-      tradeLabelHeight: TRADE_LABEL_HEIGHT,
       tradeLineGeometries: orderGeometries,
       ...zones,
     });
@@ -481,7 +461,6 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       line: orders[0],
       pricePrecision: 0.1,
       resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: drawn.tradeLabelLayout,
       sharedViewport,
       smallFont: matchFont({ fontSize: 10 }),
       staticTradeLabelLayout: drawn.staticTradeLabelLayout,
