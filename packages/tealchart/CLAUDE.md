@@ -1813,6 +1813,9 @@ Rules that keep it correct:
 - **A new last-bar consumer must read the live channel**, or it shows the
   committed bar until the next dispatch. React state `bars` is no longer updated
   per tick; only the core's own array is.
+- **A React consumer subscribes in a leaf.** The legend's OHLC values subscribe
+  in `NativeLegendLiveOhlcRow`, so a tick re-renders four values, never the
+  legend's rows, action buttons or measured layouts (TEAL-284).
 - **A rollover is never published ahead of its commit.** The tail applies only
   to the committed last bar, so publishing the next slot's bar early left the
   closing candle on whatever React last committed for it, often its opening

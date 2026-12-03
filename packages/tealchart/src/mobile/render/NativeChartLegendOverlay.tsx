@@ -74,8 +74,6 @@ export interface NativeChartLegendOverlayProps {
   bars: readonly Bar[];
   /** Market of `bars`; the live tail only replaces their last bar from the same one. */
   liveMarket?: string;
-  /** The live tail as the view reads it, mirrored from `subscribeLiveTail` by the runtime. */
-  liveTailBar?: NativeLiveTailBar | null;
   subscribeLiveTail?: (listener: (bar: NativeLiveTailBar | null) => void) => () => void;
   /** Indicator results painted without a chart render; the readouts follow them. */
   subscribeLivePlots?: (listener: (plots: readonly PlotOutput[]) => void) => () => void;
@@ -481,11 +479,92 @@ interface NativeChartLegendOverlayViewProps extends NativeChartLegendOverlayProp
   onRowLayout: (key: string, event: LayoutChangeEvent) => void;
 }
 
+interface NativeLegendOhlcRowProps {
+  downColor: string;
+  liveTailBar: NativeLiveTailBar | null;
+  mutedTextColor: string;
+  previousBar: Bar | null;
+  pricePrecision: number;
+  selectedBar: Bar;
+  upColor: string;
+}
+
+function renderNativeLegendOhlcRow({
+  downColor,
+  liveTailBar,
+  mutedTextColor,
+  previousBar,
+  pricePrecision,
+  selectedBar,
+  upColor,
+}: NativeLegendOhlcRowProps) {
+  const latestBar = liveTailBar ? { ...selectedBar, ...liveTailBar } : selectedBar;
+  const change = previousBar ? latestBar.close - previousBar.close : 0;
+  const valueColor = change < 0 ? downColor : upColor;
+  const ohlcItems = [
+    ['O', latestBar.open],
+    ['H', latestBar.high],
+    ['L', latestBar.low],
+    ['C', latestBar.close],
+  ] as const;
+
+  return (
+    <View pointerEvents="none" style={styles.ohlcRow}>
+      {ohlcItems.map(([label, value]) => (
+        <View key={label} style={styles.ohlcItem}>
+          <Text
+            maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
+            style={[styles.ohlcLabel, { color: mutedTextColor }]}
+          >
+            {label}
+          </Text>
+          <Text
+            maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
+            style={[styles.ohlcValue, { color: valueColor }]}
+          >
+            {formatNativeLegendPrice(value, pricePrecision)}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+interface NativeLegendLiveOhlcRowProps extends Omit<NativeLegendOhlcRowProps, 'liveTailBar'> {
+  /** The tail is only ever the last loaded bar; a crosshair on an older bar shows it as committed. */
+  isLatestBar: boolean;
+  liveMarket?: string;
+  subscribeLiveTail: (listener: (bar: NativeLiveTailBar | null) => void) => () => void;
+}
+
+/**
+ * The only part of the legend a live tick reaches (TEAL-284): it subscribes for itself, so
+ * rows, action buttons and their measured layouts do not re-render per tick. The channel
+ * replays the bar on screen to a new subscriber, and a layout effect takes it before the
+ * first paint, so a remount (text size change) never shows the committed bar.
+ */
+const NativeLegendLiveOhlcRow = React.memo(function NativeLegendLiveOhlcRow({
+  isLatestBar,
+  liveMarket,
+  subscribeLiveTail,
+  ...rowProps
+}: NativeLegendLiveOhlcRowProps) {
+  const [liveTailBar, setLiveTailBar] = React.useState<NativeLiveTailBar | null>(null);
+  React.useLayoutEffect(() => subscribeLiveTail(setLiveTailBar), [subscribeLiveTail]);
+  const appliesToBar =
+    isLatestBar &&
+    liveTailBar &&
+    liveMarket &&
+    liveTailBar.market === liveMarket &&
+    liveTailBar.time === rowProps.selectedBar.time;
+  return renderNativeLegendOhlcRow({ ...rowProps, liveTailBar: appliesToBar ? liveTailBar : null });
+});
+
 function NativeChartLegendOverlayView({
   activeIndicators = [],
   bars,
   liveMarket,
-  liveTailBar,
+  subscribeLiveTail,
   plots = [],
   sourceIndex,
   dataWindowIndicatorId,
@@ -519,29 +598,17 @@ function NativeChartLegendOverlayView({
     pricePrecision,
   });
   const selectedBar = bars[selectedIndex] ?? null;
-  const latestBar =
-    selectedBar &&
-    selectedIndex === bars.length - 1 &&
-    liveTailBar &&
-    liveMarket &&
-    liveTailBar.market === liveMarket &&
-    liveTailBar.time === selectedBar.time
-      ? { ...selectedBar, ...liveTailBar }
-      : selectedBar;
-  const previousBar = bars[selectedIndex - 1] ?? null;
-  const change = latestBar && previousBar ? latestBar.close - previousBar.close : 0;
-  const valueColor = change < 0 ? downColor : upColor;
+  const ohlcRowProps = selectedBar && {
+    downColor,
+    mutedTextColor,
+    previousBar: bars[selectedIndex - 1] ?? null,
+    pricePrecision,
+    selectedBar,
+    upColor,
+  };
   const left = getNativeLegendLeft(frame, leftToolRailLayout);
   const maxWidth = Math.max(120, frame.priceAxisHitLeft - left - 8);
   const top = frame.mainPane.top + 6;
-  const ohlcItems: Array<readonly [string, number]> = latestBar
-    ? ([
-        ['O', latestBar.open],
-        ['H', latestBar.high],
-        ['L', latestBar.low],
-        ['C', latestBar.close],
-      ] as const)
-    : [];
   const overlayIndicators = resolveNativeOverlayLegendIndicators(activeIndicators, indicatorPaneInfo);
   const indicatorPanes = resolveNativeIndicatorPaneLegends({ activeIndicators, frame, indicatorPaneInfo });
 
@@ -566,26 +633,17 @@ function NativeChartLegendOverlayView({
             </Text>
           </View>
           {isLoading && <NativeLegendLoadingDots color={mutedTextColor} />}
-          {ohlcItems.length > 0 && (
-            <View pointerEvents="none" style={styles.ohlcRow}>
-              {ohlcItems.map(([label, value]) => (
-                <View key={label} style={styles.ohlcItem}>
-                  <Text
-                    maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
-                    style={[styles.ohlcLabel, { color: mutedTextColor }]}
-                  >
-                    {label}
-                  </Text>
-                  <Text
-                    maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
-                    style={[styles.ohlcValue, { color: valueColor }]}
-                  >
-                    {formatNativeLegendPrice(value, pricePrecision)}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
+          {ohlcRowProps &&
+            (subscribeLiveTail ? (
+              <NativeLegendLiveOhlcRow
+                {...ohlcRowProps}
+                isLatestBar={selectedIndex === bars.length - 1}
+                liveMarket={liveMarket}
+                subscribeLiveTail={subscribeLiveTail}
+              />
+            ) : (
+              renderNativeLegendOhlcRow({ ...ohlcRowProps, liveTailBar: null })
+            ))}
           {overlayIndicators.map((indicator) =>
             renderNativeIndicatorLegendRow({
               actionKeyPrefix: 'main',
@@ -723,15 +781,13 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
   const closeStyle = React.useCallback(() => setStyleIndicatorId(undefined), []);
   const [dataWindowIndicatorId, setDataWindowIndicatorId] = React.useState<string>();
   const [sourceIndex, setSourceIndex] = React.useState<number>();
-  const [liveTailBar, setLiveTailBar] = React.useState<NativeLiveTailBar | null>(null);
   const committedPlotsRef = React.useRef(props.plots);
   committedPlotsRef.current = props.plots;
   const [livePlots, setLivePlots] = React.useState<{
     base: readonly PlotOutput[] | undefined;
     plots: readonly PlotOutput[];
   } | null>(null);
-  const { subscribeLivePlots, subscribeLiveTail } = props;
-  React.useEffect(() => subscribeLiveTail?.(setLiveTailBar), [subscribeLiveTail]);
+  const { subscribeLivePlots } = props;
   React.useEffect(
     () => subscribeLivePlots?.((plots) => setLivePlots({ base: committedPlotsRef.current, plots })),
     [subscribeLivePlots],
@@ -887,7 +943,6 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
         key={fontScale}
         {...props}
         plots={plots}
-        liveTailBar={liveTailBar}
         sourceIndex={sourceIndex}
         dataWindowIndicatorId={dataWindowIndicatorId}
         onOpenDataWindow={openDataWindow}
