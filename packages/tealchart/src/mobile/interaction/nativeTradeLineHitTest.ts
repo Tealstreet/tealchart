@@ -40,19 +40,21 @@ export interface NativeTradeLinePriceScale {
 }
 
 /**
- * The trade-label stack and the price scale it was resolved on. Drawing and every
- * label hit test read this one value, so a tap lands where the label is drawn even
- * while a data load holds the canvas on a static projection (TEAL-220).
+ * Where the canvas draws trade labels and their axis tags. Labels sit on their own lines,
+ * never de-overlapped (TEAL-272); only the axis tags de-overlap, and their hit rows follow
+ * them. Every hit test reads this one value, so a tap lands where a label or tag is drawn,
+ * even while a data load holds the canvas on a static projection (TEAL-220).
  */
 export interface NativeTradeLabelLayout {
-  labels: NativeResolvedPriceAxisTag[];
+  /** The de-overlapped axis tags as drawn; empty on a held static projection, which draws each tag on its line. */
+  axisTags: NativeResolvedPriceAxisTag[];
   /** Set while a held static projection draws the canvas; null while it draws from the shared viewport. */
   staticPriceScale: NativeTradeLinePriceScale | null;
   /** The bridge's revision of the held/live layout this was built for; see isNativeTradeLabelLayoutSettling. */
   revision?: number;
 }
 
-export const EMPTY_NATIVE_TRADE_LABEL_LAYOUT: NativeTradeLabelLayout = { labels: [], staticPriceScale: null };
+export const EMPTY_NATIVE_TRADE_LABEL_LAYOUT: NativeTradeLabelLayout = { axisTags: [], staticPriceScale: null };
 
 /**
  * The canvas swaps between its held and live branches on the React commit, while
@@ -89,22 +91,17 @@ export function nativeTradeLinePriceToY(
   return top + ((priceMax - price) / range) * height;
 }
 
-/**
- * A trade label is drawn at its centre in the trade-label stack, so labels a few
- * ticks apart stack instead of covering each other's controls (GLYDE-462). Hits
- * on a label follow it there; without the stack they fall back to the price.
- */
-export function getNativeTradeLabelCenterY(
+/** A row's centre as drawn: a label on its line, an axis tag where the tag de-overlap put it. */
+export function getNativeTradeLineRowCenterY(
   tradeLabelLayout: NativeTradeLabelLayout | undefined,
-  objectType: 'order' | 'position',
-  objectId: string,
+  row: Pick<NativeTradeLineRow, 'objectType' | 'objectId' | 'axisTag'>,
   priceY: number,
 ): number {
   'worklet';
-  if (!tradeLabelLayout) return priceY;
+  if (!row.axisTag || !tradeLabelLayout) return priceY;
   return findNativeResolvedPriceAxisTagCenterY(
-    tradeLabelLayout.labels,
-    getNativeTradeLineTagId(objectType, objectId),
+    tradeLabelLayout.axisTags,
+    getNativeTradeLineTagId(row.objectType, row.objectId),
     priceY,
   );
 }
@@ -239,50 +236,6 @@ export function resolveNativePriceAxisTagCenters({
   return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
-/**
- * The trade-label stack: order and position labels de-overlapped against each
- * other only. Riding the axis-tag stack moved a label off its price whenever its
- * tag gave way to a tag with no label, such as last trade: a buy 0.1 under last
- * was drawn a tag's height lower, reading tens of dollars under the market.
- *
- * A held static projection resolves on its own scale with no drag state, since
- * its static branch draws every line at its own price whether dragged or not.
- */
-export function resolveNativeTradeLabelLayout({
-  priceAxisTagSources,
-  sharedViewport,
-  staticPriceScale,
-  frame,
-  orderDragState,
-  tradeLabelHeight,
-}: {
-  priceAxisTagSources: readonly NativePriceAxisTagSource[];
-  sharedViewport: NativeViewportSharedValues;
-  staticPriceScale: NativeTradeLinePriceScale | null;
-  frame: NativeChartFrame;
-  orderDragState?: NativeOrderDragSharedValues;
-  tradeLabelHeight: number;
-}): NativeTradeLabelLayout {
-  'worklet';
-  if (!isNativeMainPaneVisible(frame)) return { labels: [], staticPriceScale };
-
-  const sources: NativePriceAxisTagCollisionSource[] = [];
-  for (let index = 0; index < priceAxisTagSources.length; index += 1) {
-    const source = priceAxisTagSources[index];
-    if (source.sourceType !== 'order' && source.sourceType !== 'position') continue;
-    // A dragged label follows the drag price, out of the stack like its tag.
-    if (orderDragState && isNativePriceAxisTagSourceSuppressedByOrderDrag(source, orderDragState)) continue;
-    const priceY = nativeTradeLinePriceToY(source.price, staticPriceScale, sharedViewport, frame);
-    if (!isNativeYInMainPane(priceY, frame)) continue;
-    sources.push({ id: source.tagId, originalY: priceY, height: tradeLabelHeight, priority: source.priority });
-  }
-
-  return {
-    labels: resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame)),
-    staticPriceScale,
-  };
-}
-
 export function findNativeTradeLineRowIndex({
   rows,
   tradeLabelLayout,
@@ -301,8 +254,10 @@ export function findNativeTradeLineRowIndex({
   tradeLabelHeight: number;
 }): number {
   'worklet';
-  // Nearest label centre wins over array order, as in the drag and action-zone lookups,
-  // so a long-press on a stacked label opens that label's own order.
+  // Labels sit on their lines and overlap (TEAL-272), so a touch on a drawn label belongs to
+  // the label drawn on top there: rows are in draw order, the last drawn last. Only in the
+  // slop around the drawn boxes does the nearest centre win, as in the drag and action-zone
+  // lookups, so a long-press beside a label opens that label's own order.
   let best = -1;
   let bestDistance = Infinity;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -311,14 +266,10 @@ export function findNativeTradeLineRowIndex({
     const x2 = row.x2 ?? frame.priceAxisHitLeft;
     const priceY = nativeTradeLinePriceToY(row.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const centerY = getNativeTradeLabelCenterY(tradeLabelLayout, row.objectType, row.objectId, priceY);
-    const zoneTop = centerY - tradeLabelHeight / 2;
-    if (
-      x >= x1 &&
-      x <= x2 &&
-      y >= zoneTop - NATIVE_TRADE_LABEL_HIT_SLOP &&
-      y <= zoneTop + tradeLabelHeight + NATIVE_TRADE_LABEL_HIT_SLOP
-    ) {
+    const centerY = getNativeTradeLineRowCenterY(tradeLabelLayout, row, priceY);
+    if (x < x1 || x > x2) continue;
+    if (Math.abs(y - centerY) <= tradeLabelHeight / 2) return index;
+    if (Math.abs(y - centerY) <= tradeLabelHeight / 2 + NATIVE_TRADE_LABEL_HIT_SLOP) {
       const distance = Math.abs(y - centerY);
       if (distance < bestDistance) {
         best = index;
@@ -349,36 +300,33 @@ export function findNativeOrderDragZoneIndex({
   tradeLabelHeight: number;
 }): number {
   'worklet';
-  // Stacked labels' slop bands overlap, so the label whose centre is nearest the finger
-  // wins, as in the action-zone lookup; equal distance keeps the topmost (later) zone.
+  // The label a tap or long-press here would pick owns the touch, ties included: on a drawn
+  // label that is the one drawn on top (TEAL-272), so only its own drag zone may take it, and
+  // a position drawn over an order refuses the order underneath. Off every label, close
+  // labels' slop bands overlap and the nearest centre wins; equal distance keeps the later zone.
+  const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
+  const owner = rowIndex >= 0 ? rows[rowIndex] : null;
+  if (owner && owner.objectType !== 'order') return -1;
   let best = -1;
   let bestDistance = Infinity;
   for (let index = zones.length - 1; index >= 0; index -= 1) {
     const zone = zones[index];
+    if (owner && zone.objectId !== owner.objectId) continue;
     const priceY = nativeTradeLinePriceToY(zone.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    const centerY = getNativeTradeLabelCenterY(tradeLabelLayout, 'order', zone.objectId, priceY);
-    const zoneTop = centerY - tradeLabelHeight / 2;
+    const zoneTop = priceY - tradeLabelHeight / 2;
     if (
       x >= zone.x1 &&
       x <= zone.x2 &&
       y >= zoneTop - NATIVE_TRADE_LABEL_HIT_SLOP &&
       y <= zoneTop + tradeLabelHeight + NATIVE_TRADE_LABEL_HIT_SLOP
     ) {
-      const distance = Math.abs(y - centerY);
+      const distance = Math.abs(y - priceY);
       if (distance < bestDistance) {
         best = index;
         bestDistance = distance;
       }
     }
-  }
-  if (best < 0) return -1;
-  // The label a tap or long-press here would pick owns the touch, ties included: when that is
-  // another label (a position stacked on this order), no drag may move the order underneath.
-  const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
-  if (rowIndex >= 0) {
-    const row = rows[rowIndex];
-    if (row.objectType !== 'order' || row.objectId !== zones[best].objectId) return -1;
   }
   return best;
 }
@@ -428,7 +376,7 @@ export function findNativeTradeLineActionZoneIndex({
   // chip's picker (AGT-162). Equal distance keeps the topmost (later) zone.
   // A TP/SL line band yields to any label control at the same distance.
   // A short label's ✕ slop, or another order's TP/SL line, can reach over a neighbouring
-  // label stacked beside it. The label a tap would pick owns the touch: only its own controls
+  // label beside it. The label a tap would pick owns the touch: only its own controls
   // compete, so a tap on one order's text never cancels the next order and a foreign line
   // never shadows the touched label's own ✕. Off every label, all controls compete.
   const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
@@ -440,10 +388,8 @@ export function findNativeTradeLineActionZoneIndex({
     if (owner && (zone.objectType !== owner.objectType || zone.objectId !== owner.objectId)) continue;
     const priceY = nativeTradeLinePriceToY(zone.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
-    // A TP/SL line band stays on its line; label controls follow the stacked label.
-    const centerY = zone.lineDrag
-      ? priceY
-      : getNativeTradeLabelCenterY(tradeLabelLayout, zone.objectType, zone.objectId, priceY);
+    // Labels and their controls sit on their lines, as the TP/SL line bands do.
+    const centerY = priceY;
     const zoneTop = centerY - tradeLabelHeight / 2;
     const inBand = zone.lineDrag
       ? Math.abs(y - priceY) <= NATIVE_BRACKET_LINE_HIT_SLOP

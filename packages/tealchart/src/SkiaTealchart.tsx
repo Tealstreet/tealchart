@@ -2129,7 +2129,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     sharedViewport,
     staticProjection: staticNativeRenderProjection,
     syncNativeOemsDragStateForSnapshot,
-    tradeLabelHeight: TRADE_LABEL_HEIGHT,
     tradeLineActionZones,
     tradeLineGeometries,
     tradeLineRows,
@@ -2639,7 +2638,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
                 pricePrecision={nativePricePrecision}
                 nowMs={nativeCountdownNowMs}
                 resolvedPriceAxisTags={resolvedPriceAxisTags}
-                tradeLabelLayout={tradeLabelLayout}
                 sharedViewport={sharedViewport}
                 smallFont={smallFont}
                 staticProjection={staticNativeRenderProjection}

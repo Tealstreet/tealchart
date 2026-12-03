@@ -1546,12 +1546,11 @@ order-line drag, whose live-gesture rule above still holds.
 **The order drag claims its line when the pan activates, never on touch-down
 (TEAL-211).** `onTouchesDown` only arms the touch and records the zone it went
 down on (`touchObjectId`); `onStart`, 2 pt in, claims that zone by id and sets
-`activeObjectId`. Claiming in `onBegin` lifted the touched label out of the
-trade-label stack under a still finger, so the stack re-resolved beneath it: a
-tap on one stacked label's text then found the neighbour nearest and its ✕
-cancelled that order, and a long-press on the lower label found no label. Do not
-re-hit-test at the activation point: those 2 pt can cross onto the stacked
-neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
+`activeObjectId`. Claiming in `onBegin` changed what a still finger rested on
+(when labels stacked, it lifted the touched label out of the stack), so a tap on
+one label's text then found the neighbour and its ✕ cancelled that order, and a
+long-press on the lower label found no label. Do not re-hit-test at the
+activation point: those 2 pt can cross onto an overlapping neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
 the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
 and acts on lift only when the same order and action resolve there. The TP/SL
 drag claims at touch-down too, so that target ignores the claim. At lift the
@@ -1892,35 +1891,37 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
-- Order and position chart labels have their own stack, de-overlapped against each other only (GLYDE-462), so
-  near-price labels stack with every control reachable. Never ride the axis-tag stack: a tag gives way to tags with
-  no label (last trade), which drew a buy one tick under last 26 pt low, tens of dollars under the market. Web's
-  `PriceLineManager.resolveChartLabelOffsets` moves the label group, bounded to the main pane (`getMainPaneBand`;
-  a stack taller than the pane is squeezed into it by `fitLabelStackWithinBounds`, never run past its edge, where
-  an order's ✕ can't be pressed: TEAL-223; squeezed boxes overlap, so each box slot and hit target (TP/SL chips
-  included) stops at the halfway pixel and button backgrounds do not listen; axis tags still evict past the edge), and clips each 44 px control
-  halfway to the nearest stacked label drawn across that control's own x; a label elsewhere along the row leaves
-  its reach whole (TEAL-224). A label's slot is its drawn box plus that reach over its drag
-  handle and ✕/close/reverse only, and every other label's slot is cut out of a line's full-width hover row and
-  TP/SL drag band (hover can promote a bracket above the labels). Line strokes do not listen. Hover and the
-  context menu test those same slots first, so they pick the order a press there acts on (TEAL-222); a label
-  outside the stack (floating) draws with whole targets, so its target wins over a slot it is drawn above, and
-  over a bare box (`findUnstackedTradeLabelTargetAt`). Otherwise
-  one order's ✕ takes the next order's clicks or none. Test clicks through a real hit canvas (`@napi-rs/canvas`). Native draws and hit-tests through `getNativeTradeLabelCenterY` over
-  one `NativeTradeLabelLayout` from `resolveNativeTradeLabelLayout`: the stack plus the price scale it was resolved on.
-  While a data load holds a static projection, the bridge resolves that layout on JS from the held projection, the
-  static draw branch reads it as a plain value and every hit test (labels, TP/SL bands, the order-line menu) reads the
-  same values, so a tap lands where the label is drawn (TEAL-220). No order or TP/SL drag begins while it is held:
-  nothing moves a held line and the drag prices off the live scale, so it would commit a price nobody saw. The canvas
-  swaps branch on the React commit but the gesture-side layout's mapper restarts a frame later, so the bridge tags each
-  layout with a revision and writes the drawn one to `drawnTradeLabelLayoutRevision` in a layout effect; while they
-  differ (`isNativeTradeLabelLayoutSettling`) a tap on any trade-line target, both drags and the order menus do nothing, or a cancel
-  meant for one label lands on its neighbour in the stale stack. Line drawing stays on the plain static branch. The line
-  itself stays on its price.
-- A dragged order leaves the trade-label stack on both runtimes. Web's `unstackOrderLine` restacks the others at
-  dragstart; a cancel or a release where it began puts it back, and a committed drop stays out until the next
-  rebuild carries its amend, through any later drags (TEAL-221). Out of the stack, its targets compete with the
-  slots in hover and the menu like a floating label's.
+- **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
+  label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
+  them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed
+  #1600) patched its consequences; it was removed, with the TEAL-223 squeeze and `getMainPaneBand`. Do not
+  reintroduce it, and never let a label ride its axis tag's offset.
+  Overlapping labels are owned the way they are seen: **the label drawn on top owns its whole drawn box.** Web:
+  `PriceLineManager.resolveTradeLabelSlots` keeps each slotted label's whole-pixel box (`tradeLabelBoxes`), and
+  `clipTouchTargetToLabelSlot` gives a control its own box minus any box drawn above it, plus its invisible 44 px
+  reach minus every other label's box, split halfway with neighbouring reaches; a label elsewhere along the row leaves
+  that reach whole (TEAL-224). Read at hit-draw time, so a hover or selection promotion applies at once. Hover and the
+  context menu ask the same question first (`findTradingLineAtPoint`: the topmost box, else the slots), so they pick
+  the order a press there acts on (TEAL-222). Every slotted label's slot is cut out of other lines' full-width hover
+  rows and TP/SL drag bands, and line strokes do not listen. A label outside the slots (floating, or a dragged or held
+  order) draws above them with whole targets (`findUnslottedTradeLabelTargetAt`). Test clicks through a real hit
+  canvas (`@napi-rs/canvas`). Native: rows are in draw order, and `findNativeTradeLineRowIndex` gives a touch inside a
+  drawn label to the last row drawn there; only in the slop around the boxes does the nearest centre win (AGT-162).
+  The drag and action-zone lookups take only the owner's zones, so a position drawn over an order refuses the order's
+  drag. **A covered order stays reachable**: on web, hovering its line (clear of the labels) promotes it on top; on
+  native, its axis-tag row is hit where the de-overlapped tag is drawn (`getNativeTradeLineRowCenterY` over
+  `NativeTradeLabelLayout.axisTags`), and that tap selects it, which draws its label last, on top.
+  `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static
+  projection, the bridge builds it from the held scale with no tags (the static branch draws each tag on its line),
+  and every hit test (labels, TP/SL bands, the order-line menu) reads that scale, so a tap lands where the label is
+  drawn (TEAL-220). No order or TP/SL drag begins while it is held: nothing moves a held line and the drag prices off
+  the live scale, so it would commit a price nobody saw. The canvas swaps branch on the React commit but the
+  gesture-side layout's mapper restarts a frame later, so the bridge tags each layout with a revision and writes the
+  drawn one to `drawnTradeLabelLayoutRevision` in a layout effect; while they differ
+  (`isNativeTradeLabelLayoutSettling`) a tap on any trade-line target, both drags and the order menus do nothing.
+- A dragged order leaves the web label slots (`unslotOrderLine`) and draws above them with whole targets; a cancel or a
+  release where it began puts it back, and a committed drop stays out until the next rebuild carries its amend,
+  through any later drags (TEAL-221).
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.

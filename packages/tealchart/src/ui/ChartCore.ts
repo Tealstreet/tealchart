@@ -577,12 +577,6 @@ export class ChartCore {
               this.viewport ?? TealchartRenderer.calculateViewport(this.bars),
               this.getUnifiedLayout(),
             ),
-          getMainPaneBand: () => {
-            const mainPane = this.renderer
-              .computePanesLayout(this.getUnifiedLayout(), this.options.height)
-              .find((pane) => pane.type === 'main');
-            return { top: this.margins.top, bottom: mainPane?.bottom ?? this.options.height - this.margins.bottom };
-          },
           onOrderMove: (orderId, newPrice) => this.handleOrderMove(orderId, newPrice),
           formatPrice: (price) => this.formatAxisTagPrice(price),
           growPriceAxisTagWidth: (bound, text) =>

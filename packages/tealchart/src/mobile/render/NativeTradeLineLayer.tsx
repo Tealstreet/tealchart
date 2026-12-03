@@ -11,7 +11,7 @@ import { DashPathEffect, Group, Skia, Line as SkiaLine } from '@shopify/react-na
 import { runOnJS, useAnimatedReaction, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
 import { resolvePriceAxisTagStyle } from '../../utils/priceAxisTagStyle';
-import { getNativeTradeLabelCenterY, nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
+import { nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
 import {
   clampNativePriceAxisTagCenterY,
   findNativeResolvedPriceAxisTagCenterY,
@@ -49,7 +49,6 @@ export function AnimatedTradeLine({
   line,
   pricePrecision,
   resolvedPriceAxisTags,
-  tradeLabelLayout,
   sharedViewport,
   staticTradeLabelLayout,
   axisFont,
@@ -64,7 +63,6 @@ export function AnimatedTradeLine({
   line: OrderLineRenderData | PositionLineRenderData;
   pricePrecision: number;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
-  tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
   sharedViewport: NativeViewportSharedValues;
   /** Set while a data load holds the canvas on a static projection; the hit tests read this same layout. */
   staticTradeLabelLayout?: NativeTradeLabelLayout | null;
@@ -88,17 +86,9 @@ export function AnimatedTradeLine({
   const axisTagCenterY = useDerivedValue(() =>
     resolveNativePriceAxisTagCenterY(resolvedPriceAxisTags.value, tagId, lineY.value),
   );
-  // The label has its own stack, against other trade labels only, so labels a few
-  // ticks apart stack and every control stays tappable (GLYDE-462) while a tag that
-  // gives way to last trade leaves its label on the price. The hit tests read the
-  // same stack through getNativeTradeLabelCenterY. For the frame after a hold ends the
-  // layout is still the held one, whose stack sits on another scale: keep to the line.
-  const labelCenterY = useDerivedValue(() => {
-    const layout = tradeLabelLayout.value;
-    if (layout.staticPriceScale) return lineY.value;
-    return resolveNativePriceAxisTagCenterY(layout.labels, tagId, lineY.value);
-  });
-  const labelY = useDerivedValue(() => labelCenterY.value - tradeLabelHeight / 2);
+  // The label sits on its own line, however close another is (TEAL-272): only the axis tag
+  // de-overlaps. The hit tests read the same line Y.
+  const labelY = useDerivedValue(() => lineY.value - tradeLabelHeight / 2);
   const priceTagTextBaselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(tradeAxisTagHeight);
   const priceLabelY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2);
   const priceTextY = useDerivedValue(() => axisTagCenterY.value - tradeAxisTagHeight / 2 + priceTagTextBaselineOffset);
@@ -156,9 +146,7 @@ export function AnimatedTradeLine({
       frame,
     );
     const staticLineY = clampNativeTradeLineY(staticRawY, frame);
-    const staticLabelY =
-      getNativeTradeLabelCenterY(staticTradeLabelLayout, geometry.objectType, geometry.objectId, staticLineY) -
-      tradeLabelHeight / 2;
+    const staticLabelY = staticLineY - tradeLabelHeight / 2;
     const staticAxisTagCenterY = staticLineY;
     const staticPriceLabelY = staticAxisTagCenterY - tradeAxisTagHeight / 2;
     const staticPriceTextY = staticPriceLabelY + priceTagTextBaselineOffset;
