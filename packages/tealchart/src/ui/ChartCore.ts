@@ -2320,6 +2320,7 @@ export class ChartCore {
           const targetPane = computedPanes.find((pane) => pane.id === targetPaneId) || mainPane;
           const collisionOffset = this.collisionOffsetCache.get(b.lineId) ?? b.adjustedY - b.originalY;
           if (targetPane) {
+            b.targetPaneId = targetPane.id;
             b.originalY = this.renderer.valueToY(line.price, targetPane);
             b.adjustedY = b.originalY + collisionOffset;
           }
@@ -2346,7 +2347,6 @@ export class ChartCore {
           b.positionData = line.positionData;
           b.brackets = line.brackets;
           b.callbacks = line.callbacks;
-          b.targetPaneId = line.targetPaneId;
         }
       }
     }

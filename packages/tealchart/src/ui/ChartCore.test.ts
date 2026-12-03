@@ -1729,6 +1729,48 @@ describe('ChartCore viewport management', () => {
     core.dispose();
   });
 
+  it('keeps fallback pane overflow membership on collision-cache hits (TEAL-309)', async () => {
+    const { ChartCore } = await import('./ChartCore');
+    const core = new ChartCore({
+      container, width: 800, height: 92, margins: { top: 0, bottom: 32, right: 150 },
+      renderOptions: { showVolume: false },
+    });
+    try {
+      core.setBars(makeBars(1));
+      core.setViewport({ startTime: 0, endTime: 60_000, priceMin: 0, priceMax: 100 });
+      core.setPriceLines(Array.from({ length: 5 }, (_, index) => ({
+        id: `order-${index}`, type: 'order', targetPaneId: index < 3 ? 'main' : 'gone',
+        price: 50, color: '#fff', lineStyle: 'solid', label: { primaryText: `Order ${index}` },
+      })));
+      core.setIndicatorPaneInfo({ study: { overlay: true } });
+      core.setPlots([{ id: 'readout', title: 'Readout', scriptId: 'study', type: 'plot', values: [50], color: '#fff' }]);
+      const probe = core as unknown as { renderer: TealchartRenderer; labelBoundsCache: PriceLineLabelBounds[] };
+      const calculate = vi.spyOn(probe.renderer, 'computePriceLineLabelBoundsWithLayout');
+      core.paint(DIRTY.REPAINT);
+      expect(calculate).toHaveBeenCalledTimes(1);
+      const snapshot = () => probe.labelBoundsCache.map((bound) => ({
+        id: bound.lineId, pane: bound.targetPaneId, y: bound.adjustedY,
+        hidden: bound.axisTagHidden, collapsedInto: bound.axisTagCollapsedInto,
+      }));
+      const firstFrame = snapshot();
+      const triggers = probe.labelBoundsCache.filter((bound) => bound.axisTagOverflowCount !== undefined);
+      expect(triggers).toHaveLength(1);
+      expect(probe.labelBoundsCache.filter((bound) => bound.axisTagCollapsedInto === triggers[0].lineId))
+        .toHaveLength(triggers[0].axisTagOverflowCount!);
+      calculate.mockClear();
+      core.paint(DIRTY.REPAINT);
+      expect(calculate).not.toHaveBeenCalled();
+      expect(snapshot()).toEqual(firstFrame);
+      expect(probe.labelBoundsCache.every((bound) => bound.targetPaneId === 'main')).toBe(true);
+      const visible = probe.labelBoundsCache.filter((bound) => !bound.axisTagHidden)
+        .sort((a, b) => a.adjustedY - b.adjustedY);
+      for (let index = 1; index < visible.length; index++) {
+        expect(visible[index].adjustedY - visible[index].height / 2)
+          .toBeGreaterThanOrEqual(visible[index - 1].adjustedY + visible[index - 1].height / 2);
+      }
+    } finally { core.dispose(); }
+  });
+
   it('updates cached line data and font on the fast path', async () => {
     const { ChartCore } = await import('./ChartCore');
     const core = new ChartCore({
