@@ -18,6 +18,7 @@ import {
   canBeginNativeChartPan,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  findNativeTradeTagOverflowAt,
   isNativeTradeLineTarget,
 } from './nativeTradeLineHitTest';
 
@@ -56,6 +57,8 @@ export type NativeCanvasTapOutcome =
       objectType: NativeTradeLineObjectType;
       objectId: string;
     }
+  /** The "+N" tag that stands for trade tags the axis could not hold: its tap lists them (TEAL-272). */
+  | { kind: 'tradeTagOverflow'; tagIds: string[] }
   | { kind: 'crosshairContextMenu' }
   /**
    * Drawings hit-test on the JS thread inside their own callback, so their
@@ -137,6 +140,11 @@ export function resolveNativeCanvasTap(
     })
   ) {
     return { kind: 'none' };
+  }
+
+  if (ctx.chartInteractionEnabled) {
+    const tagIds = findNativeTradeTagOverflowAt(ctx.tradeLabelLayout, ctx.frame, point.x, point.y);
+    if (tagIds) return ctx.tradeLabelLayoutSettling ? { kind: 'none' } : { kind: 'tradeTagOverflow', tagIds };
   }
 
   // Mid-bracket-drag the action buttons are not live, matching the gate the

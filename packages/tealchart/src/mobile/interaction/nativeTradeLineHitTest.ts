@@ -24,7 +24,11 @@ import {
 } from '../render/nativeSharedViewport';
 import { isNativeLiveLastTradeCurrent } from '../render/nativeLiveTail';
 import { isNativeBracketPriceLineRefActive } from '../utils/nativeBracketPriceLines';
-import { findNativeResolvedPriceAxisTagCenterY, resolveNativePriceAxisTagStack } from '../utils/priceAxisTagLayout';
+import {
+  findNativeResolvedPriceAxisTagCenterY,
+  isNativeResolvedPriceAxisTagShown,
+  resolveNativePriceAxisTagStackKeepingTradeTags,
+} from '../utils/priceAxisTagLayout';
 import { getNativeBracketDragTagId, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 
 export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
@@ -89,6 +93,38 @@ export function nativeTradeLinePriceToY(
   const range = priceMax - priceMin;
   if (range === 0) return top + height / 2;
   return top + ((priceMax - price) / range) * height;
+}
+
+/**
+ * The trade tags under the "+N" tag at a point, when the axis could not hold them all
+ * (TEAL-272); null anywhere else. Its tap lists them, the one picker, for that case only.
+ */
+export function findNativeTradeTagOverflowAt(
+  tradeLabelLayout: NativeTradeLabelLayout | undefined,
+  frame: NativeChartFrame,
+  x: number,
+  y: number,
+): string[] | null {
+  'worklet';
+  if (!tradeLabelLayout || x < frame.priceAxisLeft) return null;
+  for (let index = 0; index < tradeLabelLayout.axisTags.length; index += 1) {
+    const tag = tradeLabelLayout.axisTags[index];
+    if (!tag.overflowIds || tag.overflowIds.length === 0) continue;
+    if (Math.abs(y - tag.centerY) <= tag.height / 2) return tag.overflowIds;
+  }
+  return null;
+}
+
+/** Whether a tag row's tag is drawn: one collapsed into the "+N" tag is not, and takes no tap. */
+export function isNativeTradeLineAxisTagShown(
+  tradeLabelLayout: NativeTradeLabelLayout,
+  row: Pick<NativeTradeLineRow, 'objectType' | 'objectId'>,
+): boolean {
+  'worklet';
+  return isNativeResolvedPriceAxisTagShown(
+    tradeLabelLayout.axisTags,
+    getNativeTradeLineTagId(row.objectType, row.objectId),
+  );
 }
 
 /** A row's centre as drawn: a label on its line, an axis tag where the tag de-overlap put it. */
@@ -180,6 +216,14 @@ function clampNativePriceAxisSourceY(source: NativePriceAxisTagSource, y: number
   return Math.min(Math.max(y, frame.mainPane.top), frame.mainPane.bottom);
 }
 
+/** Trade tags stay on the plot and readouts are the first to go (TEAL-272). */
+function nativePriceAxisTagKind(source: NativePriceAxisTagSource): { trade?: true; readout?: true } {
+  'worklet';
+  if (source.sourceType === 'order' || source.sourceType === 'position') return { trade: true };
+  if (source.sourceType === 'indicatorOutput') return { readout: true };
+  return {};
+}
+
 export function resolveNativePriceAxisTagCenters({
   priceAxisTagSources,
   sharedViewport,
@@ -230,10 +274,11 @@ export function resolveNativePriceAxisTagCenters({
       height: source.height,
       priority: source.priority,
       fixed: source.fixed,
+      ...nativePriceAxisTagKind(source),
     });
   }
 
-  return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
+  return resolveNativePriceAxisTagStackKeepingTradeTags(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
 /**
@@ -264,9 +309,10 @@ export function resolveHeldNativePriceAxisTagCenters({
       height: source.height,
       priority: source.priority,
       fixed: source.fixed,
+      ...nativePriceAxisTagKind(source),
     });
   }
-  return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
+  return resolveNativePriceAxisTagStackKeepingTradeTags(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
 export function findNativeTradeLineRowIndex({
@@ -299,6 +345,7 @@ export function findNativeTradeLineRowIndex({
     const x2 = row.x2 ?? frame.priceAxisHitLeft;
     const priceY = nativeTradeLinePriceToY(row.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
+    if (row.axisTag && tradeLabelLayout && !isNativeTradeLineAxisTagShown(tradeLabelLayout, row)) continue;
     const centerY = getNativeTradeLineRowCenterY(tradeLabelLayout, row, priceY);
     if (x < x1 || x > x2) continue;
     if (Math.abs(y - centerY) <= tradeLabelHeight / 2) return index;

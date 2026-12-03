@@ -73,6 +73,8 @@ export interface NativeCanvasTapGestureInput {
   onDrawingSelectionTap: (x: number, y: number, claim: () => void) => void;
   onSelectTradeLine: (objectType: NativeTradeLineObjectType, objectId: string) => void;
   onClearTradeLineSelection: () => void;
+  /** The "+N" tag was tapped: list the trade tags collapsed into it, by tag id (TEAL-272). */
+  onTradeTagOverflowTap?: (tagIds: string[]) => void;
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
   pricePrecision: number;
   sharedViewport: NativeViewportSharedValues;
@@ -112,6 +114,7 @@ export function createNativeCanvasTapGesture({
   onDrawingSelectionTap,
   onSelectTradeLine,
   onClearTradeLineSelection,
+  onTradeTagOverflowTap,
   orderDragZones,
   pricePrecision,
   sharedViewport,
@@ -225,6 +228,10 @@ export function createNativeCanvasTapGesture({
       }
       if (outcome.kind === 'tradeLineSelect') {
         runOnJS(onSelectTradeLine)(outcome.objectType, outcome.objectId);
+        return;
+      }
+      if (outcome.kind === 'tradeTagOverflow') {
+        if (onTradeTagOverflowTap) runOnJS(onTradeTagOverflowTap)(outcome.tagIds);
         return;
       }
       if (outcome.kind === 'crosshairContextMenu') {
