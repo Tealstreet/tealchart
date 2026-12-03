@@ -1954,8 +1954,11 @@ back as a direct child of a plain `GestureDetector`.
   order packed down to their own height, and a run that still cannot fit collapses its tags nearest the edge into one
   "+N" tag there. An order's TP/SL tag is a trade tag: it packs and collapses with the rest and is never dropped; only
   tags that are no order's (readouts, plain price lines) are. Dropped and collapsed tags are `hidden`: neither drawn
-  nor hit. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu overlay), and picking an
-  order, or a TP/SL of one, selects that order. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
+  nor hit. A drawn trade tag is hit by its painted box, at the tag's own height, never the label band
+  (`findNativeTradeAxisTagAt`): packed tags abut, and an 18 pt band selected the neighbour. A tap on one selects its
+  order, a TP/SL tag's its owner. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
+  overlay), and picking an order, or a TP/SL of one, selects that order. A tap on any of them waits while the layout
+  settles. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
   `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static
   projection, the bridge builds it from the held scale, with the axis tags de-overlapped on that scale
   (`resolveHeldNativePriceAxisTagCenters`; the static branches of trade and price lines draw tags there). Every hit

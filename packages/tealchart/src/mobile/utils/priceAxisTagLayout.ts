@@ -50,7 +50,9 @@ export interface NativeResolvedPriceAxisTag {
   hidden?: true;
   /** A trade tag collapsed into the "+N" tag with this id. */
   collapsedInto?: string;
-  /** Carried from the source for a collapsed TP/SL tag. */
+  /** A trade tag: an order's or position's, or one of their TP/SL. A drawn one selects its order. */
+  trade?: true;
+  /** A TP/SL tag's order or position tag. */
   ownerTagId?: string;
   /** Set on a "+N" tag: how many trade tags it collapses. */
   overflowCount?: number;
@@ -522,22 +524,11 @@ function packNativeTradeAxisTagRun(
   return resolved;
 }
 
-/**
- * The axis-tag stack, with every trade tag (order, position, liquidation, alert, TP/SL) kept on
- * the canvas so each stays a way to its order however its label is covered (TEAL-272).
- *
- * The ordinary stack lets an overflowing run leave the canvas. When that would take a
- * trade tag with it, indicator readouts are dropped first. If trade tags still overflow,
- * only they and the fixed last-trade tag keep the axis: trade tags in price order, packed
- * down to their own height, each run between the fixed tag and an edge on its side of it.
- * A run that cannot hold all of its tags collapses the rest into one "+N" tag at that edge,
- * whose tap lists them.
- */
-export function resolveNativePriceAxisTagStackKeepingTradeTags(
+function resolveNativeAxisTagsKeepingTradeTags(
   sources: readonly NativePriceAxisTagCollisionSource[],
   minY: number,
   maxY: number,
-  gap = 2,
+  gap: number,
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
   const stacked = resolveNativePriceAxisTagStack(sources, minY, maxY, gap);
@@ -625,6 +616,41 @@ export function resolveNativePriceAxisTagStackKeepingTradeTags(
   return [...resolved, ...hideNativePriceAxisTagSources(dropped, minY, maxY)];
 }
 
+/**
+ * The axis-tag stack, with every trade tag (order, position, liquidation, alert, TP/SL) kept on
+ * the canvas so each stays a way to its order however its label is covered (TEAL-272).
+ *
+ * The ordinary stack lets an overflowing run leave the canvas. When that would take a
+ * trade tag with it, indicator readouts are dropped first. If trade tags still overflow,
+ * only they and the fixed last-trade tag keep the axis: trade tags in price order, packed
+ * down to their own height, each run between the fixed tag and an edge on its side of it.
+ * A run that cannot hold all of its tags collapses the rest into one "+N" tag at that edge,
+ * whose tap lists them.
+ */
+export function resolveNativePriceAxisTagStackKeepingTradeTags(
+  sources: readonly NativePriceAxisTagCollisionSource[],
+  minY: number,
+  maxY: number,
+  gap = 2,
+): NativeResolvedPriceAxisTag[] {
+  'worklet';
+  const resolved = resolveNativeAxisTagsKeepingTradeTags(sources, minY, maxY, gap);
+  // Mark each trade tag, and a TP/SL tag's order, so a tap on a drawn one selects that order.
+  for (let index = 0; index < resolved.length; index += 1) {
+    const tag = resolved[index];
+    for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
+      const source = sources[sourceIndex];
+      if (source.id !== tag.id) continue;
+      if (source.role === 'trade') {
+        tag.trade = true;
+        if (source.ownerTagId !== undefined) tag.ownerTagId = source.ownerTagId;
+      }
+      break;
+    }
+  }
+  return resolved;
+}
+
 /** True when the stack dropped this tag or collapsed it into a "+N" tag: it is neither drawn nor hit. */
 export function isNativeResolvedPriceAxisTagHidden(
   resolved: readonly NativeResolvedPriceAxisTag[],
@@ -635,6 +661,18 @@ export function isNativeResolvedPriceAxisTagHidden(
     if (resolved[index].id === id) return resolved[index].hidden === true;
   }
   return false;
+}
+
+export function findNativeResolvedPriceAxisTagHeight(
+  resolved: readonly NativeResolvedPriceAxisTag[],
+  id: string,
+  fallbackHeight: number,
+): number {
+  'worklet';
+  for (let index = 0; index < resolved.length; index += 1) {
+    if (resolved[index].id === id) return resolved[index].height;
+  }
+  return fallbackHeight;
 }
 
 export function findNativeResolvedPriceAxisTagCenterY(
