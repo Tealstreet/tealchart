@@ -2461,10 +2461,11 @@ export class PriceLineManager {
 
 /**
  * One group of trade labels that share an x. Labels that hold their line (positions and passive
- * labels) stack among themselves first, then keep those places while order labels with controls
- * stack around them (TEAL-272). If that leaves an order label outside the band, its ✕ could not
- * be pressed, so the whole group is squeezed into the band instead, as any stack taller than the
- * pane is (TEAL-223); the leaders keep every label joined to its line either way.
+ * labels) stack among themselves first, then anchor the stack while order labels with controls
+ * stack around them (TEAL-272); a crowded cluster can still move them. If that leaves two labels
+ * overlapping, or an order label outside the band where its ✕ could not be pressed, the whole
+ * group stacks as before and squeezes into the band (TEAL-223); leaders keep every label joined
+ * to its line either way.
  */
 function stackTradeLabels(
   labels: Array<{ id: string; originalY: number; adjustedY: number; height: number; held: boolean }>,
@@ -2481,11 +2482,16 @@ function stackTradeLabels(
       : { ...label, originalY: heldY, adjustedY: heldY, fixed: true };
   });
   resolveLabelCollisionsWithinBounds(pinned, top, bottom);
-  const strands = pinned.some(
-    (label) =>
+  const byCentre = [...pinned].sort((a, b) => a.adjustedY - b.adjustedY);
+  const strands = byCentre.some((label, index) => {
+    const next = byCentre[index + 1];
+    const overlapsNext =
+      next !== undefined && next.adjustedY - label.adjustedY < (label.height + next.height) / 2 - 0.5;
+    const leavesBand =
       !label.fixed &&
-      (label.adjustedY - label.height / 2 < top - 0.5 || label.adjustedY + label.height / 2 > bottom + 0.5),
-  );
+      (label.adjustedY - label.height / 2 < top - 0.5 || label.adjustedY + label.height / 2 > bottom + 0.5);
+    return overlapsNext || leavesBand;
+  });
   if (!strands) {
     pinned.forEach((label, index) => (labels[index].adjustedY = label.adjustedY));
     return;

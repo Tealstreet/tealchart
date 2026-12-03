@@ -1912,11 +1912,14 @@ back as a direct child of a plain `GestureDetector`.
 - A label stays attached to its own line (TEAL-272, `utils/labelAttachment.ts`). Only labels whose x ranges overlap
   stack (`groupLabelsByXOverlap`); others stay on their lines. Position labels and passive labels (no drag handle,
   no buttons: a liquidation line, which both hosts draw with `createOrderLine` and nothing else, or a read-only order)
-  hold their line (`holdsItsLine`): they stack only against each other, then keep that place while order labels with
-  controls stack around them: web `stackTradeLabels`, native `resolveNativeTradeLabelGroup`. If holding would push an
-  order label out of the pane, the group stacks as before (web squeezes, TEAL-223), because an unreachable ✕ is worse.
+  hold their line (`holdsItsLine`): they stack only against each other, then anchor the stack while order labels with
+  controls stack around them: web `stackTradeLabels`, native `resolveNativeTradeLabelGroup`. This is a preference, not
+  a guarantee: a crowded web cluster can still move them. If anchoring leaves any two labels overlapping, or an order
+  label out of the pane, the group stacks as before (web squeezes, TEAL-223). An overlapped label's tap acts on the
+  label under it (#1600 review: a position's tap cancelled the order clamped beneath it), and an unreachable ✕ is
+  worse than a leader. Native groups by label x plus the 8 pt control slop, as web pads by `LABEL_SLOT_X_OVERHANG`.
   A passive line's axis tag anchors the tag stack (`pinned` on web, priority 97 on native); a position's tag outranks
-  order tags (75 vs 50 on web, 96 vs 90 on native). Any label or axis tag still drawn more than 1 px off its
+  order tags (75 vs 50 on web, 94 vs 90 on native), and a selected line's tag (95) outranks a position's. Any label or axis tag still drawn more than 1 px off its
   line gets a leader, an elbow from the line into the label's edge (`resolveLabelLeader`), on both runtimes and on
   the static branch.
 - Crosshair overlay canvas has `z-index: 3` — above interactive line container (`z-index: 2`)

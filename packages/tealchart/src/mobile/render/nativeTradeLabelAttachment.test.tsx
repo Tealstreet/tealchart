@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../../TealchartApi';
 import {
+  findNativeTradeLineActionZone,
   getNativeTradeLabelCenterY,
   getNativeTradeLinePriceScale,
   resolveNativePriceAxisTagCenters,
@@ -228,8 +229,10 @@ describe('native trade labels stay attached to their lines (TEAL-272)', () => {
       expect(centres[index] - centres[index - 1]).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
     }
 
-    const pressAt = (objectType: 'order' | 'position', actionType: string) => {
-      const geometry = geometries.find((candidate) => candidate.objectType === objectType)!;
+    const pressAt = (objectType: 'order' | 'position', objectId: string, actionType: string) => {
+      const geometry = geometries.find(
+        (candidate) => candidate.objectType === objectType && candidate.objectId === objectId,
+      )!;
       const zone = geometry.actionZones.find((candidate) => candidate.actionType === actionType)!;
       const y = getNativeTradeLabelCenterY(layout, objectType, geometry.objectId, lineY(geometry.price));
       const hit = findNativeTradeLineActionZone({
@@ -244,8 +247,8 @@ describe('native trade labels stay attached to their lines (TEAL-272)', () => {
       });
       return hit && `${hit.objectType}:${hit.actionType}`;
     };
-    expect(pressAt('position', 'close')).toBe('position:close');
-    expect(pressAt('order', 'cancel')).toBe('order:cancel');
+    expect(pressAt('position', getNativePositionObjectId(positions[0]), 'close')).toBe('position:close');
+    expect(pressAt('order', getNativeOrderObjectId(orders[1]), 'cancel')).toBe('order:cancel');
   });
 
   it('keeps it on its line on the held static scale too', async () => {

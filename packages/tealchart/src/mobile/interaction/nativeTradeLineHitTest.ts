@@ -243,10 +243,10 @@ export function resolveNativePriceAxisTagCenters({
 
 /**
  * One group of trade labels that share an x (TEAL-272). Labels that hold their line (positions
- * and passive labels) stack among themselves, then keep those places while order labels with
- * controls stack around them. If that would put an order label past the pane, where its controls
- * could not be reached, the group stacks as it did before, every label free to move; the drawn
- * leaders keep each joined to its line.
+ * and passive labels) stack among themselves, then anchor the stack while order labels with
+ * controls stack around them. If that leaves any two labels overlapping, or an order label past
+ * the pane, a press could act on the wrong label or reach no control, so the group stacks as it
+ * did before, every label free to move; the drawn leaders keep each joined to its line.
  */
 function resolveNativeTradeLabelGroup(
   sources: readonly NativePriceAxisTagCollisionSource[],
@@ -272,12 +272,16 @@ function resolveNativeTradeLabelGroup(
     pinned.push({ id: source.id, originalY: centerY, height: source.height, priority: source.priority, fixed: true });
   }
   const resolved = resolveNativePriceAxisTagStack(pinned, top, floor);
-  for (let index = 0; index < resolved.length; index += 1) {
-    const label = resolved[index];
-    if (label.fixed) continue;
-    if (label.centerY - label.height / 2 < top - 0.5 || label.centerY + label.height / 2 > floor + 0.5) {
-      return resolveNativePriceAxisTagStack(sources, top, floor);
-    }
+  const byCentre = resolved.slice().sort((a, b) => a.centerY - b.centerY);
+  for (let index = 0; index < byCentre.length; index += 1) {
+    const label = byCentre[index];
+    const next = byCentre[index + 1];
+    // An order label clamped between held labels overlaps them, and the press on the label
+    // drawn there would act on the order under it (#1600 review): stack as before instead.
+    const overlapsNext = next !== undefined && next.centerY - label.centerY < (label.height + next.height) / 2 - 0.5;
+    const leavesPane =
+      !label.fixed && (label.centerY - label.height / 2 < top - 0.5 || label.centerY + label.height / 2 > floor + 0.5);
+    if (overlapsNext || leavesPane) return resolveNativePriceAxisTagStack(sources, top, floor);
   }
   return resolved;
 }

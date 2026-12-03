@@ -34,7 +34,7 @@ const MAX_PRICE_DECIMALS = 20;
 const SEGMENT_HORIZONTAL_PADDING = 8;
 const BRACKET_GAP = 6;
 const TRADE_LINE_MIN_LABEL_WIDTH = 88;
-const TRADE_LABEL_HIT_SLOP = 8;
+export const TRADE_LABEL_HIT_SLOP = 8;
 const MIN_VISIBLE_SEGMENT_TEXT_WIDTH = 1;
 const numberFormatCache = new Map<number, Intl.NumberFormat>();
 

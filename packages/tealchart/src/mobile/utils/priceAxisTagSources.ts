@@ -11,14 +11,14 @@ import type { NativeSelectedTradeLine, NativeTradeLineGeometry, NativeTradeLineO
 import { getIndicatorOutputAxisLabelSources } from '../../rendering/indicatorOutputAxisLabels';
 import { isPassiveTradeLineRenderData } from '../../utils/labelAttachment';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, NATIVE_PRICE_AXIS_TAG_TWO_LINE_HEIGHT } from '../../utils/priceAxisTagSizing';
-import { getNativeOrderObjectId, getNativePositionObjectId } from './tradeLineLayout';
+import { getNativeOrderObjectId, getNativePositionObjectId, TRADE_LABEL_HIT_SLOP } from './tradeLineLayout';
 
 export const DEFAULT_NATIVE_PRICE_AXIS_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING.other.height;
 export const DEFAULT_NATIVE_PRICE_AXIS_TWO_LINE_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_TWO_LINE_HEIGHT;
 export const NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 90;
 export const NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY = 95;
-/** A position's tag anchors over order tags, as on web, where positions rank 75 and orders 50. */
-export const NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY = 96;
+/** A position's tag anchors over order tags, as on web (75 vs 50); a selected line's still wins. */
+export const NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY = 94;
 /** A passive trade line's tag (a liquidation line) anchors over any tag with controls (TEAL-272). */
 export const NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY = 97;
 
@@ -179,13 +179,19 @@ export function createNativePriceAxisTagSources(input: NativePriceAxisTagSources
       height: input.tradeLineTagHeight,
       priority: passive
         ? NATIVE_PASSIVE_TRADE_LINE_AXIS_TAG_PRIORITY
-        : objectType === 'position'
-          ? NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY
-          : selected
+        : selected
           ? NATIVE_SELECTED_TRADE_LINE_AXIS_TAG_PRIORITY
-          : NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
+          : objectType === 'position'
+            ? NATIVE_POSITION_LINE_AXIS_TAG_PRIORITY
+            : NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
       ...(passive ? { passive: true } : {}),
-      ...(geometry ? { labelLeft: geometry.labelX, labelRight: geometry.labelX + geometry.labelWidth } : {}),
+      // Padded by the controls' hit slop, as web pads its label ranges.
+      ...(geometry
+        ? {
+            labelLeft: geometry.labelX - TRADE_LABEL_HIT_SLOP,
+            labelRight: geometry.labelX + geometry.labelWidth + TRADE_LABEL_HIT_SLOP,
+          }
+        : {}),
     };
   };
   const orderLineSources = input.orderLines.map((line) => tradeLineSource('order', getNativeOrderObjectId(line), line));
