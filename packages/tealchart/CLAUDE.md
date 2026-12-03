@@ -132,6 +132,13 @@ cede space first, then trade tags pack to their own height and overflow into one
 a TP/SL promotes its owner, while liquidation is listed as disabled. Web uses
 its themed, hosted `ContextMenu` and each visible tag's exact Konva rectangle.
 Chart labels keep their original price throughout packing and selection.
+Web overflow IDs include the resolved pane ID, including fallback-to-main lines.
+If no gap can fit an overflow tag, fixed readouts move or yield to reserve a
+whole slot. Clipped indicator readouts do not paint. Direct canvas-only
+`render` / `renderWithLayout` calls retain the non-collapsing stack and each
+price label: without the DOM picker, a `+N` tag cannot expose its prices.
+Dense canvas-only stacks retain the existing overflow behavior.
+
 
 **Hybrid rendering model:**
 

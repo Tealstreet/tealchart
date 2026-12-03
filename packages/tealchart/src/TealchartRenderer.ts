@@ -179,6 +179,7 @@ export interface TealchartPreparedRenderFrame extends TealchartRenderFrameInput 
 }
 
 interface ValueAxisLabelLayout {
+  collapseTradeTags?: boolean;
   commonLabelWidth: number;
   indicatorOutputLabelsByPane: Map<string, IndicatorOutputAxisLabelSource[]>;
   paneLabelWidths: Map<string, number>;
@@ -981,8 +982,7 @@ export class TealchartRenderer {
     const staticBounds = bounds.filter((b) => !b.floatingLabel);
 
     // Resolve collisions using cluster-based stacking (gap-free by construction)
-    if (staticBounds.some(isTradeAxisTag)) layoutTradeAxisTags(staticBounds, margins.top, options.height - margins.bottom);
-    else resolveLabelCollisionsWithinBounds(staticBounds, margins.top, options.height - margins.bottom);
+    resolveLabelCollisionsWithinBounds(staticBounds, margins.top, options.height - margins.bottom);
 
     // Sort by Y position for consistent rendering order
     staticBounds.sort((a, b) => a.adjustedY - b.adjustedY);
@@ -1042,9 +1042,8 @@ export class TealchartRenderer {
         // Simple price line (last price, countdown timer, etc.)
         this.drawSimplePriceLine(bound, viewport, priceHeight);
       } else if (lineType === 'order' || lineType === 'position') {
-        // Order/position lines are rendered by Konva layer for interactivity
-        // Skip canvas rendering
-        continue;
+        // Direct canvas renderers have no Konva picker; retain each price label.
+        this.drawSimplePriceLine(bound, viewport, priceHeight);
       } else {
         // Liquidation or other trading lines with chart label
         this.drawTradingLine2(bound, viewport, priceHeight);
@@ -3948,6 +3947,7 @@ export class TealchartRenderer {
       bars.length,
       bars,
       viewport,
+      !!frame.precomputedPriceLineBounds,
     );
 
     this.retireScriptDrawingRenderers(computedPanes);
@@ -4730,6 +4730,7 @@ export class TealchartRenderer {
     totalBarCount?: number,
     bars?: readonly Bar[],
     viewport?: Viewport,
+    collapseTradeTags = true,
   ): ValueAxisLabelLayout {
     const paneLabelWidths = new Map<string, number>();
     const indicatorOutputLabelsByPane = this.getIndicatorOutputLabelsByPane(
@@ -4748,6 +4749,7 @@ export class TealchartRenderer {
         labelBoundsByPane.get(pane.id),
         valueAxisOverscanPx,
         indicatorOutputLabelsByPane.get(pane.id),
+        collapseTradeTags,
       );
       const measuredWidth =
         measuredLabels.length > 0 ? Math.ceil(Math.max(...measuredLabels.map((label) => label.textWidth))) : 0;
@@ -4762,6 +4764,7 @@ export class TealchartRenderer {
     this.valueAxisCommonLabelWidth = commonLabelWidth;
 
     return {
+      collapseTradeTags,
       commonLabelWidth,
       indicatorOutputLabelsByPane,
       paneLabelWidths,
@@ -4818,6 +4821,7 @@ export class TealchartRenderer {
     priceLineBounds?: PriceLineLabelBounds[],
     valueAxisOverscanPx = 0,
     indicatorOutputLabels: readonly IndicatorOutputAxisLabelSource[] = [],
+    collapseTradeTags = true,
   ): MeasuredValueAxisLabel[] {
     const { options, margins } = this;
 
@@ -4849,6 +4853,7 @@ export class TealchartRenderer {
       visibleTop,
       textFont,
       priceLineBounds,
+      collapseTradeTags,
     );
     const outputAvoidanceRanges = outputLabels.map((label) => ({
       bottom: label.y + (label.height ?? INDICATOR_OUTPUT_AXIS_TAG_HEIGHT) / 2 + 3,
@@ -4898,6 +4903,7 @@ export class TealchartRenderer {
     visibleTop: number,
     textFont: string,
     priceLineBounds: PriceLineLabelBounds[] = [],
+    collapseTradeTags = true,
   ): MeasuredValueAxisLabel[] {
     if (outputLabels.length === 0) return [];
 
@@ -4937,7 +4943,7 @@ export class TealchartRenderer {
       });
     }
 
-    return this.resolveIndicatorOutputYAxisLabelCollisions(measured, pane, visibleTop, priceLineBounds);
+    return this.resolveIndicatorOutputYAxisLabelCollisions(measured, pane, visibleTop, priceLineBounds, collapseTradeTags);
   }
 
   private resolveIndicatorOutputYAxisLabelCollisions(
@@ -4945,13 +4951,14 @@ export class TealchartRenderer {
     pane: ComputedPane,
     visibleTop: number,
     priceLineBounds: PriceLineLabelBounds[] = [],
+    collapseTradeTags = true,
   ): MeasuredValueAxisLabel[] {
     if (labels.length === 0 && priceLineBounds.length === 0) return labels;
-    if (priceLineBounds.some(isTradeAxisTag)) {
+    if (collapseTradeTags && priceLineBounds.some(isTradeAxisTag)) {
       const resolved = layoutTradeAxisTags(priceLineBounds, visibleTop, pane.bottom, labels.map((label) => ({
         id: `indicator-output:${label.id}`, originalY: label.valueY ?? label.y,
         height: label.height ?? INDICATOR_OUTPUT_AXIS_TAG_HEIGHT, role: 'readout',
-      })), pane.top);
+      })), pane.top, pane.id);
       const byId = new Map(resolved.map((tag) => [tag.id, tag]));
       return labels.filter((label) => {
         const tag = byId.get(`indicator-output:${label.id}`);
@@ -5019,6 +5026,7 @@ export class TealchartRenderer {
       priceLineBounds,
       valueAxisOverscanPx,
       valueAxisLabelLayout?.indicatorOutputLabelsByPane.get(pane.id),
+      valueAxisLabelLayout?.collapseTradeTags,
     );
 
     if (measuredLabels.length === 0) return [];
@@ -5543,8 +5551,7 @@ export class TealchartRenderer {
     const staticBounds = bounds.filter((b) => !b.floatingLabel);
 
     // Resolve collisions using cluster-based stacking (gap-free by construction)
-    if (staticBounds.some(isTradeAxisTag)) layoutTradeAxisTags(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom, [], pane.top);
-    else resolveLabelCollisionsWithinBounds(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
+    resolveLabelCollisionsWithinBounds(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
 
     // Sort by Y for rendering order
     staticBounds.sort((a, b) => a.adjustedY - b.adjustedY);
@@ -5681,6 +5688,7 @@ export class TealchartRenderer {
     pane: ComputedPane,
     part: PriceLineRenderPart = 'all',
   ): void {
+    if (part !== 'content') this.drawSimplePriceLineInPane(bound, pane, 'labels');
     if (part === 'labels') return;
 
     const { ctx, options, margins } = this;

@@ -14,6 +14,7 @@ export function layoutTradeAxisTags(
   maxY: number,
   readouts: readonly NativePriceAxisTagCollisionSource[] = [],
   sourceMinY = minY,
+  paneId = bounds[0]?.targetPaneId ?? 'main',
 ) {
   const lines = bounds.filter((bound) => bound.axisTagOverflowCount === undefined);
   const sources: NativePriceAxisTagCollisionSource[] = lines
@@ -31,6 +32,15 @@ export function layoutTradeAxisTags(
     minY: sourceMinY,
     maxY,
   });
+  const scopedOverflowIds = new Map(
+    resolved
+      .filter((tag) => tag.overflowCount !== undefined)
+      .map((tag) => [tag.id, `${tag.id}:${JSON.stringify(paneId)}`]),
+  );
+  for (const tag of resolved) {
+    if (tag.collapsedInto) tag.collapsedInto = scopedOverflowIds.get(tag.collapsedInto)!;
+    tag.id = scopedOverflowIds.get(tag.id) ?? tag.id;
+  }
   const byId = new Map(resolved.map((tag) => [tag.id, tag]));
   for (const bound of lines) {
     const tag = byId.get(bound.lineId);
@@ -56,7 +66,7 @@ export function layoutTradeAxisTags(
       lineStyle: 'solid',
       type: 'price',
       renderLineOnCanvas: true,
-      targetPaneId: first.targetPaneId,
+      targetPaneId: paneId,
       axisTagOverflowCount: tag.overflowCount,
     };
     const existing = bounds.find((bound) => bound.lineId === tag.id && bound.axisTagOverflowCount !== undefined);

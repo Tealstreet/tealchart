@@ -106,6 +106,7 @@ export function resolveNativePriceAxisTagStack(
     .sort((a, b) => {
       if (sourceRange && a.originalY !== b.originalY) return a.originalY - b.originalY;
       if (a.centerY !== b.centerY) return a.centerY - b.centerY;
+      if (a.originalY !== b.originalY) return a.originalY - b.originalY;
       if (a.priority !== b.priority) return b.priority - a.priority;
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
@@ -179,7 +180,9 @@ export function resolveNativePriceAxisTagStack(
   }
   flushCluster();
 
-  resolved.sort((a, b) => a.centerY - b.centerY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  resolved.sort(
+    (a, b) => a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 
   for (let index = 1; index < resolved.length; index += 1) {
     const previous = resolved[index - 1];
@@ -252,7 +255,9 @@ export function resolveNativePriceAxisTagStack(
   for (let pass = 0; pass < resolved.length; pass += 1) {
     let changed = false;
 
-    resolved.sort((a, b) => a.centerY - b.centerY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    resolved.sort(
+      (a, b) => a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
 
     for (let index = 1; index < resolved.length; index += 1) {
       const previous = resolved[index - 1];
@@ -269,7 +274,9 @@ export function resolveNativePriceAxisTagStack(
       }
     }
 
-    resolved.sort((a, b) => a.centerY - b.centerY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    resolved.sort(
+      (a, b) => a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
 
     for (let index = resolved.length - 2; index >= 0; index -= 1) {
       const current = resolved[index];
@@ -352,7 +359,7 @@ function packNativeTradeAxisTagRun(
   'worklet';
   if (tags.length === 0) return [];
   const space = Math.max(0, bottom - top);
-  const overflowHeight = tags[0].height;
+  const overflowHeight = Math.min(tags[0].height, space);
   let total = 0;
   for (let index = 0; index < tags.length; index += 1) total += tags[index].height;
   let kept = tags;
@@ -493,14 +500,44 @@ function resolveNativeAxisTagsKeepingTradeTags(
       tags,
     });
   }
-  // A run squeezed against the edge by the last-trade tag hands its tags to the next run,
-  // still in price order, rather than drawing them over that tag.
-  for (let index = 0; index < runs.length; index += 1) {
-    const run = runs[index];
-    if (run.tags.length === 0 || run.bottom - run.top >= run.tags[0].height || runs.length === 1) continue;
-    if (index + 1 < runs.length) runs[index + 1].tags = [...run.tags, ...runs[index + 1].tags];
-    else runs[index - 1].tags = [...runs[index - 1].tags, ...run.tags];
-    run.tags = [];
+  // If every gap is too short, reserve a full trade slot before packing.
+  // Non-actionable fixed readouts yield only when they prevent any trade access.
+  const slotHeight = trade.reduce((height, tag) => Math.max(height, tag.height), 0);
+  if (trade.length > 0 && runs.every((run) => run.bottom - run.top < slotHeight)) {
+    const retainedFixed = fixed.filter((tag) => tag.height <= maxY - minY - slotHeight);
+    let floor = minY + slotHeight;
+    for (const tag of retainedFixed) {
+      tag.centerY = Math.max(tag.centerY, floor + tag.height / 2);
+      floor = tag.centerY + tag.height / 2;
+    }
+    if (floor <= maxY) {
+      runs.splice(0, runs.length, {
+        top: minY,
+        bottom: retainedFixed.length ? retainedFixed[0].centerY - retainedFixed[0].height / 2 : maxY,
+        tags: trade,
+      });
+      for (const tag of fixed)
+        if (!retainedFixed.includes(tag)) dropped.push(inPane.find((source) => source.id === tag.id)!);
+      fixed.splice(0, fixed.length, ...retainedFixed);
+    } else {
+      for (const tag of fixed) dropped.push(inPane.find((source) => source.id === tag.id)!);
+      fixed.splice(0, fixed.length);
+      runs.splice(0, runs.length, { top: minY, bottom: maxY, tags: trade });
+    }
+  } else {
+    // Send undersized runs directly to a gap that can hold their overflow tag.
+    for (let index = 0; index < runs.length; index += 1) {
+      const run = runs[index];
+      if (run.tags.length === 0 || run.bottom - run.top >= slotHeight) continue;
+      const target = runs.find((candidate) => candidate.bottom - candidate.top >= slotHeight)!;
+      target.tags = [...target.tags, ...run.tags].sort(
+        (a, b) =>
+          a.originalY - b.originalY ||
+          (b.priority ?? 0) - (a.priority ?? 0) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+      run.tags = [];
+    }
   }
 
   const resolved: NativeResolvedPriceAxisTag[] = [...fixed];
@@ -541,6 +578,13 @@ export function resolveNativePriceAxisTagStackKeepingTradeTags(
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
   const resolved = resolveNativeAxisTagsKeepingTradeTags(sources, minY, maxY, gap, sourceRange);
+  for (const tag of resolved) {
+    if (
+      sources.some((source) => source.id === tag.id && source.role === 'readout') &&
+      (tag.centerY - tag.height / 2 < minY || tag.centerY + tag.height / 2 > maxY)
+    )
+      tag.hidden = true;
+  }
   // Mark each trade tag, and a TP/SL tag's order, so a tap on a drawn one selects that order.
   for (let index = 0; index < resolved.length; index += 1) {
     const tag = resolved[index];

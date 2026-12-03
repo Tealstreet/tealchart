@@ -4693,6 +4693,26 @@ describe('value axis label layout', () => {
     );
   });
 
+  it.each(['legacy', 'unified'] as const)('retains every standalone %s canvas price without an unusable overflow picker', (mode) => {
+    const ctx = createMockCtx();
+    const painted: string[] = [];
+    ctx.fillText = (text: string) => painted.push(text);
+    const renderer = new TealchartRenderer(ctx, { height: 100, width: 800, showVolume: false },
+      { bottom: 32, right: 76, top: 24 });
+    const viewport = { startTime: 0, endTime: 60_000, priceMin: 0, priceMax: 100 };
+    const lines: PriceLine[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `order-${index}`, price: 50 + index / 10, type: 'order', color: '#fff',
+      label: { primaryText: `price-${index}` }, lineStyle: 'solid',
+    }));
+    if (mode === 'legacy') renderer.render(makeBars(1), viewport, lines);
+    else renderer.renderWithLayout(makeBars(1), viewport, {
+      timeAxisHeight: 32,
+      panes: [{ id: 'main', type: 'main', heightRatio: 1, yMin: 0, yMax: 100, fixedRange: false }],
+    }, lines);
+    for (const line of lines) expect(painted).toContain(line.label.primaryText);
+    expect(painted.some((text) => /^\+\d+$/.test(text))).toBe(false);
+  });
+
   it('keeps web trade tags on canvas and collapses overflow after dropping readouts', () => {
     const renderer = new TealchartRenderer(createMockCtx(),
       { backgroundColor: '#111418', height: 180, width: 800 },
