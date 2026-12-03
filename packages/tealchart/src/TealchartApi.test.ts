@@ -187,3 +187,21 @@ describe('study input execution ownership', () => {
     api.dispose();
   });
 });
+
+
+it('forwards order drag completion through stable callbacks without creating an action', async () => {
+  const api = new TealchartApi('BTCUSDT', '60');
+  const line = await api.createOrderLine();
+  const end = vi.fn();
+  line.onMoveEnd!(end);
+  const snapshot = getTealchartApiLineRenderSnapshot(api).orderLines[0];
+  api.triggerOrderMoveEnd(snapshot.id, false);
+  snapshot.callbacks!.onMoveEnd!(true);
+  expect(end.mock.calls).toEqual([[false], [true]]);
+  expect(end.mock.contexts).toEqual([line, line]);
+  const replacement = vi.fn();
+  line.onMoveEnd!(replacement);
+  snapshot.callbacks!.onMoveEnd!(false);
+  expect(replacement).toHaveBeenCalledWith(false);
+  api.dispose();
+});

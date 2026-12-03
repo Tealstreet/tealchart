@@ -171,6 +171,7 @@ export interface TealchartWidgetUIOptions {
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved */
   onOrderMove?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
+  onOrderMoveEnd?: (orderId: string, committed: boolean) => void;
   onOrderMoving?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   /** Callback when order is cancelled */
   onOrderCancel?: (orderId: string) => Awaitable<OemsActionResult>;
@@ -624,6 +625,7 @@ export class TealchartWidgetUI {
       onRequestMoreBars: this.options.onRequestMoreBars,
       onOrderMove: this.options.onOrderMove,
       onOrderMoving: this.options.onOrderMoving,
+      onOrderMoveEnd: this.options.onOrderMoveEnd,
       onOrderCancel: this.options.onOrderCancel,
       onPositionClose: this.options.onPositionClose,
       onPositionReverse: this.options.onPositionReverse,

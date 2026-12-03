@@ -144,6 +144,7 @@ export interface ChartCoreOptions {
   /** Callback when order is moved via drag */
   onOrderMove?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   /** Callback while an order is being dragged */
+  onOrderMoveEnd?: (orderId: string, committed: boolean) => void;
   onOrderMoving?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   /** Callback when order cancel button clicked */
   onOrderCancel?: (orderId: string) => Awaitable<OemsActionResult>;
@@ -584,6 +585,7 @@ export class ChartCore {
           growPriceAxisTagWidth: (bound, text) =>
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
+          onOrderMoveEnd: (orderId, committed) => this.options.onOrderMoveEnd?.(orderId, committed),
           onOrderCancel: (orderId) => this.handleOrderCancel(orderId),
           onPositionClose: (positionId) => this.handlePositionClose(positionId),
           onPositionReverse: (positionId) => this.handlePositionReverse(positionId),

@@ -261,6 +261,7 @@ export interface PriceLine {
   /** Adapter callbacks carried through render data for direct invocation */
   callbacks?: {
     onMove?: OemsPriceActionCallback;
+    onMoveEnd?: (committed: boolean) => void;
     onMoving?: OemsPriceActionCallback;
     onTPClick?: OemsActionCallback;
     onSLClick?: OemsActionCallback;
@@ -428,6 +429,7 @@ export interface PriceLineLabelBounds {
   /** Adapter callbacks carried through render data for direct invocation */
   callbacks?: {
     onMove?: OemsPriceActionCallback;
+    onMoveEnd?: (committed: boolean) => void;
     onMoving?: OemsPriceActionCallback;
     onTPClick?: OemsActionCallback;
     onSLClick?: OemsActionCallback;
@@ -761,6 +763,8 @@ export interface IOrderLineAdapter {
   onModify<T>(data: T, callback: (data: T) => Awaitable<OemsActionResult>): this;
   onMove(callback: OemsPriceActionCallback): this;
   onMove<T>(data: T, callback: (data: T) => Awaitable<OemsActionResult>): this;
+  /** Fires after onMove (if committed), or alone when a web drag ends without a move. */
+  onMoveEnd?(callback: (committed: boolean) => void): this;
   onMoving(callback: OemsPriceActionCallback): this;
   onMoving<T>(data: T, callback: (data: T) => Awaitable<OemsActionResult>): this;
   onCancel(callback: OemsActionCallback): this;
@@ -1421,6 +1425,7 @@ export interface OrderLineRenderData {
   /** Adapter callbacks carried through render data for direct invocation */
   callbacks?: {
     onMove?: OemsPriceActionCallback;
+    onMoveEnd?: (committed: boolean) => void;
     onMoving?: OemsPriceActionCallback;
     onTPClick?: OemsActionCallback;
     onSLClick?: OemsActionCallback;
@@ -1656,6 +1661,7 @@ export type FullPositionLineAdapter = IPositionLineAdapter & TealstreetPositionL
  */
 export interface OrderLineCallbacks {
   onMove: OemsPriceActionCallback | null;
+  onMoveEnd?: ((committed: boolean) => void) | null;
   onMoving: OemsPriceActionCallback | null;
   onCancel: OemsActionCallback | null;
   onModify: OemsActionCallback | null;

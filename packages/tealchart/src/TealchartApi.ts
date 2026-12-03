@@ -987,6 +987,7 @@ export class TealchartApi {
     // Callbacks (not part of render data)
     let _onMoveCallback: OemsPriceActionCallback | null = null;
     let _onMovingCallback: OemsPriceActionCallback | null = null;
+    let _onMoveEndCallback: ((committed: boolean) => void) | null = null;
     let _onCancelCallback: OemsActionCallback | null = null;
     let _onModifyCallback: OemsActionCallback | null = null;
     let _pnlCalculator: BracketPnlCalculator | null = null;
@@ -1004,6 +1005,7 @@ export class TealchartApi {
     // a fresh one per read made every snapshot look changed to its consumers.
     const moveWrapper: OemsPriceActionCallback = (price: number) => _onMoveCallback?.(price);
     const movingWrapper: OemsPriceActionCallback = (price: number) => _onMovingCallback?.(price);
+    const moveEndWrapper = (committed: boolean) => _onMoveEndCallback?.call(adapter, committed);
 
     // Stable references for snapshot callbacks.
     const orderLines = this._orderLines;
@@ -1273,6 +1275,11 @@ export class TealchartApi {
         notifyChange();
         return this;
       },
+      onMoveEnd(callback: (committed: boolean) => void) {
+        _onMoveEndCallback = callback;
+        notifyChange();
+        return this;
+      },
       onMoving(callbackOrData: unknown, callback?: unknown) {
         _onMovingCallback = createAdapterPriceCallback(adapter, callbackOrData, callback);
         notifyChange();
@@ -1389,6 +1396,7 @@ export class TealchartApi {
           callbacks: {
             onMove: _onMoveCallback ? moveWrapper : undefined,
             onMoving: _onMovingCallback ? movingWrapper : undefined,
+            onMoveEnd: _onMoveEndCallback ? moveEndWrapper : undefined,
             onTPClick: _onTPClick ?? undefined,
             onSLClick: _onSLClick ?? undefined,
             onTPMove: _onTPMove ?? undefined,
@@ -1406,6 +1414,7 @@ export class TealchartApi {
         return {
           onMove: _onMoveCallback,
           onMoving: _onMovingCallback,
+          onMoveEnd: _onMoveEndCallback ? moveEndWrapper : null,
           onCancel: _onCancelCallback,
           onModify: _onModifyCallback,
           pnlCalculator: _pnlCalculator,
@@ -2434,9 +2443,12 @@ export class TealchartApi {
     return undefined;
   }
 
-  /**
-   * @internal Trigger onMoving callback for an order line during drag.
-   */
+  /** @internal End notification only; does not create an OEMS action. */
+  triggerOrderMoveEnd(orderId: string, committed: boolean): void {
+    this._getOrderLineAdapter(orderId)?._getCallbacks().onMoveEnd?.(committed);
+  }
+
+  /** @internal Trigger onMoving callback for an order line during drag. */
   triggerOrderMoving(orderId: string, newPrice: number): Awaitable<OemsActionResult> | undefined {
     const adapter = this._getOrderLineAdapter(orderId);
     if (adapter) {
