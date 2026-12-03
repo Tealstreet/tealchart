@@ -1857,7 +1857,7 @@ describe('ChartCore viewport management', () => {
     core.dispose();
   });
 
-  it('does not mark price-axis labels as interactive Konva hit targets', async () => {
+  it('makes trade-axis boxes interactive while their text remains passive', async () => {
     const { ChartCore } = await import('./ChartCore');
     const core = new ChartCore({
       container,
@@ -1907,7 +1907,7 @@ describe('ChartCore viewport management', () => {
     const manager = (core as unknown as { priceLineManager: PriceLineManagerProbe }).priceLineManager;
     const refs = manager.cachedLineGroups.get('order-axis-hit')?.getAttr('contentRefs') as LineContentRefsProbe;
 
-    expect(refs.priceAxisRect?.listening()).toBe(false);
+    expect(refs.priceAxisRect?.listening()).toBe(true);
     expect(refs.priceAxisPrimaryText?.listening()).toBe(false);
     expect(refs.segmentRects?.[0]?.fill()).toBe('#111111');
     expect(refs.segmentRects?.[1]?.fill()).toBe('#111111');

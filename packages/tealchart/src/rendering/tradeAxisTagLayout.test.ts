@@ -1,0 +1,73 @@
+import type { PriceLineLabelBounds } from '../types';
+
+import { describe, expect, it } from 'vitest';
+
+import { layoutTradeAxisTags } from './tradeAxisTagLayout';
+
+function tag(lineId: string, y: number, type: PriceLineLabelBounds['type'] = 'order'): PriceLineLabelBounds {
+  return {
+    lineId,
+    price: y,
+    originalY: y,
+    adjustedY: y,
+    width: 80,
+    height: 17,
+    color: '#fff',
+    label: { primaryText: lineId },
+    type,
+    lineStyle: 'solid',
+  };
+}
+
+describe('web trade axis layout', () => {
+  it('packs each trade kind and collapses once per edge around the last trade', () => {
+    const bounds = [
+      ...Array.from({ length: 12 }, (_, index) => tag(`upper-${index}`, 30)),
+      { ...tag('last-trade', 100, 'price'), fixed: true, height: 20 },
+      ...Array.from({ length: 12 }, (_, index) => tag(`lower-${index}`, 160)),
+      tag('position', 32, 'position'),
+      tag('liquidation', 33, 'liquidation'),
+      tag('alert', 165, 'alert'),
+      { ...tag('tp', 167, 'price'), bracketOf: { lineId: 'position', bracketType: 'tp' as const } },
+    ];
+    const originals = bounds.map((bound) => [bound.lineId, bound.price, bound.originalY]);
+    const resolved = layoutTradeAxisTags(bounds, 20, 180, [
+      { id: 'readout-top', originalY: 30, height: 12, role: 'readout' },
+      { id: 'readout-bottom', originalY: 160, height: 12, role: 'readout' },
+    ]);
+    expect(resolved.filter((bound) => bound.id.startsWith('readout')).every((bound) => bound.hidden)).toBe(true);
+    expect(bounds.filter((bound) => bound.axisTagOverflowCount !== undefined)).toHaveLength(2);
+    for (const [id, price, originalY] of originals) {
+      const bound = bounds.find((bound) => bound.lineId === id)!;
+      expect([bound.price, bound.originalY]).toEqual([price, originalY]);
+      if (bound.axisTagHidden) expect(bound.axisTagCollapsedInto).toBeDefined();
+    }
+    const visible = bounds.filter((bound) => !bound.axisTagHidden).sort((a, b) => a.adjustedY - b.adjustedY);
+    expect(visible[0].adjustedY - visible[0].height / 2).toBeGreaterThanOrEqual(20);
+    expect(visible.at(-1)!.adjustedY + visible.at(-1)!.height / 2).toBeLessThanOrEqual(180);
+    for (let index = 1; index < visible.length; index++) {
+      expect(visible[index].adjustedY - visible[index].height / 2).toBeGreaterThanOrEqual(
+        visible[index - 1].adjustedY + visible[index - 1].height / 2,
+      );
+    }
+    expect(resolved.find((bound) => bound.id === 'tp')?.ownerTagId).toBe('position');
+  });
+
+  it('drops readouts and removes gaps before collapsing any trade tag', () => {
+    const bounds = Array.from({ length: 5 }, (_, index) => tag(`order-${index}`, 50));
+    const resolved = layoutTradeAxisTags(
+      bounds,
+      0,
+      85,
+      Array.from({ length: 5 }, (_, index) => ({
+        id: `readout-${index}`,
+        originalY: 50,
+        height: 12,
+        role: 'readout' as const,
+      })),
+    );
+    expect(bounds.every((bound) => !bound.axisTagHidden && bound.axisTagOverflowCount === undefined)).toBe(true);
+    expect(resolved.filter((bound) => bound.id.startsWith('readout')).every((bound) => bound.hidden)).toBe(true);
+    expect(bounds.map((bound) => bound.adjustedY)).toEqual([8.5, 25.5, 42.5, 59.5, 76.5]);
+  });
+});

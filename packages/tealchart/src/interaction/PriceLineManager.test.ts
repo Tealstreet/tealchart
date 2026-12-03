@@ -1959,6 +1959,11 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
         stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
+      tap: (point: { x: number; y: number }) => {
+        const target = stage.getIntersection(point);
+        target?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        target?.fire('click', { evt: new MouseEvent('click', { button: 0 }) }, true);
+      },
       redraw: () => layer.draw(),
       dispose: () => {
         manager.dispose();
@@ -2127,14 +2132,43 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
 
   // The way to an order hidden at the same price on web: its axis tag, which de-overlaps.
   // Hovering the tag brings its label on top, and its ✕ then cancels it.
+  it('routes every packed web tag to its own hover, cancel and drag target', () => {
+    const { manager, groups, render, iconCenter, click, tap, redraw, dispose } = harness();
+    try {
+      const lines = Array.from({ length: 12 }, (_, index) => ({
+        ...order(`order-${index}`, 300), id: `order-${index}`,
+      }));
+      const bounds = computeProjectedPriceLineLabelBounds(lines, {
+        panes: [{ id: 'main', type: 'main', heightRatio: 1, yMin: 0, yMax: 600,
+          fixedRange: false, top: 0, bottom: 600, height: 600 }],
+        priceToY: (price) => price,
+      }, { font: () => '11px Arial', width: () => 80, height: () => 17 });
+      render(bounds);
+      for (const bound of bounds) {
+        expect(manager.updateHoverAt(760, bound.adjustedY)).toBe('passive');
+        redraw();
+        expect(click(iconCenter(bound.lineId))).toEqual([bound.lineId]);
+        tap({ x: 760, y: bound.adjustedY });
+        manager.clearHover();
+        redraw();
+        expect(click(iconCenter(bound.lineId))).toEqual([bound.lineId]);
+        const group = groups().get(bound.lineId)!;
+        const drag = group.findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable())!;
+        drag.fire('dragstart');
+        expect(manager.getDragLineId()).toBe(bound.lineId);
+        manager.cancelDrag();
+      }
+    } finally { dispose(); }
+  });
+
   it('opens the web overflow picker and raises exactly the picked order', () => {
-    const { manager, groups, render, iconCenter, click, redraw, dispose } = harness();
+    const { manager, groups, render, iconCenter, click, tap, redraw, dispose } = harness();
     try {
       const priceLines = Array.from({ length: 45 }, (_, index) => ({
         ...order(`order-${String(index).padStart(2, '0')}`, 300),
         id: `order-${String(index).padStart(2, '0')}`,
       }));
-      priceLines.push({ ...priceLines[0], id: 'liquidation', lineId: 'liquidation', type: 'liquidation' });
+      priceLines.push({ ...priceLines[0], id: 'z-liquidation', lineId: 'z-liquidation', type: 'liquidation' });
       const bounds = computeProjectedPriceLineLabelBounds(priceLines, {
         panes: [{ id: 'main', type: 'main', heightRatio: 1, yMin: 0, yMax: 600,
           fixedRange: false, top: 0, bottom: 600, height: 600 }],
@@ -2144,14 +2178,14 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
       const overflow = bounds.find((bound) => bound.label.primaryText.startsWith('+'))!;
       expect(overflow).toBeDefined();
       const rect = groups().get(overflow.lineId)!.getAttr('contentRefs').priceAxisRect as Konva.Rect;
-      rect.fire('click', { evt: new MouseEvent('click', { button: 0 }) }, true);
+      tap({ x: rect.x() + 3, y: overflow.adjustedY });
       const menu = document.querySelector('[role="menu"]')!;
       expect(menu).not.toBeNull();
       expect(menu.querySelector('[aria-disabled="true"]')?.textContent).toContain('Liquidation');
       const row = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
         (item) => item.getAttribute('aria-disabled') !== 'true',
       )!;
-      const pickedId = row.dataset.lineId ?? bounds.find((bound) =>
+      const pickedId = bounds.find((bound) =>
         bound.axisTagCollapsedInto === overflow.lineId && bound.type === 'order')!.lineId;
       row.click();
       expect(document.querySelector('[role="menu"]')).toBeNull();

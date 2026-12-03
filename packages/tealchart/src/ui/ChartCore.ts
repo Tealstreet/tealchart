@@ -561,6 +561,8 @@ export class ChartCore {
       const layer = this.stage.getLayers()[0];
       if (layer) {
         this.priceLineManager = new PriceLineManager({
+          renderOptions: this.options.renderOptions,
+          overlayHost: this.options.overlayHost,
           layer,
           width: this.options.width,
           height: this.options.height,

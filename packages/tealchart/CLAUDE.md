@@ -124,6 +124,15 @@ rendering. The largest visible font sets pill/control height with an 18px minimu
 axis typography remains independent. Segment fonts participate in the retained
 node signature, so updates rebuild text and hit geometry together.
 
+Web and native share the bounded trade-axis packer in `utils/priceAxisTagLayout.ts`.
+Web's `rendering/tradeAxisTagLayout.ts` maps its bounds to that packer: readouts
+cede space first, then trade tags pack to their own height and overflow into one
+`+N` per edge. Hidden tags remain in the model, but neither paint nor hit.
+`interaction/tradeAxisTagPicker.ts` builds both platforms' picker rows; selecting
+a TP/SL promotes its owner, while liquidation is listed as disabled. Web uses
+its themed, hosted `ContextMenu` and each visible tag's exact Konva rectangle.
+Chart labels keep their original price throughout packing and selection.
+
 **Hybrid rendering model:**
 
 Web and native OHLC legends wrap between intact label/value pairs at narrow

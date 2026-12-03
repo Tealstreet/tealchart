@@ -46,6 +46,7 @@ import {
 } from './rendering/plotMarkerGeometry';
 import { getPlotOhlcGeometry } from './rendering/plotOhlcGeometry';
 import { computeProjectedPriceLineLabelBounds } from './rendering/priceLineLayout';
+import { isTradeAxisTag, layoutTradeAxisTags } from './rendering/tradeAxisTagLayout';
 import { routeTealScriptDrawings } from './rendering/TealScriptDrawingPaneRouting';
 import { partitionTealScriptDrawings } from './rendering/TealScriptDrawingPartition';
 import { TealScriptDrawingRenderer } from './rendering/TealScriptDrawingRenderer';
@@ -980,7 +981,8 @@ export class TealchartRenderer {
     const staticBounds = bounds.filter((b) => !b.floatingLabel);
 
     // Resolve collisions using cluster-based stacking (gap-free by construction)
-    resolveLabelCollisionsWithinBounds(staticBounds, margins.top, options.height - margins.bottom);
+    if (staticBounds.some(isTradeAxisTag)) layoutTradeAxisTags(staticBounds, margins.top, options.height - margins.bottom);
+    else resolveLabelCollisionsWithinBounds(staticBounds, margins.top, options.height - margins.bottom);
 
     // Sort by Y position for consistent rendering order
     staticBounds.sort((a, b) => a.adjustedY - b.adjustedY);
@@ -1033,6 +1035,7 @@ export class TealchartRenderer {
     const priceHeight = chartHeight - volumeHeight;
 
     for (const bound of bounds) {
+      if (bound.axisTagOverflowCount !== undefined) continue;
       const lineType = bound.type || 'price';
 
       if (lineType === 'price') {
@@ -1084,7 +1087,7 @@ export class TealchartRenderer {
 
     // For lines with renderLineOnCanvas, skip connector and label
     // (Konva handles these for collision resolution with order/position labels)
-    if (bound.renderLineOnCanvas) {
+    if (bound.renderLineOnCanvas || bound.axisTagHidden) {
       return;
     }
 
@@ -1283,6 +1286,7 @@ export class TealchartRenderer {
     }
 
     // Draw price axis label.
+    if (bound.axisTagHidden) return;
     const priceAxisLabelX = options.width - margins.right;
     const priceAxisLabelY = labelCenterY - bound.height / 2;
 
@@ -3704,7 +3708,7 @@ export class TealchartRenderer {
     const mainPane = projection.panes.find((pane) => pane.type === 'main');
     if (!mainPane) return;
     for (const bound of bounds) {
-      if (!bound.renderLineOnCanvas || bound.type === 'order' || bound.type === 'position') continue;
+      if (bound.axisTagOverflowCount !== undefined || !bound.renderLineOnCanvas || bound.type === 'order' || bound.type === 'position') continue;
       const pane = projection.panes.find((candidate) => candidate.id === (bound.targetPaneId ?? 'main')) ?? mainPane;
       this.drawSimplePriceLineInPane(bound, pane, 'content', bound.originalY);
     }
@@ -4860,6 +4864,7 @@ export class TealchartRenderer {
       // Skip if would overlap with price line labels (main pane only)
       if (priceLineBounds) {
         const wouldOverlap = priceLineBounds.some((bound) => {
+          if (bound.axisTagHidden) return false;
           const labelTop = bound.adjustedY - bound.height / 2;
           const labelBottom = bound.adjustedY + bound.height / 2;
           return y >= labelTop - 8 && y <= labelBottom + 8;
@@ -4892,7 +4897,7 @@ export class TealchartRenderer {
     outputLabels: readonly IndicatorOutputAxisLabelSource[],
     visibleTop: number,
     textFont: string,
-    priceLineBounds: readonly PriceLineLabelBounds[] = [],
+    priceLineBounds: PriceLineLabelBounds[] = [],
   ): MeasuredValueAxisLabel[] {
     if (outputLabels.length === 0) return [];
 
@@ -4939,9 +4944,23 @@ export class TealchartRenderer {
     labels: MeasuredValueAxisLabel[],
     pane: ComputedPane,
     visibleTop: number,
-    priceLineBounds: readonly PriceLineLabelBounds[] = [],
+    priceLineBounds: PriceLineLabelBounds[] = [],
   ): MeasuredValueAxisLabel[] {
     if (labels.length === 0 && priceLineBounds.length === 0) return labels;
+    if (priceLineBounds.some(isTradeAxisTag)) {
+      const resolved = layoutTradeAxisTags(priceLineBounds, visibleTop, pane.bottom, labels.map((label) => ({
+        id: `indicator-output:${label.id}`, originalY: label.valueY ?? label.y,
+        height: label.height ?? INDICATOR_OUTPUT_AXIS_TAG_HEIGHT, role: 'readout',
+      })));
+      const byId = new Map(resolved.map((tag) => [tag.id, tag]));
+      return labels.filter((label) => {
+        const tag = byId.get(`indicator-output:${label.id}`);
+        if (!tag || tag.hidden) return false;
+        label.y = tag.centerY;
+        return true;
+      }).sort((a, b) => a.y - b.y);
+    }
+
 
     type OutputCollisionBounds = LabelBounds & {
       outputLabel?: MeasuredValueAxisLabel;
@@ -5524,7 +5543,8 @@ export class TealchartRenderer {
     const staticBounds = bounds.filter((b) => !b.floatingLabel);
 
     // Resolve collisions using cluster-based stacking (gap-free by construction)
-    resolveLabelCollisionsWithinBounds(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
+    if (staticBounds.some(isTradeAxisTag)) layoutTradeAxisTags(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
+    else resolveLabelCollisionsWithinBounds(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
 
     // Sort by Y for rendering order
     staticBounds.sort((a, b) => a.adjustedY - b.adjustedY);
@@ -5560,6 +5580,7 @@ export class TealchartRenderer {
     part: PriceLineRenderPart = 'all',
   ): void {
     for (const bound of bounds) {
+      if (bound.axisTagOverflowCount !== undefined) continue;
       const lineType = bound.type || 'price';
 
       if (lineType === 'price') {
@@ -5585,8 +5606,8 @@ export class TealchartRenderer {
     projectedY?: number,
   ): void {
     const { ctx, options, margins } = this;
-    const drawContent = part !== 'labels';
-    const drawLabels = part !== 'content';
+    const drawContent = part !== 'labels' && bound.axisTagOverflowCount === undefined;
+    const drawLabels = part !== 'content' && !bound.axisTagHidden;
 
     const lineY = Math.max(pane.top, Math.min(pane.bottom, projectedY ?? this.valueToY(bound.price, pane)));
     const color = bound.color;
@@ -5697,8 +5718,8 @@ export class TealchartRenderer {
     part: PriceLineRenderPart = 'all',
   ): void {
     const { ctx, options, margins } = this;
-    const drawContent = part !== 'labels';
-    const drawLabels = part !== 'content';
+    const drawContent = part !== 'labels' && bound.axisTagOverflowCount === undefined;
+    const drawLabels = part !== 'content' && !bound.axisTagHidden;
 
     const lineY = Math.max(pane.top, Math.min(pane.bottom, this.valueToY(bound.price, pane)));
     const color = bound.color;

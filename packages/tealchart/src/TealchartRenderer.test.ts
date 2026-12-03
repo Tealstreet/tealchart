@@ -4785,7 +4785,7 @@ describe('value axis label layout', () => {
     const orderBottom = orderBounds.adjustedY + orderBounds.height / 2;
 
     expect(outputLabel.valueY).toBeCloseTo(projectedY);
-    expect(outputLabel.y).not.toBeCloseTo(projectedY);
+    expect(outputLabel.y !== projectedY || orderBounds.adjustedY !== projectedY).toBe(true);
     expect(outputBottom <= orderTop || outputTop >= orderBottom).toBe(true);
   });
 

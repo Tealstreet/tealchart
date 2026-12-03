@@ -1,6 +1,7 @@
 import type { ComputedPane, PriceLine, PriceLineLabelBounds } from '../types';
 
 import { resolveLabelCollisionsWithinBounds } from '../utils/labelCollision';
+import { isTradeAxisTag, layoutTradeAxisTags } from './tradeAxisTagLayout';
 
 /** Coordinates are CSS pixels in the presentation container, independent of its data/viewport owner. */
 export interface PriceLineLayoutProjection {
@@ -91,10 +92,15 @@ export function computeProjectedPriceLineLabelBounds(
   for (const [targetPaneId, paneBounds] of staticBoundsByPane) {
     const targetPane = computedPanes.find((p) => p.id === targetPaneId) || mainPane;
     const paneTop = targetPane.type === 'main' ? (projection.mainPaneTop ?? mainPane.top) : targetPane.top;
-    resolveLabelCollisionsWithinBounds(paneBounds, paneTop, targetPane.bottom);
+    if (paneBounds.some(isTradeAxisTag)) {
+      layoutTradeAxisTags(paneBounds, paneTop, targetPane.bottom);
+    } else {
+      resolveLabelCollisionsWithinBounds(paneBounds, paneTop, targetPane.bottom);
+    }
   }
 
   // Sort by Y for rendering order
+  staticBounds.splice(0, staticBounds.length, ...[...staticBoundsByPane.values()].flat());
   staticBounds.sort((a, b) => a.adjustedY - b.adjustedY);
 
   const allBounds = [...staticBounds, ...floatingBounds];
