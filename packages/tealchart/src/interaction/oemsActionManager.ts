@@ -78,6 +78,30 @@ export interface OemsActionSettlement<TState extends OemsActionState = OemsActio
   error?: unknown;
 }
 
+/**
+ * Thrown from inside an action's callback by chart code, never a host, to refuse the action
+ * before the host's own callback sends anything. Reported as `refused`.
+ */
+export class OemsActionRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OemsActionRefusedError';
+  }
+}
+
+/**
+ * A failure only the chart saw (TEAL-232). `refused`: the chart refused the action and the host
+ * sent nothing. `threw`: a host callback threw synchronously; what it did first is the host's to
+ * know. A host's `false` or rejected promise is its own answer and is never reported here.
+ */
+export interface OemsActionFailure {
+  objectType: OemsActionObjectType;
+  objectId: string;
+  kind: OemsActionKind;
+  reason: 'refused' | 'threw';
+  error: unknown;
+}
+
 export interface OemsActionManagerOptions<TState extends OemsActionState = OemsActionState> {
   timeoutMs?: number;
   now?: () => number;
@@ -85,6 +109,7 @@ export interface OemsActionManagerOptions<TState extends OemsActionState = OemsA
   clearTimeout?: (timeoutId: ReturnType<typeof setTimeout>) => void;
   onChange?: () => void;
   onSettle?: (settlement: OemsActionSettlement<TState>) => void;
+  onActionFailed?: (failure: OemsActionFailure) => void;
   stateEquals?: (expected: TState, actual: TState) => boolean;
   /**
    * Current price tick, read fresh so a symbol change is picked up. Confirming
@@ -154,6 +179,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   private readonly clearTimer: (timeoutId: ReturnType<typeof setTimeout>) => void;
   private readonly onChange?: () => void;
   private readonly onSettle?: (settlement: OemsActionSettlement<TState>) => void;
+  private readonly onActionFailed?: (failure: OemsActionFailure) => void;
   private readonly stateEquals: (expected: TState, actual: TState) => boolean;
   private readonly actionsByObject = new Map<string, OemsAction<TState>>();
   private nextSequence = 0;
@@ -165,6 +191,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     this.clearTimer = options.clearTimeout ?? ((timeoutId) => clearTimeout(timeoutId));
     this.onChange = options.onChange;
     this.onSettle = options.onSettle;
+    this.onActionFailed = options.onActionFailed;
     this.stateEquals = options.stateEquals ?? createOemsStateEquals(options.priceTolerance);
   }
 
@@ -193,6 +220,13 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     try {
       callbackResult = args.callback?.();
     } catch (error) {
+      this.reportFailure({
+        objectType: args.objectType,
+        objectId: args.objectId,
+        kind: args.kind,
+        reason: error instanceof OemsActionRefusedError ? 'refused' : 'threw',
+        error,
+      });
       return {
         accepted: false,
         completedSynchronously: true,
@@ -377,6 +411,15 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     this.actionsByObject.delete(getObjectKey(action.objectType, action.objectId));
     this.onSettle?.({ action, status, error });
     this.onChange?.();
+  }
+
+  // A host listener that throws must not turn a refused action into a broken gesture.
+  private reportFailure(failure: OemsActionFailure): void {
+    try {
+      this.onActionFailed?.(failure);
+    } catch (listenerError) {
+      console.error('[tealchart] onActionFailed threw:', listenerError);
+    }
   }
 
   private isCurrent(action: OemsAction<TState>): boolean {

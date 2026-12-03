@@ -1571,7 +1571,16 @@ replaced render-data callbacks), left that intent to expire and fail the next
 drag. `onMoving` must be synchronous, as TradingView's is: one that returns a
 promise refuses the move with a warning, since an amend deferred behind it could
 outlive its action's reservation (timeout, early confirmation) or its line
-(removed, replaced, unmounted). Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
+(removed, replaced, unmounted).
+**A failure only the chart saw goes to the host's `onOemsActionFailed`
+(TEAL-232).** `OemsActionManager`'s `onActionFailed` reports a callback that threw
+synchronously (`threw`, with its error) and a refusal chart code raises by
+throwing `OemsActionRefusedError` inside the callback (`refused`: nothing was
+sent; the async `onMoving` above is the one today). A callback's `false`,
+rejection, a conflicting pending action and a timeout are not reported: the host
+answered those itself, or nothing failed. `SkiaTealchart` passes the prop through
+`useNativeOemsLineRuntime` by ref, so the current render's callback hears it.
+Web's `OemsTradingRuntime` does not wire it yet. Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
 `retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
 disarmed so it never activates under the open menu. A drifting hold whose drag
 did activate opens the menu for the dragged line (unless it moved or lost its
