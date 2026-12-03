@@ -60,7 +60,7 @@ vi.mock('./interaction/nativeOemsDragGestures', async (original) => {
     },
   };
 });
-vi.mock('./render/NativeChartCanvasLayers', () => ({ NativeChartCanvasLayers: () => null }));
+vi.mock('./render/NativeChartCanvasLayers', () => ({ NativeChartCanvas: () => null }));
 vi.mock('react-native-reanimated', async (original) => ({
   ...(await original<typeof import('react-native-reanimated')>()),
   useSharedValue: (value: unknown) => React.useRef({ value }).current,

@@ -15,7 +15,7 @@ import { clearChartStoreCache } from '../state/chartState';
 const drawn = vi.hoisted(() => ({ frames: [] as Array<{ bars: readonly Bar[] }> }));
 
 vi.mock('./render/NativeChartCanvasLayers', () => ({
-  NativeChartCanvasLayers: (props: { bars: readonly Bar[] }) => {
+  NativeChartCanvas: (props: { bars: readonly Bar[] }) => {
     drawn.frames.push({ bars: props.bars });
     return null;
   },

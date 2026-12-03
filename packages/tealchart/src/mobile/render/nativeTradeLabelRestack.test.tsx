@@ -1,4 +1,3 @@
-import type { ReactElement, ReactNode } from 'react';
 import type { SharedValue } from 'react-native-reanimated';
 import type { PositionLineRenderData } from '../../types';
 import type {
@@ -14,7 +13,6 @@ import type {
 } from '../utils/tradeLineLayout';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
 
-import { matchFont } from '@shopify/react-native-skia';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -24,23 +22,11 @@ import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaShar
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { createNativeChartProjection } from './nativeProjection';
-import { NativeStaticTradeLineLabelBody } from './NativeTradeLineLabelBody';
-import { AnimatedTradeLine } from './NativeTradeLineLayer';
+import { resolveHeldNativeTradeLinePlacement } from './nativeTradeLinePainter';
+import { buildNativeTradeLineScene } from './nativeTradeLineScene';
 
 function shared<T>(value: T): SharedValue<T> {
   return { value } as SharedValue<T>;
-}
-
-function collectElementsByType(node: ReactNode, type: unknown, found: ReactElement[] = []): ReactElement[] {
-  if (node === null || node === undefined || typeof node === 'boolean') return found;
-  if (Array.isArray(node)) {
-    for (const child of node) collectElementsByType(child, type, found);
-    return found;
-  }
-  if (typeof node !== 'object' || !('props' in node)) return found;
-  const element = node as ReactElement<{ children?: ReactNode }>;
-  if (element.type === type) found.push(element);
-  return collectElementsByType(element.props.children, type, found);
 }
 
 const TRADE_LABEL_HEIGHT = 18;
@@ -207,27 +193,34 @@ describe('a trade label added beside a resting one', () => {
     const staticProjection = createNativeChartProjection({ frame, viewport: liveViewport });
     const { hook, sharedViewport, tapLabelAt } = renderBridge(staticProjection);
     hook.rerender({ lines: [upper, lower] });
-    const { staticTradeLabelLayout, tradeLabelLayout } = hook.result.current;
+    const { staticTradeLabelLayout } = hook.result.current;
 
-    const drawnCenters = [upper, lower].map((line) => {
-      const layer = AnimatedTradeLine({
-        axisFont: matchFont({ fontSize: 11 }),
-        frame,
-        geometry: geometryFor(line.id, line.price),
-        line,
-        pricePrecision: 0.1,
-        resolvedPriceAxisTags: shared([]),
-        tradeLabelLayout,
-        sharedViewport,
-        smallFont: matchFont({ fontSize: 10 }),
-        staticTradeLabelLayout,
-        textFont: matchFont({ fontSize: 11 }),
-        tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
-        tradeLabelHeight: TRADE_LABEL_HEIGHT,
-      });
-      const body = collectElementsByType(layer, NativeStaticTradeLineLabelBody)[0];
-      return (body.props as { labelY: number }).labelY + TRADE_LABEL_HEIGHT / 2;
+    const scene = buildNativeTradeLineScene({
+      geometries: [upper, lower].map((line) => geometryFor(line.id, line.price)),
+      getOrderObjectId: (line) => line.id,
+      getPositionObjectId: (line) => line.id,
+      orderLines: [],
+      positionLines: [upper, lower],
+      priceCharacterWidth: 7,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
     });
+    const drawnCenters = scene.lines.map(
+      (line) =>
+        resolveHeldNativeTradeLinePlacement(line, {
+          config: {
+            frame,
+            pricePrecision: 0.1,
+            priceCharacterWidth: 7,
+            tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+            tradeAxisTagTextBaselineOffset: 0,
+            tradeLabelHeight: TRADE_LABEL_HEIGHT,
+          },
+          dragObjectId: '',
+          heldTradeLabelLayout: staticTradeLabelLayout!,
+          sharedViewport,
+        }).labelY +
+        TRADE_LABEL_HEIGHT / 2,
+    );
 
     expect(drawnCenters[1] - drawnCenters[0]).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
     expect(tapLabelAt(drawnCenters[0])).toBe('upper');
