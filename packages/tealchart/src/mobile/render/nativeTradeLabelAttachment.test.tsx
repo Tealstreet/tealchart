@@ -29,6 +29,7 @@ import {
 } from '../utils/priceAxisTagSources';
 import {
   buildNativeTradeLineGeometries,
+  createNativeTradeLineRows,
   getNativeOrderObjectId,
   getNativePositionObjectId,
 } from '../utils/tradeLineLayout';
@@ -198,6 +199,53 @@ describe('native trade labels stay attached to their lines (TEAL-272)', () => {
     );
     expect(positionCentre).toBeCloseTo(positionY, 5);
     expect(positionCentre - centre(layout, orderLine)).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
+  });
+
+  // Review of #1600 at 629fc9a4: liquidation and position both held, with an order priced
+  // between them and no room for its label. Held in place, the order label overlapped the
+  // position label by 12.5 pt and a tap on the visible position label cancelled the order.
+  it('never leaves an order label overlapping a held label, so a tap acts on the label drawn there', async () => {
+    const api = new TealchartApi('BTCUSDT', '60');
+    const liquidation = await api.createOrderLine();
+    liquidation.setPrice(63500).setText('Long Liq.').setQuantity('');
+    const order = await api.createOrderLine();
+    order.setPrice(63465).setText('L [P]').setQuantity('0.236').setEditable(true).setCancellable(true);
+    order.onMove(vi.fn());
+    order.onCancel(vi.fn());
+    const position = await api.createPositionLine();
+    position.setPrice(63430).setText('Long').setQuantity('3.068');
+    position.onClose(vi.fn());
+    const snapshot = getTealchartApiLineRenderSnapshot(api);
+    api.dispose();
+    const orders = snapshot.orderLines;
+    const positions = snapshot.positionLines;
+    const layout = liveLayout(orders, positions);
+    const geometries = geometriesFor(orders, positions);
+
+    const centres = [...layout.labels].map((label) => label.centerY).sort((a, b) => a - b);
+    expect(centres).toHaveLength(3);
+    for (let index = 1; index < centres.length; index += 1) {
+      expect(centres[index] - centres[index - 1]).toBeGreaterThanOrEqual(TRADE_LABEL_HEIGHT);
+    }
+
+    const pressAt = (objectType: 'order' | 'position', actionType: string) => {
+      const geometry = geometries.find((candidate) => candidate.objectType === objectType)!;
+      const zone = geometry.actionZones.find((candidate) => candidate.actionType === actionType)!;
+      const y = getNativeTradeLabelCenterY(layout, objectType, geometry.objectId, lineY(geometry.price));
+      const hit = findNativeTradeLineActionZone({
+        zones: geometries.flatMap((candidate) => candidate.actionZones),
+        rows: createNativeTradeLineRows(geometries),
+        tradeLabelLayout: layout,
+        x: (zone.x1 + zone.x2) / 2,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      });
+      return hit && `${hit.objectType}:${hit.actionType}`;
+    };
+    expect(pressAt('position', 'close')).toBe('position:close');
+    expect(pressAt('order', 'cancel')).toBe('order:cancel');
   });
 
   it('keeps it on its line on the held static scale too', async () => {

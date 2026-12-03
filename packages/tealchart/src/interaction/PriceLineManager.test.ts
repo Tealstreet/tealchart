@@ -2673,6 +2673,92 @@ describe('PriceLineManager labels stay attached to their lines (TEAL-272)', () =
     }
   });
 
+  // Review of #1600 at 629fc9a4: an order priced between two held labels (liquidation above,
+  // position below) with no room for its own label must never be left overlapping either.
+  it('never leaves an order label overlapping held labels around it, and each press acts on its own label', async () => {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const onPositionClose = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderCancel,
+      onPositionClose,
+    });
+    const api = new TealchartApi('BTCUSDT', '60');
+    try {
+      const liquidation = await api.createOrderLine();
+      liquidation.setPrice(200).setText('Long Liq.').setQuantity('').setBodyBackgroundColor('#ff850c');
+      const order = await api.createOrderLine();
+      order
+        .setPrice(212.7)
+        .setText('L [P]')
+        .setQuantity('0.236')
+        .setBodyBackgroundColor('#12345a')
+        .setEditable(true)
+        .setCancellable(true);
+      order.onMove(vi.fn());
+      order.onCancel(vi.fn());
+      const position = await api.createPositionLine();
+      position.setPrice(225.5).setText('Long').setQuantity('3.068').setBodyBackgroundColor('#103a10');
+      position.onClose(vi.fn());
+      const snapshot = getTealchartApiLineRenderSnapshot(api);
+      manager.update(
+        computeProjectedPriceLineLabelBounds(
+          [
+            ...snapshot.orderLines.map((line) => orderLineToPriceLine(line, String, '#00ff00')),
+            ...snapshot.positionLines.map((line) => positionLineToPriceLine(line, String, '#00ff00', '#ff0000')),
+          ],
+          { panes: [mainPane], priceToY: (price) => price },
+          { font: () => '11px Arial', width: () => 84, height: () => 18 },
+        ),
+      );
+      layer.draw();
+      const [liqId, orderId] = snapshot.orderLines.map((line) => line.id);
+      const positionId = snapshot.positionLines[0].id;
+      const groups = (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+      const body = (lineId: string, fill: string) => {
+        const labelGroup = groups.get(lineId)!.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+        const rect = labelGroup.findOne(
+          (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === fill,
+        ) as Konva.Rect;
+        const box = rect.getClientRect();
+        return { top: box.y, bottom: box.y + box.height };
+      };
+      const boxes = [body(liqId, '#ff850c'), body(orderId, '#12345a'), body(positionId, '#103a10')].sort(
+        (a, b) => a.top - b.top,
+      );
+      for (let index = 1; index < boxes.length; index += 1) {
+        expect(boxes[index].top).toBeGreaterThanOrEqual(boxes[index - 1].bottom - 1);
+      }
+      const press = (lineId: string) => {
+        const icon = (groups.get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons!.find(
+          (icons) => icons?.length,
+        )![0];
+        const box = icon.getClientRect();
+        stage
+          .getIntersection({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+          ?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+      };
+      press(positionId);
+      expect(onPositionClose.mock.calls.map(([lineId]) => lineId)).toEqual([positionId]);
+      expect(onOrderCancel).not.toHaveBeenCalled();
+      press(orderId);
+      expect(onOrderCancel.mock.calls.map(([lineId]) => lineId)).toEqual([orderId]);
+    } finally {
+      api.dispose();
+      manager.dispose();
+      stage.destroy();
+    }
+  });
+
   it("keeps a liquidation line's axis tag at its price beside the stop order's tag", async () => {
     const { api, bounds, stopId, liqId } = await liquidationUnderStop(304, 300);
     try {
