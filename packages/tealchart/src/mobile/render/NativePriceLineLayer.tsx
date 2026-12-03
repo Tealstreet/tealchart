@@ -23,6 +23,7 @@ import {
   getNativePriceAxisSecondaryTextBaselineOffset,
   getNativePriceAxisSingleLineTextBaselineOffset,
   getNativePriceLineMeasurementText,
+  isNativeResolvedPriceAxisTagHidden,
 } from '../utils/priceAxisTagLayout';
 import { DEFAULT_NATIVE_PRICE_AXIS_TWO_LINE_TAG_HEIGHT, getNativePriceLineTagId } from '../utils/priceAxisTagSources';
 import { formatNativeTradeLinePrice } from '../utils/tradeLineLayout';
@@ -188,8 +189,14 @@ export function AnimatedPriceLine({
   // Pane visibility only, never the point test: a tag whose price has scrolled
   // off the pane is deliberately clamped and still drawn. A collapsed pane has
   // nothing to clamp into.
+  // A tag the stack dropped to keep every trade tag on the canvas is not drawn (TEAL-272).
   const tagOpacity = useDerivedValue(() =>
-    shouldRenderAxisTag && isNativeMainPaneVisible(frame) && !bracketSuppressed.value ? 1 : 0,
+    shouldRenderAxisTag &&
+    isNativeMainPaneVisible(frame) &&
+    !bracketSuppressed.value &&
+    !isNativeResolvedPriceAxisTagHidden(resolvedPriceAxisTags.value, getNativePriceLineTagId(line.id))
+      ? 1
+      : 0,
   );
 
   if (staticProjection) {
@@ -213,7 +220,9 @@ export function AnimatedPriceLine({
             {dash && <DashPathEffect intervals={dash} />}
           </SkiaLine>
         </Group>
-        {shouldRenderAxisTag && isNativeMainPaneVisible(frame) ? (
+        {shouldRenderAxisTag &&
+        isNativeMainPaneVisible(frame) &&
+        !isNativeResolvedPriceAxisTagHidden(staticAxisTags ?? [], getNativePriceLineTagId(line.id)) ? (
           <Group opacity={1}>
             <NativePriceAxisTagBox
               x={axisTag.x}

@@ -15,6 +15,7 @@ import {
   recordNativeTradeLineAssets,
   resolveHeldNativeTradeLinePlacement,
   resolveLiveNativeTradeLinePlacement,
+  resolveNativeTradeAxisTagOverflows,
   resolveNativeTradeLineDragTag,
 } from './nativeTradeLinePainter';
 
@@ -86,9 +87,15 @@ export function NativeTradeLinesPicture({
           }),
         }
       : null;
+    const overflows = resolveNativeTradeAxisTagOverflows(
+      recorded.scene,
+      held ? held.layout.axisTags : resolvedPriceAxisTags.value,
+      config,
+      held !== null,
+    );
     const recorder = Skia.PictureRecorder();
     try {
-      paintNativeTradeLines(recorder.beginRecording(), recorded, placements, dragTag, fonts, config);
+      paintNativeTradeLines(recorder.beginRecording(), recorded, placements, dragTag, fonts, config, overflows);
       return recorder.finishRecordingAsPicture();
     } finally {
       recorder.dispose();

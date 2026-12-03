@@ -16,6 +16,7 @@ import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import { isNativeResetViewRevealTap } from './nativeResetViewButton';
 import {
   canBeginNativeChartPan,
+  findNativeTradeAxisTagOverflowAt,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
   isNativeTradeLineTarget,
@@ -56,6 +57,8 @@ export type NativeCanvasTapOutcome =
       objectType: NativeTradeLineObjectType;
       objectId: string;
     }
+  /** A "+N" tag collapsing trade tags the axis cannot hold: its tap lists their orders. */
+  | { kind: 'tradeAxisTagOverflow'; tagIds: string[]; centerY: number }
   | { kind: 'crosshairContextMenu' }
   /**
    * Drawings hit-test on the JS thread inside their own callback, so their
@@ -190,6 +193,13 @@ export function resolveNativeCanvasTap(
   if (isNativeResetViewRevealTap(ctx.frame, point.x, point.y)) return { kind: 'none' };
 
   if (ctx.chartInteractionEnabled) {
+    const overflow = findNativeTradeAxisTagOverflowAt({
+      tradeLabelLayout: ctx.tradeLabelLayout,
+      x: point.x,
+      y: point.y,
+      frame: ctx.frame,
+    });
+    if (overflow) return { kind: 'tradeAxisTagOverflow', tagIds: overflow.tagIds, centerY: overflow.centerY };
     const tradeLineRow = findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
       tradeLabelLayout: ctx.tradeLabelLayout,

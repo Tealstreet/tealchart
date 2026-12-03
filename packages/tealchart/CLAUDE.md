@@ -1948,7 +1948,12 @@ back as a direct child of a plain `GestureDetector`.
   pointer crosses empty chart to the label, until another line is hovered (`axisTagHoveredLineId`). Hovering its line
   clear of the labels works too, unless another line shares its price. On native, its axis-tag row is hit where the de-overlapped tag is drawn
   (`getNativeTradeLineRowCenterY` over `NativeTradeLabelLayout.axisTags`), and that tap selects it, which draws its
-  label last, on top. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
+  label last, on top. Every trade tag stays on the canvas, live and held
+  (`resolveNativePriceAxisTagStackKeepingTradeTags`): when the stack would push one off, the indicator readouts are
+  dropped first; if that is not enough, only trade tags and the fixed last-trade tag keep the axis, trade tags in price
+  order packed down to their own height, and a run that still cannot fit collapses its tags nearest the edge into one
+  "+N" tag there. Dropped and collapsed tags are `hidden`: neither drawn nor hit. Tapping "+N" opens the one picker
+  (`onTradeAxisTagOverflowTap`, the context-menu overlay), and picking an order selects it. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
   `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static
   projection, the bridge builds it from the held scale, with the axis tags de-overlapped on that scale
   (`resolveHeldNativePriceAxisTagCenters`; the static branches of trade and price lines draw tags there). Every hit

@@ -24,7 +24,11 @@ import {
 } from '../render/nativeSharedViewport';
 import { isNativeLiveLastTradeCurrent } from '../render/nativeLiveTail';
 import { isNativeBracketPriceLineRefActive } from '../utils/nativeBracketPriceLines';
-import { findNativeResolvedPriceAxisTagCenterY, resolveNativePriceAxisTagStack } from '../utils/priceAxisTagLayout';
+import {
+  findNativeResolvedPriceAxisTagCenterY,
+  isNativeResolvedPriceAxisTagHidden,
+  resolveNativePriceAxisTagStackKeepingTradeTags,
+} from '../utils/priceAxisTagLayout';
 import { getNativeBracketDragTagId, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 
 export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
@@ -46,7 +50,7 @@ export interface NativeTradeLinePriceScale {
  * even while a data load holds the canvas on a static projection (TEAL-220).
  */
 export interface NativeTradeLabelLayout {
-  /** The de-overlapped axis tags as drawn; empty on a held static projection, which draws each tag on its line. */
+  /** The de-overlapped axis tags as drawn, on the held scale while one is drawn; hidden tags are neither drawn nor hit. */
   axisTags: NativeResolvedPriceAxisTag[];
   /** Set while a held static projection draws the canvas; null while it draws from the shared viewport. */
   staticPriceScale: NativeTradeLinePriceScale | null;
@@ -174,6 +178,13 @@ export function getNativePriceAxisSourceCenterY({
   );
 }
 
+function getNativePriceAxisTagSourceRole(source: NativePriceAxisTagSource): 'trade' | 'readout' | undefined {
+  'worklet';
+  if (source.sourceType === 'order' || source.sourceType === 'position') return 'trade';
+  if (source.sourceType === 'indicatorOutput') return 'readout';
+  return undefined;
+}
+
 function clampNativePriceAxisSourceY(source: NativePriceAxisTagSource, y: number, frame: NativeChartFrame): number {
   'worklet';
   if (!source.clampToPane) return y;
@@ -230,10 +241,11 @@ export function resolveNativePriceAxisTagCenters({
       height: source.height,
       priority: source.priority,
       fixed: source.fixed,
+      role: getNativePriceAxisTagSourceRole(source),
     });
   }
 
-  return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
+  return resolveNativePriceAxisTagStackKeepingTradeTags(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
 /**
@@ -264,9 +276,10 @@ export function resolveHeldNativePriceAxisTagCenters({
       height: source.height,
       priority: source.priority,
       fixed: source.fixed,
+      role: getNativePriceAxisTagSourceRole(source),
     });
   }
-  return resolveNativePriceAxisTagStack(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
+  return resolveNativePriceAxisTagStackKeepingTradeTags(sources, frame.mainPane.top, getNativePriceAxisTagFloor(frame));
 }
 
 export function findNativeTradeLineRowIndex({
@@ -299,6 +312,14 @@ export function findNativeTradeLineRowIndex({
     const x2 = row.x2 ?? frame.priceAxisHitLeft;
     const priceY = nativeTradeLinePriceToY(row.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
+    // A tag collapsed into a "+N" tag is not drawn, so it is not hit either.
+    if (
+      row.axisTag &&
+      tradeLabelLayout &&
+      isNativeResolvedPriceAxisTagHidden(tradeLabelLayout.axisTags, getNativeTradeLineTagId(row.objectType, row.objectId))
+    ) {
+      continue;
+    }
     const centerY = getNativeTradeLineRowCenterY(tradeLabelLayout, row, priceY);
     if (x < x1 || x > x2) continue;
     if (Math.abs(y - centerY) <= tradeLabelHeight / 2) return index;
@@ -311,6 +332,33 @@ export function findNativeTradeLineRowIndex({
     }
   }
   return best;
+}
+
+/** A "+N" tag under the point and the tag ids of the trade tags it collapses, or null. */
+export function findNativeTradeAxisTagOverflowAt({
+  tradeLabelLayout,
+  x,
+  y,
+  frame,
+}: {
+  tradeLabelLayout?: NativeTradeLabelLayout;
+  x: number;
+  y: number;
+  frame: NativeChartFrame;
+}): { overflowId: string; centerY: number; tagIds: string[] } | null {
+  'worklet';
+  if (!tradeLabelLayout || x < frame.priceAxisHitLeft || x > frame.priceAxisRight) return null;
+  const tags = tradeLabelLayout.axisTags;
+  for (let index = 0; index < tags.length; index += 1) {
+    const tag = tags[index];
+    if (tag.overflowCount === undefined || Math.abs(y - tag.centerY) > tag.height / 2) continue;
+    const tagIds: string[] = [];
+    for (let collapsed = 0; collapsed < tags.length; collapsed += 1) {
+      if (tags[collapsed].collapsedInto === tag.id) tagIds.push(tags[collapsed].id);
+    }
+    return { overflowId: tag.id, centerY: tag.centerY, tagIds };
+  }
+  return null;
 }
 
 export function findNativeOrderDragZoneIndex({
