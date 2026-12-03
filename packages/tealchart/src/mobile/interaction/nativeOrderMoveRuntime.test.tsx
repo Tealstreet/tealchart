@@ -33,6 +33,7 @@ function fixture(preview = true, strictMode = false) {
     startPrice: { value: 100 },
     pricePerPixel: { value: 1 },
     touchArmed: { value: false },
+    touchObjectId: { value: '' },
     touchSequence: { value: 0 },
     touchStartedAt: { value: 0 },
   };
@@ -61,18 +62,18 @@ describe('native order move hook admission', () => {
   it('commits once when the admitted line has onMove without the optional preview callback', () => {
     const f = fixture(false);
     const first = f.touch(1);
-    act(() => f.result.current.beginOrderMove('order-1', 100, first));
+    act(() => f.result.current.beginOrderMove('order-1', first));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 110, first));
     f.rerender(f.input);
     act(() => {
-      f.result.current.beginOrderMove('order-1', 100, first);
+      f.result.current.beginOrderMove('order-1', first);
       f.result.current.commitOrderMove('order-1', 120, first);
     });
     expect(f.onMoving).not.toHaveBeenCalled();
     expect(f.onMove).toHaveBeenCalledExactlyOnceWith(110);
     const second = f.touch(2);
-    act(() => f.result.current.beginOrderMove('order-1', 110, second));
+    act(() => f.result.current.beginOrderMove('order-1', second));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 115, second));
     expect(f.onMove.mock.calls).toEqual([[110], [115]]);
@@ -81,18 +82,18 @@ describe('native order move hook admission', () => {
   it('consumes once across a rerender and accepts a distinct next touch', () => {
     const f = fixture();
     const first = f.touch(1);
-    act(() => f.result.current.beginOrderMove('order-1', 100, first));
+    act(() => f.result.current.beginOrderMove('order-1', first));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 110, first));
     f.rerender(f.input);
     act(() => {
-      f.result.current.beginOrderMove('order-1', 100, first);
+      f.result.current.beginOrderMove('order-1', first);
       f.result.current.commitOrderMove('order-1', 120, first);
     });
     expect(f.onMoving).toHaveBeenCalledTimes(1);
     expect(f.onMove).toHaveBeenCalledExactlyOnceWith(110);
     const second = f.touch(2);
-    act(() => f.result.current.beginOrderMove('order-1', 100, second));
+    act(() => f.result.current.beginOrderMove('order-1', second));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 115, second));
     expect(f.onMove.mock.calls).toEqual([[110], [115]]);
@@ -101,7 +102,7 @@ describe('native order move hook admission', () => {
   it('refuses callbacks first delivered 61 seconds after their original touch', () => {
     const f = fixture();
     const stale = f.touch(1, Date.now() - 61_000);
-    act(() => f.result.current.beginOrderMove('order-1', 100, stale));
+    act(() => f.result.current.beginOrderMove('order-1', stale));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 120, stale));
     expect(f.onMoving).not.toHaveBeenCalled();
@@ -111,14 +112,14 @@ describe('native order move hook admission', () => {
   it('does not adopt an old touch after chart replacement', () => {
     const f = fixture();
     const first = f.touch(1);
-    act(() => f.result.current.beginOrderMove('order-1', 100, first));
+    act(() => f.result.current.beginOrderMove('order-1', first));
     f.rerender({ ...f.input, chartApi: {} as TealchartApi });
-    act(() => f.result.current.beginOrderMove('order-1', 100, first));
+    act(() => f.result.current.beginOrderMove('order-1', first));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 120, first));
     expect(f.onMove).not.toHaveBeenCalled();
     const second = f.touch(2);
-    act(() => f.result.current.beginOrderMove('order-1', 100, second));
+    act(() => f.result.current.beginOrderMove('order-1', second));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 115, second));
     expect(f.onMove).toHaveBeenCalledExactlyOnceWith(115);
@@ -127,7 +128,7 @@ describe('native order move hook admission', () => {
   it('refuses to redirect an admitted touch to replacement callbacks', () => {
     const f = fixture();
     const gesture = f.touch(1);
-    act(() => f.result.current.beginOrderMove('order-1', 100, gesture));
+    act(() => f.result.current.beginOrderMove('order-1', gesture));
     const replacement = vi.fn();
     source.orders = [{ ...source.orders[0], callbacks: { onMoving: vi.fn(), onMove: replacement } }];
     f.rerender(f.input);
@@ -135,18 +136,21 @@ describe('native order move hook admission', () => {
     act(() => f.result.current.commitOrderMove('order-1', 120, gesture));
     expect(f.onMove).not.toHaveBeenCalled();
     expect(replacement).not.toHaveBeenCalled();
+    // TEAL-211: a refused commit leaves the host no amend intent either.
+    expect(f.onMoving).not.toHaveBeenCalled();
   });
 
   it('fails closed without throwing for retained state missing touch shared values', () => {
     const f = fixture();
     const legacy = f.state as NativeOemsLineRuntimeInput['orderDragState'];
     delete legacy.touchArmed;
+    delete legacy.touchObjectId;
     delete legacy.touchSequence;
     delete legacy.touchStartedAt;
     f.rerender(f.input);
     expect(() =>
       act(() => {
-        f.result.current.beginOrderMove('order-1', 100, { sequence: 1, startedAt: Date.now() });
+        f.result.current.beginOrderMove('order-1', { sequence: 1, startedAt: Date.now() });
         f.result.current.commitOrderMove('order-1', 120, { sequence: 1, startedAt: Date.now() });
         f.result.current.clearNativeOrderDrag();
       }),
@@ -175,7 +179,7 @@ describe('reviewer: queued delivery after hook disposal', () => {
     const f = fixture();
     const gesture = f.touch(1);
     const queuedCommit = f.result.current.commitOrderMove;
-    act(() => f.result.current.beginOrderMove('order-1', 100, gesture));
+    act(() => f.result.current.beginOrderMove('order-1', gesture));
     f.unmount();
     f.state.active.value = false;
     act(() => queuedCommit('order-1', 120, gesture));
@@ -202,7 +206,7 @@ describe('queued order moves across chart lifetimes', () => {
     expect(f.onMoving).not.toHaveBeenCalled();
     expect(f.onMove).not.toHaveBeenCalled();
     const next = f.touch(2);
-    act(() => f.result.current.beginOrderMove('order-1', 100, next));
+    act(() => f.result.current.beginOrderMove('order-1', next));
     f.state.active.value = false;
     act(() => f.result.current.commitOrderMove('order-1', 115, next));
     expect(f.onMove).toHaveBeenCalledExactlyOnceWith(115);
@@ -212,7 +216,7 @@ describe('queued order moves across chart lifetimes', () => {
     const f = fixture(true, true);
     for (const sequence of [1, 2]) {
       const gesture = f.touch(sequence);
-      act(() => f.result.current.beginOrderMove('order-1', 100, gesture));
+      act(() => f.result.current.beginOrderMove('order-1', gesture));
       f.state.active.value = false;
       act(() => f.result.current.commitOrderMove('order-1', 110 + sequence, gesture));
       act(() => f.result.current.clearNativeOrderDrag());
@@ -232,7 +236,7 @@ it('preserves the latest TP/SL state while committing the captured order callbac
   source.orders = [{ ...source.orders[0], brackets: { takeProfit: 130, stopLoss: 90 } }];
   f.rerender(f.input);
   const gesture = f.touch(1);
-  act(() => f.result.current.beginOrderMove('order-1', 100, gesture));
+  act(() => f.result.current.beginOrderMove('order-1', gesture));
   source.orders = [{ ...source.orders[0], brackets: { takeProfit: 160, stopLoss: 80 } }];
   f.rerender(f.input);
   f.state.active.value = false;

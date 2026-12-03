@@ -195,6 +195,8 @@ const DRAWING_RAIL_COLLAPSE_TAB_VISIBLE_WIDTH = LEFT_TOOL_RAIL_COLLAPSED_WIDTH;
 // The tab clears the rail entirely, so it stays reachable once the rail has
 // slid all the way off-canvas.
 const DRAWING_RAIL_COLLAPSE_TAB_OVERHANG = DRAWING_RAIL_COLLAPSE_TAB_WIDTH;
+// Four 34 px category buttons plus their 2 px gaps stay visible however short the chart.
+const DRAWING_RAIL_MIN_CATEGORY_LIST_HEIGHT = 4 * 36;
 
 // The left tool rail has 4px top+bottom padding (`drawingToolRail.padding`); flyouts
 // cap their height to that content box so long lists don't overflow over the time axis.
@@ -461,6 +463,22 @@ const styles = {
     transition: `transform ${DRAWING_RAIL_ANIMATION_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
   } as Partial<CSSStyleDeclaration>,
 
+  // Scrolls the category list and utility group together only when the chart is too
+  // short for both; otherwise the list scrolls alone and the utility group stays pinned.
+  drawingToolRailBody: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    flexGrow: '1',
+    flexShrink: '1',
+    flexBasis: 'auto',
+    minHeight: '0',
+    width: '100%',
+    overflowY: 'auto',
+    overflowX: 'hidden',
+    scrollbarWidth: 'none',
+  } as Partial<CSSStyleDeclaration>,
+
   drawingToolRailList: {
     display: 'flex',
     flexDirection: 'column',
@@ -469,7 +487,7 @@ const styles = {
     flexGrow: '1',
     flexShrink: '1',
     flexBasis: 'auto',
-    minHeight: '0',
+    minHeight: `${DRAWING_RAIL_MIN_CATEGORY_LIST_HEIGHT}px`,
     width: '100%',
     overflowY: 'auto',
     overflowX: 'hidden',
@@ -1185,7 +1203,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (this.drawingRailTooltipEl) this.drawingRailTooltipEl.style.display = 'none';
   }
 
-  private renderDrawingRailToggles(rail: HTMLElement, state?: UserDrawingState): void {
+  private renderDrawingRailToggles(railBody: HTMLElement, state?: UserDrawingState): void {
     const toggles = this.createElement('div', { style: styles.drawingRailToggleGroup });
 
     // Measure + zoom, promoted from the top bar into the rail to match TradingView.
@@ -1247,7 +1265,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
     this.appendDrawingRailActionButtons(toggles, state);
 
-    rail.appendChild(toggles);
+    railBody.appendChild(toggles);
   }
 
   private appendDrawingRailActionButtons(toggles: HTMLElement, state?: UserDrawingState): void {
@@ -2077,8 +2095,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       rail.appendChild(flyout);
     }
 
-    rail.appendChild(railList);
-    this.renderDrawingRailToggles(rail, drawingState);
+    const railBody = this.createElement('div', { style: styles.drawingToolRailBody });
+    railBody.appendChild(railList);
+    this.renderDrawingRailToggles(railBody, drawingState);
+    rail.appendChild(railBody);
 
     const closeOnOutsidePointer = (event: MouseEvent | TouchEvent) => {
       const target = event.target;

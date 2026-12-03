@@ -271,6 +271,7 @@ export function useNativeChartGestureRuntime({
   const resetTapBlockedByContextMenuButton = useSharedValue(false);
   const resetTapMaxTravel = useSharedValue(0);
   const drawingCrosshairFallbackSuppressedUntilMs = useSharedValue(0);
+  const tradeLineTapTarget = useSharedValue('');
   const paneMaximizeCrosshairSnapshotActive = useSharedValue(false);
   const paneMaximizeCrosshairSnapshotVisible = useSharedValue(false);
   const paneMaximizeCrosshairSnapshotX = useSharedValue(0);
@@ -399,7 +400,6 @@ export function useNativeChartGestureRuntime({
 
   const canvasTapGesture = useMemo<GestureType>(() => {
     return createNativeCanvasTapGesture({
-      bracketDragActive,
       chartInteractionEnabled: !drawingInputEnabled,
       commitTradeLineAction: stableCommitTradeLineAction,
       controlZones,
@@ -425,9 +425,10 @@ export function useNativeChartGestureRuntime({
       tradeLineRows,
       tradeLabelLayout,
       drawnTradeLabelLayoutRevision,
+      tradeLineTapTarget,
+      bracketDragState: bracketDragInteractionState,
     });
   }, [
-    bracketDragActive,
     controlZones,
     resetViewVisible,
     crosshair,
@@ -452,6 +453,8 @@ export function useNativeChartGestureRuntime({
     tradeLineRows,
     tradeLabelLayout,
     drawnTradeLabelLayoutRevision,
+    tradeLineTapTarget,
+    bracketDragInteractionState,
   ]);
 
   const crosshairPanGesture = useMemo<GestureType>(() => {

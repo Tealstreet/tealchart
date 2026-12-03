@@ -12,9 +12,9 @@ import { runOnJS } from 'react-native-worklets';
 import { isNativeYInMainPane } from '../render/nativeSharedViewport';
 import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import {
-  clearNativeOrderDragState,
   hasNativeOrderTouchState,
   NATIVE_BRACKET_DRAG_THRESHOLD,
+  retireNativeOrderDragTouch,
 } from './nativeOemsDragState';
 import {
   findNativeTradeLineActionZone,
@@ -125,13 +125,15 @@ export interface NativeOrderLineContextMenuGestureInput {
 /**
  * Long-press on an order line, label or line, opens its context menu.
  *
- * It runs beside the order drag rather than racing it: the drag still starts at
- * once, so a deliberate small drag feels instant. Vertical drift past
+ * It runs beside the order drag rather than racing it: the drag starts as soon as
+ * the pan activates, 2 pt in, so a deliberate small drag feels instant, and a
+ * still hold never lifts its label out of the stack (TEAL-211). Vertical drift past
  * `NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL` before the hold completes fails the
  * long-press and the press is an ordinary drag. A hold within it opens the menu
  * at the threshold, finger still down, and retires that touch's drag on the
- * spot: the line snaps back, and nothing the finger does afterwards can amend
- * the order (`getNativeOrderDragCommit` needs an active drag).
+ * spot: an active one snaps back, a pending one never activates, and nothing the
+ * finger does afterwards can amend the order (`getNativeOrderDragCommit` needs an
+ * active drag).
  */
 export function createNativeOrderLineContextMenuGesture({
   controlZones = [],
@@ -167,6 +169,18 @@ export function createNativeOrderLineContextMenuGesture({
       y,
     });
   };
+  const findDraggedRow = (objectId: string, startPrice: number) => {
+    'worklet';
+    if (isNativeTradeLabelLayoutSettling(tradeLabelLayout?.value, drawnTradeLabelLayoutRevision)) return null;
+    const rows = tradeLineRows.value;
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      if (row.objectType === 'order' && row.objectId === objectId && row.contextMenu && row.price === startPrice) {
+        return row;
+      }
+    }
+    return null;
+  };
   return Gesture.LongPress()
     .minDuration(NATIVE_ORDER_LINE_CONTEXT_MENU_LONG_PRESS_MS)
     .maxDistance(NATIVE_ORDER_LINE_MENU_MAX_TRAVEL)
@@ -184,12 +198,17 @@ export function createNativeOrderLineContextMenuGesture({
       }
     })
     .onStart((event) => {
+      // A drift past the pan's activation distance claimed this press's own line for a drag,
+      // which draws it at its price and out of the stack: no longer under the finger, but
+      // still the line the press began on, unless it moved or lost its menu mid-press.
+      const dragged =
+        hasNativeOrderTouchState(orderDragState) && orderDragState.active.value
+          ? findDraggedRow(orderDragState.activeObjectId.value, orderDragState.startPrice.value)
+          : null;
       // Retire the drag before the live line is re-read: a hold whose line moved or lost
       // its menu mid-press opens nothing, and its drift must not become an amend on lift.
-      if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
-        clearNativeOrderDragState(orderDragState);
-      }
-      const row = findRow(event.x, event.y);
+      if (hasNativeOrderTouchState(orderDragState)) retireNativeOrderDragTouch(orderDragState);
+      const row = dragged ?? findRow(event.x, event.y);
       // An order that left during the hold may have another under the finger now.
       if (!row || row.objectId !== menuTouchObjectId.value) return;
       // One open per touch, so the host's feedback (a haptic) fires once.
@@ -306,9 +325,7 @@ export function createNativeOrderLineMenuDoubleTapGesture({
       if (!success) return;
       // Retire the drag before the live line is re-read: finalize drops the claim next,
       // and a line that moved or lost its menu mid-press must not free the wobble to amend.
-      if (hasNativeOrderTouchState(orderDragState) && orderDragState.active.value) {
-        clearNativeOrderDragState(orderDragState);
-      }
+      if (hasNativeOrderTouchState(orderDragState)) retireNativeOrderDragTouch(orderDragState);
       const row = findRow(event.x, event.y);
       if (!row || row.objectId !== doubleTapObjectId.value) return;
       runOnJS(onOpen)(row.objectId, event.x, event.y);
