@@ -270,3 +270,70 @@ describe('more trade tags than the axis holds at their own height', () => {
     );
   });
 });
+
+// The lead's correction on #1601: an order's TP/SL tag is an order tag. It is packed with the
+// other trade tags and collapses into "+N" like them, never dropped and never off the canvas.
+// Only tags that are not orders' (readouts, plain price lines) may be dropped.
+describe('TP/SL tags are trade tags', () => {
+  function bracketSource(owner: string, bracketType: 'tp' | 'sl', y: number): NativePriceAxisTagSource {
+    return {
+      sourceType: 'priceLine',
+      tagId: `priceLine:${owner}-${bracketType}`,
+      objectId: `${owner}-${bracketType}`,
+      price: priceAtY(y),
+      height: NATIVE_PRICE_AXIS_TAG_SIZING.other.height,
+      bracketRef: { objectType: 'order', objectId: owner, bracketType },
+    };
+  }
+  const plainPriceLine: NativePriceAxisTagSource = {
+    sourceType: 'priceLine',
+    tagId: 'priceLine:drawing-alert',
+    objectId: 'drawing-alert',
+    price: priceAtY(200),
+    height: NATIVE_PRICE_AXIS_TAG_SIZING.other.height,
+  };
+
+  it.each([
+    ['live', resolveLive],
+    ['held', resolveHeld],
+  ])('keeps TP/SL tags on the canvas beside their orders under the readouts, %s', (_case, resolve) => {
+    const sources = [
+      orderSource('covered', 200),
+      orderSource('top', 200),
+      bracketSource('covered', 'tp', 199),
+      bracketSource('top', 'sl', 201),
+      ...Array.from({ length: 31 }, (_, index) => readoutSource(index, 199)),
+    ];
+    const axisTags = resolve(sources);
+    for (const id of ['priceLine:covered-tp', 'priceLine:top-sl']) expectOnCanvas(axisTags.find((tag) => tag.id === id));
+    expectOnCanvas(tagOf(axisTags, 'covered'));
+    expectOnCanvas(tagOf(axisTags, 'top'));
+  });
+
+  it.each([
+    ['live', resolveLive],
+    ['held', resolveHeld],
+  ])('collapses TP/SL tags into "+N" with the orders, dropping only the plain price line, %s', (_case, resolve) => {
+    const orders = Array.from({ length: 20 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+    const brackets = orders.map((source, index) => bracketSource(source.objectId, 'tp', 150.5 + index));
+    const axisTags = resolve([...orders, ...brackets, plainPriceLine]);
+    const overflow = axisTags.find((tag) => tag.overflowCount !== undefined)!;
+    expect(overflow).toBeDefined();
+
+    for (const source of brackets) {
+      const tag = axisTags.find((candidate) => candidate.id === source.tagId)!;
+      if (tag.hidden) {
+        expect(tag.collapsedInto).toBe(overflow.id);
+        expect(tag.ownerTagId).toBe(getNativeTradeLineTagId('order', source.bracketRef!.objectId));
+      } else {
+        expectOnCanvas(tag);
+      }
+    }
+    const collapsedBrackets = axisTags.filter((tag) => tag.collapsedInto && tag.id.startsWith('priceLine:'));
+    expect(collapsedBrackets.length).toBeGreaterThan(0);
+    expect(overflow.overflowCount).toBe(axisTags.filter((tag) => tag.collapsedInto === overflow.id).length);
+    // The one tag that is no order's is dropped outright, not collapsed.
+    expect(axisTags.find((tag) => tag.id === plainPriceLine.tagId)).toMatchObject({ hidden: true });
+    expect(axisTags.find((tag) => tag.id === plainPriceLine.tagId)?.collapsedInto).toBeUndefined();
+  });
+});

@@ -108,7 +108,8 @@ it('lists the orders a "+N" axis tag collapses, and picking one selects it on to
   );
   await waitFor(() => expect(captured.input?.frame).toBeTruthy());
 
-  // Forty limits a tick apart: far more tags than the axis holds at their own height.
+  // Forty limits a tick apart, each with a TP just above them all: far more tags than the
+  // axis holds at their own height. TP/SL tags are order tags and collapse with them.
   await act(async () => {
     for (let index = 0; index < 40; index += 1) {
       const line = await ref.current!.activeChart().createOrderLine();
@@ -118,6 +119,7 @@ it('lists the orders a "+N" axis tag collapses, and picking one selects it on to
         .setText(`Limit ${index + 1}`)
         .setEditable(true)
         .setCancellable(true)
+        .setBrackets({ takeProfit: 60_010 + index * 0.1, stopLoss: null })
         .onMove(() => undefined)
         .onCancel(() => undefined);
     }
@@ -131,31 +133,52 @@ it('lists the orders a "+N" axis tag collapses, and picking one selects it on to
   expect(overflow).toBeDefined();
   const collapsed = axisTags.filter((tag) => tag.collapsedInto === overflow!.id);
   expect(collapsed.length).toBe(overflow!.overflowCount);
-  const visible = axisTags.filter((tag) => tag.id.startsWith('order:') && !tag.hidden);
-  expect(visible.length + collapsed.length).toBe(40);
+  const visibleOrders = axisTags.filter((tag) => tag.id.startsWith('order:') && !tag.hidden);
+  const collapsedOrders = collapsed.filter((tag) => tag.id.startsWith('order:'));
+  expect(visibleOrders.length + collapsedOrders.length).toBe(40);
+  // Every TP tag is drawn or collapsed into "+N", never dropped.
+  const tpTags = axisTags.filter((tag) => tag.ownerTagId !== undefined || tag.id.endsWith('-tp'));
+  expect(tpTags.length).toBe(40);
+  for (const tag of tpTags) expect(!tag.hidden || tag.collapsedInto === overflow!.id).toBe(true);
+  expect(collapsed.some((tag) => tag.id.endsWith('-tp'))).toBe(true);
 
   // The real tap, on the "+N" tag in the price axis.
   const x = frame.priceAxisLeft + 10;
   const y = overflow!.centerY;
-  act(() => {
-    captured.tap!.handlers.onTouchesDown({ changedTouches: [{ x, y }], allTouches: [{ x, y }] });
-    captured.tap!.handlers.onEnd({ x, y }, true);
-  });
-
-  await screen.findByLabelText('Orders at the axis edge');
-  const items = screen.getAllByRole('button', { name: / · / });
-  expect(items).toHaveLength(collapsed.length);
-  const pickedTagId = collapsed[0].id;
-  const pickedId = pickedTagId.slice('order:'.length);
-  // Each row names its order and its price.
-  expect(items[0].getAttribute('aria-label') ?? items[0].textContent).toMatch(/^Limit \d+ \d+ · 60,00\d\.\d+$/);
-
-  act(() => items[0].click());
-  expect(screen.queryByLabelText('Orders at the axis edge')).toBeNull();
-
-  // Selected: its label is drawn last, on top, so its own ✕ and drag take the next press.
-  await waitFor(() => {
+  const openPicker = async () => {
+    act(() => {
+      captured.tap!.handlers.onTouchesDown({ changedTouches: [{ x, y }], allTouches: [{ x, y }] });
+      captured.tap!.handlers.onEnd({ x, y }, true);
+    });
+    await screen.findByLabelText('Orders at the axis edge');
+    return screen.getAllByRole('button', { name: / · / });
+  };
+  const nameOf = (row: HTMLElement) => row.getAttribute('aria-label') ?? row.textContent ?? '';
+  const lastDrawnRow = () => {
     const rows = captured.input!.tradeLineRows.value;
-    expect(rows[rows.length - 1].objectId).toBe(pickedId);
-  });
+    return rows[rows.length - 1].objectId;
+  };
+
+  // One row per collapsed tag: each order by its label and price, each TP by itself and its order.
+  const items = await openPicker();
+  expect(items).toHaveLength(collapsed.length);
+  const orderRow = items.find((row) => /^Limit \d+ \d+ · 60,00\d\.\d+$/.test(nameOf(row)))!;
+  expect(orderRow).toBeDefined();
+  const orderId = `order_${/^Limit (\d+) /.exec(nameOf(orderRow))![1]}`;
+  expect(collapsed.map((tag) => tag.id)).toContain(`order:${orderId}`);
+
+  // Picking an order selects it: its label is drawn last, on top, so its own ✕ and drag take the next press.
+  act(() => orderRow.click());
+  expect(screen.queryByLabelText('Orders at the axis edge')).toBeNull();
+  await waitFor(() => expect(lastDrawnRow()).toBe(orderId));
+
+  // Picking a TP selects the order it belongs to (another order than the one just selected).
+  const tpOwnerOf = (row: HTMLElement) => `order_${/^TP of Limit (\d+) /.exec(nameOf(row))?.[1]}`;
+  const tpRow = (await openPicker()).find(
+    (row) => /^TP of Limit \d+ \d+ · /.test(nameOf(row)) && tpOwnerOf(row) !== orderId,
+  )!;
+  expect(tpRow).toBeDefined();
+  const tpOwner = tpOwnerOf(tpRow);
+  act(() => tpRow.click());
+  await waitFor(() => expect(lastDrawnRow()).toBe(tpOwner));
 });
