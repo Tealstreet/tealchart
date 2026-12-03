@@ -1858,7 +1858,7 @@ canvas props did not change records nothing. Keep it that way:
   pane-divider `overlay` element, which is memoised for that reason.
 - `nativeTradeLineRedraw.test.tsx` drives react-native-skia's own reconciler with a
   recorder that counts shared-value reads; `TEAL_279_BENCH=1` prints the table.
-- A held projection re-mounts the picture (`key`), so its first picture is computed
+- Every held layout re-mounts the picture (`key`), so its first picture is computed
   in the render that switches branch and lands on that commit.
 
 ## Gesture rebuilds on native

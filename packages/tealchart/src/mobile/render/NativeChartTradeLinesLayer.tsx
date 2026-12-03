@@ -25,6 +25,8 @@ import { measureNativeSkiaAxisCharacterWidth } from './nativeSkiaText';
 import { NativeTradeLinesPicture } from './NativeTradeLineLayer';
 import { findNativeTradeLineDragTarget } from './nativeTradeLinePainter';
 
+let nextHeldTradeLinesPictureKey = 0;
+
 export function NativeChartTradeLinesLayerImpl({
   axisFont,
   bracketDragState,
@@ -112,6 +114,13 @@ export function NativeChartTradeLinesLayerImpl({
     },
   );
   const heldTradeLabelLayout = staticTradeLabelLayout ?? null;
+  // Every held layout is a plain value on the commit channel, so each one re-mounts
+  // the picture: its first picture is then computed in the render that brings it.
+  const pictureKey = useMemo(() => {
+    if (!heldTradeLabelLayout) return 'live';
+    nextHeldTradeLinesPictureKey += 1;
+    return `held-${nextHeldTradeLinesPictureKey}`;
+  }, [heldTradeLabelLayout]);
 
   return (
     <>
@@ -132,7 +141,7 @@ export function NativeChartTradeLinesLayerImpl({
       ))}
 
       <NativeTradeLinesPicture
-        key={heldTradeLabelLayout ? 'held' : 'live'}
+        key={pictureKey}
         config={config}
         draggedMaxWidth={draggedMaxWidth}
         fonts={fonts}

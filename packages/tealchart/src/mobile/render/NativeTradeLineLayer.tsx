@@ -28,8 +28,8 @@ import {
  * thread, and every frame translates them to their stacked positions.
  *
  * `heldTradeLabelLayout` is set while a data load holds the canvas on a static
- * projection. Mount this keyed on it, so the switch lands on the commit that makes
- * it: a fresh derived value computes its first picture during that render.
+ * projection. Mount this keyed on each held layout, so a switch lands on the commit
+ * that makes it: a fresh derived value computes its first picture during that render.
  */
 export function NativeTradeLinesPicture({
   config,

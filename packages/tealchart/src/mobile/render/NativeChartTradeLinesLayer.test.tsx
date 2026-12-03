@@ -2,6 +2,8 @@ import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from 
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 
+import { useEffect } from 'react';
+
 import { matchFont } from '@shopify/react-native-skia';
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,9 +14,14 @@ import { EMPTY_NATIVE_TRADE_LINE_SCENE } from './nativeTradeLineScene';
 const rendered: { name: string; props: Record<string, unknown> }[] = [];
 
 // Each child is stubbed: this pins what the layer routes where, not what they draw.
+const mounted: Record<string, unknown>[] = [];
+
 function stub(name: string) {
   return (props: Record<string, unknown>) => {
     rendered.push({ name, props });
+    useEffect(() => {
+      if (name === 'NativeTradeLinesPicture') mounted.push(props);
+    }, []);
     return null;
   };
 }
@@ -90,16 +97,20 @@ describe('NativeChartTradeLinesLayer', () => {
     expect(rendered[2].props.dragState).toBe(bracketDragState);
   });
 
-  it('hands a held layout to the picture, which re-mounts for it', () => {
-    const held: NativeTradeLabelLayout = {
+  it('re-mounts the picture for every held layout, so none is drawn a propagation late', () => {
+    const held = (priceMin: number): NativeTradeLabelLayout => ({
       labels: [],
-      staticPriceScale: { top: 24, height: 364, priceMin: 63000, priceMax: 64000 },
-    };
-    rendered.length = 0;
+      staticPriceScale: { top: 24, height: 364, priceMin, priceMax: 64000 },
+    });
+    const first = held(63000);
+    const second = held(62900);
+    mounted.length = 0;
     const { rerender } = render(<NativeChartTradeLinesLayer {...props} />);
-    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={held} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={second} />);
+    rerender(<NativeChartTradeLinesLayer {...props} />);
 
-    const pictures = rendered.filter((entry) => entry.name === 'NativeTradeLinesPicture');
-    expect(pictures.at(-1)?.props.heldTradeLabelLayout).toBe(held);
+    expect(mounted.map((entry) => entry.heldTradeLabelLayout)).toEqual([null, first, second, null]);
   });
 });
