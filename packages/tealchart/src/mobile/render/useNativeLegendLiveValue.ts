@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 export interface NativeLegendLiveSource<T> {
-  read: () => T | undefined;
+  read: (base: unknown) => T | undefined;
   subscribe: (listener: () => void) => () => void;
 }
 
@@ -10,13 +10,19 @@ export function useNativeLegendLiveSource<T>(
   subscribe: ((listener: (value: T) => void) => () => void) | undefined,
   base?: unknown,
 ): NativeLegendLiveSource<T> {
+  const committedBase = useRef(base);
+  useLayoutEffect(() => {
+    committedBase.current = base;
+  }, [base]);
+  // Retire values by their base, without resubscribing and replaying an old result
+  // as though it belonged to the new committed plots.
   const source = useMemo(() => {
-    let current: T | undefined;
+    let current: { base: unknown; value: T } | undefined;
     const listeners = new Set<() => void>();
     return {
-      read: () => current,
-      publish(value: T) {
-        current = value;
+      read: (readBase: unknown) => (current?.base === readBase ? current?.value : undefined),
+      publish(value: T, publishedBase: unknown) {
+        current = { base: publishedBase, value };
         listeners.forEach((listener) => listener());
       },
       subscribe(listener: () => void) {
@@ -26,11 +32,11 @@ export function useNativeLegendLiveSource<T>(
         };
       },
     };
-  }, [subscribe, base]);
+  }, [subscribe]);
   useLayoutEffect(() => {
     let active = true;
     const unsubscribe = subscribe?.((value) => {
-      if (active) source.publish(value);
+      if (active) source.publish(value, committedBase.current);
     });
     return () => {
       active = false;
@@ -45,14 +51,15 @@ export function useNativeLegendLiveValue<T, V>(
   source: NativeLegendLiveSource<T>,
   select: (value: T | undefined) => V,
   equal: (left: V, right: V) => boolean,
+  base?: unknown,
 ): V {
   const getSnapshot = useMemo(() => {
-    let snapshot = select(source.read());
+    let snapshot = select(source.read(base));
     return () => {
-      const next = select(source.read());
+      const next = select(source.read(base));
       if (!equal(snapshot, next)) snapshot = next;
       return snapshot;
     };
-  }, [equal, select, source]);
+  }, [base, equal, select, source]);
   return useSyncExternalStore(source.subscribe, getSnapshot, getSnapshot);
 }

@@ -37,14 +37,17 @@ vi.mock('./nativeTextScaling', async (importOriginal) => {
   return { ...original, useNativeFontScale: vi.fn(original.useNativeFontScale) };
 });
 
-function channel<T>() {
+function channel<T>(initial?: T) {
   const listeners = new Set<(value: T) => void>();
+  let latest = initial;
   return {
     publish(value: T) {
+      latest = value;
       listeners.forEach((listener) => listener(value));
     },
     subscribe(listener: (value: T) => void) {
       listeners.add(listener);
+      if (latest !== undefined) listener(latest);
       return () => {
         listeners.delete(listener);
       };
@@ -75,6 +78,31 @@ const tail = (close: number): NativeLiveTailBar => ({ ...testBars[4], market: ba
 afterEach(cleanup);
 
 describe('native legend live publications (TEAL-284)', () => {
+  it('retires prior live plots without resubscribing to a replaying producer', () => {
+    const plots = channel<readonly PlotOutput[]>(base.plots);
+    const subscribe = vi.fn(plots.subscribe);
+    const actual = render(<NativeChartLegendOverlay {...base} subscribeLivePlots={subscribe} />);
+    act(() => plots.publish([testPlot({ ...base.plots[0], values: [10, 20, 30, 40, 67.89] })]));
+    expect(actual.getByLabelText('Status: 67.89')).toBeDefined();
+    const replacement = [testPlot({ ...base.plots[0], values: [1, 2, 3, 4, 8] })];
+    actual.rerender(<NativeChartLegendOverlay {...base} plots={replacement} subscribeLivePlots={subscribe} />);
+    expect(actual.getByLabelText('Status: 8.00')).toBeDefined();
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    act(() => plots.publish([testPlot({ ...replacement[0], values: [1, 2, 3, 4, 9] })]));
+    expect(actual.getByLabelText('Status: 9.00')).toBeDefined();
+  });
+
+  it('keeps runtime OHLC committed until the live source publishes', () => {
+    const bars = channel<NativeLiveTailBar | null>();
+    const actual = render(
+      <NativeChartLegendOverlay {...base} liveTailBar={tail(99)} subscribeLiveTail={bars.subscribe} />,
+    );
+    expect(actual.queryByText('99.00')).toBeNull();
+    expect(actual.getByText('15.00')).toBeDefined();
+    act(() => bars.publish(tail(99)));
+    expect(actual.getByText('99.00')).toBeDefined();
+  });
+
   it('updates values without rendering the legend runtime once per tick', () => {
     const bars = channel<NativeLiveTailBar | null>();
     const plots = channel<readonly PlotOutput[]>();

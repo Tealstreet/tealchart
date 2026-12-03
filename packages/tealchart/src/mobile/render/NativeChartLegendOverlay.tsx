@@ -630,7 +630,7 @@ function NativeLegendLiveReadouts({
     [plots, bars.length, sourceIndex, indicatorPaneInfo, pricePrecision, indicatorId, dataWindow],
   );
   // A new committed plot array supersedes the tail painted over the previous one.
-  const readouts = useNativeLegendLiveValue(source, select, equalNativeReadouts);
+  const readouts = useNativeLegendLiveValue(source, select, equalNativeReadouts, plots);
   return dataWindow ? renderNativeDataWindowReadouts(readouts, textColor) : renderNativeStatusReadouts(readouts);
 }
 
@@ -1055,6 +1055,7 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
         // change, leaving the legend stretched until a relaunch (AGT-154).
         key={fontScale}
         {...props}
+        liveTailBar={null}
         liveTailSource={liveTailSource}
         livePlotSource={livePlotSource}
         sourceIndex={sourceIndex}
