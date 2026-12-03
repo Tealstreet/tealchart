@@ -1914,8 +1914,9 @@ back as a direct child of a plain `GestureDetector`.
   no buttons: a liquidation line, which both hosts draw with `createOrderLine` and nothing else, or a read-only order)
   hold their line (`holdsItsLine`): they stack only against each other, then anchor the stack while order labels with
   controls stack around them: web `stackTradeLabels`, native `resolveNativeTradeLabelGroup`. This is a preference, not
-  a guarantee: a crowded web cluster can still move them. If anchoring leaves any two labels overlapping, or an order
-  label out of the pane, the group stacks as before (web squeezes, TEAL-223). An overlapped label's tap acts on the
+  a guarantee: a crowded web cluster can still move them. If anchoring drops a label from the native stack (a crowded
+  held stack run past the pane), leaves any two labels overlapping, or puts an order label out of the pane, the group
+  stacks as before (web squeezes, TEAL-223). An overlapped label's tap acts on the
   label under it (#1600 review: a position's tap cancelled the order clamped beneath it), and an unreachable ✕ is
   worse than a leader. Native groups by label x plus the 8 pt control slop, as web pads by `LABEL_SLOT_X_OVERHANG`.
   A passive line's axis tag anchors the tag stack (`pinned` on web, priority 97 on native); a position's tag outranks

@@ -244,9 +244,10 @@ export function resolveNativePriceAxisTagCenters({
 /**
  * One group of trade labels that share an x (TEAL-272). Labels that hold their line (positions
  * and passive labels) stack among themselves, then anchor the stack while order labels with
- * controls stack around them. If that leaves any two labels overlapping, or an order label past
- * the pane, a press could act on the wrong label or reach no control, so the group stacks as it
- * did before, every label free to move; the drawn leaders keep each joined to its line.
+ * controls stack around them. If that drops a label from the stack, leaves any two labels
+ * overlapping, or puts an order label past the pane, a press could act on the wrong label or reach
+ * no control, so the group stacks as it did before, every label free to move; the drawn leaders
+ * keep each joined to its line.
  */
 function resolveNativeTradeLabelGroup(
   sources: readonly NativePriceAxisTagCollisionSource[],
@@ -261,6 +262,9 @@ function resolveNativeTradeLabelGroup(
   }
   if (holding.length === 0) return resolveNativePriceAxisTagStack(sources, top, floor);
   const heldAt = resolveNativePriceAxisTagStack(holding, top, floor);
+  // A crowded held stack can run a label past the pane, where the pinned pass would drop it and
+  // it would fall back to its price over a neighbour (#1600 review): every label must resolve.
+  if (heldAt.length !== holding.length) return resolveNativePriceAxisTagStack(sources, top, floor);
   const pinned: NativePriceAxisTagCollisionSource[] = [];
   for (let index = 0; index < sources.length; index += 1) {
     const source = sources[index];
@@ -272,6 +276,7 @@ function resolveNativeTradeLabelGroup(
     pinned.push({ id: source.id, originalY: centerY, height: source.height, priority: source.priority, fixed: true });
   }
   const resolved = resolveNativePriceAxisTagStack(pinned, top, floor);
+  if (resolved.length !== sources.length) return resolveNativePriceAxisTagStack(sources, top, floor);
   const byCentre = resolved.slice().sort((a, b) => a.centerY - b.centerY);
   for (let index = 0; index < byCentre.length; index += 1) {
     const label = byCentre[index];
