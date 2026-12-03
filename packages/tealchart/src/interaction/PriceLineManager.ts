@@ -1157,8 +1157,13 @@ export class PriceLineManager {
       // A stacked label sits off the line (GLYDE-462).
       const labelCenterY = lineY + this.getChartLabelOffset(bound.lineId);
       const labelHitRect = { ...rowHitRect, y: rowHitRect.y + labelCenterY - lineY };
+      // Snapped and half-open, as the hit canvas fills the row (TEAL-227).
       const inRect = (rect: typeof rowHitRect) =>
-        x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+        hitPieceContains(
+          snapHitPiece({ x0: rect.x, y0: rect.y, x1: rect.x + rect.width, y1: rect.y + rect.height }),
+          x,
+          y,
+        );
       const onLine = inRect(rowHitRect);
       // A stacked label's box is in its slot, already tested; only a floating label's is left.
       const onLabel =

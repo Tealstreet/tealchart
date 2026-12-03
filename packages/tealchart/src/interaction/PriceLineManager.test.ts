@@ -2498,14 +2498,15 @@ describe('PriceLineManager trade label hits at sub-pixel line positions', () => 
     });
     const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
     /** Every point where a press without a hover first acts on another order than the menu picks. */
-    const mismatches = (top: number, bottom: number, pointerOffset = 0) => {
+    const mismatches = (top: number, bottom: number, pointerOffset = 0, { rows = false } = {}) => {
       const found: string[] = [];
       for (let y = top; y <= bottom; y += 1) {
         for (let x = 0; x <= 160; x += 1) {
           const point = { x: x + pointerOffset, y: y + pointerOffset };
           const shape = stage.getIntersection(point);
-          if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
-          const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+          // `rows` also holds the hover row's band to the menu, and empty pixels to no order.
+          if (!rows && (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true)) continue;
+          const pressOwner = shape ? ([...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0] ?? null) : null;
           const menuOwner = manager.getOrderLineIdAtPoint(point.x, point.y);
           if (pressOwner !== menuOwner) found.push(`(${point.x},${point.y}) press=${pressOwner} menu=${menuOwner}`);
         }
@@ -2561,6 +2562,18 @@ describe('PriceLineManager trade label hits at sub-pixel line positions', () => 
       const floating = { ...orders(1, 0, fraction + 0.15)[0], lineId: 'floating', price: 157 + fraction + 0.15 };
       render([...orders(6, 8, fraction), { ...floating, floatingLabel: true }]);
       expect(mismatches(100, 220)).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // The hover row's band is filled on whole pixels too, so the menu must stop at the same edge.
+  it.each(FRACTIONS)('gives a press on the hover row of a lone line the menu order, line at +%s px', (fraction) => {
+    const { render, mismatches, dispose } = harness(600);
+    try {
+      render(orders(1, 0, fraction));
+      expect(mismatches(100, 180, 0, { rows: true })).toEqual([]);
+      expect(mismatches(100, 180, 0.5, { rows: true })).toEqual([]);
     } finally {
       dispose();
     }
