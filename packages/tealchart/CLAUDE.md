@@ -1956,7 +1956,8 @@ back as a direct child of a plain `GestureDetector`.
   tags that are no order's (readouts, plain price lines) are. Dropped and collapsed tags are `hidden`: neither drawn
   nor hit. A drawn trade tag is hit by its painted box, at the tag's own height, never the label band
   (`findNativeTradeAxisTagAt`): packed tags abut, and an 18 pt band selected the neighbour. A tap on one selects its
-  order, a TP/SL tag's its owner. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
+  order, a TP/SL tag's its owner. A drawn tag owns its pixels: the order-drag and action-zone lookups yield there,
+  so a TP/SL line's band reaching onto the axis neither takes a tap nor starts a drag. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
   overlay), and picking an order, or a TP/SL of one, selects that order. A tap on any of them waits while the layout
   settles. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
   `NativeTradeLabelLayout` is the scale labels are drawn on plus the drawn axis tags. While a data load holds a static

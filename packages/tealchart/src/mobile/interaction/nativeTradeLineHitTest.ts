@@ -435,6 +435,7 @@ export function findNativeOrderDragZoneIndex({
   // label that is the one drawn on top (TEAL-272), so only its own drag zone may take it, and
   // a position drawn over an order refuses the order underneath. Off every label, close
   // labels' slop bands overlap and the nearest centre wins; equal distance keeps the later zone.
+  if (findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame })) return -1;
   const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   if (owner && owner.objectType !== 'order') return -1;
@@ -510,6 +511,8 @@ export function findNativeTradeLineActionZoneIndex({
   // label beside it. The label a tap would pick owns the touch: only its own controls
   // compete, so a tap on one order's text never cancels the next order and a foreign line
   // never shadows the touched label's own ✕. Off every label, all controls compete.
+  // A drawn axis tag owns its own pixels: no TP/SL line or control reaching under it takes them.
+  if (findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame })) return -1;
   const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   let best = -1;
