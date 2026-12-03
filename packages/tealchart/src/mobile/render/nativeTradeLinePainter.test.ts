@@ -114,6 +114,7 @@ const {
   recordNativeTradeLineAssets,
   resolveHeldNativeTradeLinePlacement,
   resolveLiveNativeTradeLinePlacement,
+  resolveNativeTradeAxisTagOverflows,
   resolveNativeTradeLineDragTag,
 } = await import('./nativeTradeLinePainter');
 const { buildNativeTradeLineScene } = await import('./nativeTradeLineScene');
@@ -525,5 +526,64 @@ describe('where a held trade line draws', () => {
     expect(placement.labelY).toBeCloseTo(heldY - LABEL_HEIGHT / 2, 5);
     expect(placement.tagY).toBe(200 - TAG_HEIGHT / 2);
     expect(placement.rightLineEndX).toBe(position.rightLineEndX);
+  });
+});
+
+// TEAL-272: trade tags the axis cannot hold collapse into one "+N" tag, drawn in their place.
+describe('trade tags collapsed into a "+N" axis tag', () => {
+  const scene = sceneOf([
+    { type: 'order', id: 'kept', price: 63800, geometry: { priceLabelText: '63,800.0' } },
+    { type: 'order', id: 'low-1', price: 63100, geometry: { priceLabelText: '63,100.0' } },
+    { type: 'order', id: 'low-2', price: 63050, geometry: { priceLabelText: '63,050.0' } },
+  ]);
+  const overflowId = 'tradeTagOverflow:0';
+  const axisTags = [
+    { id: getNativeTradeLineTagId('order', 'kept'), originalY: 100, centerY: 100, height: TAG_HEIGHT },
+    { id: overflowId, originalY: 388, centerY: 379.5, height: TAG_HEIGHT, overflowCount: 2 },
+    ...['low-1', 'low-2'].map((id) => ({
+      id: getNativeTradeLineTagId('order', id),
+      originalY: 370,
+      centerY: 379.5,
+      height: TAG_HEIGHT,
+      hidden: true as const,
+      collapsedInto: overflowId,
+    })),
+  ];
+
+  it('draws no tag for a collapsed line, live or held, and keeps its line and label', () => {
+    const held = {
+      axisTags,
+      staticPriceScale: { top: 24, height: 364, priceMin: 63000, priceMax: 64000 },
+    };
+    for (const line of scene.lines) {
+      const collapsed = line.objectId !== 'kept';
+      expect(live(line, { resolvedPriceAxisTags: axisTags })).toMatchObject({ visible: true, tagVisible: !collapsed });
+      expect(
+        resolveHeldNativeTradeLinePlacement(line, {
+          config,
+          dragObjectId: '',
+          heldTradeLabelLayout: held,
+          sharedViewport,
+        }).tagVisible,
+      ).toBe(!collapsed);
+    }
+  });
+
+  it('paints one "+N" tag at the edge, in a collapsed line\'s tag colours', () => {
+    const overflows = resolveNativeTradeAxisTagOverflows(scene, axisTags, config, false);
+    expect(overflows).toHaveLength(1);
+    expect(overflows[0]).toMatchObject({ y: 379.5 - TAG_HEIGHT / 2, tag: { text: '+2' } });
+    expect(overflows[0].line.objectId).toBe('low-1');
+
+    const assets = recordNativeTradeLineAssets(scene, fonts as never, config, false);
+    const placements = scene.lines.map((line) => live(line, { resolvedPriceAxisTags: axisTags }));
+    const { canvas, ops } = createRecordingCanvas();
+    paintNativeTradeLines(canvas as unknown as SkCanvas, assets, placements, null, fonts as never, config, overflows);
+    const drawn = texts(ops);
+
+    expect(drawn).toContain('+2');
+    expect(drawn).toContain('63,800.0');
+    expect(drawn).not.toContain('63,100.0');
+    expect(drawn).not.toContain('63,050.0');
   });
 });

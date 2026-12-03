@@ -1,0 +1,272 @@
+import type { SharedValue } from 'react-native-reanimated';
+import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
+import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
+import type { NativePriceAxisTagSource } from '../utils/priceAxisTagSources';
+import type { NativeTradeLineRow } from '../utils/tradeLineLayout';
+import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from './nativeOemsDragState';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
+
+import { describe, expect, it } from 'vitest';
+
+import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
+import { getNativePriceAxisTagFloor } from '../render/nativeSharedViewport';
+import { getNativeTradeLineTagId, NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY } from '../utils/priceAxisTagSources';
+import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
+import {
+  findNativeTradeLineRow,
+  resolveHeldNativePriceAxisTagCenters,
+  resolveNativePriceAxisTagCenters,
+} from './nativeTradeLineHitTest';
+
+// The bar for native covered-order reachability (TEAL-272, the lead's ruling on #1601):
+// every trade tag stays on the canvas, live and held; indicator readouts give way first;
+// trade tags keep price order and compress down to their own height; what still cannot
+// fit collapses into one "+N" tag at the edge, whose tap lists those orders.
+
+const TRADE_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
+const READOUT_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING.indicatorOutput.height;
+const TRADE_LABEL_HEIGHT = 18;
+
+// The fixture of Codex's review at d7330f40: 390 x 420, main pane 24-388.
+const frame = createNativeChartFrameFromPanes({
+  dimensions: { width: 390, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
+  panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 63000, yMax: 64000 }],
+});
+const floor = getNativePriceAxisTagFloor(frame);
+
+function shared<T>(value: T): SharedValue<T> {
+  return { value } as SharedValue<T>;
+}
+
+const sharedViewport: NativeViewportSharedValues = {
+  startTime: shared(0),
+  endTime: shared(100),
+  priceMin: shared(63000),
+  priceMax: shared(64000),
+};
+const idleOrderDrag = { activeObjectId: shared(''), activePrice: shared(0) } as unknown as NativeOrderDragSharedValues;
+const idleBracketDrag = {
+  activeObjectId: shared(''),
+  activeObjectType: shared(''),
+  activeBracketType: shared(''),
+} as unknown as NativeBracketDragSharedValues;
+const staticPriceScale = { top: 24, height: 364, priceMin: 63000, priceMax: 64000 };
+
+const priceAtY = (y: number) => 64000 - ((y - 24) / 364) * 1000;
+
+function orderSource(id: string, y: number): NativePriceAxisTagSource {
+  return {
+    sourceType: 'order',
+    tagId: getNativeTradeLineTagId('order', id),
+    objectId: id,
+    price: priceAtY(y),
+    height: TRADE_TAG_HEIGHT,
+    priority: NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
+  };
+}
+
+function readoutSource(index: number, y: number): NativePriceAxisTagSource {
+  return {
+    sourceType: 'indicatorOutput',
+    tagId: `readout-${index}`,
+    objectId: `readout-${index}`,
+    price: priceAtY(y),
+    height: READOUT_TAG_HEIGHT,
+  };
+}
+
+function lastTradeSource(y: number): NativePriceAxisTagSource {
+  return {
+    sourceType: 'priceLine',
+    tagId: 'priceLine:last-trade',
+    objectId: 'last-trade',
+    price: priceAtY(y),
+    height: NATIVE_PRICE_AXIS_TAG_SIZING.lastTrade.height,
+    fixed: true,
+    clampToPane: true,
+  };
+}
+
+/** Each order's label row and its axis-tag row, as createNativeTradeLineRows builds them. */
+function rowsFor(sources: readonly NativePriceAxisTagSource[]): NativeTradeLineRow[] {
+  return sources
+    .filter((source) => source.sourceType === 'order')
+    .flatMap((source) => [
+      { objectType: 'order' as const, objectId: source.objectId, price: source.price, x1: 80, x2: 220 },
+      {
+        objectType: 'order' as const,
+        objectId: source.objectId,
+        price: source.price,
+        x1: frame.priceAxisLeft,
+        x2: frame.priceAxisLeft + 70,
+        axisTag: true as const,
+      },
+    ]);
+}
+
+function resolveLive(sources: readonly NativePriceAxisTagSource[]) {
+  return resolveNativePriceAxisTagCenters({
+    priceAxisTagSources: sources,
+    sharedViewport,
+    frame,
+    orderDragState: idleOrderDrag,
+    bracketDragState: idleBracketDrag,
+    priceAxisTagHeight: TRADE_TAG_HEIGHT,
+  });
+}
+
+function resolveHeld(sources: readonly NativePriceAxisTagSource[]) {
+  return resolveHeldNativePriceAxisTagCenters({ priceAxisTagSources: sources, staticPriceScale, sharedViewport, frame });
+}
+
+function tagOf(axisTags: readonly NativeResolvedPriceAxisTag[], id: string) {
+  return axisTags.find((tag) => tag.id === getNativeTradeLineTagId('order', id));
+}
+
+function expectOnCanvas(tag: NativeResolvedPriceAxisTag | undefined) {
+  expect(tag).toBeDefined();
+  expect(tag!.hidden).toBeUndefined();
+  expect(tag!.centerY - tag!.height / 2).toBeGreaterThanOrEqual(frame.mainPane.top - 0.5);
+  expect(tag!.centerY + tag!.height / 2).toBeLessThanOrEqual(floor + 0.5);
+}
+
+function tapAxisAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y: number) {
+  return findNativeTradeLineRow({
+    rows,
+    tradeLabelLayout: layout,
+    x: frame.priceAxisLeft + 10,
+    y,
+    sharedViewport,
+    frame,
+    tradeLabelHeight: TRADE_LABEL_HEIGHT,
+  });
+}
+
+function tapCanvasAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y: number) {
+  return resolveNativeCanvasTap(
+    { x: frame.priceAxisLeft + 10, y },
+    {
+      bracketDragActive: false,
+      chartInteractionEnabled: true,
+      controlZones: [],
+      crosshairVisible: false,
+      crosshairY: 0,
+      drawingTapEnabled: false,
+      frame,
+      hasContextMenu: false,
+      orderDragZones: [],
+      pricePrecision: 0.1,
+      sharedViewport,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      tradeLineActionZones: [],
+      tradeLineRows: rows,
+      tradeLabelLayout: layout,
+    },
+  );
+}
+
+describe('two identical-price orders under 31 indicator readouts (Codex P1 at d7330f40)', () => {
+  const sources = [
+    orderSource('covered', 200),
+    orderSource('top', 200),
+    ...Array.from({ length: 31 }, (_, index) => readoutSource(index, 199)),
+  ];
+  const rows = rowsFor(sources);
+
+  it.each([
+    ['live', () => ({ axisTags: resolveLive(sources), staticPriceScale: null })],
+    ['held', () => ({ axisTags: resolveHeld(sources), staticPriceScale })],
+  ])('keeps both order tags on the canvas, each tapping its own order, when %s', (_case, layoutOf) => {
+    const layout: NativeTradeLabelLayout = layoutOf();
+    const covered = tagOf(layout.axisTags, 'covered');
+    const top = tagOf(layout.axisTags, 'top');
+
+    expectOnCanvas(covered);
+    expectOnCanvas(top);
+    expect(Math.abs(covered!.centerY - top!.centerY)).toBeGreaterThanOrEqual(TRADE_TAG_HEIGHT);
+    expect(tapAxisAt(layout, rows, covered!.centerY)).toMatchObject({ objectId: 'covered', axisTag: true });
+    expect(tapAxisAt(layout, rows, top!.centerY)).toMatchObject({ objectId: 'top', axisTag: true });
+  });
+
+  it('drops the readouts, not the order tags, to make the room', () => {
+    const axisTags = resolveLive(sources);
+    const readouts = axisTags.filter((tag) => tag.id.startsWith('readout-'));
+
+    expect(readouts).toHaveLength(31);
+    expect(readouts.every((tag) => tag.hidden === true)).toBe(true);
+    expect(axisTags.some((tag) => tag.overflowCount !== undefined)).toBe(false);
+  });
+
+  it('leaves readouts alone when the stack already fits', () => {
+    const fitting = [orderSource('a', 200), orderSource('b', 200), readoutSource(0, 199), readoutSource(1, 260)];
+    const axisTags = resolveLive(fitting);
+
+    expect(axisTags.some((tag) => tag.hidden)).toBe(false);
+  });
+});
+
+describe('more trade tags than the axis holds at their own height', () => {
+  // 364 pt of axis holds 21 tags of 17 pt; with one slot for the "+N" tag, 20 stay.
+  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const sources = [...orders, ...Array.from({ length: 5 }, (_, index) => readoutSource(index, 150))];
+  const rows = rowsFor(sources);
+
+  it.each([
+    ['live', () => ({ axisTags: resolveLive(sources), staticPriceScale: null })],
+    ['held', () => ({ axisTags: resolveHeld(sources), staticPriceScale })],
+  ])('collapses the rest into one "+N" tag at the edge, %s', (_case, layoutOf) => {
+    const layout: NativeTradeLabelLayout = layoutOf();
+    const overflows = layout.axisTags.filter((tag) => tag.overflowCount !== undefined);
+    expect(overflows).toHaveLength(1);
+    const [overflow] = overflows;
+    // No last-trade tag: the run collapses at the bottom edge, below every visible tag.
+    expect(overflow.centerY + overflow.height / 2).toBeCloseTo(floor, 5);
+
+    const visible = orders.map((source) => tagOf(layout.axisTags, source.objectId)!).filter((tag) => !tag.hidden);
+    const collapsed = orders.map((source) => tagOf(layout.axisTags, source.objectId)!).filter((tag) => tag.hidden);
+    expect(visible.length + collapsed.length).toBe(orders.length);
+    expect(overflow.overflowCount).toBe(collapsed.length);
+    expect(collapsed.length).toBeGreaterThan(0);
+    expect(collapsed.every((tag) => tag.collapsedInto === overflow.id)).toBe(true);
+
+    // In price order, each fully on the canvas, a tag's own height apart at least.
+    for (const tag of visible) expectOnCanvas(tag);
+    for (let index = 1; index < visible.length; index += 1) {
+      expect(visible[index].centerY - visible[index - 1].centerY).toBeGreaterThanOrEqual(TRADE_TAG_HEIGHT - 1e-6);
+    }
+    expect(overflow.centerY - visible[visible.length - 1].centerY).toBeGreaterThanOrEqual(TRADE_TAG_HEIGHT - 1e-6);
+    // The collapsed ones are the lowest prices, nearest the edge their "+N" tag sits on.
+    expect(collapsed.map((tag) => tag.id)).toEqual(orders.slice(visible.length).map((source) => source.tagId));
+
+    // Every visible tag taps its own order; a collapsed one is not hit anywhere.
+    for (const tag of visible) {
+      expect(tapAxisAt(layout, rows, tag.centerY)?.objectId).toBe(tag.id.slice('order:'.length));
+    }
+    // The "+N" tag's tap lists exactly the collapsed orders.
+    expect(tapCanvasAt(layout, rows, overflow.centerY)).toEqual({
+      kind: 'tradeAxisTagOverflow',
+      tagIds: collapsed.map((tag) => tag.id),
+      centerY: overflow.centerY,
+    });
+  });
+
+  it('collapses above the last-trade tag at the top edge, keeping the last-trade tag in place', () => {
+    const above = Array.from({ length: 30 }, (_, index) => orderSource(`a${String(index).padStart(2, '0')}`, 300 + index * 0.1));
+    const axisTags = resolveLive([...above, lastTradeSource(340)]);
+    const lastTrade = axisTags.find((tag) => tag.id === 'priceLine:last-trade')!;
+    const overflow = axisTags.find((tag) => tag.overflowCount !== undefined)!;
+
+    expect(lastTrade.centerY).toBeCloseTo(340, 5);
+    expect(overflow.centerY - overflow.height / 2).toBeCloseTo(frame.mainPane.top, 5);
+    const visible = above.map((source) => tagOf(axisTags, source.objectId)!).filter((tag) => !tag.hidden);
+    for (const tag of visible) {
+      expectOnCanvas(tag);
+      expect(tag.centerY + tag.height / 2).toBeLessThanOrEqual(lastTrade.centerY - lastTrade.height / 2 + 1e-6);
+    }
+    // The highest prices collapse, next to the top edge.
+    expect(axisTags.filter((tag) => tag.collapsedInto === overflow.id).map((tag) => tag.id)).toEqual(
+      above.slice(0, overflow.overflowCount).map((source) => source.tagId),
+    );
+  });
+});
