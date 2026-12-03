@@ -2072,6 +2072,108 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
     }
   });
 
+  const tp = { type: 'tp', icon: 'TP', backgroundColor: '#111', iconColor: '#0f0', borderColor: '#0f0' } as never;
+  const sl = { type: 'sl', icon: 'SL', backgroundColor: '#112', iconColor: '#f70', borderColor: '#f70' } as never;
+
+  // Claude review of #1601 at df49388e: a label's owned box left out the 1 px spacer between
+  // its TP and SL chips, so the last drawn column of its SL chip acted on the order underneath.
+  it('gives every drawn column of a TP/SL chip to its own label', () => {
+    const { manager, groups, pressOwner, render, dispose } = harness();
+    try {
+      const top = order('top', 300, { priority: 90 });
+      top.chartLabel = { ...top.chartLabel!, segments: [{ ...top.chartLabel!.segments[0], text: 'Buy' }], buttons: [tp, sl, cancel] };
+      const covered = order('covered', 302, { priority: 10 });
+      covered.chartLabel = {
+        ...covered.chartLabel!,
+        // Wide enough that its drag body runs under the top label's SL chip.
+        segments: [{ ...covered.chartLabel!.segments[0], text: 'Sell Stop Limit 12.50000 reduce-only' }],
+      };
+      render([covered, top]);
+      const slRect = (groups().get('top')!.getAttr('contentRefs') as DrawnRefs).buttonRects!.find(
+        (rect) => rect.getAttr('fill') === '#112' || rect.fill() === '#112',
+      );
+      const box = slRect!.getClientRect({ skipStroke: true });
+      const lastColumn = Math.ceil(box.x + box.width) - 0.5;
+      for (const y of [293, 300, 306]) {
+        expect(pressOwner({ x: lastColumn, y })).not.toBe('covered');
+        expect(manager.getOrderLineIdAtPoint(lastColumn, y)).toBe('top');
+      }
+    } finally {
+      dispose();
+    }
+  });
+
+  // Claude review of #1601 at df49388e: at the same price the hidden order took half of the
+  // visible ✕'s 44 px reach, by input order, so a touch beside the ✕ cancelled an order no one saw.
+  it.each([
+    ['covered first', true],
+    ['top first', false],
+  ])('never gives a hidden order any reach at the same price (%s)', (_case, coveredFirst) => {
+    const { iconCenter, drawnBox, click, render, dispose } = harness();
+    try {
+      const covered = order('covered', 300, { priority: 10 });
+      const top = order('top', 300, { priority: 90 });
+      render(coveredFirst ? [covered, top] : [top, covered]);
+      const x = iconCenter('top').x;
+      const box = drawnBox('top');
+      for (const y of [box.top - 2, box.top - 6, box.top - 12, box.bottom + 2, box.bottom + 6, box.bottom + 12]) {
+        expect(click({ x, y })).not.toContain('covered');
+      }
+      expect(click(iconCenter('top'))).toEqual(['top']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // The way to an order hidden at the same price on web: its axis tag, which de-overlaps.
+  // Hovering the tag brings its label on top, and its ✕ then cancels it.
+  it('reaches an order hidden at the same price through its axis tag', () => {
+    const { manager, groups, iconCenter, click, render, redraw, dispose } = harness();
+    try {
+      const covered = { ...order('covered', 300, { priority: 10 }), height: 18, adjustedY: 320 };
+      const top = { ...order('top', 300, { priority: 90 }), height: 18 };
+      render([covered, top]);
+      expect(click(iconCenter('covered'))).toEqual(['top']);
+      // On the covered order's tag, in the axis lane, where the tag de-overlap drew it.
+      expect(manager.updateHoverAt(760, 320)).toBe('passive');
+      expect(groups().get('covered')!.zIndex()).toBeGreaterThan(groups().get('top')!.zIndex());
+      redraw();
+      expect(click(iconCenter('covered'))).toEqual(['covered']);
+    } finally {
+      dispose();
+    }
+  });
+
+  // Claude review of #1601 at df49388e (non-blocking): nothing is drawn in the gap before a
+  // label's TP/SL chips, so the label underneath, seen through it, owns it.
+  it('gives the gap before the TP/SL chips to the label seen through it', () => {
+    const { manager, groups, pressOwner, render, dispose } = harness();
+    try {
+      const top = order('top', 300, { priority: 90 });
+      top.chartLabel = { ...top.chartLabel!, segments: [{ ...top.chartLabel!.segments[0], text: 'B' }], buttons: [cancel, tp, sl] };
+      const under = order('under', 302, { priority: 10 });
+      under.chartLabel = {
+        ...under.chartLabel!,
+        segments: [{ ...under.chartLabel!.segments[0], text: 'Sell Stop Limit 0.25' }],
+        buttons: [],
+      };
+      render([under, top]);
+      const rects = (groups().get('top')!.getAttr('contentRefs') as DrawnRefs).buttonRects!.map((rect) =>
+        rect.getClientRect({ skipStroke: true }),
+      );
+      const [cancelBox, tpBox] = [...rects].sort((a, b) => a.x - b.x);
+      const gapStart = Math.ceil(cancelBox.x + cancelBox.width);
+      const gapEnd = Math.floor(tpBox.x);
+      expect(gapEnd - gapStart).toBeGreaterThanOrEqual(4);
+      for (let x = gapStart + 0.5; x < gapEnd; x += 1) {
+        expect(pressOwner({ x, y: 300 })).toBe('under');
+        expect(manager.getOrderLineIdAtPoint(x, 300)).toBe('under');
+      }
+    } finally {
+      dispose();
+    }
+  });
+
   // GLYDE-462's complaint, with labels left overlapping: a covered order must stay reachable.
   // Hovering its own line promotes it on top, and its ✕ then cancels it.
   it('reaches a covered order by hovering its line, which brings its label on top', () => {
