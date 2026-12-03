@@ -203,9 +203,9 @@ export function createNativeOrderDragGesture({
       orderDragState.touchArmed.value = true;
       orderDragState.touchObjectId.value = zone.objectId;
     })
-    // Claimed when the pan activates, not on touch-down (TEAL-211): a claimed line leaves the
-    // label stack, so a still tap re-stacked the labels and hit its neighbour's ✕, and a press
-    // that never moves fired onMoving with no onMove to follow. See CLAUDE.md.
+    // Claimed when the pan activates, not on touch-down (TEAL-211): a claim changes what a
+    // still finger rests on, so a still tap hit its neighbour's ✕, and a press that never
+    // moves fired onMoving with no onMove to follow. See CLAUDE.md.
     .onStart(() => {
       if (!hasNativeOrderTouchState(orderDragState)) return;
       if (!orderDragState.touchArmed.value || orderDragState.active.value) return;
@@ -213,7 +213,7 @@ export function createNativeOrderDragGesture({
       disarmNativeOrderDragTouch(orderDragState);
       if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
       // The zone the finger went down on: the few points the pan travels to activate
-      // must not carry the touch onto the label stacked beside it.
+      // must not carry the touch onto an overlapping label beside it.
       const zone = findNativeOrderDragZoneByObjectId(orderDragZones.value, objectId);
       if (!zone) return;
       // Claim the native state before either JS notification can rerender the chart.

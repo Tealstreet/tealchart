@@ -137,8 +137,8 @@ export function AnimatedTradeLine({
   );
 
   if (staticTradeLabelLayout) {
-    // The held scale and stack, exactly as the hit tests read them, so a tap lands
-    // on the label it sees while a data load holds the canvas (TEAL-220).
+    // The held scale, exactly as the hit tests read it, so a tap lands on the label
+    // it sees while a data load holds the canvas (TEAL-220).
     const staticRawY = nativeTradeLinePriceToY(
       line.price,
       staticTradeLabelLayout.staticPriceScale,

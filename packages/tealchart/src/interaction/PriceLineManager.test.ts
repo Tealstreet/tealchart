@@ -1479,7 +1479,7 @@ describe('PriceLineManager dragged order label', () => {
   });
 
   // Codex review of #1590: a second drag before the first amend's rebuild replaced the
-  // first order's hold, restacking it from its old price while it sat at its drop price.
+  // first order's hold, putting it back in the slots at its old price while it sat at its drop price.
   it('holds every committed order on its drop price through later drags until the rebuild', () => {
     const { manager, labelCentre, drag, dispose } = harness();
     try {
@@ -1498,7 +1498,7 @@ describe('PriceLineManager dragged order label', () => {
       expect(labelCentre('buy')).toBeCloseTo(204, 0);
       expect(labelCentre('sell')).toBeCloseTo(100, 0);
 
-      // The rebuild carries both amends and restacks everything.
+      // The rebuild carries both amends and puts every label back in the slots.
       manager.update([draggableOrder('sell', 100), draggableOrder('buy', 204), draggableOrder('far', 500)]);
       expect(labelCentre('buy')).toBeCloseTo(204, 0);
       expect(labelCentre('far')).toBeCloseTo(500, 0);

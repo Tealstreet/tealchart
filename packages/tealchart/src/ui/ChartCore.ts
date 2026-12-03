@@ -665,6 +665,10 @@ export class ChartCore {
         return this.isOverKonvaInteractiveElement(x, y);
       },
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
+      // A trade line's axis tag hovers its line, which brings a covered order's label on top.
+      onPriceAxisHover: (x, y) => {
+        if (!this.priceLineManager?.updateHoverAt(x, y)) this.priceLineManager?.clearHover();
+      },
       isOverUnlockedUserDrawing: (x, y) => this.isOverUnlockedUserDrawing(x, y),
       onAutoScaleDisabled: (paneId: string) => this.options.onAutoScaleDisabled?.(paneId),
       isAutoScale: (paneId: string) => this.options.isAutoScale?.(paneId) ?? true,

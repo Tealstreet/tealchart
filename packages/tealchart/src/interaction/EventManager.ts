@@ -86,6 +86,8 @@ export interface EventManagerCallbacks {
   isAutoScale?: (paneId: string) => boolean;
   /** Check if position is over interactive Konva element */
   isOverInteractiveElement?: (x: number, y: number) => boolean;
+  /** The pointer moved over the price axis: trade-line axis tags take hover there (TEAL-272). */
+  onPriceAxisHover?: (x: number, y: number) => void;
   /** Interactive, but drawn by the crosshair - so it must not stand it down. */
   isOverCrosshairChrome?: (x: number, y: number) => boolean;
   /** Whether the point is over a grabbable (unlocked) user drawing — for the hover cursor only. */
@@ -827,6 +829,7 @@ export class EventManager {
     }
 
     this.state.isOverInteractive = crosshairHitState.isOverInteractive;
+    if (!this.state.isDragging && crosshairHitState.isOverPriceAxis) this.callbacks.onPriceAxisHover?.(x, y);
 
     // Update crosshair - hide over the price axis, a divider, a dead zone, or
     // anything clickable.
