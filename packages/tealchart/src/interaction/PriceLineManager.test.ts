@@ -2203,7 +2203,8 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     const { render, iconCenter, click, dispose } = harness();
     try {
       render([order('left', 294), order('right', 300, { lineLength: 10 })]);
-      expect(iconCenter('right').y).toBeCloseTo(314, 0);
+      // Labels that never share an x no longer stack at all (TEAL-272): each sits on its line.
+      expect(iconCenter('right').y).toBeCloseTo(300, 0);
       expect(iconCenter('right').x).toBeGreaterThan(400);
       const leftCancel = iconCenter('left');
       expect(leftCancel.y).toBeCloseTo(294, 0);
@@ -2224,7 +2225,8 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
         ...long.chartLabel!,
         segments: [{ ...long.chartLabel!.segments[0], text: 'Buy Limit 0.050 @ 59,910.7 post-only reduce' }],
       };
-      const short = order('short', shortPrice);
+      // Draggable, so it stacks like any label with controls rather than pinning (TEAL-272).
+      const short = order('short', shortPrice, { draggable: true });
       short.chartLabel = {
         ...short.chartLabel!,
         segments: [{ ...short.chartLabel!.segments[0], text: 'B' }],
@@ -2240,8 +2242,8 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
         expect(cancel.x).toBeGreaterThan(200);
         // The short label stacks under the long one's left end only.
         expect(manager.getOrderLineIdAtPoint(10, 320)).toBe('short');
-        // Its body still shortens the long label's drag handle, which it does overlap.
-        expect(owner({ x: 10, y: 318 })).toBeNull();
+        // Its own drag handle, not the long label's, takes the strip it is stacked in.
+        expect(owner({ x: 10, y: 318 })).toBe('short');
         expect(click({ x: cancel.x, y: 318 })).toEqual(['long']);
         expect(manager.getOrderLineIdAtPoint(cancel.x, 318)).toBe('long');
       }
@@ -2449,6 +2451,241 @@ describe('PriceLineManager trade label stack taller than the main pane', () => {
       for (let index = 1; index < centres.length; index += 1) {
         expect(centres[index] - centres[index - 1]).toBeCloseTo(20, 5);
       }
+    } finally {
+      dispose();
+    }
+  });
+});
+
+// TEAL-272: a label must stay attached to its own line. Sam's phone showed "Long Liq." drawn
+// well under its liquidation line: the "SL [R]" order a few ticks above anchored the stack and
+// pushed the liquidation label, which has nothing to press, down to a price it does not represent.
+describe('PriceLineManager labels stay attached to their lines (TEAL-272)', () => {
+  const cancel = {
+    type: 'cancel',
+    icon: '×',
+    backgroundColor: '#000',
+    iconColor: '#fff',
+    borderColor: '#000',
+  } as never;
+
+  const order = (lineId: string, price: number, extra: Partial<PriceLineLabelBounds> = {}): PriceLineLabelBounds => {
+    const bound = { ...makeOrderBound(price), lineId, height: 17, lineLength: 100, ...extra };
+    bound.chartLabel = { ...bound.chartLabel!, buttons: [cancel] };
+    return bound;
+  };
+
+  const mainPane = {
+    id: 'main',
+    type: 'main' as const,
+    heightRatio: 1,
+    yMin: 0,
+    yMax: 600,
+    fixedRange: false,
+    top: 0,
+    bottom: 600,
+    height: 600,
+  };
+
+  function harness(band?: { top: number; bottom: number }) {
+    installRasterCanvas();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      ...(band ? { getMainPaneBand: () => band } : {}),
+      onOrderCancel,
+    });
+    const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+    const bodyRect = (lineId: string, fill = '#2196F3') => {
+      const labelGroup = groups().get(lineId)!.getAttr('contentRefs').chartLabelGroup as Konva.Group;
+      const rect = labelGroup.findOne(
+        (node: Konva.Node) => node instanceof Konva.Rect && node.getAttr('fill') === fill,
+      ) as Konva.Rect;
+      const box = rect.getClientRect();
+      return {
+        left: box.x,
+        right: box.x + box.width,
+        top: box.y,
+        bottom: box.y + box.height,
+        centre: box.y + box.height / 2,
+      };
+    };
+    const leader = (lineId: string, name: string) =>
+      groups()
+        .get(lineId)!
+        .findOne((node: Konva.Node) => node.name() === name) as Konva.Line | undefined;
+    return {
+      manager,
+      groups,
+      bodyRect,
+      leader,
+      render: (bounds: PriceLineLabelBounds[]) => {
+        manager.update(bounds);
+        layer.draw();
+      },
+      iconCenter: (lineId: string) => {
+        const icon = (groups().get(lineId)!.getAttr('contentRefs') as CachedLineContentRefsProbe).buttonIcons![0]![0];
+        const box = icon.getClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      },
+      click: (point: { x: number; y: number }) => {
+        onOrderCancel.mockClear();
+        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        return onOrderCancel.mock.calls.map(([lineId]) => lineId);
+      },
+      dispose: () => {
+        manager.dispose();
+        stage.destroy();
+      },
+    };
+  }
+
+  /** The two lines from Sam's screenshot, as both hosts create them through the TradingView adapter. */
+  async function liquidationUnderStop(liqPrice: number, stopPrice: number) {
+    const api = new TealchartApi('BTCUSDT', '60');
+    const stop = await api.createOrderLine();
+    stop
+      .setPrice(stopPrice)
+      .setText('SL [R]')
+      .setQuantity('0.010')
+      .setBodyBackgroundColor('#5b1a1a')
+      .setEditable(true)
+      .setCancellable(true);
+    stop.onMove(vi.fn());
+    stop.onCancel(vi.fn());
+    const liquidation = await api.createOrderLine();
+    liquidation
+      .setPrice(liqPrice)
+      .setLineColor('#fa8929')
+      .setLineStyle(5)
+      .setText('Long Liq.')
+      .setQuantity('')
+      .setBodyBackgroundColor('#ff850c');
+    const [stopId, liqId] = getTealchartApiLineRenderSnapshot(api).orderLines.map((line) => line.id);
+    const bounds = computeProjectedPriceLineLabelBounds(
+      getTealchartApiLineRenderSnapshot(api).orderLines.map((line) => orderLineToPriceLine(line, String, '#00ff00')),
+      { panes: [mainPane], priceToY: (price) => price },
+      { font: () => '11px Arial', width: () => 84, height: () => 18 },
+    );
+    return { api, bounds, stopId, liqId };
+  }
+
+  it('keeps a liquidation label on its line, and stacks the close stop order around it', async () => {
+    const { render, bodyRect, iconCenter, click, dispose } = harness();
+    const { api, bounds, stopId, liqId } = await liquidationUnderStop(304, 300);
+    try {
+      render(bounds);
+      expect(bodyRect(liqId, '#ff850c').centre).toBeCloseTo(304, 0);
+      expect(bodyRect(stopId, '#5b1a1a').bottom).toBeLessThanOrEqual(bodyRect(liqId, '#ff850c').top);
+      expect(click(iconCenter(stopId))).toEqual([stopId]);
+    } finally {
+      api.dispose();
+      dispose();
+    }
+  });
+
+  it("keeps a liquidation line's axis tag at its price beside the stop order's tag", async () => {
+    const { api, bounds, stopId, liqId } = await liquidationUnderStop(304, 300);
+    try {
+      const liq = bounds.find((bound) => bound.lineId === liqId)!;
+      const stop = bounds.find((bound) => bound.lineId === stopId)!;
+      expect(liq.adjustedY).toBe(liq.originalY);
+      expect(Math.abs(stop.adjustedY - liq.adjustedY)).toBeGreaterThanOrEqual(18);
+    } finally {
+      api.dispose();
+    }
+  });
+
+  it('keeps two labels that never share an x on their own lines', () => {
+    const { render, iconCenter, dispose } = harness();
+    try {
+      render([order('left', 294), order('right', 300, { lineLength: 10 })]);
+      expect(iconCenter('right').x).toBeGreaterThan(400);
+      expect(iconCenter('left').y).toBeCloseTo(294, 0);
+      expect(iconCenter('right').y).toBeCloseTo(300, 0);
+    } finally {
+      dispose();
+    }
+  });
+
+  it('joins a label the stack moved off its line back to that line with a leader', () => {
+    const { render, bodyRect, leader, dispose } = harness();
+    try {
+      render([order('sell', 100), order('buy', 104)]);
+      const moved = bodyRect('buy');
+      expect(moved.centre).toBeCloseTo(120, 0);
+      const line = leader('buy', 'trade-label-leader');
+      expect(line?.visible()).toBe(true);
+      const points = line!.points();
+      const ys = points.filter((_, index) => index % 2 === 1);
+      // From the line at its price to the label's own edge.
+      expect(ys[0]).toBeCloseTo(104, 5);
+      expect(ys[ys.length - 1]).toBeCloseTo(moved.centre, 0);
+      // A label at the chart's left edge has no line on its left, so the leader comes from the
+      // line on its right and enters the label's right end, past its body and ✕.
+      expect(points[points.length - 2]).toBeGreaterThan(moved.right);
+      expect(points[0]).toBeGreaterThan(points[points.length - 2]);
+      expect(points[0] - points[points.length - 2]).toBeLessThanOrEqual(8);
+      // The anchor sits on its line and needs none.
+      expect(leader('sell', 'trade-label-leader')?.visible() ?? false).toBe(false);
+
+      // Apart again, on the cached fast path: no leader left behind.
+      render([order('sell', 100), order('buy', 150)]);
+      expect(bodyRect('buy').centre).toBeCloseTo(150, 0);
+      expect(leader('buy', 'trade-label-leader')?.visible() ?? false).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("joins an order's moved axis tag back to its line with a leader", () => {
+    const { render, leader, dispose } = harness();
+    try {
+      const upper = order('upper', 100);
+      const lower = { ...order('lower', 104), adjustedY: 120, height: 18 };
+      render([{ ...upper, height: 18 }, lower]);
+      const line = leader('lower', 'axis-tag-leader');
+      expect(line?.visible()).toBe(true);
+      const ys = line!.points().filter((_, index) => index % 2 === 1);
+      expect(ys[0]).toBeCloseTo(104, 5);
+      expect(ys[ys.length - 1]).toBeCloseTo(120, 0);
+      expect(leader('upper', 'axis-tag-leader')?.visible() ?? false).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  // TEAL-223 still holds: when the stack cannot fit the pane, every ✕ stays in it and reachable,
+  // and the liquidation label, if it has to give way, is still joined to its line.
+  it('keeps every ✕ reachable in a stack taller than the pane, with a liquidation label inside it', () => {
+    const { render, bodyRect, leader, iconCenter, click, dispose } = harness({ top: 0, bottom: 300 });
+    try {
+      const orders = Array.from({ length: 20 }, (_, index) => order(`order-${index}`, 140 + index));
+      const liquidation = {
+        ...makeOrderBound(150),
+        lineId: 'liq',
+        height: 17,
+        lineLength: 100,
+        color: '#fa8929',
+      };
+      render([...orders, liquidation]);
+      for (const bound of orders) {
+        const centre = iconCenter(bound.lineId);
+        expect(centre.y).toBeGreaterThanOrEqual(9);
+        expect(centre.y).toBeLessThanOrEqual(291);
+        expect(click(centre)).toEqual([bound.lineId]);
+      }
+      const liq = bodyRect('liq');
+      const attached = Math.abs(liq.centre - 150) <= 1 || leader('liq', 'trade-label-leader')?.visible() === true;
+      expect(attached).toBe(true);
     } finally {
       dispose();
     }

@@ -93,6 +93,7 @@ export const Rect = createSkiaComponent('Rect');
 export const Image = createSkiaComponent('Image');
 export const Line = createSkiaComponent('Line');
 export const Path = createSkiaComponent('Path');
+export const Points = createSkiaComponent('Points');
 export const Text = createSkiaComponent('Text');
 export const Glyphs = createSkiaComponent('Glyphs');
 
