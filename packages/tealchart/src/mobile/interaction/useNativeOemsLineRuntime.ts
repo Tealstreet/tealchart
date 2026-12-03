@@ -230,8 +230,11 @@ export function useNativeOemsLineRuntime({
   const onOemsActionSettledRef = useRef<
     ((settlement: OemsActionSettlement<NativeOemsTradingLineState>) => void) | null
   >(null);
+  // Published on commit: a render that suspends must not route failures through its listener.
   const onOemsActionFailedRef = useRef(onOemsActionFailed);
-  onOemsActionFailedRef.current = onOemsActionFailed;
+  useLayoutEffect(() => {
+    onOemsActionFailedRef.current = onOemsActionFailed;
+  }, [onOemsActionFailed]);
   if (!oemsActionsRef.current) {
     oemsActionsRef.current = new OemsActionManager<NativeOemsTradingLineState>({
       priceTolerance: () => pricePrecisionRef.current,
