@@ -230,10 +230,13 @@ export function useNativeOemsLineRuntime({
   const onOemsActionSettledRef = useRef<
     ((settlement: OemsActionSettlement<NativeOemsTradingLineState>) => void) | null
   >(null);
-  // Published on commit: a render that suspends must not route failures through its listener.
-  const onOemsActionFailedRef = useRef(onOemsActionFailed);
+  // Held only while committed: neither a suspended render nor an unmounted chart hears a failure.
+  const onOemsActionFailedRef = useRef<typeof onOemsActionFailed>(undefined);
   useLayoutEffect(() => {
     onOemsActionFailedRef.current = onOemsActionFailed;
+    return () => {
+      onOemsActionFailedRef.current = undefined;
+    };
   }, [onOemsActionFailed]);
   if (!oemsActionsRef.current) {
     oemsActionsRef.current = new OemsActionManager<NativeOemsTradingLineState>({

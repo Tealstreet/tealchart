@@ -1588,8 +1588,9 @@ no further host callback; the async `onMoving` above is the one today). Neither
 proves nothing was sent: that `onMoving` already ran, and may have started work.
 A callback's `false`, rejection, a conflicting pending action and a timeout are
 not reported: the host answered those itself, or nothing failed. `SkiaTealchart`
-passes the prop through `useNativeOemsLineRuntime`, whose ref takes it in a
-layout effect: a suspended render's listener never hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
+passes the prop through `useNativeOemsLineRuntime`, whose ref holds it only
+from a layout effect until cleanup: neither a suspended render's listener nor an
+unmounted chart's hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
 
 ## Frame timing on native
 

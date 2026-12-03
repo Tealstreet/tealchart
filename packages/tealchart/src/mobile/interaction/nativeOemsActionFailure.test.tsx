@@ -115,4 +115,18 @@ describe('native OEMS failure channel', () => {
     act(() => held.runtime?.commitTradeLineAction('order', 'order-1', 'cancel'));
     expect(pending).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'orderCancel', error }));
   });
+
+  // Review on #1599: a tap queued from the UI thread can land after the chart unmounted; its
+  // failure must not reach the host that chart belonged to.
+  it('reports nothing once the chart has unmounted', () => {
+    source.orders = [throwingCancelOrder(new Error('Order not found'))];
+    const listener = vi.fn();
+    const hook = renderHook(() => useNativeOemsLineRuntime(runtimeInput(listener)));
+    const { commitTradeLineAction } = hook.result.current;
+    hook.unmount();
+
+    act(() => commitTradeLineAction('order', 'order-1', 'cancel'));
+
+    expect(listener).not.toHaveBeenCalled();
+  });
 });
