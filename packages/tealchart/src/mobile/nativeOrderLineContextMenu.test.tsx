@@ -394,7 +394,7 @@ it('a held label press opens the menu and never amends; an 11 pt drag amends onc
   expect(dragTouch.failed).toBe(false);
   const holdTouch = manager();
   hold.onTouchesDown(at(0), holdTouch);
-  act(() => drag.onBegin({ x, y }));
+  act(() => drag.onStart({ x, y }));
   drag.onUpdate({ translationY: 9 });
   hold.onTouchesMove(at(9), holdTouch);
   expect(captured.dragState!.activeObjectId.value).not.toBe('');
@@ -417,7 +417,7 @@ it('a held label press opens the menu and never amends; an 11 pt drag amends onc
   drag.onTouchesDown(at(0), dragAgain);
   const holdAgain = manager();
   hold.onTouchesDown(at(0), holdAgain);
-  act(() => drag.onBegin({ x, y }));
+  act(() => drag.onStart({ x, y }));
   drag.onUpdate({ translationY: 11 });
   hold.onTouchesMove(at(11), holdAgain);
   expect(holdAgain.failed).toBe(true);
@@ -484,13 +484,12 @@ it.each([
   // The first tap: a still one.
   drag.onTouchesDown(at(0), manager());
   doubleTap.onTouchesDown(at(0), manager());
-  act(() => drag.onBegin({ x, y }));
   drag.onFinalize({}, false);
   // The second: up 5 (the pan activates 2 pt in), then down to 4.9 below its touch-down.
   const second = manager();
   drag.onTouchesDown(at(0), manager());
   doubleTap.onTouchesDown(at(0), second);
-  act(() => drag.onBegin({ x, y }));
+  act(() => drag.onStart({ x, y }));
   doubleTap.onTouchesMove(at(-5), second);
   drag.onUpdate({ translationY: 6.9 });
   doubleTap.onTouchesMove(at(4.9), second);

@@ -12,6 +12,7 @@ import type {
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
+import type { NativeBracketDragInteractionState } from './nativeOemsDragState';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
 
 import { Gesture } from 'react-native-gesture-handler';
@@ -32,6 +33,11 @@ import {
   resolveNativeCrosshairSnappedY,
 } from './nativeCrosshairContextMenu';
 import { isNativeGestureControlPoint, isNativeReservedControlPoint } from './nativeGestureControlZones';
+import {
+  clearNativeBracketDragState,
+  hasNativeBracketDragPassedCommit,
+  isNativeBracketPreviewOf,
+} from './nativeOemsDragState';
 import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
 import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuGesture';
 import {
@@ -44,7 +50,6 @@ import { isNativeTradeLabelLayoutSettling } from './nativeTradeLineHitTest';
 import { canBeginNativePriceScaleGesture, getNativePriceScaleHitGeometry } from './nativeViewportGestureState';
 
 export interface NativeCanvasTapGestureInput {
-  bracketDragActive: SharedValue<boolean>;
   chartInteractionEnabled: boolean;
   commitTradeLineAction: (
     objectType: NativeTradeLineObjectType,
@@ -76,6 +81,9 @@ export interface NativeCanvasTapGestureInput {
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
   drawnTradeLabelLayoutRevision?: SharedValue<number>;
+  /** The trade-line control under the finger when this tap went down, '' when none. */
+  tradeLineTapTarget: SharedValue<string>;
+  bracketDragState: NativeBracketDragInteractionState;
 }
 
 /**
@@ -87,7 +95,6 @@ export interface NativeCanvasTapGestureInput {
  * rather than a competitor that has to be told to stand down.
  */
 export function createNativeCanvasTapGesture({
-  bracketDragActive,
   chartInteractionEnabled,
   commitTradeLineAction,
   controlZones,
@@ -113,6 +120,8 @@ export function createNativeCanvasTapGesture({
   tradeLineRows,
   tradeLabelLayout,
   drawnTradeLabelLayoutRevision,
+  tradeLineTapTarget,
+  bracketDragState,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
@@ -152,39 +161,64 @@ export function createNativeCanvasTapGesture({
     }, 0);
   };
 
+  // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
+  // first), so the target ignores it. At lift a TP/SL drag that moved past its commit distance
+  // owns the touch, and the button under it does not also press.
+  const resolveAt = (x: number, y: number, atTouchDown = false) => {
+    'worklet';
+    const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
+    return resolveNativeCanvasTap(
+      { x, y },
+      {
+        bracketDragActive: atTouchDown ? false : hasNativeBracketDragPassedCommit(bracketDragState),
+        chartInteractionEnabled,
+        controlZones,
+        resetViewVisible,
+        crosshairVisible: crosshair.visible.value,
+        crosshairY: snappedCrosshairY,
+        drawingTapEnabled: drawingPlacementEnabled || drawingSelectionEnabled,
+        frame,
+        hasContextMenu,
+        orderDragZones: orderDragZones.value,
+        pricePrecision,
+        sharedViewport,
+        tradeLabelHeight,
+        tradeLineActionZones: tradeLineActionZones.value,
+        tradeLineRows: tradeLineRows.value,
+        tradeLabelLayout: tradeLabelLayout?.value,
+        tradeLabelLayoutSettling: isNativeTradeLabelLayoutSettling(
+          tradeLabelLayout?.value,
+          drawnTradeLabelLayoutRevision,
+        ),
+      },
+    );
+  };
+  const tradeLineActionKey = (outcome: ReturnType<typeof resolveNativeCanvasTap>) => {
+    'worklet';
+    return outcome.kind === 'tradeLineAction' ? `${outcome.objectType}|${outcome.objectId}|${outcome.actionType}` : '';
+  };
+
   return Gesture.Tap()
     .maxDistance(NATIVE_TAP_MAX_DISTANCE)
+    .onTouchesDown((event) => {
+      const touch = event.allTouches[0];
+      tradeLineTapTarget.value =
+        event.allTouches.length === 1 && touch ? tradeLineActionKey(resolveAt(touch.x, touch.y, true)) : '';
+    })
     .onEnd((event, success) => {
       if (!success) return;
-      const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
-      const outcome = resolveNativeCanvasTap(
-        { x: event.x, y: event.y },
-        {
-          bracketDragActive: bracketDragActive.value,
-          chartInteractionEnabled,
-          controlZones,
-          resetViewVisible,
-          crosshairVisible: crosshair.visible.value,
-          crosshairY: snappedCrosshairY,
-          drawingTapEnabled: drawingPlacementEnabled || drawingSelectionEnabled,
-          frame,
-          hasContextMenu,
-          orderDragZones: orderDragZones.value,
-          pricePrecision,
-          sharedViewport,
-          tradeLabelHeight,
-          tradeLineActionZones: tradeLineActionZones.value,
-          tradeLineRows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout?.value,
-          tradeLabelLayoutSettling: isNativeTradeLabelLayoutSettling(
-            tradeLabelLayout?.value,
-            drawnTradeLabelLayoutRevision,
-          ),
-        },
-      );
+      const outcome = resolveAt(event.x, event.y);
 
       if (outcome.kind === 'none') return;
       if (outcome.kind === 'tradeLineAction') {
+        // The pan claims an order 2 pt in and lifts its label out of the stack, inside the tap's
+        // own 8 pt: a control the lift brought under the finger is not the one it pressed.
+        if (tradeLineActionKey(outcome) !== tradeLineTapTarget.value) return;
+        // A drag that committed and released first still previews this line; its buttons wait.
+        if (isNativeBracketPreviewOf(bracketDragState, outcome.objectType, outcome.objectId)) return;
+        // The tap heard the lift first, so it owns the touch: Android's up event can carry the
+        // pan past its commit distance in onEnd alone, and the bracket must not move as well.
+        if (bracketDragState.active.value) clearNativeBracketDragState(bracketDragState);
         runOnJS(onSelectTradeLine)(outcome.objectType, outcome.objectId);
         runOnJS(commitTradeLineAction)(outcome.objectType, outcome.objectId, outcome.actionType);
         return;

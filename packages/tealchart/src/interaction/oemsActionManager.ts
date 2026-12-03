@@ -96,7 +96,7 @@ export interface OemsActionManagerOptions<TState extends OemsActionState = OemsA
 
 const DEFAULT_OEMS_ACTION_TIMEOUT_MS = 30000;
 
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
+export function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
   return typeof value === 'object' && value !== null && 'then' in value && typeof value.then === 'function';
 }
 

@@ -61,6 +61,67 @@ describe('native OEMS line actions', () => {
     manager.dispose();
   });
 
+  // TEAL-211: the host captures its amend intent on onMoving and spends it on onMove, so the
+  // two arrive together, from an admitted action only.
+  it('reports onMoving immediately before the onMove of an admitted move', () => {
+    const onMoving = vi.fn();
+    const onMove = vi.fn();
+    startNativeOrderMoveAction({
+      manager: createManager(),
+      orderLines: [orderLine({ callbacks: { onMoving, onMove } })],
+      objectId: 'order-1',
+      nextPrice: 105,
+    });
+    expect(onMoving).toHaveBeenCalledExactlyOnceWith(105);
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(105);
+    expect(onMoving.mock.invocationCallOrder[0]).toBeLessThan(onMove.mock.invocationCallOrder[0]);
+  });
+
+  // Review on #1594: a move dispatched after an await could outlive its reservation (timeout,
+  // early confirmation) or its line (removed, replaced, unmounted). onMoving is synchronous, as
+  // TradingView's is; one that returns a promise refuses the move rather than defer an amend.
+  it('refuses a move whose onMoving returns a promise, and never sends it later', async () => {
+    let resolveMoving!: () => void;
+    const onMove = vi.fn();
+    const manager = createManager();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result = startNativeOrderMoveAction({
+      manager,
+      orderLines: [
+        orderLine({
+          callbacks: { onMoving: () => new Promise<void>((resolve) => (resolveMoving = resolve)), onMove },
+        }),
+      ],
+      objectId: 'order-1',
+      nextPrice: 105,
+    });
+    expect(result).toEqual({ clearDrag: true, forceUpdate: true });
+    expect(manager.getAction('order', 'order-1')).toBeNull();
+    resolveMoving();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onMove).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('reports nothing for a move refused by an action already pending on the order', () => {
+    const manager = createManager();
+    const onMoving = vi.fn();
+    const onMove = vi.fn();
+    const line = orderLine({ callbacks: { onCancel: pendingCallback, onMoving, onMove } });
+    startNativeTradeLineAction({
+      manager,
+      orderLines: [line],
+      positionLines: [],
+      objectType: 'order',
+      objectId: 'order-1',
+      actionType: 'cancel',
+    });
+    startNativeOrderMoveAction({ manager, orderLines: [line], objectId: 'order-1', nextPrice: 105 });
+    expect(onMoving).not.toHaveBeenCalled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
   it('keeps an async order move pending with an optimistic price', () => {
     const manager = createManager();
 

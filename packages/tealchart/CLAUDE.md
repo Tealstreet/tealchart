@@ -1543,6 +1543,43 @@ and going never retire it: keying on the whole line set killed a live TP/SL
 drag whenever an unrelated order filled. This does not extend to the
 order-line drag, whose live-gesture rule above still holds.
 
+**The order drag claims its line when the pan activates, never on touch-down
+(TEAL-211).** `onTouchesDown` only arms the touch and records the zone it went
+down on (`touchObjectId`); `onStart`, 2 pt in, claims that zone by id and sets
+`activeObjectId`. Claiming in `onBegin` lifted the touched label out of the
+trade-label stack under a still finger, so the stack re-resolved beneath it: a
+tap on one stacked label's text then found the neighbour nearest and its ✕
+cancelled that order, and a long-press on the lower label found no label. Do not
+re-hit-test at the activation point: those 2 pt can cross onto the stacked
+neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
+the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
+and acts on lift only when the same order and action resolve there. The TP/SL
+drag claims at touch-down too, so that target ignores the claim. At lift the
+tap presses nothing while a TP/SL drag that moved past its commit distance holds
+the touch (`hasNativeBracketDragPassedCommit`), or while a committed one still
+previews that same line (`isNativeBracketPreviewOf`). A press retires the touch's
+live TP/SL claim, because Android's up event can carry the pan past its commit
+distance in `onEnd` alone: whichever gesture hears the lift first does the one
+thing.
+**The host's `onMoving` fires once, immediately before the `onMove` of an
+admitted move** — inside `startNativeOrderMoveAction`'s action callback, and
+nowhere else; `beginOrderMove` only takes the lease. Hosts capture their amend
+intent on `onMoving` and spend it on `onMove`, so one sent at activation, or at
+any point a commit could still be refused (a short drag, a drifting hold whose
+menu opened, a drag out and back, a cancelled pan, a conflicting pending action,
+replaced render-data callbacks), left that intent to expire and fail the next
+drag. `onMoving` must be synchronous, as TradingView's is: one that returns a
+promise refuses the move with a warning, since an amend deferred behind it could
+outlive its action's reservation (timeout, early confirmation) or its line
+(removed, replaced, unmounted). Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
+`retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
+disarmed so it never activates under the open menu. A drifting hold whose drag
+did activate opens the menu for the dragged line (unless it moved or lost its
+menu), because the drag draws it at its own price, off the finger. Tests that
+check this need derived values that update a frame late, as Reanimated's do:
+`nativeStackedTradeLabelTouch.test.tsx` models that, and the package mock, which
+recomputes on every read, hides the bug.
+
 ## Frame timing on native
 
 Two bugs lived here, and both are invisible on web because the browser's

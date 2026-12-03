@@ -25,6 +25,7 @@ import {
   beginNativeOrderDragState,
   clearNativeBracketDragState,
   clearNativeOrderDragState,
+  disarmNativeOrderDragTouch,
   finalizeNativeBracketDragState,
   finalizeNativeOrderDragState,
   getNativeBracketDragCommit,
@@ -40,6 +41,7 @@ import { resolveNativePartialBracketLadderDirection } from './nativePartialBrack
 import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
+  findNativeOrderDragZoneByObjectId,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
   isNativeTradeLabelLayoutSettling,
@@ -84,7 +86,7 @@ function isNativeTradeLineMoveRefused(
 }
 
 export interface NativeOrderDragGestureInput {
-  beginOrderMove: (objectId: string, price: number, gesture: NativeOrderMoveGesture) => void;
+  beginOrderMove: (objectId: string, gesture: NativeOrderMoveGesture) => void;
   commitOrderMove: (objectId: string, nextPrice: number, gesture: NativeOrderMoveGesture) => void;
   onSelectTradeLine?: (objectType: NativeTradeLineObjectType, objectId: string) => void;
   controlZones?: readonly NativeGestureControlZone[];
@@ -134,7 +136,7 @@ export function createNativeOrderDragGesture({
         return;
       }
       if (orderDragState.active.value) return;
-      orderDragState.touchArmed.value = false;
+      disarmNativeOrderDragTouch(orderDragState);
       if (!isNativeInitialSingleTouch(event)) {
         stateManager.fail();
         return;
@@ -199,29 +201,27 @@ export function createNativeOrderDragGesture({
       orderDragState.touchSequence.value += 1;
       orderDragState.touchStartedAt.value = Date.now();
       orderDragState.touchArmed.value = true;
+      orderDragState.touchObjectId.value = zone.objectId;
     })
-    .onBegin((event) => {
+    // Claimed when the pan activates, not on touch-down (TEAL-211): a claimed line leaves the
+    // label stack, so a still tap re-stacked the labels and hit its neighbour's ✕, and a press
+    // that never moves fired onMoving with no onMove to follow. See CLAUDE.md.
+    .onStart(() => {
       if (!hasNativeOrderTouchState(orderDragState)) return;
       if (!orderDragState.touchArmed.value || orderDragState.active.value) return;
-      orderDragState.touchArmed.value = false;
+      const objectId = orderDragState.touchObjectId.value;
+      disarmNativeOrderDragTouch(orderDragState);
       if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
-      const zone = findNativeOrderDragZone({
-        zones: orderDragZones.value,
-        rows: tradeLineRows.value,
-        tradeLabelLayout: tradeLabelLayout?.value,
-        x: event.x,
-        y: event.y,
-        sharedViewport,
-        frame,
-        tradeLabelHeight,
-      });
+      // The zone the finger went down on: the few points the pan travels to activate
+      // must not carry the touch onto the label stacked beside it.
+      const zone = findNativeOrderDragZoneByObjectId(orderDragZones.value, objectId);
       if (!zone) return;
       // Claim the native state before either JS notification can rerender the chart.
       beginNativeOrderDragState(orderDragState, zone, getLiveNativePricePerPixel(sharedViewport, frame));
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)('order', zone.objectId);
       }
-      runOnJS(beginOrderMove)(zone.objectId, zone.price, {
+      runOnJS(beginOrderMove)(zone.objectId, {
         sequence: orderDragState.touchSequence.value,
         startedAt: orderDragState.touchStartedAt.value,
       });
@@ -251,7 +251,7 @@ export function createNativeOrderDragGesture({
       });
     })
     .onFinalize((_event, success) => {
-      if (orderDragState.touchArmed) orderDragState.touchArmed.value = false;
+      disarmNativeOrderDragTouch(orderDragState);
       finalizeNativeOrderDragState(orderDragState, success);
     });
 }

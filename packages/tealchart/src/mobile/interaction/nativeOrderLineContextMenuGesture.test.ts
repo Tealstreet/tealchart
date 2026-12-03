@@ -55,6 +55,7 @@ function touch(x: number, y: number) {
 function createOrderDragState(): NativeOrderDragInteractionState {
   return {
     touchArmed: shared(false),
+    touchObjectId: shared(''),
     touchSequence: shared(0),
     touchStartedAt: shared(0),
     active: shared(false),
@@ -298,10 +299,10 @@ describe('native order-line context menu long-press', () => {
       tradeLineRows,
     }) as any;
 
-    // One finger: both gestures see it go down; the drag claims the line.
+    // One finger: both gestures see it go down; the drag claims the line as the pan activates.
     dragGesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
     menuGesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
-    dragGesture.handlers.onBegin({ x: 60, y: centerY });
+    dragGesture.handlers.onStart({ x: 60, y: centerY });
     expect(orderDragState.active.value).toBe(true);
     // A little jitter while holding is still a hold.
     dragGesture.handlers.onUpdate({ translationY: 3 });
@@ -317,6 +318,43 @@ describe('native order-line context menu long-press', () => {
     dragGesture.handlers.onFinalize({}, true);
     expect(commitOrderMove).not.toHaveBeenCalled();
     expect(orderDragState.activeObjectId.value).toBe('');
+  });
+
+  // TEAL-211: a still hold leaves the drag pending, and its label in the stack. The menu disarms
+  // it, so a finger that moves after the menu opens never activates a drag on the order.
+  it('disarms a drag still pending when the menu opens, so it never claims the line afterwards', () => {
+    const { gesture: menuGesture, onOpen, orderDragState, tradeLineActionZones, tradeLineRows } = setup();
+    const beginOrderMove = vi.fn();
+    const commitOrderMove = vi.fn();
+    const dragGesture = createNativeOrderDragGesture({
+      beginOrderMove,
+      commitOrderMove,
+      frame,
+      orderDragState,
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 100 }]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones,
+      tradeLineRows,
+    }) as any;
+
+    dragGesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    menuGesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
+    expect(orderDragState.touchArmed!.value).toBe(true);
+    expect(orderDragState.activeObjectId.value).toBe('');
+
+    menuGesture.handlers.onStart({ x: 60, y: centerY });
+    expect(onOpen).toHaveBeenCalledWith('order-1', 60, centerY);
+    expect(orderDragState.touchArmed!.value).toBe(false);
+
+    // The finger moves on with the menu open: the pan activates, travels and lifts.
+    dragGesture.handlers.onStart({ x: 60, y: centerY + 2 });
+    dragGesture.handlers.onUpdate({ translationY: 40 });
+    dragGesture.handlers.onEnd({ translationX: 0, translationY: 40 }, true);
+    dragGesture.handlers.onFinalize({}, true);
+    expect(orderDragState.activeObjectId.value).toBe('');
+    expect(beginOrderMove).not.toHaveBeenCalled();
+    expect(commitOrderMove).not.toHaveBeenCalled();
   });
 
   it('leaves an ordinary drag alone: the long-press never starts once the finger has travelled', () => {
@@ -335,7 +373,7 @@ describe('native order-line context menu long-press', () => {
     }) as any;
 
     dragGesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
-    dragGesture.handlers.onBegin({ x: 60, y: centerY });
+    dragGesture.handlers.onStart({ x: 60, y: centerY });
     dragGesture.handlers.onUpdate({ translationY: 20 });
     dragGesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
     expect(commitOrderMove).toHaveBeenCalledWith('order-1', expect.any(Number), expect.any(Object));
@@ -371,8 +409,8 @@ describe('native order-line context menu long-press', () => {
   });
 });
 
-// TEAL-62: a held finger drifts. The drag starts at once; the hold still wins inside 10 pt of
-// vertical drift, and a menu never amends. A real drag amends exactly as before.
+// TEAL-62: a held finger drifts. The drag starts as the pan activates, 2 pt in; the hold still
+// wins inside 10 pt of vertical drift, and a menu never amends. A real drag amends as before.
 describe('a hold that drifts, beside the order drag', () => {
   const dragTouchSequence = () => ({ sequence: expect.any(Number), startedAt: expect.any(Number) });
   const withDrag = () => {
@@ -393,7 +431,7 @@ describe('a hold that drifts, beside the order drag', () => {
       drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
       const manager = stateManager();
       menu.gesture.handlers.onTouchesDown(touch(60, centerY), manager);
-      drag.handlers.onBegin({ x: 60, y: centerY });
+      drag.handlers.onStart({ x: 60, y: centerY });
       return manager;
     };
     /** The finger, `dy` points from where it went down; the drag follows it. */
@@ -590,11 +628,10 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       const { drag, commitOrderMove } = f;
       // Each tap arms the drag on the label; a tap moves less than it commits from.
       drag.handlers.onTouchesDown(touch(x, centerY), stateManager());
-      drag.handlers.onBegin({ x, y: centerY });
       drag.handlers.onFinalize({}, false);
       expect(tapTwice(f.gesture, x, centerY).failed).toBe(false);
       drag.handlers.onTouchesDown(touch(x, centerY), stateManager());
-      drag.handlers.onBegin({ x, y: centerY });
+      drag.handlers.onStart({ x, y: centerY });
       f.gesture.handlers.onEnd({ x, y: centerY }, true);
       drag.handlers.onEnd({ translationX: 0, translationY: NATIVE_ORDER_LINE_MENU_DOUBLE_TAP_MAX_TRAVEL }, true);
       drag.handlers.onFinalize({}, true);
@@ -645,7 +682,7 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
     const wobble = (f: ReturnType<typeof doubleTapSetup>, manager: ReturnType<typeof stateManager>) => {
       f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
       f.gesture.handlers.onTouchesDown(touch(60, centerY), manager);
-      f.drag.handlers.onBegin({ x: 60, y: centerY });
+      f.drag.handlers.onStart({ x: 60, y: centerY });
       f.gesture.handlers.onTouchesMove(touch(60, centerY - 5), manager);
       // Translation restarts at activation (2 pt up), so 4.9 below the touch-down is 6.9 of travel.
       f.drag.handlers.onUpdate({ translationY: 6.9 });
@@ -677,7 +714,6 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       // The first tap: a still one.
       f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
       f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
-      f.drag.handlers.onBegin({ x: 60, y: centerY });
       f.drag.handlers.onFinalize({}, false);
       secondTapOpens(f, order);
       expect(f.onOpen).toHaveBeenCalledTimes(1);
@@ -704,7 +740,6 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
         const f = doubleTapSetup();
         f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
         f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
-        f.drag.handlers.onBegin({ x: 60, y: centerY });
         f.drag.handlers.onFinalize({}, false);
         const second = stateManager();
         wobble(f, second);
@@ -738,7 +773,6 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
         const f = doubleTapSetup([lineRow(), lineRow({ objectId: 'order-2' })]);
         f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
         f.gesture.handlers.onTouchesDown(touch(60, centerY), stateManager());
-        f.drag.handlers.onBegin({ x: 60, y: centerY });
         f.drag.handlers.onFinalize({}, false);
         const second = stateManager();
         wobble(f, second);
@@ -769,7 +803,7 @@ describe('native order-line menu double-tap (TEAL-62)', () => {
       const second = stateManager();
       f.drag.handlers.onTouchesDown(touch(60, centerY), stateManager());
       f.gesture.handlers.onTouchesDown(touch(60, centerY), second);
-      f.drag.handlers.onBegin({ x: 60, y: centerY });
+      f.drag.handlers.onStart({ x: 60, y: centerY });
       f.gesture.handlers.onTouchesMove(touch(60, centerY + 20), second);
       expect(second.failed).toBe(true);
       expect(f.menuTapClaim.value).toBe('');
