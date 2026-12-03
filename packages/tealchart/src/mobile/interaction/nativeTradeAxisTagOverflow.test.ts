@@ -11,7 +11,11 @@ import { describe, expect, it } from 'vitest';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { getNativePriceAxisTagFloor } from '../render/nativeSharedViewport';
-import { getNativeTradeLineTagId, NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY } from '../utils/priceAxisTagSources';
+import {
+  createNativePriceAxisTagSources,
+  getNativeTradeLineTagId,
+  NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
+} from '../utils/priceAxisTagSources';
 import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
 import {
   findNativeBracketDragZone,
@@ -448,5 +452,47 @@ describe('a drawn axis tag owns its own pixels', () => {
         tradeLabelHeight: TRADE_LABEL_HEIGHT,
       }),
     ).toMatchObject({ objectId: 'o00', actionType: 'sl' });
+  });
+});
+
+// The final review of 0f0f52ad (Codex and Claude): bar item 1 names liquidation tags, which
+// reach native as price lines of type 'liquidation'. On overflow one was hidden outright: not
+// drawn, not counted in "+N", not in the picker.
+describe('a liquidation price-line tag is a trade tag', () => {
+  const liquidation = createNativePriceAxisTagSources({
+    extraPriceLines: [
+      {
+        id: 'long-liq',
+        price: priceAtY(200),
+        lineStyle: 'dashed',
+        color: '#f7525f',
+        label: { primaryText: '63,450.5' },
+        type: 'liquidation',
+      },
+    ],
+    bracketPriceLines: [],
+    orderLines: [],
+    positionLines: [],
+    tradeLineTagHeight: TRADE_TAG_HEIGHT,
+  });
+  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+
+  it.each([
+    ['live', resolveLive],
+    ['held', resolveHeld],
+  ])('is drawn on the canvas or collapsed into "+N", never dropped, %s', (_case, resolve) => {
+    expect(liquidation).toHaveLength(1);
+    const axisTags = resolve([...orders, ...liquidation]);
+    const tag = axisTags.find((candidate) => candidate.id === liquidation[0].tagId)!;
+    const overflow = axisTags.find((candidate) => candidate.overflowCount !== undefined)!;
+
+    if (tag.hidden) expect(tag.collapsedInto).toBe(overflow.id);
+    else expectOnCanvas(tag);
+    expect(overflow.overflowCount).toBe(axisTags.filter((candidate) => candidate.collapsedInto === overflow.id).length);
+  });
+
+  it('keeps its tag on the canvas under the readouts', () => {
+    const readouts = Array.from({ length: 31 }, (_, index) => readoutSource(index, 199));
+    expectOnCanvas(resolveLive([...liquidation, ...readouts]).find((tag) => tag.id === liquidation[0].tagId));
   });
 });
