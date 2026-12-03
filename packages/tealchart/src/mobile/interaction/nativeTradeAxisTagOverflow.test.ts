@@ -88,6 +88,17 @@ function lastTradeSource(y: number): NativePriceAxisTagSource {
   };
 }
 
+function bracketSource(owner: string, bracketType: 'tp' | 'sl', y: number): NativePriceAxisTagSource {
+  return {
+    sourceType: 'priceLine',
+    tagId: `priceLine:${owner}-${bracketType}`,
+    objectId: `${owner}-${bracketType}`,
+    price: priceAtY(y),
+    height: NATIVE_PRICE_AXIS_TAG_SIZING.other.height,
+    bracketRef: { objectType: 'order', objectId: owner, bracketType },
+  };
+}
+
 /** Each order's label row and its axis-tag row, as createNativeTradeLineRows builds them. */
 function rowsFor(sources: readonly NativePriceAxisTagSource[]): NativeTradeLineRow[] {
   return sources
@@ -143,7 +154,7 @@ function tapAxisAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y
   });
 }
 
-function tapCanvasAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y: number) {
+function tapCanvasAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[], y: number, settling = false) {
   return resolveNativeCanvasTap(
     { x: frame.priceAxisLeft + 10, y },
     {
@@ -162,6 +173,7 @@ function tapCanvasAt(layout: NativeTradeLabelLayout, rows: NativeTradeLineRow[],
       tradeLineActionZones: [],
       tradeLineRows: rows,
       tradeLabelLayout: layout,
+      tradeLabelLayoutSettling: settling,
     },
   );
 }
@@ -275,16 +287,6 @@ describe('more trade tags than the axis holds at their own height', () => {
 // other trade tags and collapses into "+N" like them, never dropped and never off the canvas.
 // Only tags that are not orders' (readouts, plain price lines) may be dropped.
 describe('TP/SL tags are trade tags', () => {
-  function bracketSource(owner: string, bracketType: 'tp' | 'sl', y: number): NativePriceAxisTagSource {
-    return {
-      sourceType: 'priceLine',
-      tagId: `priceLine:${owner}-${bracketType}`,
-      objectId: `${owner}-${bracketType}`,
-      price: priceAtY(y),
-      height: NATIVE_PRICE_AXIS_TAG_SIZING.other.height,
-      bracketRef: { objectType: 'order', objectId: owner, bracketType },
-    };
-  }
   const plainPriceLine: NativePriceAxisTagSource = {
     sourceType: 'priceLine',
     tagId: 'priceLine:drawing-alert',
@@ -335,5 +337,59 @@ describe('TP/SL tags are trade tags', () => {
     // The one tag that is no order's is dropped outright, not collapsed.
     expect(axisTags.find((tag) => tag.id === plainPriceLine.tagId)).toMatchObject({ hidden: true });
     expect(axisTags.find((tag) => tag.id === plainPriceLine.tagId)?.collapsedInto).toBeUndefined();
+  });
+});
+
+// Codex's review of cb0fe5df, and CodeRabbit r4782580397 / r4782580404.
+describe('a tap on a drawn axis tag', () => {
+  const orders = Array.from({ length: 30 }, (_, index) => orderSource(`o${String(index).padStart(2, '0')}`, 150 + index));
+  const rows = rowsFor(orders);
+
+  it.each([
+    ['live', () => ({ axisTags: resolveLive(orders), staticPriceScale: null })],
+    ['held', () => ({ axisTags: resolveHeld(orders), staticPriceScale })],
+  ])('selects the tag painted there, even packed edge to edge, %s', (_case, layoutOf) => {
+    const layout: NativeTradeLabelLayout = layoutOf();
+    // Codex's repro: inside o00's painted box (31..48), where o01's 18 pt label band began.
+    const o00 = tagOf(layout.axisTags, 'o00')!;
+    expect(o00.centerY).toBeCloseTo(39.5, 5);
+    expect(tapAxisAt(layout, rows, 47.75)?.objectId).toBe('o00');
+    expect(tapCanvasAt(layout, rows, 47.75)).toMatchObject({ kind: 'tradeLineSelect', objectId: 'o00' });
+    for (const tag of layout.axisTags.filter((candidate) => candidate.id.startsWith('order:') && !candidate.hidden)) {
+      const id = tag.id.slice('order:'.length);
+      for (const offset of [-(tag.height / 2) + 0.25, 0, tag.height / 2 - 0.25]) {
+        expect(tapAxisAt(layout, rows, tag.centerY + offset)?.objectId).toBe(id);
+        expect(tapCanvasAt(layout, rows, tag.centerY + offset)).toMatchObject({ kind: 'tradeLineSelect', objectId: id });
+      }
+    }
+  });
+
+  it.each([
+    ['live', () => resolveLive([orderSource('limit', 200), bracketSource('limit', 'tp', 100), orderSource('other', 108)])],
+    [
+      'held',
+      () => resolveHeld([orderSource('limit', 200), bracketSource('limit', 'tp', 100), orderSource('other', 108)]),
+    ],
+  ])("selects a TP/SL tag's own order, %s", (_case, axisTagsOf) => {
+    const axisTags = axisTagsOf();
+    const layout: NativeTradeLabelLayout = { axisTags, staticPriceScale: _case === 'held' ? staticPriceScale : null };
+    const tp = axisTags.find((tag) => tag.id === 'priceLine:limit-tp')!;
+    const rowsWithOther = rowsFor([orderSource('limit', 200), orderSource('other', 108)]);
+    for (const offset of [-(tp.height / 2) + 0.25, 0, tp.height / 2 - 0.25]) {
+      expect(tapCanvasAt(layout, rowsWithOther, tp.centerY + offset)).toMatchObject({
+        kind: 'tradeLineSelect',
+        objectType: 'order',
+        objectId: 'limit',
+      });
+    }
+  });
+
+  it('does nothing on a "+N" tag while the layout settles', () => {
+    const many = Array.from({ length: 30 }, (_, index) => orderSource(`m${index}`, 150 + index));
+    const layout: NativeTradeLabelLayout = { axisTags: resolveLive(many), staticPriceScale: null };
+    const overflow = layout.axisTags.find((tag) => tag.overflowCount !== undefined)!;
+    // No row reaches it: the guard must see the "+N" tag itself.
+    expect(tapCanvasAt(layout, [], overflow.centerY, true)).toEqual({ kind: 'none' });
+    expect(tapCanvasAt(layout, [], overflow.centerY)).toMatchObject({ kind: 'tradeAxisTagOverflow' });
   });
 });
