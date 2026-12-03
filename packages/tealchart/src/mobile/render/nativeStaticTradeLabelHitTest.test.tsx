@@ -35,6 +35,7 @@ import {
 import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaSharedValueBridge';
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
+import { NativePriceAxisTagBox } from './NativePriceAxisTag';
 import { createNativeChartProjection } from './nativeProjection';
 import { NativeStaticTradeLineLabelBody, NativeTradeLineLabelBody } from './NativeTradeLineLabelBody';
 import { AnimatedTradeLine } from './NativeTradeLineLayer';
@@ -280,6 +281,83 @@ describe('native trade labels drawn on a held static projection', () => {
       liveLineY,
       5,
     );
+  });
+});
+
+// Codex review of #1601 at 9904a634: the held branch drew every axis tag on its line, so two
+// orders at the same price shared one tag spot and the covered one could not be selected for
+// the whole data-load hold. The held tag stack de-overlaps them, drawn and hit alike.
+describe('an order covered at the same price on a held static projection', () => {
+  it('is reached from its own held axis tag, drawn and hit at the same place', () => {
+    const sameLines = [positionLine('covered', 63500), positionLine('top', 63500)];
+    const sameGeometries = sameLines.map((line) => geometryFor(line.id, line.price));
+    const sameSources: NativePriceAxisTagSource[] = sameLines.map((line) => ({
+      sourceType: 'position',
+      tagId: getNativeTradeLineTagId('position', line.id),
+      objectId: line.id,
+      price: line.price,
+      height: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+    }));
+    const sharedViewport: NativeViewportSharedValues = {
+      startTime: shared(liveViewport.startTime),
+      endTime: shared(liveViewport.endTime),
+      priceMin: shared(liveViewport.priceMin),
+      priceMax: shared(liveViewport.priceMax),
+    };
+    const tradeLineRows = shared<NativeTradeLineRow[]>([]);
+    const { result } = renderHook(() =>
+      useNativeSkiaSharedValueBridge({
+        bracketDragState: idleBracketDrag,
+        frame,
+        hasDataViewport: true,
+        orderDragState: idleOrderDrag,
+        orderDragZones: shared<NativeOrderDragZone[]>([]),
+        priceAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+        priceAxisTagSources: sameSources,
+        sharedPriceAxisTagSources: shared<NativePriceAxisTagSource[]>([]),
+        sharedViewport,
+        staticProjection: createNativeChartProjection({ frame, viewport: liveViewport }),
+        syncNativeOemsDragStateForSnapshot: () => {},
+        tradeLineActionZones: shared<NativeTradeLineActionZone[]>([]),
+        tradeLineGeometries: sameGeometries,
+        tradeLineRows,
+      }),
+    );
+    const { staticTradeLabelLayout, tradeLabelLayout } = result.current;
+    const drawnTagCentre = (index: number) => {
+      const layer = AnimatedTradeLine({
+        axisFont: matchFont({ fontSize: 11 }),
+        frame,
+        geometry: sameGeometries[index],
+        line: sameLines[index],
+        pricePrecision: 0.1,
+        resolvedPriceAxisTags: shared([]),
+        sharedViewport,
+        smallFont: matchFont({ fontSize: 10 }),
+        staticTradeLabelLayout,
+        textFont: matchFont({ fontSize: 11 }),
+        tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      });
+      const box = collectElementsByType(layer, NativePriceAxisTagBox)[0];
+      return (box.props as { y: number }).y + NATIVE_PRICE_AXIS_TAG_SIZING.trade.height / 2;
+    };
+    const coveredTag = drawnTagCentre(0);
+    const topTag = drawnTagCentre(1);
+    expect(Math.abs(coveredTag - topTag)).toBeGreaterThanOrEqual(NATIVE_PRICE_AXIS_TAG_SIZING.trade.height);
+
+    const tapAt = (y: number) =>
+      findNativeTradeLineRow({
+        rows: tradeLineRows.value,
+        tradeLabelLayout: tradeLabelLayout.value,
+        x: sameGeometries[0].priceLabelX + 10,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      });
+    expect(tapAt(coveredTag)).toMatchObject({ objectId: 'covered', axisTag: true });
+    expect(tapAt(topTag)).toMatchObject({ objectId: 'top', axisTag: true });
   });
 });
 
