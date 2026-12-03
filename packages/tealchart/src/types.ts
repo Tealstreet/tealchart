@@ -163,7 +163,7 @@ export interface LastTradeInfo {
 /**
  * Line type for unified rendering
  */
-export type PriceLineType = 'price' | 'order' | 'position' | 'liquidation' | 'crosshair';
+export type PriceLineType = 'price' | 'order' | 'position' | 'liquidation' | 'alert' | 'crosshair';
 export type Awaitable<T> = T | PromiseLike<T>;
 export type OemsActionResult = void | boolean;
 export type OemsActionCallback = () => Awaitable<OemsActionResult>;
@@ -356,6 +356,10 @@ export interface PriceLineLabel {
  * Internal representation of a price line label with computed position
  */
 export interface PriceLineLabelBounds {
+  /** Axis-only visibility: the chart label and line keep their original price. */
+  axisTagHidden?: boolean;
+  axisTagCollapsedInto?: string;
+  axisTagOverflowCount?: number;
   lineId: string;
   price: number;
   originalY: number;

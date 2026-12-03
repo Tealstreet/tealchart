@@ -7,7 +7,11 @@
  * - Crosshair horizontal/vertical lines
  * - Price axis labels
  */
-import type { ChartMargins, PriceLineLabelBounds } from '../types';
+import type { ChartMargins, PriceLineLabelBounds, RenderOptions } from '../types';
+import type { WebOverlayHostFactory } from '../ui/OverlayHost';
+import { ContextMenu } from '../ui/ContextMenu';
+import { isTradeAxisTag } from '../rendering/tradeAxisTagLayout';
+import { buildTradeAxisTagPickerItems, TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL } from './tradeAxisTagPicker';
 
 import Konva from 'konva';
 
@@ -29,6 +33,8 @@ export type PriceLineHoverHitKind = 'interactive' | 'passive' | null;
 export interface PriceLineManagerOptions {
   /** Konva layer to render on */
   layer: Konva.Layer;
+  renderOptions?: Partial<RenderOptions>;
+  overlayHost?: WebOverlayHostFactory;
   /** Chart dimensions */
   width: number;
   height: number;
@@ -410,6 +416,9 @@ export class PriceLineManager {
 
   // Current state
   private labelBounds: PriceLineLabelBounds[] = [];
+  private overflowMenu: ContextMenu | null = null;
+  private overflowMenuId: string | null = null;
+  private overflowMenuKey = '';
   /** Trade labels in `tradeLabels`: every one drawn on its line but floating or dragged ones. */
   private slottedTradeLabelIds = new Set<string>();
   /**
@@ -500,6 +509,9 @@ export class PriceLineManager {
     const newSignature = this.computeSignature(labelBounds);
     const structureChanged = newSignature !== this.lastLabelBoundsSignature;
 
+    if (this.overflowMenuId && this.getOverflowMenuKey(this.overflowMenuId, labelBounds) !== this.overflowMenuKey) {
+      this.overflowMenu?.close();
+    }
     this.labelBounds = labelBounds;
 
     if (crosshair) {
@@ -620,6 +632,9 @@ export class PriceLineManager {
           b.bracketOf ? `${b.bracketOf.lineId}:${b.bracketOf.bracketType}` : '',
           b.width,
           b.height,
+          b.axisTagHidden ? 1 : 0,
+          b.axisTagCollapsedInto ?? '',
+          b.axisTagOverflowCount ?? '',
           b.lineLength ?? '',
           b.lineLengthUnit ?? '',
           b.countdownToTime !== undefined ? '1' : '0',
@@ -878,6 +893,7 @@ export class PriceLineManager {
       this.countdownTimer = null;
     }
     document.removeEventListener('keydown', this.handleKeyDown, true);
+    this.overflowMenu?.close();
     this.group.destroy();
   }
 
@@ -1059,6 +1075,15 @@ export class PriceLineManager {
       const originX = (parent?.x() ?? 0) + shape.x();
       const originY = (parent?.y() ?? 0) + shape.y();
       let pieces: HitPiece[] = [{ x0: 0, y0: 0, x1: shape.width(), y1: shape.height() }];
+      for (const group of this.cachedLineGroups.values()) {
+        const rect = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
+        if (!rect?.isVisible()) continue;
+        const origin = this.getPositionInManagerGroup(rect);
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, {
+          x0: origin.x - originX, x1: origin.x + rect.width() - originX,
+          y0: origin.y - originY, y1: origin.y + rect.height() - originY,
+        }));
+      }
       const cuts = [
         ...this.tradeLabels.flatMap((label) => label.pieces.map((piece) => ({ lineId: label.lineId, ...piece }))),
         ...this.getTradeLabelHitGeometry().targets,
@@ -1184,6 +1209,9 @@ export class PriceLineManager {
     let baseOrder = 0;
     for (const bound of ordered) {
       this.renderPriceLine(bound);
+      const group = this.cachedLineGroups.get(bound.lineId)!;
+      const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+      if (refs?.priceAxisRect) this.bindAxisTag(group, bound, refs);
       this.cachedLineGroups.get(bound.lineId)?.setAttr('baseOrder', baseOrder++);
     }
 
@@ -1337,7 +1365,7 @@ export class PriceLineManager {
   private findTradeLineAxisTagAt(x: number, y: number): string | null {
     let top: { lineId: string; zIndex: number } | null = null;
     for (const bound of this.labelBounds) {
-      if (bound.type !== 'order' && bound.type !== 'position') continue;
+      if (!isTradeAxisTag(bound) || bound.axisTagHidden) continue;
       const group = this.cachedLineGroups.get(bound.lineId);
       const rect = (group?.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
       if (!group || !rect) continue;
@@ -1346,7 +1374,8 @@ export class PriceLineManager {
       const zIndex = group.zIndex();
       if (!top || zIndex > top.zIndex) top = { lineId: bound.lineId, zIndex };
     }
-    return top?.lineId ?? null;
+    if (!top) return null;
+    return this.labelBounds.find((bound) => bound.lineId === top.lineId)?.bracketOf?.lineId ?? top.lineId;
   }
 
   /**
@@ -1665,6 +1694,78 @@ export class PriceLineManager {
 
     this.bindLineSelectAndHover(hitRect, bracketOf.lineId);
     group.add(hitRect);
+  }
+
+  private bindAxisTag(group: Konva.Group, bound: PriceLineLabelBounds, refs: CachedLineContentRefs): void {
+    const rect = refs.priceAxisRect!;
+    for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
+    if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
+    rect.listening(true);
+    rect.setAttr('tealchartCursor', 'pointer');
+    rect.on('mousedown touchstart', (event) => {
+      if (isSecondaryMousePress(event.evt)) return;
+      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(event.evt, rect, 'down')) return;
+      event.cancelBubble = true;
+      if (bound.axisTagOverflowCount === undefined) {
+        this.clearHover();
+        this.selectLine(bound.bracketOf?.lineId ?? bound.lineId);
+      }
+    });
+    rect.on('mouseenter', () => {
+      if (bound.axisTagOverflowCount !== undefined) return;
+      const current = this.getCurrentBound(group, bound);
+      this.updateHoverAt(rect.x() + 1, current.adjustedY);
+    });
+    rect.on('click tap', (event) => {
+      if (bound.axisTagOverflowCount === undefined || isSecondaryMousePress(event.evt)) return;
+      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(event.evt, rect, 'down')) return;
+      event.cancelBubble = true;
+      this.openAxisTagPicker(bound.lineId, rect);
+    });
+  }
+
+  private getOverflowMenuKey(overflowId: string, bounds: PriceLineLabelBounds[]): string {
+    return JSON.stringify(bounds.filter((bound) => bound.axisTagCollapsedInto === overflowId).map((bound) => {
+      const ownerId = bound.bracketOf?.lineId;
+      return [bound.lineId, bound.type, ownerId, !ownerId || bounds.some((candidate) => candidate.lineId === ownerId)];
+    }));
+  }
+
+  private openAxisTagPicker(overflowId: string, rect: Konva.Rect): void {
+    const hidden = this.labelBounds.filter((bound) => bound.axisTagCollapsedInto === overflowId);
+    const labelOf = (bound: PriceLineLabelBounds) =>
+      bound.chartLabel?.segments.map((segment) => segment.text).filter(Boolean).join(' ') || bound.type || 'Price line';
+    const items = buildTradeAxisTagPickerItems(hidden.map((bound) => bound.lineId), hidden.map((bound) => {
+      const owner = this.labelBounds.find((candidate) => candidate.lineId === bound.bracketOf?.lineId);
+      return {
+        id: bound.lineId,
+        label: bound.bracketOf ? `${bound.bracketOf.bracketType.toUpperCase()}${owner ? ` of ${labelOf(owner)}` : ''}`
+          : bound.type === 'liquidation' ? 'Liquidation' : labelOf(bound),
+        priceText: bound.label.primaryText,
+        ownerId: bound.bracketOf?.lineId,
+        disabled: bound.type === 'liquidation' || (!!bound.bracketOf && !owner),
+      };
+    }), (id) => {
+      if (!this.cachedLineGroups.has(id)) return;
+      this.clearHover();
+      this.selectLine(id);
+    });
+    if (!items.length) return;
+    this.overflowMenu?.close();
+    this.overflowMenuId = overflowId;
+    this.overflowMenuKey = this.getOverflowMenuKey(overflowId, this.labelBounds);
+    const container = this.layer.getStage()?.container();
+    const box = container?.getBoundingClientRect();
+    const origin = this.getPositionInManagerGroup(rect);
+    this.overflowMenu = new ContextMenu({
+      items, x: (box?.left ?? 0) + origin.x, y: (box?.top ?? 0) + origin.y,
+      openDirection: 'left', ariaLabel: TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, autoFocus: true,
+      renderOptions: this.options.renderOptions, overlayHost: this.options.overlayHost, source: container,
+      onClose: () => { this.overflowMenu = null; this.overflowMenuId = null; this.overflowMenuKey = ''; },
+    });
+    Object.assign(this.overflowMenu.getElement().style, {
+      maxHeight: `${Math.max(0, this.options.height - 16)}px`, overflowY: 'auto',
+    });
   }
 
   private renderPriceAxisLabel(group: Konva.Group, bound: PriceLineLabelBounds, x: number, y: number): void {

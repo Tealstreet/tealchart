@@ -1,3 +1,4 @@
+import { buildTradeAxisTagPickerItems, TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, type TradeAxisTagPickerRow } from './interaction/tradeAxisTagPicker';
 import type { SkImage } from '@shopify/react-native-skia';
 import type {
   DrawingOutput,
@@ -56,7 +57,6 @@ import type {
   Bar,
   ContextMenuCallback,
   ContextMenuCloseOptions,
-  ContextMenuItem,
   ContextMenuRenderContext,
   IBasicDataFeed,
   NativeContextMenuRenderResult,
@@ -215,7 +215,7 @@ import { IDLE_PANE_MAXIMIZE_STATE, togglePaneMaximize } from './utils/paneMaximi
 const STATIC_TOP_BAR_HEIGHT = 36;
 const TRADE_LABEL_HEIGHT = 18;
 /** Read as the "+N" axis tag picker's name by screen readers. */
-const TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL = 'Orders at the axis edge';
+
 const TRADE_AXIS_TAG_HEIGHT = NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
 const VOLUME_HEIGHT_RATIO = 0.15;
 const NATIVE_CHART_UI_DEFAULTS = { leftToolRailCollapsed: true };
@@ -2165,43 +2165,31 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       const lines = latestTradeLineSceneRef.current.lines;
       const labelOf = (line: (typeof lines)[number]) =>
         line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
-      const items: ContextMenuItem[] = [];
-      for (const tagId of tagIds) {
-        const line = lines.find((candidate) => candidate.tagId === tagId);
-        if (line) {
-          const { objectId, objectType } = line;
-          items.push({
-            position: 'top',
-            text: `${labelOf(line)} · ${line.priceLabelText}`,
-            click: () => handleNativeSelectTradeLine(objectType, objectId),
-          });
-          continue;
-        }
-        // A collapsed TP/SL tag: its row selects the order or position it belongs to.
-        const bracketLine = latestNativePriceLinesRef.current.find(
-          (candidate) => getNativePriceLineTagId(candidate.id) === tagId,
-        );
-        if (!bracketLine) continue;
-        const bracket = bracketLine.nativeBracketRef;
-        // A liquidation belongs to no order a pick could select; it is still listed.
-        if (!bracket) {
-          items.push({
-            position: 'top',
-            text: `${bracketLine.type === 'liquidation' ? 'Liquidation' : 'Price line'} · ${bracketLine.label.primaryText}`,
-            click: () => undefined,
-            enabled: false,
-          });
-          continue;
-        }
-        const owner = lines.find(
-          (candidate) => candidate.objectType === bracket.objectType && candidate.objectId === bracket.objectId,
-        );
-        items.push({
-          position: 'top',
-          text: `${bracket.bracketType.toUpperCase()}${owner ? ` of ${labelOf(owner)}` : ''} · ${bracketLine.label.primaryText}`,
-          click: () => handleNativeSelectTradeLine(bracket.objectType, bracket.objectId),
+      const rows: TradeAxisTagPickerRow[] = lines.map((line) => ({
+        id: line.tagId, label: labelOf(line), priceText: line.priceLabelText,
+      }));
+      for (const line of latestNativePriceLinesRef.current) {
+        const bracket = line.nativeBracketRef;
+        const owner = bracket && lines.find((candidate) =>
+          candidate.objectType === bracket.objectType && candidate.objectId === bracket.objectId);
+        rows.push({
+          id: getNativePriceLineTagId(line.id),
+          label: bracket ? `${bracket.bracketType.toUpperCase()}${owner ? ` of ${labelOf(owner)}` : ''}`
+            : line.type === 'liquidation' ? 'Liquidation' : 'Price line',
+          priceText: line.label.primaryText,
+          ownerId: owner?.tagId,
+          disabled: !bracket,
         });
       }
+      const items = buildTradeAxisTagPickerItems(tagIds, rows, (id) => {
+        const line = lines.find((candidate) => candidate.tagId === id);
+        if (line) handleNativeSelectTradeLine(line.objectType, line.objectId);
+        else {
+          const bracket = latestNativePriceLinesRef.current.find((candidate) =>
+            getNativePriceLineTagId(candidate.id) === id)?.nativeBracketRef;
+          if (bracket) handleNativeSelectTradeLine(bracket.objectType, bracket.objectId);
+        }
+      });
       if (items.length === 0) return;
       setNativeContextMenu({ accessibilityLabel: TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, anchorX, anchorY, items });
     },
