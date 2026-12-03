@@ -80,7 +80,7 @@ export interface OemsActionSettlement<TState extends OemsActionState = OemsActio
 
 /**
  * Thrown from inside an action's callback by chart code, never a host, to refuse the action
- * before the host's own callback sends anything. Reported as `refused`.
+ * before the host's sending callback runs. Reported as `refused`.
  */
 export class OemsActionRefusedError extends Error {
   constructor(message: string) {
@@ -90,9 +90,9 @@ export class OemsActionRefusedError extends Error {
 }
 
 /**
- * A failure only the chart saw (TEAL-232). `refused`: the chart refused the action and the host
- * sent nothing. `threw`: a host callback threw synchronously; what it did first is the host's to
- * know. A host's `false` or rejected promise is its own answer and is never reported here.
+ * A failure only the chart saw (TEAL-232). `refused`: the chart refused the action and called no
+ * further host callback, though one that already ran may have started work. `threw`: a host
+ * callback threw synchronously. A host's `false` or rejection is its own answer, never reported.
  */
 export interface OemsActionFailure {
   objectType: OemsActionObjectType;

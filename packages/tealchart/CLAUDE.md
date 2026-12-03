@@ -1571,16 +1571,7 @@ replaced render-data callbacks), left that intent to expire and fail the next
 drag. `onMoving` must be synchronous, as TradingView's is: one that returns a
 promise refuses the move with a warning, since an amend deferred behind it could
 outlive its action's reservation (timeout, early confirmation) or its line
-(removed, replaced, unmounted).
-**A failure only the chart saw goes to the host's `onOemsActionFailed`
-(TEAL-232).** `OemsActionManager`'s `onActionFailed` reports a callback that threw
-synchronously (`threw`, with its error) and a refusal chart code raises by
-throwing `OemsActionRefusedError` inside the callback (`refused`: nothing was
-sent; the async `onMoving` above is the one today). A callback's `false`,
-rejection, a conflicting pending action and a timeout are not reported: the host
-answered those itself, or nothing failed. `SkiaTealchart` passes the prop through
-`useNativeOemsLineRuntime` by ref, so the current render's callback hears it.
-Web's `OemsTradingRuntime` does not wire it yet. Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
+(removed, replaced, unmounted). Web still sends it per `dragmove` (TEAL-228). A long-press or double-tap that opens a menu retires the touch with
 `retireNativeOrderDragTouch`: an active drag snaps back, a pending one is
 disarmed so it never activates under the open menu. A drifting hold whose drag
 did activate opens the menu for the dragged line (unless it moved or lost its
@@ -1588,6 +1579,17 @@ menu), because the drag draws it at its own price, off the finger. Tests that
 check this need derived values that update a frame late, as Reanimated's do:
 `nativeStackedTradeLabelTouch.test.tsx` models that, and the package mock, which
 recomputes on every read, hides the bug.
+
+**A failure only the chart saw goes to the host's `onOemsActionFailed`
+(TEAL-232).** `OemsActionManager`'s `onActionFailed` reports a callback that threw
+synchronously (`threw`, with its error) and a refusal chart code raises by
+throwing `OemsActionRefusedError` inside the callback (`refused`: the chart called
+no further host callback; the async `onMoving` above is the one today). Neither
+proves nothing was sent: that `onMoving` already ran, and may have started work.
+A callback's `false`, rejection, a conflicting pending action and a timeout are
+not reported: the host answered those itself, or nothing failed. `SkiaTealchart`
+passes the prop through `useNativeOemsLineRuntime` by ref, so the current
+render's callback hears it. Web's `OemsTradingRuntime` does not wire it yet.
 
 ## Frame timing on native
 

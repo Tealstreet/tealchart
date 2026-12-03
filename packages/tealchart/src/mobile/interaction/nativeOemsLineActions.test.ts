@@ -233,7 +233,7 @@ describe('native OEMS line actions', () => {
 
 // TEAL-232: each failure the chart catches reaches the host's failure channel with its cause.
 describe('native OEMS line action failures', () => {
-  it('reports a move refused for an asynchronous onMoving, with nothing sent', () => {
+  it('reports a move refused for an asynchronous onMoving, and never calls onMove', () => {
     const onActionFailed = vi.fn();
     const onMove = vi.fn();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
