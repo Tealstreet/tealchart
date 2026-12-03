@@ -417,6 +417,8 @@ export class PriceLineManager {
   // Current state
   private labelBounds: PriceLineLabelBounds[] = [];
   private overflowMenu: ContextMenu | null = null;
+  private overflowMenuId: string | null = null;
+  private overflowMenuKey = '';
   /** Trade labels in `tradeLabels`: every one drawn on its line but floating or dragged ones. */
   private slottedTradeLabelIds = new Set<string>();
   /**
@@ -507,6 +509,9 @@ export class PriceLineManager {
     const newSignature = this.computeSignature(labelBounds);
     const structureChanged = newSignature !== this.lastLabelBoundsSignature;
 
+    if (this.overflowMenuId && this.getOverflowMenuKey(this.overflowMenuId, labelBounds) !== this.overflowMenuKey) {
+      this.overflowMenu?.close();
+    }
     this.labelBounds = labelBounds;
 
     if (crosshair) {
@@ -514,7 +519,6 @@ export class PriceLineManager {
     }
 
     if (structureChanged || this.needsFullRebuild) {
-      this.overflowMenu?.close();
       this.lastLabelBoundsSignature = newSignature;
       this.needsFullRebuild = false;
       this.render();
@@ -1720,6 +1724,13 @@ export class PriceLineManager {
     });
   }
 
+  private getOverflowMenuKey(overflowId: string, bounds: PriceLineLabelBounds[]): string {
+    return JSON.stringify(bounds.filter((bound) => bound.axisTagCollapsedInto === overflowId).map((bound) => {
+      const ownerId = bound.bracketOf?.lineId;
+      return [bound.lineId, bound.type, ownerId, !ownerId || bounds.some((candidate) => candidate.lineId === ownerId)];
+    }));
+  }
+
   private openAxisTagPicker(overflowId: string, rect: Konva.Rect): void {
     const hidden = this.labelBounds.filter((bound) => bound.axisTagCollapsedInto === overflowId);
     const labelOf = (bound: PriceLineLabelBounds) =>
@@ -1741,6 +1752,8 @@ export class PriceLineManager {
     });
     if (!items.length) return;
     this.overflowMenu?.close();
+    this.overflowMenuId = overflowId;
+    this.overflowMenuKey = this.getOverflowMenuKey(overflowId, this.labelBounds);
     const container = this.layer.getStage()?.container();
     const box = container?.getBoundingClientRect();
     const origin = this.getPositionInManagerGroup(rect);
@@ -1748,7 +1761,7 @@ export class PriceLineManager {
       items, x: (box?.left ?? 0) + origin.x, y: (box?.top ?? 0) + origin.y,
       openDirection: 'left', ariaLabel: TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, autoFocus: true,
       renderOptions: this.options.renderOptions, overlayHost: this.options.overlayHost, source: container,
-      onClose: () => { this.overflowMenu = null; },
+      onClose: () => { this.overflowMenu = null; this.overflowMenuId = null; this.overflowMenuKey = ''; },
     });
     Object.assign(this.overflowMenu.getElement().style, {
       maxHeight: `${Math.max(0, this.options.height - 16)}px`, overflowY: 'auto',

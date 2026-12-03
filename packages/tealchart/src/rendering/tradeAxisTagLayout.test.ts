@@ -2,6 +2,7 @@ import type { PriceLineLabelBounds } from '../types';
 
 import { describe, expect, it } from 'vitest';
 
+import { computeProjectedPriceLineLabelBounds } from './priceLineLayout';
 import { layoutTradeAxisTags } from './tradeAxisTagLayout';
 
 function tag(lineId: string, y: number, type: PriceLineLabelBounds['type'] = 'order'): PriceLineLabelBounds {
@@ -20,6 +21,58 @@ function tag(lineId: string, y: number, type: PriceLineLabelBounds['type'] = 'or
 }
 
 describe('web trade axis layout', () => {
+  it('packs prices behind the top bar into the visible band without admitting off-pane prices', () => {
+    const lines = Array.from({ length: 12 }, (_, index) => ({
+      id: `order-${index}`,
+      price: 10 + index / 10,
+      type: 'order' as const,
+      color: '#fff',
+      label: { primaryText: 'Buy' },
+      lineStyle: 'solid' as const,
+    }));
+    lines.push({ ...lines[0], id: 'off-pane', price: -100 });
+    const bounds = computeProjectedPriceLineLabelBounds(
+      lines,
+      {
+        panes: [
+          {
+            id: 'main',
+            type: 'main',
+            heightRatio: 1,
+            yMin: 0,
+            yMax: 200,
+            fixedRange: false,
+            top: 0,
+            bottom: 200,
+            height: 200,
+          },
+        ],
+        mainPaneTop: 24,
+        priceToY: (price) => price,
+      },
+      { font: () => '11px Arial', width: () => 80, height: () => 17 },
+    );
+    expect(bounds.some((bound) => bound.lineId === 'off-pane')).toBe(false);
+    const visible = bounds.filter((bound) => !bound.axisTagHidden).sort((a, b) => a.adjustedY - b.adjustedY);
+    expect(visible.some((bound) => bound.axisTagOverflowCount !== undefined)).toBe(true);
+    for (let index = 0; index < visible.length; index++) {
+      expect(visible[index].adjustedY - visible[index].height / 2).toBeGreaterThanOrEqual(24);
+      expect(visible[index].adjustedY + visible[index].height / 2).toBeLessThanOrEqual(200);
+      if (index)
+        expect(visible[index].adjustedY - visible[index].height / 2).toBeGreaterThanOrEqual(
+          visible[index - 1].adjustedY + visible[index - 1].height / 2,
+        );
+    }
+    const represented = bounds.filter((bound) => bound.type === 'order');
+    expect(represented).toHaveLength(12);
+    expect(represented.filter((bound) => !bound.axisTagHidden).map((bound) => bound.price)).toEqual(
+      represented
+        .filter((bound) => !bound.axisTagHidden)
+        .map((bound) => bound.price)
+        .sort((a, b) => a - b),
+    );
+  });
+
   it('packs each trade kind and collapses once per edge around the last trade', () => {
     const bounds = [
       ...Array.from({ length: 12 }, (_, index) => tag(`upper-${index}`, 30)),

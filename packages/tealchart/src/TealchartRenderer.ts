@@ -4951,7 +4951,7 @@ export class TealchartRenderer {
       const resolved = layoutTradeAxisTags(priceLineBounds, visibleTop, pane.bottom, labels.map((label) => ({
         id: `indicator-output:${label.id}`, originalY: label.valueY ?? label.y,
         height: label.height ?? INDICATOR_OUTPUT_AXIS_TAG_HEIGHT, role: 'readout',
-      })));
+      })), pane.top);
       const byId = new Map(resolved.map((tag) => [tag.id, tag]));
       return labels.filter((label) => {
         const tag = byId.get(`indicator-output:${label.id}`);
@@ -5543,7 +5543,7 @@ export class TealchartRenderer {
     const staticBounds = bounds.filter((b) => !b.floatingLabel);
 
     // Resolve collisions using cluster-based stacking (gap-free by construction)
-    if (staticBounds.some(isTradeAxisTag)) layoutTradeAxisTags(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
+    if (staticBounds.some(isTradeAxisTag)) layoutTradeAxisTags(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom, [], pane.top);
     else resolveLabelCollisionsWithinBounds(staticBounds, pane.type === 'main' ? margins.top : pane.top, pane.bottom);
 
     // Sort by Y for rendering order

@@ -2169,6 +2169,7 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
         id: `order-${String(index).padStart(2, '0')}`,
       }));
       priceLines.push({ ...priceLines[0], id: 'z-liquidation', lineId: 'z-liquidation', type: 'liquidation' });
+      priceLines.push({ ...makeLastTradeBound(100), id: 'last-trade' } as (typeof priceLines)[number]);
       const bounds = computeProjectedPriceLineLabelBounds(priceLines, {
         panes: [{ id: 'main', type: 'main', heightRatio: 1, yMin: 0, yMax: 600,
           fixedRange: false, top: 0, bottom: 600, height: 600 }],
@@ -2181,6 +2182,10 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
       tap({ x: rect.x() + 3, y: overflow.adjustedY });
       const menu = document.querySelector('[role="menu"]')!;
       expect(menu).not.toBeNull();
+      render(bounds.map((bound) => bound.lineId === 'last-trade'
+        ? { ...bound, label: { ...bound.label, primaryText: '100.01' } } : bound));
+      expect(document.querySelector('[role="menu"]')).toBe(menu);
+
       expect(menu.querySelector('[aria-disabled="true"]')?.textContent).toContain('Liquidation');
       const row = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
         (item) => item.getAttribute('aria-disabled') !== 'true',

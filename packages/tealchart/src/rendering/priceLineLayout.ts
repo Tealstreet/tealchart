@@ -93,7 +93,7 @@ export function computeProjectedPriceLineLabelBounds(
     const targetPane = computedPanes.find((p) => p.id === targetPaneId) || mainPane;
     const paneTop = targetPane.type === 'main' ? (projection.mainPaneTop ?? mainPane.top) : targetPane.top;
     if (paneBounds.some(isTradeAxisTag)) {
-      layoutTradeAxisTags(paneBounds, paneTop, targetPane.bottom);
+      layoutTradeAxisTags(paneBounds, paneTop, targetPane.bottom, [], targetPane.top);
     } else {
       resolveLabelCollisionsWithinBounds(paneBounds, paneTop, targetPane.bottom);
     }

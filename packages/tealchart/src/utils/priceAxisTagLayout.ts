@@ -1,3 +1,9 @@
+/** A host may project prices under chrome while packing their tags in a smaller visible band. */
+export interface PriceAxisTagSourceRange {
+  minY: number;
+  maxY: number;
+}
+
 export interface NativePriceAxisTagCollisionSource {
   id: string;
   originalY: number;
@@ -77,17 +83,20 @@ export function resolveNativePriceAxisTagStack(
   minY: number,
   maxY: number,
   gap = 2,
+  sourceRange?: PriceAxisTagSourceRange,
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
   if (sources.length === 0) return [];
 
   const sorted = sources
-    .filter((source) => source.originalY >= minY && source.originalY <= maxY)
+    .filter(
+      (source) => source.originalY >= (sourceRange?.minY ?? minY) && source.originalY <= (sourceRange?.maxY ?? maxY),
+    )
     .map((source) => ({
       id: source.id,
       originalY: source.originalY,
       centerY:
-        source.fixed === true
+        source.fixed === true && !sourceRange
           ? clampNativePriceAxisTagBottom(source.originalY, source.height, maxY)
           : clampNativePriceAxisTagCenterY(source.originalY, source.height, minY, maxY),
       height: source.height,
@@ -95,6 +104,7 @@ export function resolveNativePriceAxisTagStack(
       fixed: source.fixed === true,
     }))
     .sort((a, b) => {
+      if (sourceRange && a.originalY !== b.originalY) return a.originalY - b.originalY;
       if (a.centerY !== b.centerY) return a.centerY - b.centerY;
       if (a.priority !== b.priority) return b.priority - a.priority;
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -420,22 +430,26 @@ function resolveNativeAxisTagsKeepingTradeTags(
   minY: number,
   maxY: number,
   gap: number,
+  sourceRange?: PriceAxisTagSourceRange,
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
-  const stacked = resolveNativePriceAxisTagStack(sources, minY, maxY, gap);
+  const stacked = resolveNativePriceAxisTagStack(sources, minY, maxY, gap, sourceRange);
   const tradeIds: string[] = [];
   for (let index = 0; index < sources.length; index += 1) {
     if (sources[index].role === 'trade') tradeIds.push(sources[index].id);
   }
   if (tradeIds.length === 0 || areNativeTradeAxisTagsOnCanvas(stacked, tradeIds, minY, maxY)) return stacked;
 
-  const inPane = sources.filter((source) => source.originalY >= minY && source.originalY <= maxY);
+  const inPane = sources.filter(
+    (source) => source.originalY >= (sourceRange?.minY ?? minY) && source.originalY <= (sourceRange?.maxY ?? maxY),
+  );
   const readouts = inPane.filter((source) => source.role === 'readout');
   const withoutReadouts = resolveNativePriceAxisTagStack(
     inPane.filter((source) => source.role !== 'readout'),
     minY,
     maxY,
     gap,
+    sourceRange,
   );
   if (areNativeTradeAxisTagsOnCanvas(withoutReadouts, tradeIds, minY, maxY)) {
     return [...withoutReadouts, ...hideNativePriceAxisTagSources(readouts, minY, maxY)];
@@ -523,9 +537,10 @@ export function resolveNativePriceAxisTagStackKeepingTradeTags(
   minY: number,
   maxY: number,
   gap = 2,
+  sourceRange?: PriceAxisTagSourceRange,
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
-  const resolved = resolveNativeAxisTagsKeepingTradeTags(sources, minY, maxY, gap);
+  const resolved = resolveNativeAxisTagsKeepingTradeTags(sources, minY, maxY, gap, sourceRange);
   // Mark each trade tag, and a TP/SL tag's order, so a tap on a drawn one selects that order.
   for (let index = 0; index < resolved.length; index += 1) {
     const tag = resolved[index];

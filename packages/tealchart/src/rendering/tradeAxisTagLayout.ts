@@ -13,6 +13,7 @@ export function layoutTradeAxisTags(
   minY: number,
   maxY: number,
   readouts: readonly NativePriceAxisTagCollisionSource[] = [],
+  sourceMinY = minY,
 ) {
   const lines = bounds.filter((bound) => bound.axisTagOverflowCount === undefined);
   const sources: NativePriceAxisTagCollisionSource[] = lines
@@ -26,7 +27,10 @@ export function layoutTradeAxisTags(
       role: isTradeAxisTag(bound) ? 'trade' : undefined,
       ownerTagId: bound.bracketOf?.lineId,
     }));
-  const resolved = resolveNativePriceAxisTagStackKeepingTradeTags([...sources, ...readouts], minY, maxY);
+  const resolved = resolveNativePriceAxisTagStackKeepingTradeTags([...sources, ...readouts], minY, maxY, 2, {
+    minY: sourceMinY,
+    maxY,
+  });
   const byId = new Map(resolved.map((tag) => [tag.id, tag]));
   for (const bound of lines) {
     const tag = byId.get(bound.lineId);
