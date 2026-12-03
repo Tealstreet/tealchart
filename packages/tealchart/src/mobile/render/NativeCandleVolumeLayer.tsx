@@ -150,7 +150,7 @@ export function getNativeLiveCandleGeometry({
   }
 
   const candleGeometry = getNativeVisibleCandleGeometry({
-    clipBottom: frame.timeAxisBottom,
+    clipBottom: frame.timeAxisTop,
     clipTop: frame.mainPane.top,
     frame,
     openY: sharedPriceToNativeY(bar.open, sharedViewport, frame),
@@ -243,7 +243,7 @@ export function getNativeProjectedCandleGeometry({
   }
 
   const candleGeometry = getNativeVisibleCandleGeometry({
-    clipBottom: frame.timeAxisBottom,
+    clipBottom: frame.timeAxisTop,
     clipTop: frame.mainPane.top,
     frame,
     openY: projection.priceToY(bar.open),

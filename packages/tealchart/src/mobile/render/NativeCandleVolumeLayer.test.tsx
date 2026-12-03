@@ -11,6 +11,7 @@ import {
   getNativeLiveCandlesPath,
   getNativeLiveVolumeGeometry,
   getNativeLiveVolumePath,
+  getNativeProjectedCandleGeometry,
   getNativeProjectedCandlesPath,
   getNativeProjectedVolumePath,
   NativeCandleVolumeLayerImpl,
@@ -164,7 +165,7 @@ describe('NativeCandleVolumeLayer', () => {
       x: frame.contentLeft,
       y: frame.mainPane.top,
       width: frame.priceAxisRight - frame.contentLeft,
-      height: frame.timeAxisBottom - frame.mainPane.top,
+      height: frame.timeAxisTop - frame.mainPane.top,
     });
     expect(upPaths).toHaveLength(1);
     expect(downPaths).toHaveLength(1);
@@ -381,6 +382,39 @@ describe('NativeCandleVolumeLayer', () => {
     expect(axisLaneVolumeGeometry.bodyX).toBeGreaterThan(frame.priceAxisLeft);
     expect(axisLaneVolumeGeometry.bodyX).toBeLessThan(frame.priceAxisRight);
     expect(axisLaneVolumeGeometry.opacity).toBe(0.55);
+  });
+
+  // AGT-431: the time-axis band is painted once, beneath every plot layer, so
+  // the candle clip is the only thing keeping a low wick out of the time labels.
+  it('never paints candles or volume into the time-axis band', () => {
+    const projection = createNativeChartProjection({
+      frame,
+      paneRanges: { main: { yMin: 63000, yMax: 64000 } },
+      viewport: { startTime: 0, endTime: 60_000 },
+    });
+    // Its body crosses the plot's bottom edge and its low reaches the chart's.
+    const lowBar = { ...bars[0], open: 63050, close: 62960, high: 63100, low: 62920 };
+    const belowPlotBar = { ...bars[1], open: 62950, close: 62940, high: 62960, low: 62920 };
+    const live = getNativeLiveCandleGeometry({ bar: lowBar, frame, sharedViewport });
+    const projected = getNativeProjectedCandleGeometry({ bar: lowBar, frame, projection });
+
+    for (const geometry of [live, projected]) {
+      expect(geometry.visible).toBe(true);
+      expect(geometry.wickBottomY).toBe(frame.timeAxisTop);
+      expect(geometry.bodyY + geometry.bodyHeight).toBe(frame.timeAxisTop);
+    }
+    expect(getNativeLiveCandleGeometry({ bar: belowPlotBar, frame, sharedViewport }).visible).toBe(false);
+    expect(getNativeProjectedCandleGeometry({ bar: belowPlotBar, frame, projection }).visible).toBe(false);
+
+    const layerProps = { frame, options, sharedViewport, visibleBars: [lowBar], volumeHeight: 80 };
+    const clipOf = (layer: ReactNode) =>
+      collectElementsByType(layer, Group).find((element) => element.props.clip)?.props.clip;
+    const liveClip = clipOf(NativeCandleVolumeLayerImpl(layerProps)).value;
+    const projectedClip = clipOf(NativeCandleVolumeLayerImpl({ ...layerProps, staticProjection: projection }));
+
+    for (const clip of [liveClip, projectedClip]) {
+      expect(clip.y + clip.height).toBe(frame.timeAxisTop);
+    }
   });
 
   it('derives candle x and width from the shared viewport at render time', () => {
