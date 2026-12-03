@@ -1,4 +1,3 @@
-import type { ReactElement, ReactNode } from 'react';
 import type { SharedValue } from 'react-native-reanimated';
 import type { PositionLineRenderData } from '../../types';
 import type {
@@ -13,8 +12,8 @@ import type {
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
+import type { NativeTradeLinePaintConfig } from './nativeTradeLinePainter';
 
-import { matchFont } from '@shopify/react-native-skia';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -37,23 +36,11 @@ import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaShar
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { createNativeChartProjection } from './nativeProjection';
-import { NativeStaticTradeLineLabelBody, NativeTradeLineLabelBody } from './NativeTradeLineLabelBody';
-import { AnimatedTradeLine } from './NativeTradeLineLayer';
+import { resolveHeldNativeTradeLinePlacement, resolveLiveNativeTradeLinePlacement } from './nativeTradeLinePainter';
+import { buildNativeTradeLineScene } from './nativeTradeLineScene';
 
 function shared<T>(value: T): SharedValue<T> {
   return { value } as SharedValue<T>;
-}
-
-function collectElementsByType(node: ReactNode, type: unknown, found: ReactElement[] = []): ReactElement[] {
-  if (node === null || node === undefined || typeof node === 'boolean') return found;
-  if (Array.isArray(node)) {
-    for (const child of node) collectElementsByType(child, type, found);
-    return found;
-  }
-  if (typeof node !== 'object' || !('props' in node)) return found;
-  const element = node as ReactElement<{ children?: ReactNode }>;
-  if (element.type === type) found.push(element);
-  return collectElementsByType(element.props.children, type, found);
 }
 
 const TRADE_LABEL_HEIGHT = 18;
@@ -154,6 +141,23 @@ function geometryFor(id: string, price: number): NativeTradeLineGeometry {
 // stack pulls them apart, and each must be tappable where it is drawn.
 const lines = [positionLine('upper', 63501), positionLine('lower', 63500)];
 const geometries = lines.map((line) => geometryFor(line.id, line.price));
+const drawnScene = buildNativeTradeLineScene({
+  geometries,
+  getOrderObjectId: (line) => line.id,
+  getPositionObjectId: (line) => line.id,
+  orderLines: [],
+  positionLines: lines,
+  priceCharacterWidth: 7,
+  tradeLabelHeight: TRADE_LABEL_HEIGHT,
+});
+const paintConfig: NativeTradeLinePaintConfig = {
+  frame,
+  pricePrecision: 0.1,
+  priceCharacterWidth: 7,
+  tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+  tradeAxisTagTextBaselineOffset: 0,
+  tradeLabelHeight: TRADE_LABEL_HEIGHT,
+};
 const sources: NativePriceAxisTagSource[] = lines.map((line) => ({
   sourceType: 'position',
   tagId: getNativeTradeLineTagId('position', line.id),
@@ -193,25 +197,16 @@ function renderHeldChart(heldViewport: typeof liveViewport) {
     }),
   );
   const { staticTradeLabelLayout, tradeLabelLayout } = result.current;
-  const drawnLabelCenters = lines.map((line, index) => {
-    const layer = AnimatedTradeLine({
-      axisFont: matchFont({ fontSize: 11 }),
-      frame,
-      geometry: geometries[index],
-      line,
-      pricePrecision: 0.1,
-      resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout,
-      sharedViewport,
-      smallFont: matchFont({ fontSize: 10 }),
-      staticTradeLabelLayout,
-      textFont: matchFont({ fontSize: 11 }),
-      tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
-      tradeLabelHeight: TRADE_LABEL_HEIGHT,
-    });
-    const body = collectElementsByType(layer, NativeStaticTradeLineLabelBody)[0];
-    return (body.props as { labelY: number }).labelY + TRADE_LABEL_HEIGHT / 2;
-  });
+  const drawnLabelCenters = drawnScene.lines.map(
+    (line) =>
+      resolveHeldNativeTradeLinePlacement(line, {
+        config: paintConfig,
+        dragObjectId: '',
+        heldTradeLabelLayout: staticTradeLabelLayout!,
+        sharedViewport,
+      }).labelY +
+      TRADE_LABEL_HEIGHT / 2,
+  );
   const tapLabelAt = (y: number) =>
     findNativeTradeLineRow({
       rows: tradeLineRows.value,
@@ -262,24 +257,16 @@ describe('native trade labels drawn on a held static projection', () => {
   // branch's line is already on the live scale, so the label must not sit in the held stack.
   it('keeps a live label on its line while the layout still carries the held stack', () => {
     const { sharedViewport, tradeLabelLayout } = renderHeldChart({ ...liveViewport, priceMin: 62900, priceMax: 63900 });
-    const layer = AnimatedTradeLine({
-      axisFont: matchFont({ fontSize: 11 }),
-      frame,
-      geometry: geometries[1],
-      line: lines[1],
-      pricePrecision: 0.1,
-      resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: shared(tradeLabelLayout),
+    const placement = resolveLiveNativeTradeLinePlacement(drawnScene.lines[1], {
+      config: paintConfig,
+      dragObjectId: '',
+      dragPrice: 0,
+      resolvedPriceAxisTags: [],
       sharedViewport,
-      smallFont: matchFont({ fontSize: 10 }),
-      staticTradeLabelLayout: null,
-      textFont: matchFont({ fontSize: 11 }),
-      tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
-      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      tradeLabelLayout,
     });
-    const body = collectElementsByType(layer, NativeTradeLineLabelBody)[0];
     const liveLineY = frame.mainPane.top + ((liveViewport.priceMax - lines[1].price) / 1000) * frame.mainPane.height;
-    expect((body.props as { labelY: SharedValue<number> }).labelY.value + TRADE_LABEL_HEIGHT / 2).toBeCloseTo(
+    expect(placement.labelY + TRADE_LABEL_HEIGHT / 2).toBeCloseTo(
       liveLineY,
       5,
     );
@@ -474,26 +461,31 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
     rerender(to);
     const drawn = result.current;
     // Where the canvas now draws the upper label.
-    const layer = AnimatedTradeLine({
-      axisFont: matchFont({ fontSize: 11 }),
-      frame,
-      geometry: orderGeometries[0],
-      line: orders[0],
-      pricePrecision: 0.1,
-      resolvedPriceAxisTags: shared([]),
-      tradeLabelLayout: drawn.tradeLabelLayout,
-      sharedViewport,
-      smallFont: matchFont({ fontSize: 10 }),
-      staticTradeLabelLayout: drawn.staticTradeLabelLayout,
-      textFont: matchFont({ fontSize: 11 }),
-      tradeAxisTagHeight: NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+    const [upper] = buildNativeTradeLineScene({
+      geometries: orderGeometries,
+      getOrderObjectId: (line) => line.id,
+      getPositionObjectId: (line) => line.id,
+      orderLines: orders,
+      positionLines: [],
+      priceCharacterWidth: 7,
       tradeLabelHeight: TRADE_LABEL_HEIGHT,
-    });
-    const body =
-      collectElementsByType(layer, NativeStaticTradeLineLabelBody)[0] ??
-      collectElementsByType(layer, NativeTradeLineLabelBody)[0];
-    const labelY = (body.props as { labelY: number | { value: number } }).labelY;
-    const upperY = (typeof labelY === 'number' ? labelY : labelY.value) + TRADE_LABEL_HEIGHT / 2;
+    }).lines;
+    const placement = drawn.staticTradeLabelLayout
+      ? resolveHeldNativeTradeLinePlacement(upper, {
+          config: paintConfig,
+          dragObjectId: '',
+          heldTradeLabelLayout: drawn.staticTradeLabelLayout,
+          sharedViewport,
+        })
+      : resolveLiveNativeTradeLinePlacement(upper, {
+          config: paintConfig,
+          dragObjectId: '',
+          dragPrice: 0,
+          resolvedPriceAxisTags: [],
+          sharedViewport,
+          tradeLabelLayout: drawn.tradeLabelLayout.value,
+        });
+    const upperY = placement.labelY + TRADE_LABEL_HEIGHT / 2;
     const gestureInput = {
       frame,
       sharedViewport,

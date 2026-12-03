@@ -1,15 +1,15 @@
-import type { MutableRefObject } from 'react';
+import type { MutableRefObject, ReactNode, RefObject } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
 import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { SharedValue } from 'react-native-reanimated';
 import type { UserDrawingAnchor, UserDrawingRenderEntry } from '../../drawings';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
-import type { Bar, OrderLineRenderData, PositionLineRenderData, RenderOptions } from '../../types';
+import type { Bar, RenderOptions } from '../../types';
 import type { NativeCrosshairSharedValues } from '../interaction/nativeCrosshair';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
-import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeIndicatorTailSharedValue } from './nativeIndicatorTail';
 import type {
@@ -22,11 +22,12 @@ import type { NativePaneRange, NativePaneRangeOverrides } from './nativePaneRang
 import type { NativePrimitiveClip } from './nativePrimitiveClip';
 import type { NativeChartProjection } from './nativeProjection';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
+import type { NativeTradeLineScene } from './nativeTradeLineScene';
 import type { NativeVisibleBar } from './nativeVisibleBars';
 
 import { memo } from 'react';
 
-import { Group, Skia } from '@shopify/react-native-skia';
+import { Canvas, Group, Skia } from '@shopify/react-native-skia';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
@@ -48,11 +49,11 @@ export interface NativeChartCanvasLayersProps {
   crosshair: NativeCrosshairSharedValues;
   extraPriceLines: readonly NativeRenderablePriceLine[];
   frame: NativeChartFrame;
-  getOrderObjectId: (line: OrderLineRenderData) => string;
-  getPositionObjectId: (line: PositionLineRenderData) => string;
   gridColor: string;
   hasDataViewport: boolean;
   hasContextMenu: boolean;
+  /** The trade-line scene as a plain value while a data load holds the canvas; null when live. */
+  heldTradeLineScene?: NativeTradeLineScene | null;
   barSlotGrid: BarSlotGrid;
   indicatorPaneInfo: Readonly<Record<string, NativeIndicatorPaneInfo>>;
   indicatorPlots: readonly PlotOutput[];
@@ -69,10 +70,6 @@ export interface NativeChartCanvasLayersProps {
   onDragPriceLabelWidth?: (objectId: string, width: number) => void;
   /** The price scale, which the main pane's own frame does not carry. */
   mainPaneRange?: NativePaneRange | null;
-  lineSnapshot: {
-    orderLines: readonly OrderLineRenderData[];
-    positionLines: readonly PositionLineRenderData[];
-  };
   options: RenderOptions;
   plotOpacity: number;
   orderDragState: NativeOrderDragSharedValues;
@@ -90,7 +87,7 @@ export interface NativeChartCanvasLayersProps {
   tradeAxisFont?: ReturnType<typeof Skia.Font>;
   tradeAxisTagHeight?: number;
   tradeLabelHeight: number;
-  tradeLineGeometries: readonly NativeTradeLineGeometry[];
+  tradeLineScene: SharedValue<NativeTradeLineScene>;
   userDrawingDraftAnchorColor?: string;
   userDrawingDraftAnchors: readonly UserDrawingAnchor[];
   userDrawingRenderEntries: readonly UserDrawingRenderEntry[];
@@ -106,11 +103,10 @@ export function NativeChartCanvasLayersImpl({
   crosshair,
   extraPriceLines,
   frame,
-  getOrderObjectId,
-  getPositionObjectId,
   gridColor,
   hasDataViewport,
   hasContextMenu,
+  heldTradeLineScene,
   barSlotGrid,
   indicatorPaneInfo,
   indicatorPlots,
@@ -123,7 +119,6 @@ export function NativeChartCanvasLayersImpl({
   liveLastTrade,
   liveMarket,
   liveTail,
-  lineSnapshot,
   mainPaneRange,
   onDragPriceLabelWidth,
   options,
@@ -143,7 +138,7 @@ export function NativeChartCanvasLayersImpl({
   tradeAxisFont,
   tradeAxisTagHeight,
   tradeLabelHeight,
-  tradeLineGeometries,
+  tradeLineScene,
   userDrawingDraftAnchorColor,
   userDrawingDraftAnchors,
   userDrawingRenderEntries,
@@ -283,9 +278,7 @@ export function NativeChartCanvasLayersImpl({
             bracketDragState={bracketDragState}
             extraPriceLines={extraPriceLines}
             frame={frame}
-            getOrderObjectId={getOrderObjectId}
-            getPositionObjectId={getPositionObjectId}
-            lineSnapshot={lineSnapshot}
+            heldTradeLineScene={heldTradeLineScene}
             liveLastTrade={liveLastTrade}
             onDragPriceLabelWidth={onDragPriceLabelWidth}
             orderDragState={orderDragState}
@@ -301,7 +294,7 @@ export function NativeChartCanvasLayersImpl({
             tradeAxisFont={resolvedTradeAxisFont}
             tradeAxisTagHeight={resolvedTradeAxisTagHeight}
             tradeLabelHeight={tradeLabelHeight}
-            tradeLineGeometries={tradeLineGeometries}
+            tradeLineScene={tradeLineScene}
           />
 
           <NativeCrosshairLayer
@@ -321,7 +314,30 @@ export function NativeChartCanvasLayersImpl({
   );
 }
 
-// Memoised: the chart owner re-renders on every unrelated UI state change, and
-// reconciling this subtree each time was the cost behind the laggy transitions.
-export const NativeChartCanvasLayers = memo(NativeChartCanvasLayersImpl);
-NativeChartCanvasLayers.displayName = 'NativeChartCanvasLayers';
+export interface NativeChartCanvasProps extends NativeChartCanvasLayersProps {
+  canvasRef: RefObject<unknown>;
+  /** Drawn above the chart layers in the same canvas; pass a stable (memoised) element. */
+  overlay?: ReactNode;
+  style: StyleProp<ViewStyle>;
+}
+
+/**
+ * The chart's `<Canvas>`, memoised with everything in it. A Canvas re-records its
+ * whole scene graph - twice - whenever it renders with a new children element, and
+ * the chart owner re-renders on every order-line change and unrelated UI state, so
+ * the Canvas itself must bail out, not only the layers inside it (TEAL-279).
+ */
+export const NativeChartCanvas = memo(function NativeChartCanvas({
+  canvasRef,
+  overlay,
+  style,
+  ...layers
+}: NativeChartCanvasProps) {
+  return (
+    <Canvas ref={canvasRef as never} style={style}>
+      <NativeChartCanvasLayersImpl {...layers} />
+      {overlay}
+    </Canvas>
+  );
+});
+NativeChartCanvas.displayName = 'NativeChartCanvas';

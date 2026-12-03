@@ -1,32 +1,38 @@
 import type { SharedValue } from 'react-native-reanimated';
-import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
-import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeLiveLastTradeSharedValue } from './nativeLiveTail';
 import type { NativeChartProjection } from './nativeProjection';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
+import type { NativeTradeLineFonts, NativeTradeLinePaintConfig } from './nativeTradeLinePainter';
+import type { NativeTradeLineScene } from './nativeTradeLineScene';
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { Skia } from '@shopify/react-native-skia';
+import { runOnJS, useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
+import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { AnimatedBracketDragPreview } from './NativeBracketDragPreviewLayer';
+import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { AnimatedPriceLine } from './NativePriceLineLayer';
-import { AnimatedTradeLine, AnimatedTradeLineDragTag } from './NativeTradeLineLayer';
+import { measureNativeSkiaAxisCharacterWidth } from './nativeSkiaText';
+import { NativeTradeLinesPicture } from './NativeTradeLineLayer';
+import { findNativeTradeLineDragTarget } from './nativeTradeLinePainter';
+
+let nextHeldTradeLinesPictureKey = 0;
 
 export function NativeChartTradeLinesLayerImpl({
   axisFont,
   bracketDragState,
   extraPriceLines,
   frame,
-  getOrderObjectId,
-  getPositionObjectId,
-  lineSnapshot,
+  heldTradeLineScene,
   liveLastTrade,
   onDragPriceLabelWidth,
   orderDragState,
@@ -42,18 +48,14 @@ export function NativeChartTradeLinesLayerImpl({
   tradeAxisFont,
   tradeAxisTagHeight,
   tradeLabelHeight,
-  tradeLineGeometries,
+  tradeLineScene,
 }: {
   axisFont: ReturnType<typeof Skia.Font>;
   bracketDragState: NativeBracketDragSharedValues;
   extraPriceLines: readonly NativeRenderablePriceLine[];
   frame: NativeChartFrame;
-  getOrderObjectId: (line: OrderLineRenderData) => string;
-  getPositionObjectId: (line: PositionLineRenderData) => string;
-  lineSnapshot: {
-    orderLines: readonly OrderLineRenderData[];
-    positionLines: readonly PositionLineRenderData[];
-  };
+  /** The scene as a plain value while a data load holds the canvas; null when live. */
+  heldTradeLineScene?: NativeTradeLineScene | null;
   liveLastTrade?: NativeLiveLastTradeSharedValue;
   onDragPriceLabelWidth?: (objectId: string, width: number) => void;
   orderDragState: NativeOrderDragSharedValues;
@@ -69,10 +71,65 @@ export function NativeChartTradeLinesLayerImpl({
   tradeAxisFont?: ReturnType<typeof Skia.Font>;
   tradeAxisTagHeight?: number;
   tradeLabelHeight: number;
-  tradeLineGeometries: readonly NativeTradeLineGeometry[];
+  /** Order and position lines. A line change writes this and renders nothing here (TEAL-279). */
+  tradeLineScene: SharedValue<NativeTradeLineScene>;
 }) {
   const resolvedTradeAxisFont = tradeAxisFont ?? axisFont;
   const resolvedTradeAxisTagHeight = tradeAxisTagHeight ?? NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
+  const priceCharacterWidth = measureNativeSkiaAxisCharacterWidth(resolvedTradeAxisFont);
+  const config = useMemo<NativeTradeLinePaintConfig>(
+    () => ({
+      frame,
+      pricePrecision,
+      priceCharacterWidth,
+      tradeAxisTagHeight: resolvedTradeAxisTagHeight,
+      tradeAxisTagTextBaselineOffset: getNativePriceAxisSingleLineTextBaselineOffset(resolvedTradeAxisTagHeight),
+      tradeLabelHeight,
+    }),
+    [frame, priceCharacterWidth, pricePrecision, resolvedTradeAxisTagHeight, tradeLabelHeight],
+  );
+  const fonts = useMemo<NativeTradeLineFonts>(
+    () => ({ axisFont: resolvedTradeAxisFont, smallFont, textFont }),
+    [resolvedTradeAxisFont, smallFont, textFont],
+  );
+  // The dragged tag grows to the widest price the drag has reached and stays there,
+  // and reports that width once, on release, so it outlives the drag in the cache
+  // the committed layout measures through.
+  const draggedMaxWidth = useSharedValue(0);
+  useAnimatedReaction(
+    () => {
+      const dragged = findNativeTradeLineDragTarget(tradeLineScene.value, orderDragState.activeObjectId.value);
+      if (!dragged) return null;
+      const text = formatNativeTradeLinePriceWorklet(orderDragState.activePrice.value, pricePrecision);
+      return {
+        objectId: dragged.objectId,
+        width: Math.ceil(text.length * priceCharacterWidth) + NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X * 2,
+      };
+    },
+    (current, previous) => {
+      if (previous && previous.objectId !== current?.objectId) {
+        if (draggedMaxWidth.value > 0 && onDragPriceLabelWidth) {
+          runOnJS(onDragPriceLabelWidth)(previous.objectId, draggedMaxWidth.value);
+        }
+        draggedMaxWidth.value = 0;
+      }
+      if (current && current.width > draggedMaxWidth.value) draggedMaxWidth.value = current.width;
+    },
+  );
+  // Every held layout or scene is a plain value on the commit channel, so each one
+  // re-mounts the picture: its first picture is then computed in the render that brings it.
+  const held = useMemo(
+    () =>
+      staticTradeLabelLayout && heldTradeLineScene
+        ? { layout: staticTradeLabelLayout, scene: heldTradeLineScene }
+        : null,
+    [heldTradeLineScene, staticTradeLabelLayout],
+  );
+  const pictureKey = useMemo(() => {
+    if (!held) return 'live';
+    nextHeldTradeLinesPictureKey += 1;
+    return `held-${nextHeldTradeLinesPictureKey}`;
+  }, [held]);
 
   return (
     <>
@@ -92,78 +149,18 @@ export function NativeChartTradeLinesLayerImpl({
         />
       ))}
 
-      {tradeLineGeometries.map((geometry) => {
-        if (geometry.objectType === 'order') {
-          const line = lineSnapshot.orderLines.find((candidate) => getOrderObjectId(candidate) === geometry.objectId);
-          if (!line) return null;
-          return (
-            <AnimatedTradeLine
-              key={`order-${geometry.objectId}`}
-              axisFont={resolvedTradeAxisFont}
-              dragState={orderDragState}
-              frame={frame}
-              geometry={geometry}
-              line={line}
-              pricePrecision={pricePrecision}
-              resolvedPriceAxisTags={resolvedPriceAxisTags}
-              tradeLabelLayout={tradeLabelLayout}
-              sharedViewport={sharedViewport}
-              smallFont={smallFont}
-              staticTradeLabelLayout={staticTradeLabelLayout}
-              textFont={textFont}
-              tradeAxisTagHeight={resolvedTradeAxisTagHeight}
-              tradeLabelHeight={tradeLabelHeight}
-            />
-          );
-        }
-
-        const line = lineSnapshot.positionLines.find((candidate) => getPositionObjectId(candidate) === geometry.objectId);
-        if (!line) return null;
-        return (
-          <AnimatedTradeLine
-            key={`position-${geometry.objectId}`}
-            axisFont={resolvedTradeAxisFont}
-            frame={frame}
-            geometry={geometry}
-            line={line}
-            pricePrecision={pricePrecision}
-            resolvedPriceAxisTags={resolvedPriceAxisTags}
-            tradeLabelLayout={tradeLabelLayout}
-            sharedViewport={sharedViewport}
-            smallFont={smallFont}
-            staticTradeLabelLayout={staticTradeLabelLayout}
-            textFont={textFont}
-            tradeAxisTagHeight={resolvedTradeAxisTagHeight}
-            tradeLabelHeight={tradeLabelHeight}
-          />
-        );
-      })}
-
-      {/* After every trade line, so a dragged tag floats above the rest instead
-          of being drawn in list order among them. */}
-      {lineSnapshot.orderLines.map((line) => {
-        const objectId = getOrderObjectId(line);
-        const geometry = tradeLineGeometries.find(
-          (candidate) => candidate.objectType === 'order' && candidate.objectId === objectId,
-        );
-        if (!geometry) return null;
-        return (
-          <AnimatedTradeLineDragTag
-            key={`order-drag-tag-${objectId}`}
-            axisFont={resolvedTradeAxisFont}
-            color={line.lineColor}
-            backgroundColor={line.bodyBackgroundColor}
-            textColor={line.bodyTextColor}
-            dragState={orderDragState}
-            frame={frame}
-            geometry={geometry}
-            onDragPriceLabelWidth={onDragPriceLabelWidth}
-            pricePrecision={pricePrecision}
-            sharedViewport={sharedViewport}
-            tradeAxisTagHeight={resolvedTradeAxisTagHeight}
-          />
-        );
-      })}
+      <NativeTradeLinesPicture
+        key={pictureKey}
+        config={config}
+        draggedMaxWidth={draggedMaxWidth}
+        fonts={fonts}
+        held={held}
+        orderDragState={orderDragState}
+        resolvedPriceAxisTags={resolvedPriceAxisTags}
+        scene={tradeLineScene}
+        sharedViewport={sharedViewport}
+        tradeLabelLayout={tradeLabelLayout}
+      />
 
       <AnimatedBracketDragPreview
         axisFont={axisFont}
