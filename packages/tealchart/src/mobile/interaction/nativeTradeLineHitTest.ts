@@ -564,12 +564,13 @@ export function isNativeBracketActionType(
 
 export function findNativeBracketDragZoneIndex(args: Parameters<typeof findNativeTradeLineActionZoneIndex>[0]): number {
   'worklet';
-  // A displaced TP/SL tag can drag only its own editable bracket line. Other tags
+  // A TP/SL tag can drag only its unique editable bracket line. Other tags
   // (including liquidations and overflow) keep blocking every underlying zone.
   const tag = findNativeTradeAxisTagAt(args);
   if (tag) {
     const owner = getNativeTradeAxisTagOwner(tag);
     if (!owner || tag.overflowCount !== undefined) return -1;
+    let match = -1;
     for (let index = 0; index < args.zones.length; index += 1) {
       const zone = args.zones[index];
       if (
@@ -579,10 +580,11 @@ export function findNativeBracketDragZoneIndex(args: Parameters<typeof findNativ
         zone.objectId === owner.objectId &&
         tag.id === getNativePriceLineTagId(`${zone.objectId}-${zone.actionType}`)
       ) {
-        return index;
+        if (match !== -1) return -1;
+        match = index;
       }
     }
-    return -1;
+    return match;
   }
   // Else a bracket drag starts only from the control the tap resolver would choose.
   const index = findNativeTradeLineActionZoneIndex(args);

@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { getNativePriceAxisTagFloor } from '../render/nativeSharedViewport';
+import { createNativeBracketPriceLines } from '../utils/nativeBracketPriceLines';
 import {
   createNativePriceAxisTagSources,
   getNativeTradeLineTagId,
@@ -553,8 +554,53 @@ describe('liquidation tag ownership (TEAL-297)', () => {
       tradeLineTagHeight: TRADE_TAG_HEIGHT,
     }),
     orderSource('neighbour', 201),
-    bracketSource('stop-owner', 'sl', 200),
-    bracketSource('stop-owner', 'tp', 260),
+    ...createNativePriceAxisTagSources({
+      extraPriceLines: [],
+      bracketPriceLines: createNativeBracketPriceLines({
+        objectType: 'order',
+        objectId: 'stop-owner',
+        pricePrecision: 0.1,
+        positiveColor: '#0ecb81',
+        line: {
+          id: 'stop-owner',
+          price: priceAtY(250),
+          quantity: '1',
+          quantityShort: '1',
+          text: 'Buy',
+          textShort: 'Buy',
+          lineColor: '#0ba7da',
+          lineStyle: 0,
+          lineWidth: 1,
+          lineLength: 100,
+          lineLengthUnit: 'percentage',
+          extendLeft: true,
+          editable: true,
+          cancellable: true,
+          cancelAsSubmit: false,
+          bodyBackgroundColor: '#20212a',
+          bodyTextColor: '#ffffff',
+          bodyBorderColor: '#0ba7da',
+          bodyFont: '11px Arial',
+          quantityBackgroundColor: '#0ba7da',
+          quantityTextColor: '#ffffff',
+          quantityBorderColor: '#0ba7da',
+          quantityFont: '11px Arial',
+          cancelButtonBackgroundColor: '#20212a',
+          cancelButtonIconColor: '#ffffff',
+          cancelButtonBorderColor: '#0ba7da',
+          tooltip: '',
+          cancelTooltip: '',
+          modifyTooltip: '',
+          partialEnabled: false,
+          bracketsEditable: true,
+          brackets: { stopLoss: priceAtY(200), takeProfit: priceAtY(260) },
+          callbacks: { onSLMoveEnd: () => {}, onTPMoveEnd: () => {} },
+        },
+      }),
+      orderLines: [],
+      positionLines: [],
+      tradeLineTagHeight: TRADE_TAG_HEIGHT,
+    }),
   ];
   const sl: NativeTradeLineActionZone = {
     objectType: 'order',
@@ -649,6 +695,30 @@ describe('liquidation tag ownership (TEAL-297)', () => {
         },
       }),
     ).toBeNull();
+  });
+
+  it('refuses ambiguous same-owner SL zones regardless of price or array order', () => {
+    const layout: NativeTradeLabelLayout = { axisTags: resolveLive(sources), staticPriceScale: null };
+    const tag = layout.axisTags.find((tag) => tag.id === 'priceLine:stop-owner-sl')!;
+    const duplicate = { ...sl, price: priceAtY(280) };
+    for (const zones of [
+      [sl, duplicate],
+      [duplicate, sl],
+      [sl, { ...sl }],
+    ]) {
+      expect(
+        findNativeBracketDragZone({
+          rows: rowsFor(sources),
+          zones,
+          tradeLabelLayout: layout,
+          x: frame.priceAxisLeft + 10,
+          y: tag.centerY,
+          sharedViewport,
+          frame,
+          tradeLabelHeight: TRADE_LABEL_HEIGHT,
+        }),
+      ).toBeNull();
+    }
   });
 
   it.each(['live', 'held', 'settling', 'liquidation'] as const)(
