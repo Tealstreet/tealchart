@@ -175,6 +175,11 @@ export function resolveHeldNativeTradeLinePlacement(
   };
 }
 
+function getNativeTradeLineTagColors(line: NativeTradeLineSceneLine) {
+  'worklet';
+  return { backgroundColor: line.tagBackgroundColor, borderColor: line.tagBorderColor, textColor: line.tagTextColor };
+}
+
 /**
  * The "+N" tags in the resolved stack, each sized and coloured like the tags it collapses:
  * the committed tag geometry on a held canvas, the grown live tag otherwise.
@@ -224,7 +229,7 @@ export function resolveNativeTradeAxisTagOverflows(
     const x = right - width;
     overflows.push({
       colors: line
-        ? { backgroundColor: line.tagBackgroundColor, borderColor: line.tagBorderColor, textColor: line.tagTextColor }
+        ? getNativeTradeLineTagColors(line)
         : {
             backgroundColor: DEFAULT_TRADE_LINE_LABEL_COLOR,
             borderColor: DEFAULT_TRADE_LINE_SEGMENT_BORDER_COLOR,
@@ -370,11 +375,6 @@ export function paintNativeTradeLineTag(
     createNativeTradeLinePaint(colors.textColor, opacity, false),
     font,
   );
-}
-
-function getNativeTradeLineTagColors(line: NativeTradeLineSceneLine) {
-  'worklet';
-  return { backgroundColor: line.tagBackgroundColor, borderColor: line.tagBorderColor, textColor: line.tagTextColor };
 }
 
 function recordNativeTradeLinePicture(paint: (canvas: SkCanvas) => void): SkPicture {

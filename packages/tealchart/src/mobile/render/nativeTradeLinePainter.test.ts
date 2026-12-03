@@ -574,7 +574,11 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     const overflows = resolveNativeTradeAxisTagOverflows(scene, axisTags, config, false);
     expect(overflows).toHaveLength(1);
     expect(overflows[0]).toMatchObject({ y: 379.5 - TAG_HEIGHT / 2, tag: { text: '+2' } });
-    expect(overflows[0].colors.backgroundColor).toBe(scene.lines[1].tagBackgroundColor);
+    expect(overflows[0].colors).toEqual({
+      backgroundColor: scene.lines[1].tagBackgroundColor,
+      borderColor: scene.lines[1].tagBorderColor,
+      textColor: scene.lines[1].tagTextColor,
+    });
 
     const assets = recordNativeTradeLineAssets(scene, fonts as never, config, false);
     const placements = scene.lines.map((line) => live(line, { resolvedPriceAxisTags: axisTags }));
