@@ -2345,28 +2345,37 @@ describe('PriceLineManager order drag completion (TEAL-270)', () => {
 });
 
 
-it.each(['reentrant', 'throwing'])('retires a guarded real Konva drag before its %s end callback', (kind) => {
+it.each([
+  ['reentrant', false], ['throwing', false], ['replacement', false],
+  ['reentrant', true], ['throwing', true], ['replacement', true],
+] as const)('retires a real Konva drag before a %s end callback (guarded: %s)', (kind, guarded) => {
   stubCanvasContext();
   const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
   const layer = new Konva.Layer();
   stage.add(layer);
+  let handle: Konva.Rect;
+  const down = new MouseEvent('mousedown', { clientX: 20, clientY: 200, button: 0 });
+  const move = vi.fn();
   const end = vi.fn(() => {
     expect(manager.isDragging()).toBe(false);
     if (kind === 'throwing') throw new Error('host callback failed');
-    manager.cancelDrag();
+    if (kind === 'replacement' && end.mock.calls.length === 1) {
+      stage.setPointersPositions(down);
+      handle.startDrag({ evt: down });
+    } else manager.cancelDrag();
   });
   const manager = new PriceLineManager({
     layer, width: 800, height: 600,
     margins: { top: 0, right: 80, bottom: 0, left: 0 },
     priceToY: (price) => price, yToPrice: (y) => y,
-    acceptPointerEvent: (event) => !!event,
+    acceptPointerEvent: guarded ? (event) => !!event : undefined,
+    onOrderMove: move,
     onOrderMoveEnd: end,
   });
   try {
     manager.update([{ ...makeOrderBound(200), lineId: 'order', draggable: true }]);
     const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('order')!;
-    const handle = group.findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable()) as Konva.Rect;
-    const down = new MouseEvent('mousedown', { clientX: 20, clientY: 200, button: 0 });
+    handle = group.findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable()) as Konva.Rect;
     stage.setPointersPositions(down);
     handle.startDrag({ evt: down });
     expect(handle.isDragging()).toBe(true);
@@ -2374,6 +2383,16 @@ it.each(['reentrant', 'throwing'])('retires a guarded real Konva drag before its
     if (kind === 'throwing') expect(() => manager.cancelDrag()).toThrow('host callback failed');
     else manager.cancelDrag();
     expect(end).toHaveBeenCalledExactlyOnceWith('order', false);
+    if (kind === 'replacement') {
+      expect(manager.isDragging()).toBe(true);
+      expect(handle.isDragging()).toBe(true);
+      const event = new MouseEvent('mousemove', { clientX: 20, clientY: 220, button: 0 });
+      stage.setPointersPositions(event);
+      handle.fire('dragmove', { evt: event });
+      handle.stopDrag(new MouseEvent('mouseup', { clientX: 20, clientY: 220, button: 0 }));
+      expect(move).toHaveBeenCalledExactlyOnceWith('order', 220);
+      expect(end.mock.calls).toEqual([['order', false], ['order', true]]);
+    }
     expect(manager.isDragging()).toBe(false);
     expect(handle.isDragging()).toBe(false);
   } finally {

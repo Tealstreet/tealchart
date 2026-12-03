@@ -724,8 +724,10 @@ export class PriceLineManager {
     if (!this.activeDrag) return;
     const activeDrag = this.activeDrag;
     this.dragCancelled = true;
+    // stopDrag can synchronously fire dragend. Retire orders first so only this
+    // cancellation path notifies the host, after all old-drag cleanup finishes.
+    if (activeDrag.type === 'order') this.activeDrag = null;
     activeDrag.node.stopDrag();
-    const endedByStop = this.activeDrag !== activeDrag;
     if (activeDrag.type === 'order') {
       if (activeDrag.group) {
         activeDrag.group.y(activeDrag.originalGroupY ?? 0);
@@ -743,7 +745,7 @@ export class PriceLineManager {
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
-    if (activeDrag.type === 'order' && !endedByStop) this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
+    if (activeDrag.type === 'order') this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
   }
 
   getDragType(): 'order' | 'tpsl' | null {
