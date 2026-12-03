@@ -4577,16 +4577,19 @@ export class TealchartWidget implements ITealchartWebWidget {
   onContextMenu(callback: ContextMenuCallback): void {
     this._contextMenuCallback = callback;
     // Update the UI's context menu callback, wrapping with the volume toggle item
-    if (this._ui) {
-      this._ui.setContextMenuCallback(this._wrapContextMenuWithVolume(callback));
+    const wrapped = this._wrapContextMenuWithVolume(callback);
+    if (this._ui && wrapped) {
+      this._ui.setContextMenuCallback(wrapped);
     }
   }
 
   private _wrapContextMenuWithVolume(
     hostCallback: ContextMenuCallback | null,
-  ): (unixTime: number, price: number) => ContextMenuItem[] {
+  ): ((unixTime: number, price: number) => ContextMenuItem[]) | undefined {
+    // Only extend a host's menu: a callback here is what makes ChartCore draw the "+" button.
+    if (!hostCallback) return undefined;
     return (unixTime: number, price: number) => {
-      const hostItems = hostCallback?.(unixTime, price) ?? [];
+      const hostItems = hostCallback(unixTime, price) ?? [];
       const showVolume = this._renderOptions.showVolume !== false;
       const volumeItem: ContextMenuItem = {
         position: 'top',

@@ -1151,7 +1151,7 @@ export class TealchartWidgetUI {
     this.chartCore?.setRenderOptions(options);
     this.legend?.setPricePrecision(this.options.renderOptions.pricePrecision);
     if ('showVolume' in options) {
-      this.legend?.setShowVolume(Boolean(this.options.renderOptions.showVolume));
+      this.legend?.setShowVolume(this.options.renderOptions.showVolume !== false);
     }
     this.refreshIndicatorReadouts();
   }

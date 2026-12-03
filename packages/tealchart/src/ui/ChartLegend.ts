@@ -346,7 +346,7 @@ export class ChartLegend extends Component<ChartLegendState> {
   }
 
   setShowVolume(showVolume: boolean): void {
-    if (showVolume === Boolean(this.options.showVolume)) return;
+    if (showVolume === (this.options.showVolume !== false)) return;
     this.options.showVolume = showVolume;
     this.updateVolumeRow();
   }
