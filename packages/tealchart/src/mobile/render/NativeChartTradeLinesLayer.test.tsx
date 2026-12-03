@@ -8,6 +8,7 @@ import { matchFont } from '@shopify/react-native-skia';
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { EMPTY_NATIVE_TRADE_LINE_SCENE } from './nativeTradeLineScene';
 
@@ -28,9 +29,26 @@ function stub(name: string) {
 
 vi.mock('./NativePriceLineLayer', () => ({ AnimatedPriceLine: stub('AnimatedPriceLine') }));
 vi.mock('./NativeTradeLineLayer', () => ({ NativeTradeLinesPicture: stub('NativeTradeLinesPicture') }));
+// As Reanimated: a shared value keeps its identity, and a reaction runs on every
+// change with the previous prepared value.
+vi.mock('react-native-reanimated', async (original) => {
+  const actual = await original<Record<string, unknown>>();
+  const { useRef } = await import('react');
+  return {
+    ...actual,
+    runOnJS: (callback: unknown) => callback,
+    useSharedValue: (value: unknown) => useRef({ value }).current,
+    useAnimatedReaction: (prepare: () => unknown, react: (next: unknown, previous: unknown) => void) => {
+      const previous = useRef<unknown>(null);
+      const next = prepare();
+      react(next, previous.current);
+      previous.current = next;
+    },
+  };
+});
 vi.mock('./NativeBracketDragPreviewLayer', () => ({ AnimatedBracketDragPreview: stub('AnimatedBracketDragPreview') }));
 
-const { NativeChartTradeLinesLayer } = await import('./NativeChartTradeLinesLayer');
+const { NativeChartTradeLinesLayer, NativeChartTradeLinesLayerImpl } = await import('./NativeChartTradeLinesLayer');
 
 function shared<T>(value: T) {
   return { value };
@@ -93,24 +111,62 @@ describe('NativeChartTradeLinesLayer', () => {
     expect(picture.scene).toBe(tradeLineScene);
     expect(picture.tradeLabelLayout).toBe(tradeLabelLayout);
     expect(picture.orderDragState).toBe(orderDragState);
-    expect(picture.heldTradeLabelLayout).toBeNull();
+    expect(picture.held).toBeNull();
     expect(rendered[2].props.dragState).toBe(bracketDragState);
   });
 
-  it('re-mounts the picture for every held layout, so none is drawn a propagation late', () => {
-    const held = (priceMin: number): NativeTradeLabelLayout => ({
+  it('re-mounts the picture for every held layout and scene, so none is drawn a propagation late', () => {
+    const heldLayout = (priceMin: number): NativeTradeLabelLayout => ({
       labels: [],
       staticPriceScale: { top: 24, height: 364, priceMin, priceMax: 64000 },
     });
-    const first = held(63000);
-    const second = held(62900);
+    const first = heldLayout(63000);
+    const second = heldLayout(62900);
+    const scene = { lines: [] };
+    const nextScene = { lines: [] };
     mounted.length = 0;
     const { rerender } = render(<NativeChartTradeLinesLayer {...props} />);
-    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} />);
-    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} />);
-    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={second} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} heldTradeLineScene={scene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={first} heldTradeLineScene={scene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={second} heldTradeLineScene={scene} />);
+    rerender(<NativeChartTradeLinesLayer {...props} staticTradeLabelLayout={second} heldTradeLineScene={nextScene} />);
     rerender(<NativeChartTradeLinesLayer {...props} />);
 
-    expect(mounted.map((entry) => entry.heldTradeLabelLayout)).toEqual([null, first, second, null]);
+    expect(mounted.map((entry) => entry.held)).toEqual([
+      null,
+      { layout: first, scene },
+      { layout: second, scene },
+      { layout: second, scene: nextScene },
+      null,
+    ]);
+  });
+
+  it('reports the widest price a drag reached once, when the drag ends', () => {
+    const onDragPriceLabelWidth = vi.fn();
+    const drag = { activeObjectId: shared('o'), activePrice: shared(63_500) };
+    const sceneWithOrder = shared({ lines: [{ objectType: 'order', objectId: 'o' }] });
+    const layer = (price: number, objectId: string) => {
+      drag.activePrice.value = price;
+      drag.activeObjectId.value = objectId;
+      return (
+        <NativeChartTradeLinesLayerImpl
+          {...props}
+          onDragPriceLabelWidth={onDragPriceLabelWidth}
+          orderDragState={drag as unknown as NativeOrderDragSharedValues}
+          tradeLineScene={sceneWithOrder as never}
+        />
+      );
+    };
+    const { rerender } = render(layer(63_500, 'o'));
+    rerender(layer(163_500, 'o'));
+    rerender(layer(63_600, 'o'));
+    expect(onDragPriceLabelWidth).not.toHaveBeenCalled();
+
+    rerender(layer(63_600, ''));
+    // '163,500.0': nine characters at the mock font's 7 px digit, plus the tag padding.
+    expect(onDragPriceLabelWidth).toHaveBeenCalledExactlyOnceWith(
+      'o',
+      9 * 7 + NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X * 2,
+    );
   });
 });

@@ -27,15 +27,16 @@ import {
  * change only writes `scene`: its labels and tags are re-recorded on the UI
  * thread, and every frame translates them to their stacked positions.
  *
- * `heldTradeLabelLayout` is set while a data load holds the canvas on a static
- * projection. Mount this keyed on each held layout, so a switch lands on the commit
- * that makes it: a fresh derived value computes its first picture during that render.
+ * `held` is set while a data load holds the canvas on a static projection. It is
+ * all plain values on the commit channel, like the static plots beside it: mount
+ * this keyed on each one, so a fresh derived value computes its first picture in
+ * the render that brings it, and that picture lands on the same commit.
  */
 export function NativeTradeLinesPicture({
   config,
   draggedMaxWidth,
   fonts,
-  heldTradeLabelLayout,
+  held,
   orderDragState,
   resolvedPriceAxisTags,
   scene,
@@ -45,22 +46,28 @@ export function NativeTradeLinesPicture({
   config: NativeTradeLinePaintConfig;
   draggedMaxWidth: SharedValue<number>;
   fonts: NativeTradeLineFonts;
-  heldTradeLabelLayout: NativeTradeLabelLayout | null;
+  held: { layout: NativeTradeLabelLayout; scene: NativeTradeLineScene } | null;
   orderDragState: NativeOrderDragSharedValues;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
   scene: SharedValue<NativeTradeLineScene>;
   sharedViewport: NativeViewportSharedValues;
   tradeLabelLayout: SharedValue<NativeTradeLabelLayout>;
 }) {
-  const held = heldTradeLabelLayout !== null;
-  const assets = useDerivedValue(() => recordNativeTradeLineAssets(scene.value, fonts, config, held));
+  const assets = useDerivedValue(() =>
+    recordNativeTradeLineAssets(held ? held.scene : scene.value, fonts, config, held !== null),
+  );
   const picture = useDerivedValue(() => {
     const recorded = assets.value;
     const dragObjectId = orderDragState.activeObjectId.value;
     const dragPrice = orderDragState.activePrice.value;
     const placements = recorded.scene.lines.map((line) =>
-      heldTradeLabelLayout
-        ? resolveHeldNativeTradeLinePlacement(line, { config, dragObjectId, heldTradeLabelLayout, sharedViewport })
+      held
+        ? resolveHeldNativeTradeLinePlacement(line, {
+            config,
+            dragObjectId,
+            heldTradeLabelLayout: held.layout,
+            sharedViewport,
+          })
         : resolveLiveNativeTradeLinePlacement(line, {
             config,
             dragObjectId,

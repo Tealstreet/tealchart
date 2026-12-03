@@ -52,6 +52,8 @@ export interface NativeChartCanvasLayersProps {
   gridColor: string;
   hasDataViewport: boolean;
   hasContextMenu: boolean;
+  /** The trade-line scene as a plain value while a data load holds the canvas; null when live. */
+  heldTradeLineScene?: NativeTradeLineScene | null;
   barSlotGrid: BarSlotGrid;
   indicatorPaneInfo: Readonly<Record<string, NativeIndicatorPaneInfo>>;
   indicatorPlots: readonly PlotOutput[];
@@ -104,6 +106,7 @@ export function NativeChartCanvasLayersImpl({
   gridColor,
   hasDataViewport,
   hasContextMenu,
+  heldTradeLineScene,
   barSlotGrid,
   indicatorPaneInfo,
   indicatorPlots,
@@ -275,6 +278,7 @@ export function NativeChartCanvasLayersImpl({
             bracketDragState={bracketDragState}
             extraPriceLines={extraPriceLines}
             frame={frame}
+            heldTradeLineScene={heldTradeLineScene}
             liveLastTrade={liveLastTrade}
             onDragPriceLabelWidth={onDragPriceLabelWidth}
             orderDragState={orderDragState}

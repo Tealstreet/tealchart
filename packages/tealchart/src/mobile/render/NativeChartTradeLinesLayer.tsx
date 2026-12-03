@@ -32,6 +32,7 @@ export function NativeChartTradeLinesLayerImpl({
   bracketDragState,
   extraPriceLines,
   frame,
+  heldTradeLineScene,
   liveLastTrade,
   onDragPriceLabelWidth,
   orderDragState,
@@ -53,6 +54,8 @@ export function NativeChartTradeLinesLayerImpl({
   bracketDragState: NativeBracketDragSharedValues;
   extraPriceLines: readonly NativeRenderablePriceLine[];
   frame: NativeChartFrame;
+  /** The scene as a plain value while a data load holds the canvas; null when live. */
+  heldTradeLineScene?: NativeTradeLineScene | null;
   liveLastTrade?: NativeLiveLastTradeSharedValue;
   onDragPriceLabelWidth?: (objectId: string, width: number) => void;
   orderDragState: NativeOrderDragSharedValues;
@@ -113,14 +116,20 @@ export function NativeChartTradeLinesLayerImpl({
       if (current && current.width > draggedMaxWidth.value) draggedMaxWidth.value = current.width;
     },
   );
-  const heldTradeLabelLayout = staticTradeLabelLayout ?? null;
-  // Every held layout is a plain value on the commit channel, so each one re-mounts
-  // the picture: its first picture is then computed in the render that brings it.
+  // Every held layout or scene is a plain value on the commit channel, so each one
+  // re-mounts the picture: its first picture is then computed in the render that brings it.
+  const held = useMemo(
+    () =>
+      staticTradeLabelLayout && heldTradeLineScene
+        ? { layout: staticTradeLabelLayout, scene: heldTradeLineScene }
+        : null,
+    [heldTradeLineScene, staticTradeLabelLayout],
+  );
   const pictureKey = useMemo(() => {
-    if (!heldTradeLabelLayout) return 'live';
+    if (!held) return 'live';
     nextHeldTradeLinesPictureKey += 1;
     return `held-${nextHeldTradeLinesPictureKey}`;
-  }, [heldTradeLabelLayout]);
+  }, [held]);
 
   return (
     <>
@@ -145,7 +154,7 @@ export function NativeChartTradeLinesLayerImpl({
         config={config}
         draggedMaxWidth={draggedMaxWidth}
         fonts={fonts}
-        heldTradeLabelLayout={heldTradeLabelLayout}
+        held={held}
         orderDragState={orderDragState}
         resolvedPriceAxisTags={resolvedPriceAxisTags}
         scene={tradeLineScene}

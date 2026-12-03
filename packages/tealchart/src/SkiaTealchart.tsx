@@ -2665,6 +2665,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               gridColor={gridColor}
               hasDataViewport={nativeRenderHasDataViewport}
               hasContextMenu={hasNativeContextMenu}
+              heldTradeLineScene={staticTradeLabelLayout ? tradeLineScene : null}
               barSlotGrid={nativeBarSlotGrid}
               indicatorPaneInfo={nativeIndicatorPaneInfo}
               indicatorPlots={nativeIndicatorPlots}
