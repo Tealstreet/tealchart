@@ -481,12 +481,15 @@ const styles = {
     flexShrink: '0',
   } as Partial<CSSStyleDeclaration>,
 
+  // Lives inside the category list so both scroll together on a short chart;
+  // the auto margin keeps it pinned to the rail's bottom when there is room.
   drawingRailToggleGroup: {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
     gap: '2px',
-    marginTop: '2px',
+    marginTop: 'auto',
+    paddingTop: '2px',
     flexShrink: '0',
   } as Partial<CSSStyleDeclaration>,
 
@@ -1185,7 +1188,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (this.drawingRailTooltipEl) this.drawingRailTooltipEl.style.display = 'none';
   }
 
-  private renderDrawingRailToggles(rail: HTMLElement, state?: UserDrawingState): void {
+  private renderDrawingRailToggles(railList: HTMLElement, state?: UserDrawingState): void {
     const toggles = this.createElement('div', { style: styles.drawingRailToggleGroup });
 
     // Measure + zoom, promoted from the top bar into the rail to match TradingView.
@@ -1247,7 +1250,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
     this.appendDrawingRailActionButtons(toggles, state);
 
-    rail.appendChild(toggles);
+    railList.appendChild(toggles);
   }
 
   private appendDrawingRailActionButtons(toggles: HTMLElement, state?: UserDrawingState): void {
@@ -2077,8 +2080,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       rail.appendChild(flyout);
     }
 
+    this.renderDrawingRailToggles(railList, drawingState);
     rail.appendChild(railList);
-    this.renderDrawingRailToggles(rail, drawingState);
 
     const closeOnOutsidePointer = (event: MouseEvent | TouchEvent) => {
       const target = event.target;
