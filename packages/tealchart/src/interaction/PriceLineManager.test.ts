@@ -1875,7 +1875,66 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     },
   );
 
-  // Codex re-review of #1592: a floating label draws above the stack with whole targets, but
+  it('cancels the painted order under a floating control reach without prior hover', () => {
+    const { manager, render, iconCenter, owner, click, dispose } = harness();
+    try {
+      render([
+        order('stacked', 300, { draggable: true }),
+        order('neighbour', 304, { draggable: true }),
+        order('floating', 312, { draggable: true, floatingLabel: true }),
+      ]);
+      const point = { x: iconCenter('neighbour').x, y: 296 };
+      const picker = manager as unknown as { findTradingLineAtPoint: (x: number, y: number) => string | null };
+      const result = {
+        menu: manager.getOrderLineIdAtPoint(point.x, point.y),
+        hover: picker.findTradingLineAtPoint(point.x, point.y),
+        press: owner(point),
+        cancelled: click(point),
+      };
+      expect(result).toEqual({ menu: 'neighbour', hover: 'neighbour', press: 'neighbour', cancelled: ['neighbour'] });
+      const outside = { x: iconCenter('floating').x, y: 330 };
+      expect(manager.getOrderLineIdAtPoint(outside.x, outside.y)).toBeNull();
+      expect(owner(outside)).toBe('floating');
+      expect(click(outside)).toEqual(['floating']);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each([0, 0.3])('gives painted labels precedence over floating reach at offset %s', (offset) => {
+    const { manager, render, groups, stage, dispose } = harness();
+    const picker = manager as unknown as { findTradingLineAtPoint: (x: number, y: number) => string | null };
+    try {
+      for (const shift of [offset, offset + 0.6]) {
+        render([
+          order('stacked', 300 + shift, { draggable: true }),
+          order('neighbour', 304 + shift, { draggable: true }),
+          order('floating', 312 + shift, { draggable: true, floatingLabel: true }),
+        ]);
+        const mismatches: string[] = [];
+        let paintedPoints = 0;
+        for (let y = 270; y <= 345; y += 1) {
+          for (let x = 1; x <= 140; x += 1) {
+            const shape = stage.getIntersection({ x, y });
+            const press = shape && shape.getAttr('tealchartPassiveCrosshairHit') !== true
+              ? [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0] ?? null
+              : null;
+            const menu = manager.getOrderLineIdAtPoint(x, y);
+            const hover = picker.findTradingLineAtPoint(x, y);
+            if (menu) paintedPoints += 1;
+            if ((menu && menu !== press) || (press && press !== hover))
+              mismatches.push(`(${x},${y}) shift=${shift} press=${press} hover=${hover} menu=${menu}`);
+          }
+        }
+        expect(paintedPoints).toBeGreaterThan(1000);
+        expect(mismatches.slice(0, 20)).toEqual([]);
+      }
+    } finally {
+      dispose();
+    }
+  });
+
+  // Codex re-review of #1592: a floating label paints above the stack, but
   // hover and the menu took the stacked slot under it first.
   it('gives hover and the menu to a floating label drawn over a stacked one, as a press', () => {
     const { manager, groups, render, iconCenter, click, dispose, stage } = harness();
