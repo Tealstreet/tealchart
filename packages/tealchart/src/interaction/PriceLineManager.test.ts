@@ -24,6 +24,19 @@ interface CachedLineContentRefsProbe {
   buttonIcons?: Array<Konva.Shape[] | undefined>;
 }
 
+function paintedLabelOwner(groups: Map<string, Konva.Group>, x: number, y: number): string | null {
+  let top: { id: string; z: number } | null = null;
+  for (const [id, group] of groups) {
+    const refs = group.getAttr('contentRefs') as { segmentRects?: Konva.Rect[]; buttonRects?: Konva.Rect[] };
+    const painted = [...(refs.segmentRects ?? []), ...(refs.buttonRects ?? [])].some((rect) => {
+      const box = rect.getClientRect({ skipStroke: true });
+      return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+    });
+    if (painted && (!top || group.zIndex() > top.z)) top = { id, z: group.zIndex() };
+  }
+  return top?.id ?? null;
+}
+
 let measureFontSizeForTest = false;
 
 function stubCanvasContext(measureFontSize = false): void {
@@ -1221,20 +1234,22 @@ describe('PriceLineManager order-line context-menu hit test', () => {
     }
   }
 
-  it('finds the order line on its row and nothing away from it', () => {
+  it('finds the label and axis tag but leaves the bare line to the chart (TEAL-318)', () => {
     withStage((manager) => {
-      manager.update([makeOrderBound(100)]);
-      expect(manager.getOrderLineIdAtPoint(300, 100)).toBe('order-1');
+      manager.update([{ ...makeOrderBound(100), lineLength: 100 }]);
+      expect(manager.getOrderLineIdAtPoint(60, 100)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(730, 100)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(300, 100)).toBeNull();
       expect(manager.getOrderLineIdAtPoint(300, 300)).toBeNull();
     });
   });
 
   it('answers with nothing where a position owns the point, as hover would', () => {
     withStage((manager) => {
-      manager.update([makeOrderBound(100), makePositionBound(104)]);
-      expect(manager.updateHoverAt(300, 104)).toBe('passive');
-      expect(manager.getOrderLineIdAtPoint(300, 104)).toBeNull();
-      expect(manager.getOrderLineIdAtPoint(300, 98)).toBe('order-1');
+      manager.update([{ ...makeOrderBound(100), lineLength: 100 }, { ...makePositionBound(104), lineLength: 100 }]);
+      expect(manager.updateHoverAt(20, 104)).toBe('passive');
+      expect(manager.getOrderLineIdAtPoint(20, 104)).toBeNull();
+      expect(manager.getOrderLineIdAtPoint(60, 92)).toBe('order-1');
     });
   });
 
@@ -1381,7 +1396,7 @@ describe('PriceLineManager held drop over stacked labels', () => {
           if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
           const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
           const menuOwner = manager.getOrderLineIdAtPoint(x, y);
-          if (pressOwner !== menuOwner) found.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+          if (menuOwner !== paintedLabelOwner(groups(), x, y)) found.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
         }
       }
       return found;
@@ -1573,7 +1588,8 @@ describe('PriceLineManager trade label beside a last-trade tag', () => {
     try {
       manager.update(lastTradeAndOrder());
       expect(labelCenterY(groups().get('order-1')!)).toBeCloseTo(301, 0);
-      expect(manager.getOrderLineIdAtPoint(300, 301)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(20, 301)).toBe('order-1');
+      expect(manager.getOrderLineIdAtPoint(300, 301)).toBeNull();
       expect(manager.getOrderLineIdAtPoint(300, 325.5)).toBeNull();
 
       // The cached fast path keeps it there too.
@@ -1705,7 +1721,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     const { manager, render, dispose } = harness();
     try {
       render([order('other', 296, { lineLength: 10 }), order('lower', 314)]);
-      for (const y of [294, 298, 302]) expect(manager.getOrderLineIdAtPoint(40, y)).toBe('other');
+      for (const y of [294, 298, 302]) expect(manager.getOrderLineIdAtPoint(40, y)).toBeNull();
     } finally {
       dispose();
     }
@@ -1771,7 +1787,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
           const clickOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
           if (!clickOwner || clickOwner === 'last-trade') continue;
           const menuOwner = manager.getOrderLineIdAtPoint(x, y);
-          if (menuOwner !== clickOwner) mismatches.push(`(${x},${y}) press=${clickOwner} menu=${menuOwner}`);
+          if (menuOwner && menuOwner !== clickOwner) mismatches.push(`(${x},${y}) press=${clickOwner} menu=${menuOwner}`);
         }
       }
       expect(mismatches).toEqual([]);
@@ -1798,7 +1814,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
           if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
           const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
           const menuOwner = manager.getOrderLineIdAtPoint(x, y);
-          if (pressOwner !== menuOwner) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
+          if (menuOwner !== paintedLabelOwner(groups(), x, y)) mismatches.push(`(${x},${y}) press=${pressOwner} menu=${menuOwner}`);
         }
       }
       expect(mismatches).toEqual([]);
@@ -2049,7 +2065,8 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
           const press = pressOwner({ x, y });
           const menu = manager.getOrderLineIdAtPoint(x, y);
           const drawn = topmostBoxAt(x + 0.5, y + 0.5);
-          if (press && press !== menu) mismatches.push(`(${x},${y}) press=${press} menu=${menu}`);
+          if (menu && press && press !== menu) mismatches.push(`(${x},${y}) press=${press} menu=${menu}`);
+          if (drawn && menu !== drawn) mismatches.push(`(${x},${y}) menu=${menu} drawn=${drawn}`);
           // On a drawn label, the label drawn there and nothing else takes the press.
           if (drawn && press && press !== drawn) mismatches.push(`(${x},${y}) press=${press} drawn=${drawn}`);
         }

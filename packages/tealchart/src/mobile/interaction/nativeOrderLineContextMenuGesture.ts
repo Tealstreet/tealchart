@@ -17,8 +17,10 @@ import {
   retireNativeOrderDragTouch,
 } from './nativeOemsDragState';
 import {
+  findNativeTradeAxisTagAt,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
+  getNativeTradeAxisTagOwner,
   isNativeTradeLabelLayoutSettling,
   NATIVE_TRADE_LABEL_HIT_SLOP,
   nativeTradeLinePriceToY,
@@ -53,14 +55,13 @@ export interface NativeOrderLineContextMenuHitInput {
   tradeLineActionZones: readonly NativeTradeLineActionZone[];
   x: number;
   y: number;
+  /** Long-press uses painted labels/tags; double-tap retains its line target. */
+  labelOnly?: boolean;
 }
 
 /**
- * The order line whose menu a press at this point would open: anywhere on the
- * line, label included, as web's right-click. Only the label box is a tap or
- * drag target (`createNativeTradeLineRows`), so the dashes lose nothing to it.
- * The label's own buttons (cancel, TP, SL) keep their taps, chrome keeps its
- * own, and a label or price tag under the finger owns the point, as on web.
+ * Resolve menu ownership from the current drawn labels and tags. Long-press excludes
+ * bare lines and hit slop; double-tap keeps its existing line span. Buttons keep taps.
  */
 export function findNativeOrderLineContextMenuRow({
   controlZones,
@@ -73,13 +74,27 @@ export function findNativeOrderLineContextMenuRow({
   tradeLineActionZones,
   x,
   y,
+  labelOnly = false,
 }: NativeOrderLineContextMenuHitInput): NativeTradeLineRow | null {
   'worklet';
   if (isNativeReservedControlPoint({ controlZones, frame, resetViewVisible, x, y })) return null;
-  const hitArgs = { rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight };
+  const tag = findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame });
+  if (tag) {
+    if (!labelOnly) return null;
+    const owner = getNativeTradeAxisTagOwner(tag);
+    if (!owner || owner.objectType !== 'order' || tag.overflowCount !== undefined) return null;
+    return (
+      rows.find((row) => row.objectType === 'order' && row.objectId === owner.objectId && row.contextMenu) ?? null
+    );
+  }
+  const hitArgs = {
+    rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight,
+    hitSlop: labelOnly ? 0 : undefined,
+  };
   if (findNativeTradeLineActionZone({ ...hitArgs, zones: tradeLineActionZones })) return null;
   const labelOrTag = findNativeTradeLineRow(hitArgs);
   if (labelOrTag) return labelOrTag.objectType === 'order' && labelOrTag.contextMenu ? labelOrTag : null;
+  if (labelOnly) return null;
 
   // Off every label: the nearest menu line whose band holds the point; on a tie, the one drawn on top.
   // A press outside the main pane (a study pane, the time axis) is never on a main-pane line.
@@ -123,7 +138,7 @@ export interface NativeOrderLineContextMenuGestureInput {
 }
 
 /**
- * Long-press on an order line, label or line, opens its context menu.
+ * Long-press on an order's painted label or axis tag opens its context menu.
  *
  * It runs beside the order drag rather than racing it: the drag starts as soon as
  * the pan activates, 2 pt in, so a deliberate small drag feels instant, and a
@@ -165,6 +180,7 @@ export function createNativeOrderLineContextMenuGesture({
       sharedViewport,
       tradeLabelHeight,
       tradeLineActionZones: tradeLineActionZones.value,
+      labelOnly: true,
       x,
       y,
     });

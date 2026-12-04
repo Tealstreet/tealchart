@@ -2820,9 +2820,12 @@ describe('ChartCore order-line context menu', () => {
     core.setOrderLines([line]);
     core.paint(DIRTY.FULL);
     const manager = (core as unknown as {
-      priceLineManager: { getOrderLineIdAtPoint(x: number, y: number): string | null };
+      priceLineManager: {
+        getOrderLineIdAtPoint(x: number, y: number): string | null;
+        cachedLineGroups: Map<string, Konva.Group>;
+      };
     }).priceLineManager;
-    // The first point along the line's row, found the way a pointer would.
+    // Find a painted label/tag point, then the bare line at its projected price.
     let point: { x: number; y: number } | null = null;
     for (let y = 0; y < 600 && !point; y += 1) {
       for (let x = 0; x < 800 && !point; x += 4) {
@@ -2830,7 +2833,8 @@ describe('ChartCore order-line context menu', () => {
       }
     }
     const callbacks = eventManagerInstances.at(-1)!.callbacks;
-    return { callbacks, core, onContextMenu, point: point! };
+    const bareLinePoint = { x: 600, y: manager.cachedLineGroups.get(line.id)!.getAttr('lineY') as number };
+    return { callbacks, core, onContextMenu, point: point!, bareLinePoint };
   }
 
   const openMenu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Order actions"]');
@@ -2862,6 +2866,17 @@ describe('ChartCore order-line context menu', () => {
     const { callbacks, core, point } = await setup(makeOrderLine());
     expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 312, 208)).toBe(false);
     expect(openMenu()).toBeNull();
+    core.dispose();
+  });
+
+  it('declines a right-click on the bare order line so the chart menu can handle it (TEAL-318)', async () => {
+    const onContextMenuItemClick = vi.fn();
+    const { callbacks, core, bareLinePoint } = await setup(
+      makeOrderLine({ contextMenuItems: [{ id: 'chase', text: 'Chase this order' }], callbacks: { onContextMenuItemClick } }),
+    );
+    expect(callbacks.onTradingLineContextMenu?.(bareLinePoint.x, bareLinePoint.y, 600, 200)).toBe(false);
+    expect(openMenu()).toBeNull();
+    expect(onContextMenuItemClick).not.toHaveBeenCalled();
     core.dispose();
   });
 

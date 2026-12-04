@@ -574,12 +574,11 @@ export class PriceLineManager {
   }
 
   /**
-   * The order line whose row is under a chart point, for the order-line context
-   * menu. Same rows and same tie-break as hover, so the line that lifts under
-   * the pointer is the one the menu opens for.
+   * Context menus belong only to painted labels and axis tags (TEAL-318).
+   * Keep the same painted ownership as hover, without its line bands or control reach.
    */
   getOrderLineIdAtPoint(x: number, y: number): string | null {
-    const lineId = this.findTradingLineAtPoint(x, y);
+    const lineId = this.findTradingLineAtPoint(x, y, true);
     if (!lineId) return null;
     // A position drawn over the order owns the point, as it does for hover.
     return this.labelBounds.some((bound) => bound.lineId === lineId && bound.type === 'order') ? lineId : null;
@@ -1244,7 +1243,7 @@ export class PriceLineManager {
     }
   }
 
-  private findTradingLineAtPoint(x: number, y: number): string | null {
+  private findTradingLineAtPoint(x: number, y: number, labelOnly = false): string | null {
     // The label drawn on top owns its whole box, as on the hit canvas (TEAL-272); a floating or
     // dragged label drawn above it takes its own targets. Hover and the menu pick the order a
     // press there acts on (TEAL-222). Half-open, as the hit canvas fills pixels.
@@ -1259,9 +1258,10 @@ export class PriceLineManager {
       if (!topBox || zIndex > topBox.zIndex) topBox = { lineId: label.lineId, zIndex };
     }
     if (topBox) {
-      const above = this.findUnslottedTradeLabelTargetAt(x, y);
+      const above = this.findUnslottedTradeLabelTargetAt(x, y, labelOnly);
       return above && above.zIndex > topBox.zIndex ? above.lineId : topBox.lineId;
     }
+    if (labelOnly) return this.findUnslottedTradeLabelTargetAt(x, y, true)?.lineId ?? null;
     // Off every label: a control's reach owns its slot, where every other line's band yields to it.
     const slots = this.getTradeLabelHitGeometry().targets.filter(
       (candidate) => x >= candidate.x0 && x < candidate.x1 && y >= candidate.y0 && y < candidate.y1,
@@ -1390,7 +1390,11 @@ export class PriceLineManager {
    * Such labels draw above the slotted ones and their targets are whole, so on the hit canvas they
    * take the press wherever they reach.
    */
-  private findUnslottedTradeLabelTargetAt(x: number, y: number): { lineId: string; zIndex: number } | null {
+  private findUnslottedTradeLabelTargetAt(
+    x: number,
+    y: number,
+    paintedOnly = false,
+  ): { lineId: string; zIndex: number } | null {
     const priceAxisLabelX = this.options.width - this.options.margins.right;
     let topmost: { lineId: string; zIndex: number } | null = null;
     for (const bound of this.labelBounds) {
@@ -1398,11 +1402,20 @@ export class PriceLineManager {
       if (this.slottedTradeLabelIds.has(bound.lineId)) continue;
       const group = this.cachedLineGroups.get(bound.lineId);
       if (!group) continue;
-      const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
-      const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
-      const hit = this.resolveTradeLabelTargets(bound, layout).some(
-        (target) => x >= target.left && x < target.right && y >= centre - target.half && y < centre + target.half,
-      );
+      let hit: boolean;
+      if (paintedOnly) {
+        const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+        hit = [...(refs?.segmentRects ?? []), ...(refs?.buttonRects ?? [])].some((rect) => {
+          const origin = this.getPositionInManagerGroup(rect);
+          return x >= origin.x && x < origin.x + rect.width() && y >= origin.y && y < origin.y + rect.height();
+        });
+      } else {
+        const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
+        const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
+        hit = this.resolveTradeLabelTargets(bound, layout).some(
+          (target) => x >= target.left && x < target.right && y >= centre - target.half && y < centre + target.half,
+        );
+      }
       if (hit && (!topmost || group.zIndex() > topmost.zIndex)) {
         topmost = { lineId: bound.lineId, zIndex: group.zIndex() };
       }

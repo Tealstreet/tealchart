@@ -1,3 +1,4 @@
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tradeLineLayout';
@@ -69,9 +70,11 @@ function createOrderDragState(): NativeOrderDragInteractionState {
 function setup({
   rows = [{ objectType: 'order', objectId: 'order-1', price, x1: 40, x2: 120, contextMenu: true }],
   actionZones = [],
+  layout,
 }: {
   rows?: NativeTradeLineRow[];
   actionZones?: NativeTradeLineActionZone[];
+  layout?: NativeTradeLabelLayout;
 } = {}) {
   const onOpen = vi.fn();
   const orderDragState = createOrderDragState();
@@ -87,6 +90,7 @@ function setup({
     tradeLabelHeight: 18,
     tradeLineActionZones,
     tradeLineRows,
+    tradeLabelLayout: layout ? shared(layout) : undefined,
   }) as any;
   return { gesture, onOpen, orderDragState, tradeLineActionZones, tradeLineRows };
 }
@@ -116,6 +120,7 @@ function hitAt(rows: NativeTradeLineRow[], x: number, y: number) {
     tradeLineActionZones: [],
     x,
     y,
+    labelOnly: true,
   });
 }
 
@@ -224,25 +229,80 @@ describe('native order-line context menu long-press', () => {
     }
   });
 
-  // TEAL-41 live bug: a long-press on the line itself did nothing; only the label box opened it.
-  it('opens the menu for a long-press anywhere on the line, not only its label', () => {
+  it('refuses a long-press on the bare line or outside the painted label (TEAL-318)', () => {
     for (const x of [24, 130, 160]) {
       const { gesture, onOpen } = setup({ rows: [lineRow()] });
       const manager = stateManager();
       gesture.handlers.onTouchesDown(touch(x, centerY + 6), manager);
-      expect(manager.failed, String(x)).toBe(false);
+      expect(manager.failed, String(x)).toBe(true);
       gesture.handlers.onStart({ x, y: centerY + 6 });
-      expect(onOpen).toHaveBeenCalledWith('order-1', x, centerY + 6);
+      expect(onOpen).not.toHaveBeenCalled();
     }
   });
 
-  it('picks the nearest line where two bands overlap, and the one drawn on top on a tie', () => {
+  it('picks only the painted label under the pointer, in either draw order', () => {
     const near = 64_000 - ((centerY + 10 - frame.mainPane.top) / frame.mainPane.height) * 2_000;
     const rows = [lineRow({ objectId: 'order-far' }), lineRow({ objectId: 'order-near', price: near })];
-    expect(hitAt(rows, 140, centerY + 8)?.objectId).toBe('order-near');
-    expect(hitAt(rows, 140, centerY + 1)?.objectId).toBe('order-far');
+    expect(hitAt(rows, 60, centerY + 8)?.objectId).toBe('order-near');
+    expect(hitAt(rows, 60, centerY + 3)?.objectId).toBe('order-near');
+    expect(hitAt([...rows].reverse(), 60, centerY + 3)?.objectId).toBe('order-far');
+    expect(hitAt(rows, 140, centerY + 8)).toBeNull();
+    expect(hitAt([lineRow()], 60, centerY + 10)).toBeNull();
     const tie = [lineRow({ objectId: 'order-under' }), lineRow({ objectId: 'order-over' })];
-    expect(hitAt(tie, 140, centerY)?.objectId).toBe('order-over');
+    expect(hitAt(tie, 60, centerY)?.objectId).toBe('order-over');
+  });
+
+  it('holds only the exact visible axis-tag owner, including a held scale', () => {
+    const layout: NativeTradeLabelLayout = {
+      staticPriceScale: { top: frame.mainPane.top, height: frame.mainPane.height, priceMin: 1, priceMax: 2 },
+      axisTags: [
+        { id: 'order:order-1', originalY: centerY, centerY, height: 14, trade: true },
+        { id: 'order:order-2', originalY: centerY, centerY: centerY + 14, height: 14, trade: true },
+        { id: 'liquidation', originalY: centerY, centerY: centerY + 28, height: 14, trade: true },
+        { id: 'overflow', originalY: centerY, centerY: centerY - 14, height: 14, overflowCount: 2 },
+      ],
+    };
+    const rows = [lineRow(), lineRow({ objectId: 'order-2' })];
+    for (const [y, owner] of [[centerY, 'order-1'], [centerY + 14, 'order-2'], [centerY + 28, null], [centerY - 14, null]] as const) {
+      const { gesture, onOpen } = setup({ rows, layout });
+      const manager = stateManager();
+      const x = frame.priceAxisHitLeft + 4;
+      gesture.handlers.onTouchesDown(touch(x, y), manager);
+      expect(manager.failed).toBe(owner === null);
+      gesture.handlers.onStart({ x, y });
+      if (owner) expect(onOpen).toHaveBeenCalledExactlyOnceWith(owner, x, y);
+      else expect(onOpen).not.toHaveBeenCalled();
+    }
+    layout.axisTags[0].hidden = true;
+    const { gesture, onOpen } = setup({ rows, layout });
+    const manager = stateManager();
+    const x = frame.priceAxisHitLeft + 4;
+    gesture.handlers.onTouchesDown(touch(x, centerY), manager);
+    expect(manager.failed).toBe(true);
+    gesture.handlers.onStart({ x, y: centerY });
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('lets a bare-line drag commit after the order hold declines it', () => {
+    const { gesture, onOpen, orderDragState, tradeLineActionZones, tradeLineRows } = setup({ rows: [lineRow()] });
+    const commitOrderMove = vi.fn();
+    const drag = createNativeOrderDragGesture({
+      beginOrderMove: vi.fn(), commitOrderMove, frame, orderDragState,
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 20, x2: 170 }]),
+      sharedViewport: viewport, tradeLabelHeight: 18, tradeLineActionZones, tradeLineRows,
+    }) as any;
+    const x = 140;
+    const menuManager = stateManager();
+    gesture.handlers.onTouchesDown(touch(x, centerY), menuManager);
+    expect(menuManager.failed).toBe(true);
+    const dragManager = stateManager();
+    drag.handlers.onTouchesDown(touch(x, centerY), dragManager);
+    expect(dragManager.failed).toBe(false);
+    drag.handlers.onStart({ x, y: centerY });
+    drag.handlers.onUpdate({ translationY: 30 });
+    drag.handlers.onEnd({ translationX: 0, translationY: 30 }, true);
+    expect(commitOrderMove).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('fails a second finger, so a pinch over a label never opens the menu', () => {

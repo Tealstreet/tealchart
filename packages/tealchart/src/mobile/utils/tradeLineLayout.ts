@@ -840,7 +840,7 @@ export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGe
       });
     };
 
-    // The axis tag sits under the price-scale drag, so it never opens the menu; the line does.
+    // Axis-tag selection and long-press menus resolve the painted tag stack separately.
     push(geometry.labelX, geometry.labelX + geometry.labelWidth, geometry.contextMenu);
     push(geometry.priceLabelX, geometry.priceLabelX + geometry.priceLabelWidth, undefined, true);
 
