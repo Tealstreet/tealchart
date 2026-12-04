@@ -63,7 +63,8 @@ export function useNativeTealchartCoreRuntime({
     indicatorManagerRef.current = new MobileIndicatorManager({
       tealscriptExecutionBackend,
       createWorker: createTealscriptWorker,
-      getRuntimeOptions: () => createNativeTealscriptRuntimeOptions(propSymbol, propInterval, tealscriptExecutionBackend),
+      getRuntimeOptions: () =>
+        createNativeTealscriptRuntimeOptions(propSymbol, propInterval, tealscriptExecutionBackend),
       getLibraries: getTealscriptLibraries,
       getRequestDatafeed: getTealscriptRequestDatafeed,
     });
@@ -80,12 +81,22 @@ export function useNativeTealchartCoreRuntime({
     onIntervalChange,
     onLatestBar,
   });
-  const { bars, barsContext, symbol, interval, isLoading, isLoadingMoreBars, loadFailed, requestMoreBars, sourceIdentity } =
-    coreResult;
+  const {
+    bars,
+    barsContext,
+    symbol,
+    interval,
+    isLoading,
+    isLoadingMoreBars,
+    loadFailed,
+    requestMoreBars,
+    sourceIdentity,
+  } = coreResult;
 
   useLayoutEffect(() => {
+    // Price setters already publish through this frame-coalesced notification.
+    // A second per-price subscription enqueues one React update for every order.
     chartApi.setOnLinesChanged(forceUpdate);
-    chartApi.setOnOrderPriceChanged(forceUpdate);
     chartApi.setOnSymbolChange((nextSymbol) => coreResult.setSymbol(nextSymbol));
     chartApi.setOnIntervalChange((nextInterval) => coreResult.setInterval(nextInterval));
     chartApi.setOnStudyCreate(async (request) => {
