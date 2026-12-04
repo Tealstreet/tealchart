@@ -802,6 +802,48 @@ describe('liquidation tag ownership (TEAL-297)', () => {
 });
 
 describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
+  /** Every source order is editable, so only the drawn tag keeps a neighbour's handle from arming. */
+  function orderDragGesture(sources: readonly NativePriceAxisTagSource[], rows = rowsFor(sources), editable = true) {
+    const layout: NativeTradeLabelLayout = { axisTags: resolveLive(sources), staticPriceScale: null };
+    const state: NativeOrderDragInteractionState = {
+      active: shared(false),
+      activeObjectId: shared(''),
+      activePrice: shared(0),
+      startPrice: shared(0),
+      pricePerPixel: shared(0),
+      touchArmed: shared(false),
+      touchObjectId: shared(''),
+      touchSequence: shared(0),
+      touchStartedAt: shared(0),
+    };
+    const onSelectTradeLine = vi.fn();
+    const beginOrderMove = vi.fn();
+    const commitOrderMove = vi.fn();
+    const gesture = createNativeOrderDragGesture({
+      beginOrderMove,
+      commitOrderMove,
+      onSelectTradeLine,
+      orderDragState: state,
+      frame,
+      sharedViewport,
+      tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      orderDragZones: shared(
+        sources
+          .filter((source) => editable && source.sourceType === 'order')
+          .map((source) => ({ objectId: source.objectId, price: source.price, x1: 80, x2: 220 })),
+      ),
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared(rows),
+      tradeLabelLayout: shared(layout),
+    }) as unknown as { handlers: Record<string, (...args: any[]) => void> };
+    const touchDown = (point: { x: number; y: number }) => {
+      const fail = vi.fn();
+      gesture.handlers.onTouchesDown({ allTouches: [point], changedTouches: [point] }, { fail });
+      return fail;
+    };
+    return { layout, state, gesture, touchDown, onSelectTradeLine, beginOrderMove, commitOrderMove };
+  }
+
   it.each(['overflow', 'tp', 'sl', 'body'] as const)(
     'leaves %s pixels to their owner before the row slop can select a neighbour',
     (kind) => {
@@ -813,8 +855,8 @@ describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
               bracketSource('owner', kind === 'sl' ? 'sl' : 'tp', 100),
               orderSource('neighbour', 108),
             ];
-      const layout: NativeTradeLabelLayout = { axisTags: resolveLive(sources), staticPriceScale: null };
-      const tag = layout.axisTags.find((tag) =>
+      const { layout: probe } = orderDragGesture(sources);
+      const tag = probe.axisTags.find((tag) =>
         kind === 'overflow'
           ? tag.overflowCount !== undefined
           : tag.id === `priceLine:owner-${kind === 'sl' ? 'sl' : 'tp'}`,
@@ -825,36 +867,13 @@ describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
         y: tag.centerY + (kind === 'overflow' ? -1 : 1) * (tag.height / 2 - 0.25),
       };
       const rows = kind === 'body' ? rowsFor([orderSource('body-owner', point.y)]) : rowsFor(sources);
-      const state: NativeOrderDragInteractionState = {
-        active: shared(false),
-        activeObjectId: shared(''),
-        activePrice: shared(0),
-        startPrice: shared(0),
-        pricePerPixel: shared(0),
-        touchArmed: shared(false),
-        touchObjectId: shared(''),
-        touchSequence: shared(0),
-        touchStartedAt: shared(0),
-      };
-      const onSelectTradeLine = vi.fn();
-      const beginOrderMove = vi.fn();
-      const commitOrderMove = vi.fn();
-      const gesture = createNativeOrderDragGesture({
-        beginOrderMove,
-        commitOrderMove,
-        onSelectTradeLine,
-        orderDragState: state,
-        frame,
-        sharedViewport,
-        tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        orderDragZones: shared([]),
-        tradeLineActionZones: shared([]),
-        tradeLineRows: shared(rows),
-        tradeLabelLayout: shared(layout),
-      }) as unknown as { handlers: Record<string, (...args: any[]) => void> };
-      const fail = vi.fn();
-      gesture.handlers.onTouchesDown({ allTouches: [point], changedTouches: [point] }, { fail });
-      expect(fail).toHaveBeenCalledOnce();
+      // The body control has no editable handle, so its row selects its owner.
+      const { state, touchDown, onSelectTradeLine, beginOrderMove, commitOrderMove } = orderDragGesture(
+        sources,
+        rows,
+        kind !== 'body',
+      );
+      expect(touchDown(point)).toHaveBeenCalledOnce();
       if (kind === 'body') expect(onSelectTradeLine).toHaveBeenCalledExactlyOnceWith('order', 'body-owner');
       else expect(onSelectTradeLine).not.toHaveBeenCalled();
       expect(state.touchArmed.value).toBe(false);
@@ -865,4 +884,43 @@ describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
       expect(commitOrderMove).not.toHaveBeenCalled();
     },
   );
+
+  // Codex's combined regression on #1611 against #1612: the TEAL-295 guard must not refuse an
+  // order's own tag, even with a neighbour's row slop reaching under the finger (TEAL-296).
+  it('still drags an order by its own tag when it is drawn over a neighbour row', () => {
+    // The fixed last-trade tag displaces the owner's tag down onto the neighbour's line.
+    const sources = [lastTradeSource(195), orderSource('owner', 196), orderSource('neighbour', 215)];
+    const { layout, state, gesture, touchDown, onSelectTradeLine, beginOrderMove, commitOrderMove } =
+      orderDragGesture(sources);
+    const tag = layout.axisTags.find((tag) => tag.id === getNativeTradeLineTagId('order', 'owner'))!;
+    const point = { x: frame.priceAxisLeft + 10, y: Math.min(215, tag.centerY + tag.height / 2 - 0.25) };
+    expect(Math.abs(point.y - tag.centerY)).toBeLessThan(tag.height / 2);
+    // Without the drawn tag, the row under the finger is the neighbour's.
+    expect(
+      findNativeTradeLineRow({
+        rows: rowsFor(sources),
+        tradeLabelLayout: { axisTags: [], staticPriceScale: null },
+        x: point.x,
+        y: point.y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      })?.objectId,
+    ).toBe('neighbour');
+    expect(touchDown(point)).not.toHaveBeenCalled();
+    expect(state.touchArmed.value).toBe(true);
+    expect(state.touchObjectId.value).toBe('owner');
+    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    gesture.handlers.onStart(point);
+    gesture.handlers.onUpdate({ translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(onSelectTradeLine).toHaveBeenCalledExactlyOnceWith('order', 'owner');
+    expect(beginOrderMove).toHaveBeenCalledExactlyOnceWith('owner', expect.any(Object));
+    expect(commitOrderMove).toHaveBeenCalledExactlyOnceWith(
+      'owner',
+      expect.any(Number),
+      expect.objectContaining({ sequence: 1 }),
+    );
+    expect(commitOrderMove.mock.calls[0][1]).toBeLessThan(sources[0].price);
+  });
 });

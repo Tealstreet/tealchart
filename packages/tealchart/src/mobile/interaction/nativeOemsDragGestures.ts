@@ -146,7 +146,6 @@ export function createNativeOrderDragGesture({
       if (
         !point ||
         isNativeReservedControlPoint({ controlZones, frame, resetViewVisible, x: point.x, y: point.y }) ||
-        findNativeTradeAxisTagAt({ tradeLabelLayout: tradeLabelLayout?.value, x: point.x, y: point.y, frame }) ||
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
           rows: tradeLineRows.value,
@@ -173,10 +172,12 @@ export function createNativeOrderDragGesture({
             frame,
             tradeLabelHeight,
           });
-      // While the layout trails a switch the row found may be the neighbour: select nothing.
+      // A drawn tag owns its pixels (TEAL-295): only its own order's handle may arm (TEAL-296),
+      // never a neighbour's row slop. While the layout trails a switch, select nothing either.
       if (
         !zone &&
         onSelectTradeLine &&
+        !findNativeTradeAxisTagAt({ tradeLabelLayout: tradeLabelLayout?.value, x: point.x, y: point.y, frame }) &&
         !isNativeTradeLabelLayoutSettling(tradeLabelLayout?.value, drawnTradeLabelLayoutRevision)
       ) {
         const row = findNativeTradeLineRow({
