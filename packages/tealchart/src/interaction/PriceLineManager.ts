@@ -553,7 +553,8 @@ export class PriceLineManager {
     let hoveredLineId = this.findTradingLineAtPoint(x, y);
     const tagLineId = this.findTradeLineAxisTagAt(x, y);
     if (tagLineId) this.axisTagHoveredLineId = tagLineId;
-    else if (hoveredLineId && hoveredLineId !== this.axisTagHoveredLineId) this.axisTagHoveredLineId = null;
+    else if (this.isOnVisiblePriceAxisTag(x, y) || (hoveredLineId && hoveredLineId !== this.axisTagHoveredLineId))
+      this.axisTagHoveredLineId = null;
     if (!hoveredLineId && this.axisTagHoveredLineId && this.cachedLineGroups.has(this.axisTagHoveredLineId)) {
       hoveredLineId = this.axisTagHoveredLineId;
     }
@@ -1173,6 +1174,10 @@ export class PriceLineManager {
     return pieces;
   }
 
+  private isOnVisiblePriceAxisTag(x: number, y: number): boolean {
+    return this.getPriceAxisTagHitPieces().some((box) => x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1);
+  }
+
   /** A node's offset from this manager's group, through every parent group it sits in. */
   private getPositionInManagerGroup(node: Konva.Node): { x: number; y: number } {
     let x = 0;
@@ -1267,6 +1272,7 @@ export class PriceLineManager {
     // and hovering it brings that order's label on top.
     const tagLineId = this.findTradeLineAxisTagAt(x, y);
     if (tagLineId) return tagLineId;
+    if (this.isOnVisiblePriceAxisTag(x, y)) return null;
     let topBox: { lineId: string; zIndex: number } | null = null;
     for (const label of this.tradeLabels) {
       if (!label.pieces.some((box) => x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1)) continue;

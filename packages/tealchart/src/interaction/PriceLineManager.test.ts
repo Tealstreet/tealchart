@@ -1796,6 +1796,28 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
+  it('keeps order hover and actions off a plain-price axis tag', () => {
+    const { manager, render, owner, click, dispose } = harness();
+    try {
+      render([
+        makeLastTradeBound(100.3),
+        order('docked', 100.3, { draggable: true, lineLength: 0, adjustedY: 140.3 }),
+      ]);
+      const covered = { x: 721, y: 100 };
+      expect(owner(covered)).toBeNull();
+      expect(click(covered)).toEqual([]);
+      expect(manager.getOrderLineIdAtPoint(covered.x, covered.y)).toBeNull();
+      expect(manager.updateHoverAt(covered.x, covered.y)).toBeNull();
+      const ownTag = { x: 721, y: 140 };
+      expect(owner(ownTag)).toBe('docked');
+      expect(manager.getOrderLineIdAtPoint(ownTag.x, ownTag.y)).toBe('docked');
+      expect(manager.updateHoverAt(ownTag.x, ownTag.y)).toBe('passive');
+      expect(manager.updateHoverAt(covered.x, covered.y)).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
   it('selects the displaced axis tag without cancelling its neighbour', () => {
     const { manager, render, owner, click, dispose } = harness();
     try {
