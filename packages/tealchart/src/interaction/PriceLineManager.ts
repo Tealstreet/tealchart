@@ -383,6 +383,11 @@ interface HitPiece {
   y1: number;
 }
 
+/** Snap in chart space before cancelling fractional node/group translations (TEAL-227). */
+function snapHitPiece(piece: HitPiece): HitPiece {
+  return { x0: Math.round(piece.x0), y0: Math.round(piece.y0), x1: Math.round(piece.x1), y1: Math.round(piece.y1) };
+}
+
 /** The part of `piece` inside `box`, if any. */
 function intersectHitPiece(piece: HitPiece, box: HitPiece): HitPiece[] {
   const x0 = Math.max(piece.x0, box.x0);
@@ -548,7 +553,8 @@ export class PriceLineManager {
     let hoveredLineId = this.findTradingLineAtPoint(x, y);
     const tagLineId = this.findTradeLineAxisTagAt(x, y);
     if (tagLineId) this.axisTagHoveredLineId = tagLineId;
-    else if (hoveredLineId && hoveredLineId !== this.axisTagHoveredLineId) this.axisTagHoveredLineId = null;
+    else if (this.isOnVisiblePriceAxisTag(x, y) || (hoveredLineId && hoveredLineId !== this.axisTagHoveredLineId))
+      this.axisTagHoveredLineId = null;
     if (!hoveredLineId && this.axisTagHoveredLineId && this.cachedLineGroups.has(this.axisTagHoveredLineId)) {
       hoveredLineId = this.axisTagHoveredLineId;
     }
@@ -972,15 +978,15 @@ export class PriceLineManager {
           bodyRight = Math.max(bodyRight, right);
         }
       });
-      const pieces: HitPiece[] = [{ x0: chartLabelX, x1: bodyRight, y0, y1 }];
-      if (chips) pieces.push({ ...(chips as { x0: number; x1: number }), y0, y1 });
+      const pieces: HitPiece[] = [snapHitPiece({ x0: chartLabelX, x1: bodyRight, y0, y1 })];
+      if (chips) pieces.push(snapHitPiece({ ...(chips as { x0: number; x1: number }), y0, y1 }));
       labels.push({
         lineId: bound.lineId,
         y: lineY,
         pieces,
         // The controls' hit rects overhang the drawn label by a couple of pixels.
-        left: chartLabelX - LABEL_SLOT_X_OVERHANG,
-        right: chartLabelX + chartLabelWidth + LABEL_SLOT_X_OVERHANG,
+        left: Math.round(chartLabelX - LABEL_SLOT_X_OVERHANG),
+        right: Math.round(chartLabelX + chartLabelWidth + LABEL_SLOT_X_OVERHANG),
       });
       for (const control of this.resolveTradeLabelTargets(bound, layout))
         controls.push({ ...control, lineId: bound.lineId });
@@ -1077,37 +1083,34 @@ export class PriceLineManager {
    */
   private yieldLineHitToOtherLabels(target: Konva.Rect, ownerLineId: string): void {
     target.hitFunc((context, shape) => {
-      const parent = shape.getParent();
-      const originX = (parent?.x() ?? 0) + shape.x();
-      const originY = (parent?.y() ?? 0) + shape.y();
-      let pieces: HitPiece[] = [{ x0: 0, y0: 0, x1: shape.width(), y1: shape.height() }];
-      for (const group of this.cachedLineGroups.values()) {
-        const rect = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
-        if (!rect?.isVisible()) continue;
-        const origin = this.getPositionInManagerGroup(rect);
-        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, {
-          x0: origin.x - originX, x1: origin.x + rect.width() - originX,
-          y0: origin.y - originY, y1: origin.y + rect.height() - originY,
-        }));
-      }
+      const origin = this.getPositionInManagerGroup(shape);
+      let pieces: HitPiece[] = [
+        snapHitPiece({
+          x0: origin.x,
+          y0: origin.y,
+          x1: origin.x + shape.width(),
+          y1: origin.y + shape.height(),
+        }),
+      ];
+      for (const tag of this.getPriceAxisTagHitPieces())
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, tag));
       const cuts = [
-        ...this.tradeLabels.flatMap((label) => label.pieces.map((piece) => ({ lineId: label.lineId, ...piece }))),
+        ...this.getPaintedTradeLabels().flatMap((label) =>
+          label.pieces.map((piece) => ({ lineId: label.lineId, ...piece })),
+        ),
         ...this.getTradeLabelHitGeometry().targets,
       ];
       for (const slot of cuts) {
         if (slot.lineId === ownerLineId) continue;
-        const cut = {
-          x0: slot.x0 - originX,
-          y0: slot.y0 - originY,
-          x1: slot.x1 - originX,
-          y1: slot.y1 - originY,
-        };
-        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, cut));
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, slot));
       }
+      context.save();
+      context.translate(-origin.x, -origin.y);
       context.beginPath();
       for (const piece of pieces) context.rect(piece.x0, piece.y0, piece.x1 - piece.x0, piece.y1 - piece.y0);
       context.closePath();
       context.fillStrokeShape(shape);
+      context.restore();
     });
   }
 
@@ -1116,8 +1119,8 @@ export class PriceLineManager {
    * their lines and overlap, so the label drawn on top owns its whole drawn box: a control
    * keeps the part of its own box no label drawn above it covers. Its invisible 44 px reach
    * never enters another label's box, and splits halfway with neighbouring reaches. Read at
-   * hit-draw time, so a hover or selection promotion and the fast path apply at once. A label
-   * outside the slots (floating, dragged) draws above them and keeps its whole target.
+   * hit-draw time, so a hover or selection promotion and the fast path apply at once. Floating
+   * and dragged labels keep their reach only outside other labels' painted pieces (TEAL-328).
    */
   private clipTouchTargetToLabelSlot(target: Konva.Rect, lineId: string, control: 'drag' | number): void {
     const controlKey = tradeLabelControlKey(lineId, control);
@@ -1125,39 +1128,75 @@ export class PriceLineManager {
       const width = shape.width();
       const height = shape.height();
       const half = height / 2;
-      let pieces: HitPiece[] = [{ x0: 0, y0: 0, x1: width, y1: height }];
-      const label = this.tradeLabels.find((candidate) => candidate.lineId === lineId);
+      const origin = this.getPositionInManagerGroup(shape);
+      const box = snapHitPiece({ x0: origin.x, y0: origin.y, x1: origin.x + width, y1: origin.y + height });
+      const labels = this.getPaintedTradeLabels();
+      const label = labels.find((candidate) => candidate.lineId === lineId);
+      const slotted = this.tradeLabels.find((candidate) => candidate.lineId === lineId);
       const control = this.tradeLabelControls.find((candidate) => candidate.key === controlKey);
-      if (label && control) {
-        const origin = this.getPositionInManagerGroup(shape);
-        const local = (box: HitPiece): HitPiece => ({
-          x0: box.x0 - origin.x,
-          y0: box.y0 - origin.y,
-          x1: box.x1 - origin.x,
-          y1: box.y1 - origin.y,
-        });
+      let extent: HitPiece[] = [box];
+      if (slotted && control) {
         const reach = this.getTradeLabelHitGeometry().reach.get(control.key) ?? { up: half, down: half };
-        const ownZ = this.getTradeLineZIndex(lineId);
-        let extent: HitPiece[] =
-          reach.up + reach.down > 0 ? [{ x0: 0, y0: half - reach.up, x1: width, y1: half + reach.down }] : [];
-        let owned = label.pieces.flatMap((piece) => intersectHitPiece(pieces[0], local(piece)));
-        for (const other of this.tradeLabels) {
-          if (other.lineId === lineId) continue;
-          const above = this.getTradeLineZIndex(other.lineId) > ownZ;
-          for (const piece of other.pieces) {
-            const cut = local(piece);
-            extent = extent.flatMap((rest) => subtractHitPiece(rest, cut));
-            if (above) owned = owned.flatMap((rest) => subtractHitPiece(rest, cut));
-          }
-        }
-        // Its reach never enters its own drawn pieces twice; overlapping rects fill the same pixels.
-        pieces = [...extent, ...owned];
+        extent = reach.up + reach.down > 0 ? [{ ...box, y0: slotted.y - reach.up, y1: slotted.y + reach.down }] : [];
       }
+      const ownZ = this.getTradeLineZIndex(lineId);
+      let owned = label?.pieces.flatMap((piece) => intersectHitPiece(box, piece)) ?? [];
+      for (const other of labels) {
+        if (other.lineId === lineId) continue;
+        const above = this.getTradeLineZIndex(other.lineId) > ownZ;
+        for (const piece of other.pieces) {
+          extent = extent.flatMap((rest) => subtractHitPiece(rest, piece));
+          if (above) owned = owned.flatMap((rest) => subtractHitPiece(rest, piece));
+        }
+      }
+      let pieces = [...extent, ...owned];
+      // Axis tags own their pixels, including a docked neighbour's control overhang.
+      for (const tag of this.getPriceAxisTagHitPieces())
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, tag));
+      context.save();
+      context.translate(-origin.x, -origin.y);
       context.beginPath();
       for (const piece of pieces) context.rect(piece.x0, piece.y0, piece.x1 - piece.x0, piece.y1 - piece.y0);
       context.closePath();
       context.fillStrokeShape(shape);
+      context.restore();
     });
+  }
+
+  private getPaintedTradeLabels(): Array<{ lineId: string; pieces: HitPiece[] }> {
+    const labels: Array<{ lineId: string; pieces: HitPiece[] }> = [...this.tradeLabels];
+    for (const bound of this.labelBounds) {
+      if ((bound.type !== 'order' && bound.type !== 'position') || this.slottedTradeLabelIds.has(bound.lineId)) continue;
+      const group = this.cachedLineGroups.get(bound.lineId);
+      const refs = group?.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+      const pieces = [...(refs?.segmentRects ?? []), ...(refs?.buttonRects ?? [])]
+        .filter((rect) => rect.isVisible())
+        .map((rect) => {
+          const origin = this.getPositionInManagerGroup(rect);
+          return snapHitPiece({
+            x0: origin.x, y0: origin.y, x1: origin.x + rect.width(), y1: origin.y + rect.height(),
+          });
+        });
+      if (pieces.length) labels.push({ lineId: bound.lineId, pieces });
+    }
+    return labels;
+  }
+
+  private getPriceAxisTagHitPieces(): HitPiece[] {
+    const pieces: HitPiece[] = [];
+    for (const group of this.cachedLineGroups.values()) {
+      const rect = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
+      if (!rect?.isVisible()) continue;
+      const origin = this.getPositionInManagerGroup(rect);
+      pieces.push(snapHitPiece({
+        x0: origin.x, y0: origin.y, x1: origin.x + rect.width(), y1: origin.y + rect.height(),
+      }));
+    }
+    return pieces;
+  }
+
+  private isOnVisiblePriceAxisTag(x: number, y: number): boolean {
+    return this.getPriceAxisTagHitPieces().some((box) => x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1);
   }
 
   /** A node's offset from this manager's group, through every parent group it sits in. */
@@ -1244,6 +1283,9 @@ export class PriceLineManager {
   }
 
   private findTradingLineAtPoint(x: number, y: number, labelOnly = false): string | null {
+    // Konva floors DOM pointers when reading its 1x hit canvas.
+    x = Math.floor(x);
+    y = Math.floor(y);
     // The label drawn on top owns its whole box, as on the hit canvas (TEAL-272); a floating or
     // dragged label drawn above it takes its own targets. Hover and the menu pick the order a
     // press there acts on (TEAL-222). Half-open, as the hit canvas fills pixels.
@@ -1251,17 +1293,15 @@ export class PriceLineManager {
     // and hovering it brings that order's label on top.
     const tagLineId = this.findTradeLineAxisTagAt(x, y);
     if (tagLineId) return tagLineId;
+    if (this.isOnVisiblePriceAxisTag(x, y)) return null;
     let topBox: { lineId: string; zIndex: number } | null = null;
-    for (const label of this.tradeLabels) {
+    for (const label of this.getPaintedTradeLabels()) {
       if (!label.pieces.some((box) => x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1)) continue;
       const zIndex = this.getTradeLineZIndex(label.lineId);
       if (!topBox || zIndex > topBox.zIndex) topBox = { lineId: label.lineId, zIndex };
     }
-    if (topBox) {
-      const above = this.findUnslottedTradeLabelTargetAt(x, y, labelOnly);
-      return above && above.zIndex > topBox.zIndex ? above.lineId : topBox.lineId;
-    }
-    if (labelOnly) return this.findUnslottedTradeLabelTargetAt(x, y, true)?.lineId ?? null;
+    if (topBox) return topBox.lineId;
+    if (labelOnly) return null;
     // Off every label: a control's reach owns its slot, where every other line's band yields to it.
     const slots = this.getTradeLabelHitGeometry().targets.filter(
       (candidate) => x >= candidate.x0 && x < candidate.x1 && y >= candidate.y0 && y < candidate.y1,
@@ -1345,8 +1385,8 @@ export class PriceLineManager {
     if (bound.draggable && segmentsWidth > 0) {
       targets.push({
         key: tradeLabelControlKey(bound.lineId, 'drag'),
-        left: chartLabelX - CONTROL_HIT_X_OVERHANG,
-        right: chartLabelX + segmentsWidth + CONTROL_HIT_X_OVERHANG,
+        left: Math.round(chartLabelX - CONTROL_HIT_X_OVERHANG),
+        right: Math.round(chartLabelX + segmentsWidth + CONTROL_HIT_X_OVERHANG),
         half: TOUCH_TARGET_HEIGHT / 2,
       });
     }
@@ -1355,12 +1395,12 @@ export class PriceLineManager {
       const key = tradeLabelControlKey(bound.lineId, index);
       if (type === 'tp' || type === 'sl') {
         const half = getTradeLineLabelHeight(bound.chartLabel) / 2;
-        targets.push({ key, left: placement.x, right: placement.x + placement.width, half });
+        targets.push({ key, left: Math.round(placement.x), right: Math.round(placement.x + placement.width), half });
       } else if (type === 'cancel' || type === 'close' || type === 'reverse') {
         targets.push({
           key,
-          left: placement.x - CONTROL_HIT_X_OVERHANG,
-          right: placement.x + placement.width + CONTROL_HIT_X_OVERHANG,
+          left: Math.round(placement.x - CONTROL_HIT_X_OVERHANG),
+          right: Math.round(placement.x + placement.width + CONTROL_HIT_X_OVERHANG),
           half: TOUCH_TARGET_HEIGHT / 2,
         });
       }
@@ -1377,7 +1417,10 @@ export class PriceLineManager {
       const rect = (group?.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
       if (!group || !rect) continue;
       const origin = this.getPositionInManagerGroup(rect);
-      if (x < origin.x || x >= origin.x + rect.width() || y < origin.y || y >= origin.y + rect.height()) continue;
+      const box = snapHitPiece({
+        x0: origin.x, y0: origin.y, x1: origin.x + rect.width(), y1: origin.y + rect.height(),
+      });
+      if (x < box.x0 || x >= box.x1 || y < box.y0 || y >= box.y1) continue;
       const zIndex = group.zIndex();
       if (!top || zIndex > top.zIndex) top = { lineId: bound.lineId, zIndex };
     }
@@ -1387,13 +1430,11 @@ export class PriceLineManager {
 
   /**
    * The topmost label outside the slots (floating, or a dragged or held order) with a hit target under the point.
-   * Such labels draw above the slotted ones and their targets are whole, so on the hit canvas they
-   * take the press wherever they reach.
+   * Painted boxes are resolved first; only invisible reach outside every label remains here.
    */
   private findUnslottedTradeLabelTargetAt(
     x: number,
     y: number,
-    paintedOnly = false,
   ): { lineId: string; zIndex: number } | null {
     const priceAxisLabelX = this.options.width - this.options.margins.right;
     let topmost: { lineId: string; zIndex: number } | null = null;
@@ -1402,20 +1443,12 @@ export class PriceLineManager {
       if (this.slottedTradeLabelIds.has(bound.lineId)) continue;
       const group = this.cachedLineGroups.get(bound.lineId);
       if (!group) continue;
-      let hit: boolean;
-      if (paintedOnly) {
-        const refs = group.getAttr('contentRefs') as CachedLineContentRefs | undefined;
-        hit = [...(refs?.segmentRects ?? []), ...(refs?.buttonRects ?? [])].some((rect) => {
-          const origin = this.getPositionInManagerGroup(rect);
-          return x >= origin.x && x < origin.x + rect.width() && y >= origin.y && y < origin.y + rect.height();
-        });
-      } else {
-        const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
-        const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
-        hit = this.resolveTradeLabelTargets(bound, layout).some(
-          (target) => x >= target.left && x < target.right && y >= centre - target.half && y < centre + target.half,
-        );
-      }
+      const centre = (group.getAttr('lineY') as number | undefined) ?? this.options.priceToY(bound.price);
+      const layout = this.resolveTradingLineChartLabelLayout(bound, priceAxisLabelX);
+      const hit = this.resolveTradeLabelTargets(bound, layout).some(
+        (target) => x >= target.left && x < target.right &&
+          y >= Math.round(centre - target.half) && y < Math.round(centre + target.half),
+      );
       if (hit && (!topmost || group.zIndex() > topmost.zIndex)) {
         topmost = { lineId: bound.lineId, zIndex: group.zIndex() };
       }
@@ -1721,6 +1754,19 @@ export class PriceLineManager {
     for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
     if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
     rect.listening(true);
+    rect.hitFunc((context, shape) => {
+      const origin = this.getPositionInManagerGroup(shape);
+      const box = snapHitPiece({
+        x0: origin.x, y0: origin.y, x1: origin.x + shape.width(), y1: origin.y + shape.height(),
+      });
+      context.save();
+      context.translate(-origin.x, -origin.y);
+      context.beginPath();
+      context.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+      context.closePath();
+      context.fillShape(shape);
+      context.restore();
+    });
     rect.setAttr('tealchartCursor', 'pointer');
     rect.on('mousedown touchstart', (event) => {
       if (isSecondaryMousePress(event.evt)) return;

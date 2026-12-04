@@ -1974,8 +1974,14 @@ back as a direct child of a plain `GestureDetector`.
   menu ask the same questions first (`findTradingLineAtPoint`: a trade line's axis tag, then the topmost painted
   piece, then the reaches), so they pick the order a press there acts on (TEAL-222). Every slotted label's pieces and
   reaches are cut out of other lines' full-width hover rows and TP/SL drag bands, and line strokes do not listen. A
-  label outside the slots (floating, or a dragged or held order) draws above them with whole targets
-  (`findUnslottedTradeLabelTargetAt`). Test clicks through a real hit canvas (`@napi-rs/canvas`). Native: rows are in
+  label outside the slots (floating, or a dragged or held order) owns its painted pieces in draw order, while its
+  invisible reach yields every other painted label (TEAL-328). `getPaintedTradeLabels` reads those labels' retained
+  rectangles for both clipped hits and the picker; `findUnslottedTradeLabelTargetAt` handles only reach off all paint.
+  Web hit pieces, control edges and axis tags snap in chart coordinates before
+  cancelling fractional node/group translations (TEAL-227); passive bands must snap too, or Konva can search
+  neighbouring pixels for another order. Exact pickers floor pointers like Konva's 1x hit canvas.
+  Visible axis-tag rectangles are cut out of controls too, so docked overhang cannot cancel a tag's neighbour.
+  Test clicks through a real hit canvas (`@napi-rs/canvas`). Native: rows are in
   draw order, and `findNativeTradeLineRowIndex` gives a touch inside a drawn label to the last row drawn there; only in
   the slop around the boxes does the nearest centre win (AGT-162). The drag and action-zone lookups take only the
   owner's zones, so a position drawn over an order refuses the order's drag. **A covered order stays reachable**, at
