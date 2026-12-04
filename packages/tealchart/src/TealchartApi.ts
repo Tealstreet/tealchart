@@ -1010,7 +1010,8 @@ export class TealchartApi {
     // Stable references for snapshot callbacks.
     const orderLines = this._orderLines;
     const onOrderPriceChanged = () => this._onOrderPriceChanged;
-    // Debounce notifyChange to batch multiple setter calls (e.g., during initial line setup)
+    // Account risk refreshes reapply all setters; unchanged visuals need no frame.
+    // Same-price callbacks still acknowledge external snapshots below.
     const notifyChange = () => {
       this._notifyLinesChanged();
     };
@@ -1044,8 +1045,10 @@ export class TealchartApi {
 
       // Price
       setPrice(p: number) {
-        data.price = p;
-        notifyChange();
+        if (!Object.is(data.price, p)) {
+          data.price = p;
+          notifyChange();
+        }
         // Notify when price is set externally (for clearing pending drag state)
         onOrderPriceChanged()?.(data.orderId ?? id, p);
         return this;
@@ -1055,12 +1058,14 @@ export class TealchartApi {
       },
 
       setOrderId(orderId: string) {
+        if (Object.is(data.orderId, orderId)) return this;
         data.orderId = orderId;
         notifyChange();
         return this;
       },
 
       setCancelAsSubmit(enabled: boolean) {
+        if (Object.is(data.cancelAsSubmit, enabled)) return this;
         data.cancelAsSubmit = enabled;
         notifyChange();
         return this;
@@ -1068,6 +1073,7 @@ export class TealchartApi {
 
       // Text and quantity
       setQuantity(q: string) {
+        if (Object.is(data.quantity, q)) return this;
         data.quantity = q;
         notifyChange();
         return this;
@@ -1076,6 +1082,7 @@ export class TealchartApi {
         return data.quantity;
       },
       setText(t: string) {
+        if (Object.is(data.text, t)) return this;
         data.text = t;
         notifyChange();
         return this;
@@ -1086,6 +1093,7 @@ export class TealchartApi {
 
       // Line styling
       setLineColor(color: string) {
+        if (data.lineColor === color) return this;
         retargetOrderLineColor(data, color);
         notifyChange();
         return this;
@@ -1094,6 +1102,7 @@ export class TealchartApi {
         return data.lineColor;
       },
       setLineStyle(style: number) {
+        if (Object.is(data.lineStyle, style)) return this;
         data.lineStyle = style;
         notifyChange();
         return this;
@@ -1102,6 +1111,7 @@ export class TealchartApi {
         return data.lineStyle;
       },
       setLineWidth(width: number) {
+        if (Object.is(data.lineWidth, width)) return this;
         data.lineWidth = width;
         notifyChange();
         return this;
@@ -1110,6 +1120,7 @@ export class TealchartApi {
         return data.lineWidth;
       },
       setLineLength(length: number, unit: OrderLineLengthUnit = 'percentage') {
+        if (Object.is(data.lineLength, length) && data.lineLengthUnit === unit) return this;
         data.lineLength = length;
         data.lineLengthUnit = unit;
         notifyChange();
@@ -1122,6 +1133,7 @@ export class TealchartApi {
         return data.lineLengthUnit;
       },
       setExtendLeft(extend: boolean) {
+        if (Object.is(data.extendLeft, extend)) return this;
         data.extendLeft = extend;
         notifyChange();
         return this;
@@ -1132,6 +1144,7 @@ export class TealchartApi {
 
       // Body styling
       setBodyBackgroundColor(color: string) {
+        if (Object.is(data.bodyBackgroundColor, color)) return this;
         data.bodyBackgroundColor = color;
         notifyChange();
         return this;
@@ -1140,6 +1153,7 @@ export class TealchartApi {
         return data.bodyBackgroundColor;
       },
       setBodyTextColor(color: string) {
+        if (Object.is(data.bodyTextColor, color)) return this;
         data.bodyTextColor = color;
         notifyChange();
         return this;
@@ -1148,6 +1162,7 @@ export class TealchartApi {
         return data.bodyTextColor;
       },
       setBodyBorderColor(color: string) {
+        if (Object.is(data.bodyBorderColor, color)) return this;
         data.bodyBorderColor = color;
         notifyChange();
         return this;
@@ -1157,6 +1172,7 @@ export class TealchartApi {
       },
 
       setBodyFont(font: string) {
+        if (Object.is(data.bodyFont, font)) return this;
         data.bodyFont = font;
         notifyChange();
         return this;
@@ -1165,6 +1181,7 @@ export class TealchartApi {
         return data.bodyFont;
       },
       setQuantityFont(font: string) {
+        if (Object.is(data.quantityFont, font)) return this;
         data.quantityFont = font;
         notifyChange();
         return this;
@@ -1175,6 +1192,7 @@ export class TealchartApi {
 
       // Quantity styling
       setQuantityBackgroundColor(color: string) {
+        if (Object.is(data.quantityBackgroundColor, color)) return this;
         data.quantityBackgroundColor = color;
         notifyChange();
         return this;
@@ -1183,6 +1201,7 @@ export class TealchartApi {
         return data.quantityBackgroundColor;
       },
       setQuantityTextColor(color: string) {
+        if (Object.is(data.quantityTextColor, color)) return this;
         data.quantityTextColor = color;
         notifyChange();
         return this;
@@ -1191,6 +1210,7 @@ export class TealchartApi {
         return data.quantityTextColor;
       },
       setQuantityBorderColor(color: string) {
+        if (Object.is(data.quantityBorderColor, color)) return this;
         data.quantityBorderColor = color;
         notifyChange();
         return this;
@@ -1201,6 +1221,7 @@ export class TealchartApi {
 
       // Cancel button styling
       setCancelButtonBackgroundColor(color: string) {
+        if (Object.is(data.cancelButtonBackgroundColor, color)) return this;
         data.cancelButtonBackgroundColor = color;
         notifyChange();
         return this;
@@ -1209,6 +1230,7 @@ export class TealchartApi {
         return data.cancelButtonBackgroundColor;
       },
       setCancelButtonIconColor(color: string) {
+        if (Object.is(data.cancelButtonIconColor, color)) return this;
         data.cancelButtonIconColor = color;
         notifyChange();
         return this;
@@ -1217,6 +1239,7 @@ export class TealchartApi {
         return data.cancelButtonIconColor;
       },
       setCancelButtonBorderColor(color: string) {
+        if (Object.is(data.cancelButtonBorderColor, color)) return this;
         data.cancelButtonBorderColor = color;
         notifyChange();
         return this;
@@ -1227,6 +1250,7 @@ export class TealchartApi {
 
       // Tooltips
       setTooltip(tooltip: string) {
+        if (Object.is(data.tooltip, tooltip)) return this;
         data.tooltip = tooltip;
         notifyChange();
         return this;
@@ -1235,6 +1259,7 @@ export class TealchartApi {
         return data.tooltip;
       },
       setCancelTooltip(tooltip: string) {
+        if (Object.is(data.cancelTooltip, tooltip)) return this;
         data.cancelTooltip = tooltip;
         notifyChange();
         return this;
@@ -1243,6 +1268,7 @@ export class TealchartApi {
         return data.cancelTooltip;
       },
       setModifyTooltip(tooltip: string) {
+        if (Object.is(data.modifyTooltip, tooltip)) return this;
         data.modifyTooltip = tooltip;
         notifyChange();
         return this;
@@ -1253,6 +1279,7 @@ export class TealchartApi {
 
       // State
       setEditable(e: boolean) {
+        if (Object.is(data.editable, e)) return this;
         data.editable = e;
         notifyChange();
         return this;
@@ -1261,6 +1288,7 @@ export class TealchartApi {
         return data.editable;
       },
       setCancellable(c: boolean) {
+        if (Object.is(data.cancellable, c)) return this;
         data.cancellable = c;
         notifyChange();
         return this;
@@ -1299,11 +1327,13 @@ export class TealchartApi {
 
       // TEALSTREET: Compact display for mobile
       setTextShort(text: string) {
+        if (Object.is(data.textShort, text)) return this;
         data.textShort = text;
         notifyChange();
         return this;
       },
       setQuantityShort(quantity: string) {
+        if (Object.is(data.quantityShort, quantity)) return this;
         data.quantityShort = quantity;
         notifyChange();
         return this;
@@ -1311,22 +1341,44 @@ export class TealchartApi {
 
       // TEALSTREET: Bracket TP/SL controls
       setBrackets(brackets: BracketConfig | null) {
-        data.brackets = brackets;
+        const previous = data.brackets;
+        if (previous === null && brackets === null) return this;
+        if (
+          previous &&
+          brackets &&
+          Object.is(previous.takeProfit, brackets.takeProfit) &&
+          Object.is(previous.stopLoss, brackets.stopLoss) &&
+          previous.takeProfitColor === brackets.takeProfitColor &&
+          previous.takeProfitTextColor === brackets.takeProfitTextColor &&
+          previous.stopLossColor === brackets.stopLossColor &&
+          previous.stopLossTextColor === brackets.stopLossTextColor
+        )
+          return this;
+        data.brackets = brackets ? { ...brackets } : null;
         notifyChange();
         return this;
       },
       setPartialEnabled(enabled: boolean) {
+        if (Object.is(data.partialEnabled, enabled)) return this;
         data.partialEnabled = enabled;
         notifyChange();
         return this;
       },
       setBracketsEditable(editable: boolean) {
+        if (Object.is(data.bracketsEditable, editable)) return this;
         data.bracketsEditable = editable;
         notifyChange();
         return this;
       },
       setPartialPercents(percents: number[]) {
-        data.partialPercents = percents;
+        const previous = data.partialPercents;
+        if (
+          previous &&
+          previous.length === percents.length &&
+          previous.every((value, index) => Object.is(value, percents[index]))
+        )
+          return this;
+        data.partialPercents = [...percents];
         notifyChange();
         return this;
       },
@@ -1369,6 +1421,15 @@ export class TealchartApi {
 
       // TEALSTREET: Context menu (right-click / long-press)
       setContextMenuItems(items: readonly OrderLineContextMenuItem[]) {
+        const previous = data.contextMenuItems ?? [];
+        if (
+          previous.length === items.length &&
+          previous.every(
+            (item, index) =>
+              item.id === items[index].id && item.text === items[index].text && item.enabled === items[index].enabled,
+          )
+        )
+          return this;
         // Frozen copies, so a host mutating its array or items cannot change an open menu's rows.
         data.contextMenuItems = items.map((item) => Object.freeze({ ...item }));
         notifyChange();
