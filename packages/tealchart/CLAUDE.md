@@ -1975,7 +1975,7 @@ back as a direct child of a plain `GestureDetector`.
   piece, then the reaches), so they pick the order a press there acts on (TEAL-222). Every slotted label's pieces and
   reaches are cut out of other lines' full-width hover rows and TP/SL drag bands, and line strokes do not listen. A
   label outside the slots (floating, or a dragged or held order) draws above them with whole targets
-  (`findUnslottedTradeLabelTargetAt`). Web hit pieces and control edges snap in chart coordinates before
+  (`findUnslottedTradeLabelTargetAt`). Web hit pieces, control edges and axis tags snap in chart coordinates before
   cancelling fractional node/group translations (TEAL-227); passive bands must snap too, or Konva can search
   neighbouring pixels for another order. Exact pickers floor pointers like Konva's 1x hit canvas.
   Test clicks through a real hit canvas (`@napi-rs/canvas`). Native: rows are in

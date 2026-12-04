@@ -1797,18 +1797,21 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
   });
 
   it.each([
-    { count: 6, height: 600, spacing: 12, floating: false },
-    { count: 20, height: 300, spacing: 3, floating: false },
-    { count: 6, height: 600, spacing: 12, floating: true },
+    { count: 6, height: 600, spacing: 12, floating: false, docked: false },
+    { count: 20, height: 300, spacing: 3, floating: false, docked: false },
+    { count: 6, height: 600, spacing: 12, floating: true, docked: false },
+    { count: 6, height: 600, spacing: 12, floating: false, docked: true },
   ])(
-    'agrees on a fresh press across $count fractional orders in a $height px pane (floating: $floating)',
-    ({ count, height, spacing, floating }) => {
+    'agrees on a fresh press across $count fractional orders in a $height px pane (floating: $floating, docked: $docked)',
+    ({ count, height, spacing, floating, docked }) => {
       const { manager, groups, render, dispose, stage } = harness(height);
       const picker = manager as unknown as { findTradingLineAtPoint: (x: number, y: number) => string | null };
       try {
         let retainedGroup: Konva.Group | undefined;
         for (const [fraction, pointerOffset] of [
           [0.3, 0],
+          [0.49, 0],
+          [0.54, 0.4],
           [0.9, 0.4],
           [1.3, -0.4],
         ]) {
@@ -1816,7 +1819,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
             Array.from({ length: count }, (_, index) =>
               order(`order-${index}`, 100 + index * spacing + fraction, {
                 draggable: true,
-                lineLength: floating && index === 2 ? 60 : 97 - (index % 3) * 0.7,
+                lineLength: docked ? 0 : floating && index === 2 ? 60 : 97 - (index % 3) * 0.7,
                 floatingLabel: floating && index === 2,
               }),
             ),
@@ -1828,7 +1831,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
           let menuPoints = 0;
           // Never hover/promote first; later renders exercise fractional retained-group offsets.
           for (let y = 70; y <= 130 + (count - 1) * spacing; y += 1) {
-            for (let x = 1; x <= 360; x += 1) {
+            for (let x = docked ? 600 : 1; x <= (docked ? 799 : 360); x += 1) {
               const point = { x: x + pointerOffset, y: y + pointerOffset };
               const shape = stage.getIntersection(point);
               if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;

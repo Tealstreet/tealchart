@@ -383,7 +383,7 @@ interface HitPiece {
   y1: number;
 }
 
-/** Snap in chart space before subtracting fractional node/group offsets (TEAL-227). */
+/** Snap in chart space before cancelling fractional node/group translations (TEAL-227). */
 function snapHitPiece(piece: HitPiece): HitPiece {
   return { x0: Math.round(piece.x0), y0: Math.round(piece.y0), x1: Math.round(piece.x1), y1: Math.round(piece.y1) };
 }
@@ -1096,12 +1096,10 @@ export class PriceLineManager {
         if (!rect?.isVisible()) continue;
         const tagOrigin = this.getPositionInManagerGroup(rect);
         pieces = pieces.flatMap((piece) =>
-          subtractHitPiece(piece, {
-            x0: tagOrigin.x,
-            x1: tagOrigin.x + rect.width(),
-            y0: tagOrigin.y,
-            y1: tagOrigin.y + rect.height(),
-          }),
+          subtractHitPiece(piece, snapHitPiece({
+            x0: tagOrigin.x, x1: tagOrigin.x + rect.width(),
+            y0: tagOrigin.y, y1: tagOrigin.y + rect.height(),
+          })),
         );
       }
       const cuts = [
@@ -1388,7 +1386,10 @@ export class PriceLineManager {
       const rect = (group?.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
       if (!group || !rect) continue;
       const origin = this.getPositionInManagerGroup(rect);
-      if (x < origin.x || x >= origin.x + rect.width() || y < origin.y || y >= origin.y + rect.height()) continue;
+      const box = snapHitPiece({
+        x0: origin.x, y0: origin.y, x1: origin.x + rect.width(), y1: origin.y + rect.height(),
+      });
+      if (x < box.x0 || x >= box.x1 || y < box.y0 || y >= box.y1) continue;
       const zIndex = group.zIndex();
       if (!top || zIndex > top.zIndex) top = { lineId: bound.lineId, zIndex };
     }
@@ -1742,6 +1743,19 @@ export class PriceLineManager {
     for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
     if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
     rect.listening(true);
+    rect.hitFunc((context, shape) => {
+      const origin = this.getPositionInManagerGroup(shape);
+      const box = snapHitPiece({
+        x0: origin.x, y0: origin.y, x1: origin.x + shape.width(), y1: origin.y + shape.height(),
+      });
+      context.save();
+      context.translate(-origin.x, -origin.y);
+      context.beginPath();
+      context.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+      context.closePath();
+      context.fillShape(shape);
+      context.restore();
+    });
     rect.setAttr('tealchartCursor', 'pointer');
     rect.on('mousedown touchstart', (event) => {
       if (isSecondaryMousePress(event.evt)) return;
