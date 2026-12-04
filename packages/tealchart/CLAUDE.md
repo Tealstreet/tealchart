@@ -1994,10 +1994,11 @@ back as a direct child of a plain `GestureDetector`.
   nor hit. A drawn trade tag is hit by its painted box, at the tag's own height, never the label band
   (`findNativeTradeAxisTagAt`): packed tags abut, and an 18 pt band selected the neighbour. A tap on one selects its
   order, a TP/SL tag's its owner. A drawn tag owns its pixels: the order-drag and action-zone lookups yield there,
-  so a TP/SL line's band reaching onto the axis neither takes a tap nor starts a drag. A liquidation tag consumes
+  so a TP/SL line's band reaching onto the axis never takes another tag's touch. A liquidation tag consumes
   its tap without selecting a neighbour. An editable TP/SL's own tag starts only that exact bracket's
-  drag when exactly one zone matches; ambiguous matches are refused. Liquidation, order, position and overflow
-  tags never route a drag to a line underneath (TEAL-297).
+  drag when exactly one zone matches; ambiguous matches are refused. An order tag can start its own unique editable order handle, including standalone reduce-only
+  TP/SL closing orders (TEAL-296); it never chooses a handle by screen proximity. Attached
+  bracket, liquidation, position and overflow tags never move an underlying order (TEAL-297).
   Liquidation-only overflow uses the axis lane with neutral colours when no order/position tag can supply geometry. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
   overlay), and picking an order, or a TP/SL of one, selects that order. A tap on any of them waits while the layout
   settles. Native rows still span the gap before the TP/SL chips; the top label's controls take it.

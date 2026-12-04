@@ -1695,6 +1695,43 @@ describe('native gesture activation', () => {
     expect(pinchActive.value).toBe(false);
   });
 
+  it('drags a displaced standalone TP axis tag through its owner lease', () => {
+    const viewport = sharedViewport(viewportValue);
+    const price = (viewportValue.priceMin + viewportValue.priceMax) / 2;
+    const beginOrderMove = vi.fn();
+    const commitOrderMove = vi.fn();
+    const orderDragState = createOrderDragState();
+    const gesture = createNativeOrderDragGesture({
+      beginOrderMove,
+      commitOrderMove,
+      frame,
+      orderDragState,
+      orderDragZones: shared([
+        { objectId: 'tp', price, x1: 40, x2: 120 },
+        { objectId: 'neighbor', price, x1: 40, x2: 120 },
+      ]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([]),
+      tradeLabelLayout: shared({
+        axisTags: [{ id: 'order:tp', centerY: 88, height: 18, trade: true }],
+        staticPriceScale: null,
+      }),
+    }) as any;
+    const touch = { x: frame.priceAxisRight - 5, y: 88 };
+    const accepted = mockStateManager();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, accepted);
+    expect(accepted.failed).toBe(false);
+    expect(beginOrderMove).not.toHaveBeenCalled();
+    gesture.handlers.onStart(touch);
+    gesture.handlers.onUpdate({ translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(beginOrderMove).toHaveBeenCalledWith('tp', expect.any(Object));
+    expect(commitOrderMove).toHaveBeenCalledWith('tp', expect.any(Number), expect.objectContaining({ sequence: 1 }));
+    expect(commitOrderMove.mock.calls[0][1]).toBeLessThan(price);
+  });
+
   it('does not commit an order move from touch-down without pan activation', () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
