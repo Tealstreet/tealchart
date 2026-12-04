@@ -178,11 +178,8 @@ it('opens nothing for a line whose menu was taken away, and closes an open menu 
   expect(screen.queryByRole('button', { name: 'Chase this order' })).toBeNull();
 });
 
-// TEAL-41 live bug: "long-pressing a limit on the mobile chart does nothing". The menu
-// opened only on the label box; a long-press on the line itself, where a finger lands,
-// was ignored. Built the way NX's OrderLineManager builds a line, driven through the real
-// hit-test and handlers rather than the captured callback.
-it('opens the menu for a long-press on the line itself, as well as its label', async () => {
+// TEAL-318: exercise the real host, gesture and menu with the rendered row geometry.
+it('opens on the label while a bare-line hold leaves the order alone', async () => {
   const ref = React.createRef<SkiaTealchartHandle>();
   const onOrderLineContextMenuOpen = vi.fn();
   render(
@@ -218,7 +215,7 @@ it('opens the menu for a long-press on the line itself, as well as its label', a
   const label = input.tradeLineRows.value.find((row) => row.contextMenu)!;
   expect(label.contextMenuX1).toBeLessThan(label.x1!);
   const y = sharedPriceToNativeLineY(label.price, input.sharedViewport, input.frame!);
-  const longPress = (x: number) => {
+  const longPress = (x: number, hitY = y) => {
     const manager = {
       failed: false,
       fail() {
@@ -226,9 +223,9 @@ it('opens the menu for a long-press on the line itself, as well as its label', a
       },
     };
     const handlers = captured.gesture!.handlers;
-    handlers.onTouchesDown({ changedTouches: [{ x, y }], allTouches: [{ x, y }] }, manager);
+    handlers.onTouchesDown({ changedTouches: [{ x, y: hitY }], allTouches: [{ x, y: hitY }] }, manager);
     // The hold reaches its threshold (onStart) with the finger still down: the open is heard then.
-    if (!manager.failed) act(() => handlers.onStart({ x, y }));
+    if (!manager.failed) act(() => handlers.onStart({ x, y: hitY }));
     const heardBeforeLift = onOrderLineContextMenuOpen.mock.calls.length;
     handlers.onFinalize();
     expect(onOrderLineContextMenuOpen.mock.calls.length).toBe(heardBeforeLift);
@@ -236,30 +233,26 @@ it('opens the menu for a long-press on the line itself, as well as its label', a
   };
 
   // Off the line: no menu, and nothing for the host to buzz about.
-  expect(longPress(label.contextMenuX2! + 8)).toBe(false);
+  expect(longPress(input.frame!.priceAxisRight + 8)).toBe(false);
   expect(onOrderLineContextMenuOpen).not.toHaveBeenCalled();
 
-  // The dashes left of the label, finger still down: the menu is open and the host has heard it once.
+  // Neither side of the chip opens order actions or notifies the host.
   const dashX = (label.contextMenuX1! + label.x1!) / 2;
-  captured.gesture!.handlers.onTouchesDown(
-    { changedTouches: [{ x: dashX, y }], allTouches: [{ x: dashX, y }] },
-    { fail() {} },
-  );
-  act(() => captured.gesture!.handlers.onStart({ x: dashX, y }));
-  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('button', { name: 'Chase this order' })).toBeTruthy();
-  captured.gesture!.handlers.onFinalize();
+  expect(longPress(dashX)).toBe(false);
+  expect(longPress(label.x2! + 8)).toBe(false);
+  expect(onOrderLineContextMenuOpen).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Chase this order' })).toBeNull();
+
+  expect(longPress(label.x1! + 4)).toBe(true);
   const item = await screen.findByRole('button', { name: 'Chase this order' });
-  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
-  expect(onOrderLineContextMenuOpen).toHaveBeenCalledWith(label.objectId);
+  expect(onOrderLineContextMenuOpen).toHaveBeenCalledExactlyOnceWith(label.objectId);
   act(() => item.click());
   expect(onContextMenuItemClick).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'chase' }));
-  expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(1);
 
-  // The label body still does, and each open is heard once.
-  expect(longPress(label.x1! + 4)).toBe(true);
-  expect(await screen.findByRole('button', { name: 'Chase this order' })).toBeTruthy();
+  const tag = input.tradeLabelLayout!.value.axisTags.find((entry) => entry.id === `order:${label.objectId}`)!;
+  expect(longPress(input.frame!.priceAxisHitLeft + 4, tag.centerY)).toBe(true);
   expect(onOrderLineContextMenuOpen).toHaveBeenCalledTimes(2);
+  act(() => screen.getByRole('button', { name: 'Chase this order' }).click());
 
   // A line whose menu went away during the hold opens nothing and is not heard.
   act(() => void line.setContextMenuItems([]));
@@ -304,7 +297,7 @@ it('opens the menu from a drifting hold and from a double-tap, each heard once',
   const input = captured.input!;
   const label = input.tradeLineRows.value.find((row) => row.contextMenu)!;
   const y = sharedPriceToNativeLineY(label.price, input.sharedViewport, input.frame!);
-  const x = (label.contextMenuX1! + label.x1!) / 2;
+  const x = label.x1! + 4;
   const manager = () => ({
     failed: false,
     fail() {

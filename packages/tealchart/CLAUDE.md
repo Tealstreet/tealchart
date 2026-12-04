@@ -1345,9 +1345,12 @@ orders, for Tealstreet - by setting items or an empty list. Web: right-click,
 claimed by `EventManager.onTradingLineContextMenu` before the chart menu, hit
 through `PriceLineManager.getOrderLineIdAtPoint`, shown by the keyboard-driven
 `ContextMenu`; a line without items still gets the chart menu. Native: a 500ms
-long-press anywhere on the line (`row.contextMenuX1..X2`, label included, as
-web's row hit rect) runs simultaneously with the order drag, which still starts
-at once. Only vertical drift past 10 pt (`NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL`,
+long-press on the painted order label or axis tag runs simultaneously with the
+order drag, which still starts at once. Bare-line holds and web right-clicks fall
+through to the chart (TEAL-318); drag targets are unchanged. Menu hits use existing
+label/tag geometry and painted overlap ownership, without control hit slop.
+Native double-tap retains the line span (`row.contextMenuX1..X2`). Only vertical
+drift past 10 pt (`NATIVE_ORDER_LINE_MENU_MAX_Y_TRAVEL`,
 UIKit's `allowableMovement`) fails it, with 24 pt sideways; the old 8 pt in any
 direction almost never held, so a hold read as a drag (TEAL-62). Opening it
 retires that touch's drag: the line snaps back and nothing can amend afterwards.
@@ -1363,8 +1366,7 @@ commits as before. A recognized double-tap retires the drag before it re-reads
 the line, so a line that moved or lost its menu mid-press cannot free the wobble
 once finalize drops the claim. A cancelled pan (`onEnd` with `success` false, as
 a second finger delivers) never commits an order or TP/SL move. The pane-maximize double-tap stands down on a menu line. Taps and drags still hit the label box only; a label, price
-tag or action button under the finger keeps the point. Only the label opening
-it was a live bug: a finger lands on the line, and nothing happened. It opens at
+tag or action button under the finger keeps the point. It opens at
 activation (`onStart`, 500ms, finger still down), never on release, and only
 then calls `SkiaTealchart`'s `onOrderLineContextMenuOpen`, once, for host
 feedback such as a haptic; a long-press on no menu line never calls it. A click

@@ -360,6 +360,7 @@ export function findNativeTradeLineRowIndex({
   sharedViewport,
   frame,
   tradeLabelHeight,
+  hitSlop = NATIVE_TRADE_LABEL_HIT_SLOP,
 }: {
   rows: readonly NativeTradeLineRow[];
   tradeLabelLayout?: NativeTradeLabelLayout;
@@ -368,6 +369,7 @@ export function findNativeTradeLineRowIndex({
   sharedViewport: NativeViewportSharedValues;
   frame: NativeChartFrame;
   tradeLabelHeight: number;
+  hitSlop?: number;
 }): number {
   'worklet';
   // Labels sit on their lines and overlap (TEAL-272), so a touch on a drawn label belongs to
@@ -402,7 +404,7 @@ export function findNativeTradeLineRowIndex({
           ) / 2
         : tradeLabelHeight / 2;
     if (Math.abs(y - centerY) <= halfHeight) return index;
-    if (Math.abs(y - centerY) <= halfHeight + NATIVE_TRADE_LABEL_HIT_SLOP) {
+    if (Math.abs(y - centerY) <= halfHeight + hitSlop) {
       const distance = Math.abs(y - centerY);
       if (distance < bestDistance) {
         best = index;
