@@ -2,7 +2,7 @@ import type { SkiaTealchartHandle } from '../SkiaTealchart';
 import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
 import type { NativeChartCanvasProps } from './render/NativeChartCanvasLayers';
 
-import React, { memo } from 'react';
+import React, { memo, Profiler } from 'react';
 
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -53,6 +53,7 @@ vi.mock('./TealscriptWebViewWorkerHost', () => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   canvas.renders = 0;
   canvas.props = null;
 });
@@ -180,3 +181,49 @@ it('moves a bracketed order without re-rendering the canvas while its TP/SL line
   expect(canvas.renders).toBeGreaterThan(rendersWithBrackets);
 });
 
+it('publishes a whole account price update in the existing line-change frame', async () => {
+  const ref = React.createRef<SkiaTealchartHandle>();
+  const onRender = vi.fn();
+  render(
+    <Profiler id="account-lines" onRender={onRender}>
+      <SkiaTealchart
+        ref={ref}
+        chartKey="teal-329-account-lines"
+        symbol="BTCUSDT"
+        interval="1"
+        width={800}
+        height={500}
+        hideLegend
+        showTopBar={false}
+        datafeed={feed()}
+      />
+    </Profiler>,
+  );
+  await waitFor(() => expect(canvas.props?.hasDataViewport).toBe(true));
+  const prices = Array.from({ length: 200 }, (_, index) => 59_900 + index);
+  const lines = await act(async () =>
+    Promise.all(prices.map((price) => ref.current!.activeChart().createOrderLine({ price, quantity: 1 }))),
+  );
+  await settle();
+  await waitFor(() => expect(scenePrices()).toEqual(prices));
+
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+  onRender.mockClear();
+  const canvasRenders = canvas.renders;
+
+  act(() => {
+    for (let pass = 1; pass <= 2; pass++) {
+      lines.forEach((line, index) => line.setPrice(prices[index] + pass));
+    }
+  });
+
+  expect(onRender).not.toHaveBeenCalled();
+  expect(frames).toHaveLength(1);
+  expect(scenePrices()).toEqual(prices);
+
+  act(() => frames.shift()!(0));
+  expect(onRender).toHaveBeenCalledOnce();
+  expect(scenePrices()).toEqual(prices.map((price) => price + 2));
+  expect(canvas.renders).toBe(canvasRenders);
+});

@@ -10,19 +10,42 @@ import type {
 import { describe, expect, it } from 'vitest';
 
 import {
+  createNativeInteractionGeometryPublisher,
   syncNativePriceAxisTagSources,
-  syncNativeTradeLineInteractionGeometry,
 } from './nativeInteractionSharedValues';
 
 function shared<T>(value: T): SharedValue<T> {
   return { value } as SharedValue<T>;
 }
 
+function fixture() {
+  const orderDragZones = shared<NativeOrderDragZone[]>([]);
+  const actionZones = shared<NativeTradeLineActionZone[]>([]);
+  const rows = shared<NativeTradeLineRow[]>([]);
+  return {
+    orderDragZones,
+    actionZones,
+    rows,
+    publisher: createNativeInteractionGeometryPublisher({ orderDragZones, actionZones, rows }),
+  };
+}
+
+function writeOnlyShared<T>() {
+  const writes: T[] = [];
+  const target = {
+    get value(): T {
+      throw new Error('Unexpected synchronous read from the UI runtime');
+    },
+    set value(value: T) {
+      writes.push(value);
+    },
+  } as SharedValue<T>;
+  return { target, writes };
+}
+
 describe('native interaction shared values', () => {
   it('syncs trade-line drag, action, and row shared values from geometries', () => {
-    const orderDragZones = shared<NativeOrderDragZone[]>([]);
-    const actionZones = shared<NativeTradeLineActionZone[]>([]);
-    const rows = shared<NativeTradeLineRow[]>([]);
+    const { orderDragZones, actionZones, rows, publisher } = fixture();
     const geometries = [
       {
         objectType: 'order',
@@ -64,12 +87,7 @@ describe('native interaction shared values', () => {
       },
     ] as NativeTradeLineGeometry[];
 
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones,
-      rows,
-      geometries,
-    });
+    publisher.syncGeometry(geometries);
 
     expect(orderDragZones.value).toEqual([{ objectId: 'order-1', price: 100, x1: 10, x2: 80 }]);
     expect(actionZones.value).toHaveLength(1);
@@ -82,9 +100,7 @@ describe('native interaction shared values', () => {
   });
 
   it('refreshes row hit boxes when layout x bounds change without a price change', () => {
-    const orderDragZones = shared<NativeOrderDragZone[]>([]);
-    const actionZones = shared<NativeTradeLineActionZone[]>([]);
-    const rows = shared<NativeTradeLineRow[]>([]);
+    const { rows, publisher } = fixture();
     const baseGeometry = {
       objectType: 'order',
       objectId: 'order-1',
@@ -98,15 +114,10 @@ describe('native interaction shared values', () => {
       actionZones: [],
     } as NativeTradeLineGeometry;
 
-    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [baseGeometry] });
+    publisher.syncGeometry([baseGeometry]);
     const firstRows = rows.value;
 
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones,
-      rows,
-      geometries: [{ ...baseGeometry, leftLineStartX: 24, labelX: 34, priceLabelX: 104 }],
-    });
+    publisher.syncGeometry([{ ...baseGeometry, leftLineStartX: 24, labelX: 34, priceLabelX: 104 }]);
 
     expect(rows.value).not.toBe(firstRows);
     expect(rows.value).toEqual([
@@ -118,9 +129,7 @@ describe('native interaction shared values', () => {
   // The long-press reads the flag on the UI thread; an equality that ignored it
   // left a line that just gained its menu unable to open it.
   it('refreshes rows when a line gains or loses its context menu', () => {
-    const orderDragZones = shared<NativeOrderDragZone[]>([]);
-    const actionZones = shared<NativeTradeLineActionZone[]>([]);
-    const rows = shared<NativeTradeLineRow[]>([]);
+    const { rows, publisher } = fixture();
     const baseGeometry = {
       objectType: 'order',
       objectId: 'order-1',
@@ -134,23 +143,16 @@ describe('native interaction shared values', () => {
       actionZones: [],
     } as NativeTradeLineGeometry;
 
-    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [baseGeometry] });
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones,
-      rows,
-      geometries: [{ ...baseGeometry, contextMenu: true }],
-    });
+    publisher.syncGeometry([baseGeometry]);
+    publisher.syncGeometry([{ ...baseGeometry, contextMenu: true }]);
     expect(rows.value[0].contextMenu).toBe(true);
 
-    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [baseGeometry] });
+    publisher.syncGeometry([baseGeometry]);
     expect(rows.value[0].contextMenu).toBeUndefined();
   });
 
   it("refreshes a menu line's long-press span when only the line's ends move", () => {
-    const orderDragZones = shared<NativeOrderDragZone[]>([]);
-    const actionZones = shared<NativeTradeLineActionZone[]>([]);
-    const rows = shared<NativeTradeLineRow[]>([]);
+    const { rows, publisher } = fixture();
     const geometry = {
       objectType: 'order',
       objectId: 'order-1',
@@ -166,28 +168,16 @@ describe('native interaction shared values', () => {
       contextMenu: true,
     } as NativeTradeLineGeometry;
 
-    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries: [geometry] });
+    publisher.syncGeometry([geometry]);
     // The left tool rail opening moves where the line starts; the label stays put.
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones,
-      rows,
-      geometries: [{ ...geometry, leftLineStartX: 15 }],
-    });
+    publisher.syncGeometry([{ ...geometry, leftLineStartX: 15 }]);
     expect(rows.value[0].contextMenuX1).toBe(15);
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones,
-      rows,
-      geometries: [{ ...geometry, leftLineStartX: 15, rightLineEndX: 84 }],
-    });
+    publisher.syncGeometry([{ ...geometry, leftLineStartX: 15, rightLineEndX: 84 }]);
     expect(rows.value[0].contextMenuX2).toBe(84);
   });
 
   it('refreshes action zones when bracket preview metadata changes', () => {
-    const orderDragZones = shared<NativeOrderDragZone[]>([]);
-    const actionZones = shared<NativeTradeLineActionZone[]>([]);
-    const rows = shared<NativeTradeLineRow[]>([]);
+    const { actionZones, publisher } = fixture();
     const actionZone = {
       objectType: 'position',
       objectId: 'position-1',
@@ -212,19 +202,14 @@ describe('native interaction shared values', () => {
       },
     ] as NativeTradeLineGeometry[];
 
-    syncNativeTradeLineInteractionGeometry({ orderDragZones, actionZones, rows, geometries });
+    publisher.syncGeometry(geometries);
     const firstZones = actionZones.value;
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones,
-      rows,
-      geometries: [
-        {
-          ...geometries[0],
-          actionZones: [{ ...actionZone, entryPrice: 101 }],
-        },
-      ] as NativeTradeLineGeometry[],
-    });
+    publisher.syncGeometry([
+      {
+        ...geometries[0],
+        actionZones: [{ ...actionZone, entryPrice: 101 }],
+      },
+    ] as NativeTradeLineGeometry[]);
 
     expect(actionZones.value).not.toBe(firstZones);
     expect(actionZones.value[0]?.entryPrice).toBe(101);
@@ -282,5 +267,108 @@ describe('native interaction shared values', () => {
 
     expect(target.value).not.toBe(syncedSources);
     expect(target.value[0].fixed).toBe(true);
+  });
+
+  it('publishes 200 lines without reading UI values or republishing identical frames', () => {
+    const drag = writeOnlyShared<NativeOrderDragZone[]>();
+    const actions = writeOnlyShared<NativeTradeLineActionZone[]>();
+    const rows = writeOnlyShared<NativeTradeLineRow[]>();
+    const publisher = createNativeInteractionGeometryPublisher({
+      orderDragZones: drag.target,
+      actionZones: actions.target,
+      rows: rows.target,
+    });
+    const geometries = Array.from({ length: 200 }, (_, index) => ({
+      objectType: 'order',
+      objectId: `order-${index}`,
+      price: 100 + index,
+      labelX: 20,
+      labelWidth: 60,
+      priceLabelX: 90,
+      priceLabelWidth: 50,
+      dragZone: { objectId: `order-${index}`, price: 100 + index, x1: 20, x2: 80 },
+      actionZones: [],
+    })) as NativeTradeLineGeometry[];
+    for (let frame = 0; frame < 120; frame++) {
+      publisher.syncGeometry(geometries.map((line) => ({ ...line })));
+    }
+    expect(drag.writes).toHaveLength(1);
+    expect(actions.writes).toHaveLength(1);
+    expect(rows.writes).toHaveLength(1);
+    expect(rows.writes[0]).toHaveLength(400);
+    publisher.syncGeometry([]);
+    publisher.syncGeometry([]);
+    expect(drag.writes).toEqual([expect.any(Array), []]);
+    expect(rows.writes).toEqual([expect.any(Array), []]);
+    expect(actions.writes).toEqual([[]]);
+  });
+
+  it('retains its action snapshot when the caller later mutates an input', () => {
+    const { actionZones, publisher } = fixture();
+    const action = {
+      objectType: 'position',
+      objectId: 'position-1',
+      actionType: 'tp',
+      price: 110,
+      entryPrice: 100,
+      partialEnabled: true,
+      positionNotional: 1000,
+      positionIsLong: true,
+      color: '#00a',
+      lineColor: '#00a',
+      x1: 82,
+      x2: 108,
+    } satisfies NativeTradeLineActionZone;
+    const geometry = {
+      objectType: 'position',
+      objectId: 'position-1',
+      price: 110,
+      actionZones: [action],
+    } as NativeTradeLineGeometry;
+    publisher.syncGeometry([geometry]);
+    action.entryPrice = 101;
+    expect(actionZones.value[0].entryPrice).toBe(100);
+    publisher.syncGeometry([geometry]);
+    expect(actionZones.value[0].entryPrice).toBe(101);
+  });
+
+  it('clears a previous owner when a new publisher receives the same targets', () => {
+    const targets = fixture();
+    targets.publisher.syncGeometry([
+      {
+        objectType: 'order',
+        objectId: 'old',
+        price: 100,
+        labelX: 20,
+        labelWidth: 60,
+        priceLabelX: 90,
+        priceLabelWidth: 50,
+        dragZone: { objectId: 'old', price: 100, x1: 20, x2: 80 },
+        actionZones: [],
+      },
+    ] as NativeTradeLineGeometry[]);
+    expect(targets.rows.value.length).toBeGreaterThan(0);
+    const next = createNativeInteractionGeometryPublisher(targets);
+    next.syncGeometry([]);
+    expect(targets.orderDragZones.value).toEqual([]);
+    expect(targets.actionZones.value).toEqual([]);
+    expect(targets.rows.value).toEqual([]);
+  });
+
+  it('restores committed tag sources after the live indicator tail publishes between commits', () => {
+    const target = shared<NativePriceAxisTagSource[]>([]);
+    const sources = [
+      {
+        sourceType: 'indicatorOutput',
+        tagId: 'indicator',
+        objectId: 'indicator',
+        price: 100,
+        height: 22,
+      },
+    ] satisfies NativePriceAxisTagSource[];
+    syncNativePriceAxisTagSources({ target, sources });
+    target.value = [{ ...sources[0], price: 101 }];
+    syncNativePriceAxisTagSources({ target, sources });
+    expect(target.value[0].price).toBe(100);
   });
 });
