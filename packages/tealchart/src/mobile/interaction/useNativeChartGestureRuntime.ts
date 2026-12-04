@@ -1,9 +1,7 @@
-import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { GestureType } from 'react-native-gesture-handler';
 import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { Viewport } from '../../types';
-import type { NativePaneDividerBand, NativePaneHeight } from './nativePaneDivider';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativePaneRangeOverrides } from '../render/nativePaneRangeOverride';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -16,10 +14,13 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeChartGesture } from './nativeChartGestures';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
 import type { NativeBracketDragInteractionState, NativeOrderDragInteractionState } from './nativeOemsDragState';
 import type { NativeOverlayActionHitTarget } from './nativeOverlayActionGestures';
+import type { NativePaneDividerBand, NativePaneHeight } from './nativePaneDivider';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type {
   NativeChartAxisPinchGestureState,
   NativeChartPanGestureState,
@@ -28,17 +29,12 @@ import type {
   NativeViewportGestureOwnerState,
 } from './nativeViewportGestureState';
 
-import { useEffect, useMemo, useRef } from 'react';
-
-import { useNativeCallback } from './useNativeCallback';
+import { useEffect, useMemo } from 'react';
 
 import { useSharedValue } from 'react-native-reanimated';
 
-import { createNativeChartGesture, type NativeChartGesture } from './nativeChartGestures';
-import {
-  createNativeCrosshairLongPressGesture,
-  createNativeCrosshairPanGesture,
-} from './nativeCrosshairGestures';
+import { createNativeChartGesture } from './nativeChartGestures';
+import { createNativeCrosshairLongPressGesture, createNativeCrosshairPanGesture } from './nativeCrosshairGestures';
 import { createNativeBracketDragGesture, createNativeOrderDragGesture } from './nativeOemsDragGestures';
 import {
   createNativeOrderLineContextMenuGesture,
@@ -60,6 +56,7 @@ import {
   createNativePriceScaleGesture,
   createNativeTimeScaleGesture,
 } from './nativeViewportGestures';
+import { useNativeCallback } from './useNativeCallback';
 
 export interface NativeChartGestureRuntimeInput {
   beginNativeViewportInteraction: () => void;
@@ -155,7 +152,6 @@ const noopNativeIndicatorPaneScale = (_paneId: string, _yMin: number, _yMax: num
 const noopNativePaneHeightsChange = (_heights: NativePaneHeight[], _bands: NativePaneDividerBand[]) => undefined;
 const noopNativePaneDividerResize = () => undefined;
 
-
 export function useNativeChartGestureRuntime({
   beginNativeViewportInteraction,
   bracketDragActive,
@@ -243,9 +239,7 @@ export function useNativeChartGestureRuntime({
   const stableOnIndicatorPaneScale = useNativeCallback(onIndicatorPaneScale ?? noopNativeIndicatorPaneScale);
   const stableOnIndicatorPaneScaleStart = useNativeCallback(onIndicatorPaneScaleStart ?? (() => undefined));
   const stableOnPaneHeightsChange = useNativeCallback(onPaneHeightsChange ?? noopNativePaneHeightsChange);
-  const stableOnPaneDividerResizeStart = useNativeCallback(
-    onPaneDividerResizeStart ?? noopNativePaneDividerResize,
-  );
+  const stableOnPaneDividerResizeStart = useNativeCallback(onPaneDividerResizeStart ?? noopNativePaneDividerResize);
   const stableOnPaneDividerResizeEnd = useNativeCallback(onPaneDividerResizeEnd ?? noopNativePaneDividerResize);
   const stableOnLeftToolRailToggleTap = useNativeCallback(onLeftToolRailToggleTap);
   const stableOnSelectTradeLine = useNativeCallback(onSelectTradeLine);
@@ -255,9 +249,7 @@ export function useNativeChartGestureRuntime({
   const stableOnContextMenuTap = useNativeCallback(onContextMenuTap);
   const stableOnOverlayAction = useNativeCallback(onOverlayAction);
   const stableOnSelectedDrawingAction = useNativeCallback(onSelectedDrawingAction);
-  const stableOnSelectedDrawingActionPopoverGroupChange = useNativeCallback(
-    onSelectedDrawingActionPopoverGroupChange,
-  );
+  const stableOnSelectedDrawingActionPopoverGroupChange = useNativeCallback(onSelectedDrawingActionPopoverGroupChange);
   const stableOnPriceAxisResetTap = useNativeCallback(onPriceAxisResetTap);
   const stableOnTogglePaneMaximize = useNativeCallback(onTogglePaneMaximize);
   const stableOnResetViewTap = useNativeCallback(onResetViewTap);

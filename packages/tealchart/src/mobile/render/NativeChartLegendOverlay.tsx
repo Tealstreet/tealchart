@@ -1,4 +1,3 @@
-import { useNativeCallback } from '../interaction/useNativeCallback';
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { LayoutChangeEvent, LayoutRectangle } from 'react-native';
 import type { IndicatorOutputReadout } from '../../rendering/indicatorOutputReadouts';
@@ -38,6 +37,7 @@ import {
   resolveIndicatorReadoutSourceIndex,
 } from '../../rendering/indicatorOutputReadouts';
 import { nativeCrosshairXToTime } from '../interaction/nativeCrosshairContextMenu';
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import { formatNativeTradeLinePrice } from '../utils/tradeLineLayout';
 import { NativeDrawingIcon } from './NativeDrawingIcon';
 import { NativeFloatingOverlay } from './NativeFloatingOverlay';

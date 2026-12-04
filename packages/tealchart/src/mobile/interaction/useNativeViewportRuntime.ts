@@ -1,4 +1,3 @@
-import { useNativeCallback } from './useNativeCallback';
 import type { SharedValue } from 'react-native-reanimated';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../../core/historyBackfill';
 import type { Bar, Viewport, ViewScaleState } from '../../types';
@@ -58,6 +57,7 @@ import {
   requestNativeSharedViewportSync,
   syncNativeSharedViewportIfChanged,
 } from './nativeViewportSync';
+import { useNativeCallback } from './useNativeCallback';
 
 export interface NativeViewportRuntimeInput {
   autoScaleEnabled: boolean;

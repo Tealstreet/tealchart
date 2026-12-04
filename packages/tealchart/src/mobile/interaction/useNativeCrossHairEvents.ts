@@ -1,4 +1,3 @@
-import { useNativeCallback } from './useNativeCallback';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -16,6 +15,7 @@ import {
   resolveNativeCrosshairSnappedTime,
 } from './nativeCrosshairContextMenu';
 import { createNativeCrossHairThrottle } from './nativeCrossHairThrottle';
+import { useNativeCallback } from './useNativeCallback';
 
 /** Matches the web widget's crosshair emit rate. */
 const NATIVE_CROSS_HAIR_EMIT_MS = 50;

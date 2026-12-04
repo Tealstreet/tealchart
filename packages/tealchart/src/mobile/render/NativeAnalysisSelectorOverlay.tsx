@@ -1,4 +1,3 @@
-import { useNativeCallback } from '../interaction/useNativeCallback';
 import type { LayoutChangeEvent } from 'react-native';
 import type {
   AnalysisRequestIntent,
@@ -30,6 +29,7 @@ import {
   analysisSelectionTimeAtX,
   analysisSelectionXAtTime,
 } from '../../analysis/analysisSelection';
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import { NativeDrawingIcon } from './NativeDrawingIcon';
 
 export interface NativeAnalysisSelectorHandle {
@@ -151,12 +151,10 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
     if (!enabled) onControlZonesChange([]);
   }, [enabled, onControlZonesChange]);
 
-  const cancelChangedViewport = useNativeCallback(
-    (token: number) => {
-      if (mounted.current && selectionGeneration.current === token && manager.getState().active)
-        cancel('Selection cancelled because the chart changed. Select the pattern again.');
-    },
-  );
+  const cancelChangedViewport = useNativeCallback((token: number) => {
+    if (mounted.current && selectionGeneration.current === token && manager.getState().active)
+      cancel('Selection cancelled because the chart changed. Select the pattern again.');
+  });
   useAnimatedReaction(
     () => {
       if (!state.active || !currentFrame) return false;
@@ -174,43 +172,37 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
     [currentFrame, state.active],
   );
 
-  const begin = useNativeCallback(
-    (x: number, y: number, token: number, epoch: number) => {
-      if (
-        !mounted.current ||
-        selectionGeneration.current !== token ||
-        epoch < latestGestureEpoch.current ||
-        !manager.getState().active
-      )
-        return;
-      latestGestureEpoch.current = epoch;
-      const frozen = manager.getFrame();
-      if (frozen) manager.begin(frozen.plot.left + x, frozen.plot.top + y);
-    },
-  );
-  const complete = useNativeCallback(
-    (from: number, to: number, token: number, epoch: number) => {
-      if (
-        !mounted.current ||
-        selectionGeneration.current !== token ||
-        latestGestureEpoch.current !== epoch ||
-        !manager.getState().active
-      )
-        return;
-      manager.selectRange({ from: Math.min(from, to), to: Math.max(from, to) });
-    },
-  );
-  const interrupted = useNativeCallback(
-    (token: number, epoch: number) => {
-      if (
-        mounted.current &&
-        selectionGeneration.current === token &&
-        latestGestureEpoch.current === epoch &&
-        manager.getState().active
-      )
-        cancel('Pattern selection was interrupted. Select the pattern again.');
-    },
-  );
+  const begin = useNativeCallback((x: number, y: number, token: number, epoch: number) => {
+    if (
+      !mounted.current ||
+      selectionGeneration.current !== token ||
+      epoch < latestGestureEpoch.current ||
+      !manager.getState().active
+    )
+      return;
+    latestGestureEpoch.current = epoch;
+    const frozen = manager.getFrame();
+    if (frozen) manager.begin(frozen.plot.left + x, frozen.plot.top + y);
+  });
+  const complete = useNativeCallback((from: number, to: number, token: number, epoch: number) => {
+    if (
+      !mounted.current ||
+      selectionGeneration.current !== token ||
+      latestGestureEpoch.current !== epoch ||
+      !manager.getState().active
+    )
+      return;
+    manager.selectRange({ from: Math.min(from, to), to: Math.max(from, to) });
+  });
+  const interrupted = useNativeCallback((token: number, epoch: number) => {
+    if (
+      mounted.current &&
+      selectionGeneration.current === token &&
+      latestGestureEpoch.current === epoch &&
+      manager.getState().active
+    )
+      cancel('Pattern selection was interrupted. Select the pattern again.');
+  });
   const gesture = useMemo(
     () =>
       Gesture.Pan()

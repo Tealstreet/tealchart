@@ -1,8 +1,7 @@
-import { useNativeCallback } from '../interaction/useNativeCallback';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
-import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
+import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeLiveLastTradeSharedValue } from './nativeLiveTail';
@@ -17,6 +16,7 @@ import { Skia } from '@shopify/react-native-skia';
 import { runOnJS, useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
 import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { AnimatedBracketDragPreview } from './NativeBracketDragPreviewLayer';
