@@ -1643,16 +1643,16 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     return [{ ...makeLastTradeBound(300), height: 30 }, order('upper', 294), order('lower', lowerPrice)];
   }
 
-  function harness() {
+  function harness(height = 600) {
     installRasterCanvas();
-    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height });
     const layer = new Konva.Layer();
     stage.add(layer);
     const onOrderCancel = vi.fn();
     const manager = new PriceLineManager({
       layer,
       width: 800,
-      height: 600,
+      height,
       margins: { top: 0, right: 80, bottom: 0, left: 0 },
       priceToY: (price) => price,
       yToPrice: (y) => y,
@@ -1795,6 +1795,65 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       dispose();
     }
   });
+
+  it.each([
+    { count: 6, height: 600, spacing: 12, floating: false },
+    { count: 20, height: 300, spacing: 3, floating: false },
+    { count: 6, height: 600, spacing: 12, floating: true },
+  ])(
+    'agrees on a fresh press across $count fractional orders in a $height px pane (floating: $floating)',
+    ({ count, height, spacing, floating }) => {
+      const { manager, groups, render, dispose, stage } = harness(height);
+      const picker = manager as unknown as { findTradingLineAtPoint: (x: number, y: number) => string | null };
+      try {
+        let retainedGroup: Konva.Group | undefined;
+        for (const [fraction, pointerOffset] of [
+          [0.3, 0],
+          [0.9, 0.4],
+          [1.3, -0.4],
+        ]) {
+          render(
+            Array.from({ length: count }, (_, index) =>
+              order(`order-${index}`, 100 + index * spacing + fraction, {
+                draggable: true,
+                lineLength: floating && index === 2 ? 60 : 97 - (index % 3) * 0.7,
+                floatingLabel: floating && index === 2,
+              }),
+            ),
+          );
+          if (retainedGroup) expect(groups().get('order-0')).toBe(retainedGroup);
+          retainedGroup = groups().get('order-0');
+          const mismatches: string[] = [];
+          let actionablePoints = 0;
+          let menuPoints = 0;
+          // Never hover/promote first; later renders exercise fractional retained-group offsets.
+          for (let y = 70; y <= 130 + (count - 1) * spacing; y += 1) {
+            for (let x = 1; x <= 360; x += 1) {
+              const point = { x: x + pointerOffset, y: y + pointerOffset };
+              const shape = stage.getIntersection(point);
+              if (!shape || shape.getAttr('tealchartPassiveCrosshairHit') === true) continue;
+              const pressOwner = [...groups()].find(([, group]) => group.isAncestorOf(shape))?.[0];
+              if (!pressOwner) continue;
+              actionablePoints += 1;
+              const hoverOwner = picker.findTradingLineAtPoint(point.x, point.y);
+              const menuOwner = manager.getOrderLineIdAtPoint(point.x, point.y);
+              if (menuOwner) menuPoints += 1;
+              if (hoverOwner !== pressOwner || (menuOwner && menuOwner !== pressOwner)) {
+                mismatches.push(
+                  `(${x},${y}) offset=${fraction} press=${pressOwner} hover=${hoverOwner} menu=${menuOwner}`,
+                );
+              }
+            }
+          }
+          expect(actionablePoints).toBeGreaterThan(1000);
+          expect(menuPoints).toBeGreaterThan(1000);
+          expect(mismatches.slice(0, 20)).toEqual([]);
+        }
+      } finally {
+        dispose();
+      }
+    },
+  );
 
   // Codex re-review of #1592: a floating label draws above the stack with whole targets, but
   // hover and the menu took the stacked slot under it first.
