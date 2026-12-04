@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { createNativeLeftToolRailLayout, resolveNativeLeftToolRailToggleHitRect } from '../utils/leftToolRailLayout';
+import { createNativeCanvasTapCallbacks } from './nativeCanvasTapCallbacks';
 import { createNativeChartGesture } from './nativeChartGestures';
 import {
   resolveNativeCrosshairContextMenuButtonLayout,
@@ -227,7 +228,7 @@ function paneMaximizeInput(overrides: Record<string, unknown> = {}) {
 }
 
 function canvasTapInput(overrides: Record<string, unknown> = {}) {
-  return {
+  const input = {
     barSlotGrid: createBarSlotGrid('1'),
     chartInteractionEnabled: true,
     commitTradeLineAction: () => {},
@@ -254,7 +255,8 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineTapTarget: shared(''),
     bracketDragState: createBracketDragState(),
     ...overrides,
-  } as never;
+  } as Parameters<typeof createNativeCanvasTapCallbacks>[0];
+  return { ...input, callbacks: createNativeCanvasTapCallbacks(input), ...overrides } as never;
 }
 
 describe('native gesture activation', () => {
@@ -2611,6 +2613,16 @@ describe('canvas tap vs pane maximize double tap', () => {
     const [, price] = onCanvasClick.mock.calls[0];
     expect(price).toBeGreaterThanOrEqual(62_000);
     expect(price).toBeLessThanOrEqual(64_000);
+  });
+
+  it('uses the owning hook callbacks instead of capturing a fresh chart in local JS helpers', () => {
+    const callbacks = { toggleCrosshairAt: vi.fn(), offerToDrawings: vi.fn() };
+    const plain = createNativeCanvasTapGesture(canvasTapInput({ callbacks })) as any;
+    plain.handlers.onEnd({ x: 150, y: 60 }, true);
+    expect(callbacks.toggleCrosshairAt).toHaveBeenCalledWith(150, 60);
+    const drawing = createNativeCanvasTapGesture(canvasTapInput({ callbacks, drawingSelectionEnabled: true })) as any;
+    drawing.handlers.onEnd({ x: 150, y: 60 }, true);
+    expect(callbacks.offerToDrawings).toHaveBeenCalledWith(150, 60);
   });
 
   it('does not report a tap outside the price pane as a chart click', () => {

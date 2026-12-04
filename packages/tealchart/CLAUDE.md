@@ -59,6 +59,10 @@ The native canvas mounts the Pine drawing worklet only while drawing outputs
 exist. Empty charts never capture their bar history for an empty picture;
 removing the last drawing unmounts its derived-value mapper.
 
+Canvas tap JS fallbacks belong to `useNativeCanvasTapCallbacks`. Gesture rebuilds
+must reuse its lifecycle-bound bridges: local `runOnJS` helpers retain each old
+frame and its shared values through Worklets' native callback cache.
+
 Native zero-offset plots share their original output and visible-bar objects.
 Nonzero offsets share memoized source windows by offset, invalidated by the
 history, visible bars, outputs or viewport bounds.

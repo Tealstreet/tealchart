@@ -557,6 +557,7 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
   function touchUpperCancel(gestureInput: ReturnType<typeof renderSwitch>['gestureInput'], upperY: number) {
     const commitTradeLineAction = vi.fn();
     const tap = createNativeCanvasTapGesture({
+      callbacks: { toggleCrosshairAt: vi.fn(), offerToDrawings: vi.fn() },
       ...gestureInput,
       barSlotGrid: createBarSlotGrid('1'),
       chartInteractionEnabled: true,

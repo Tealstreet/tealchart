@@ -33,6 +33,7 @@ import { useEffect, useMemo } from 'react';
 
 import { useSharedValue } from 'react-native-reanimated';
 
+import { useNativeCanvasTapCallbacks } from './nativeCanvasTapCallbacks';
 import { createNativeChartGesture } from './nativeChartGestures';
 import { createNativeCrosshairLongPressGesture, createNativeCrosshairPanGesture } from './nativeCrosshairGestures';
 import { createNativeBracketDragGesture, createNativeOrderDragGesture } from './nativeOemsDragGestures';
@@ -380,8 +381,8 @@ export function useNativeChartGestureRuntime({
     tradeLabelLayout,
   ]);
 
-  const canvasTapGesture = useMemo<GestureType>(() => {
-    return createNativeCanvasTapGesture({
+  const canvasTapInput = useMemo(() => {
+    return {
       chartInteractionEnabled: !drawingInputEnabled,
       commitTradeLineAction: stableCommitTradeLineAction,
       controlZones,
@@ -410,7 +411,7 @@ export function useNativeChartGestureRuntime({
       drawnTradeLabelLayoutRevision,
       tradeLineTapTarget,
       bracketDragState: bracketDragInteractionState,
-    });
+    };
   }, [
     controlZones,
     resetViewVisible,
@@ -440,6 +441,11 @@ export function useNativeChartGestureRuntime({
     tradeLineTapTarget,
     bracketDragInteractionState,
   ]);
+  const canvasTapCallbacks = useNativeCanvasTapCallbacks(canvasTapInput);
+  const canvasTapGesture = useMemo<GestureType>(
+    () => createNativeCanvasTapGesture({ ...canvasTapInput, callbacks: canvasTapCallbacks }),
+    [canvasTapInput, canvasTapCallbacks],
+  );
 
   const crosshairPanGesture = useMemo<GestureType>(() => {
     return createNativeCrosshairPanGesture({
