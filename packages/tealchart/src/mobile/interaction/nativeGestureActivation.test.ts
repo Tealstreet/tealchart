@@ -1695,6 +1695,43 @@ describe('native gesture activation', () => {
     expect(pinchActive.value).toBe(false);
   });
 
+  it('drags a displaced standalone TP axis tag through its owner lease', () => {
+    const viewport = sharedViewport(viewportValue);
+    const price = (viewportValue.priceMin + viewportValue.priceMax) / 2;
+    const beginOrderMove = vi.fn();
+    const commitOrderMove = vi.fn();
+    const orderDragState = createOrderDragState();
+    const gesture = createNativeOrderDragGesture({
+      beginOrderMove,
+      commitOrderMove,
+      frame,
+      orderDragState,
+      orderDragZones: shared([
+        { objectId: 'tp', price, x1: 40, x2: 120 },
+        { objectId: 'neighbor', price, x1: 40, x2: 120 },
+      ]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([]),
+      tradeLabelLayout: shared({
+        axisTags: [{ id: 'order:tp', centerY: 88, height: 18, trade: true }],
+        staticPriceScale: null,
+      }),
+    }) as any;
+    const touch = { x: frame.priceAxisRight - 5, y: 88 };
+    const accepted = mockStateManager();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, accepted);
+    expect(accepted.failed).toBe(false);
+    expect(beginOrderMove).not.toHaveBeenCalled();
+    gesture.handlers.onStart(touch);
+    gesture.handlers.onUpdate({ translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(beginOrderMove).toHaveBeenCalledWith('tp', expect.any(Object));
+    expect(commitOrderMove).toHaveBeenCalledWith('tp', expect.any(Number), expect.objectContaining({ sequence: 1 }));
+    expect(commitOrderMove.mock.calls[0][1]).toBeLessThan(price);
+  });
+
   it('does not commit an order move from touch-down without pan activation', () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
@@ -2005,76 +2042,79 @@ describe('native gesture activation', () => {
 
   // #1594 review: the tap allows 8 pt, the bracket drag commits past 5. A 7 pt TP drag is a
   // move, and its tap must not also fire the button, whichever gesture hears the lift first.
-  it.each(['bracketEndFirst', 'tapEndFirst'] as const)('a 7 pt TP drag moves the bracket and presses nothing (%s)', (order) => {
-    const viewport = sharedViewport(viewportValue);
-    const centerY = 88;
-    const price =
-      viewportValue.priceMax -
-      ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
-    const tradeLineRows = shared([{ objectType: 'position' as const, objectId: 'position-1', price }]);
-    const tradeLineActionZones = shared([
-      {
-        objectType: 'position' as const,
-        objectId: 'position-1',
-        actionType: 'tp' as const,
-        price,
-        entryPrice: price,
-        dragPrice: price + 10,
-        partialEnabled: false,
-        positionNotional: 0,
-        positionIsLong: true,
-        color: '#00bcd4',
-        lineColor: '#00bcd4',
-        x1: 130,
-        x2: 156,
-      },
-    ]);
-    const bracketDragInteractionState = createBracketDragState();
-    const commitBracketMove = vi.fn();
-    const bracketDragGesture = createNativeBracketDragGesture({
-      beginBracketMove: vi.fn(),
-      bracketDragInteractionState,
-      clearNativeBracketDrag: vi.fn(),
-      commitBracketMove,
-      frame,
-      sharedViewport: viewport,
-      tradeLabelHeight: 18,
-      tradeLineActionZones,
-      tradeLineRows,
-    }) as any;
-    const commitTradeLineAction = vi.fn();
-    const canvasTapGesture = createNativeCanvasTapGesture(
-      canvasTapInput({
-        bracketDragState: bracketDragInteractionState,
-        commitTradeLineAction,
+  it.each(['bracketEndFirst', 'tapEndFirst'] as const)(
+    'a 7 pt TP drag moves the bracket and presses nothing (%s)',
+    (order) => {
+      const viewport = sharedViewport(viewportValue);
+      const centerY = 88;
+      const price =
+        viewportValue.priceMax -
+        ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+      const tradeLineRows = shared([{ objectType: 'position' as const, objectId: 'position-1', price }]);
+      const tradeLineActionZones = shared([
+        {
+          objectType: 'position' as const,
+          objectId: 'position-1',
+          actionType: 'tp' as const,
+          price,
+          entryPrice: price,
+          dragPrice: price + 10,
+          partialEnabled: false,
+          positionNotional: 0,
+          positionIsLong: true,
+          color: '#00bcd4',
+          lineColor: '#00bcd4',
+          x1: 130,
+          x2: 156,
+        },
+      ]);
+      const bracketDragInteractionState = createBracketDragState();
+      const commitBracketMove = vi.fn();
+      const bracketDragGesture = createNativeBracketDragGesture({
+        beginBracketMove: vi.fn(),
+        bracketDragInteractionState,
+        clearNativeBracketDrag: vi.fn(),
+        commitBracketMove,
         frame,
         sharedViewport: viewport,
+        tradeLabelHeight: 18,
         tradeLineActionZones,
         tradeLineRows,
-      }),
-    ) as any;
-    const touch = { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] };
-    bracketDragGesture.handlers.onTouchesDown(touch, mockStateManager());
-    bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
-    canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
-    bracketDragGesture.handlers.onStart?.({ x: 140, y: centerY - 2 });
-    bracketDragGesture.handlers.onUpdate({ translationX: 0, translationY: -7 });
-    const bracketEnd = () => {
-      bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -7 }, true);
-      bracketDragGesture.handlers.onFinalize({}, true);
-    };
-    const tapEnd = () => canvasTapGesture.handlers.onEnd({ x: 140, y: centerY - 7 }, true);
-    if (order === 'bracketEndFirst') {
-      bracketEnd();
-      tapEnd();
-    } else {
-      tapEnd();
-      bracketEnd();
-    }
+      }) as any;
+      const commitTradeLineAction = vi.fn();
+      const canvasTapGesture = createNativeCanvasTapGesture(
+        canvasTapInput({
+          bracketDragState: bracketDragInteractionState,
+          commitTradeLineAction,
+          frame,
+          sharedViewport: viewport,
+          tradeLineActionZones,
+          tradeLineRows,
+        }),
+      ) as any;
+      const touch = { changedTouches: [{ x: 140, y: centerY }], allTouches: [{ x: 140, y: centerY }] };
+      bracketDragGesture.handlers.onTouchesDown(touch, mockStateManager());
+      bracketDragGesture.handlers.onBegin({ x: 140, y: centerY });
+      canvasTapGesture.handlers.onTouchesDown(touch, mockStateManager());
+      bracketDragGesture.handlers.onStart?.({ x: 140, y: centerY - 2 });
+      bracketDragGesture.handlers.onUpdate({ translationX: 0, translationY: -7 });
+      const bracketEnd = () => {
+        bracketDragGesture.handlers.onEnd({ translationX: 0, translationY: -7 }, true);
+        bracketDragGesture.handlers.onFinalize({}, true);
+      };
+      const tapEnd = () => canvasTapGesture.handlers.onEnd({ x: 140, y: centerY - 7 }, true);
+      if (order === 'bracketEndFirst') {
+        bracketEnd();
+        tapEnd();
+      } else {
+        tapEnd();
+        bracketEnd();
+      }
 
-    expect(commitBracketMove).toHaveBeenCalledTimes(1);
-    expect(commitTradeLineAction).not.toHaveBeenCalled();
-  });
+      expect(commitBracketMove).toHaveBeenCalledTimes(1);
+      expect(commitTradeLineAction).not.toHaveBeenCalled();
+    },
+  );
 
   // #1594 review: on Android the lift's own travel reaches the pan's onEnd translation but no
   // onUpdate, so a drag whose last update sat under the commit distance can still commit at lift.
@@ -2153,7 +2193,7 @@ describe('native gesture activation', () => {
   );
 
   // A committed TP/SL drag's preview holds its own line's buttons, not every line's.
-  it('a TP preview on one line leaves another line\'s button pressable', () => {
+  it("a TP preview on one line leaves another line's button pressable", () => {
     const viewport = sharedViewport(viewportValue);
     const centerY = 88;
     const price =
