@@ -1,5 +1,4 @@
 import type { DerivedValue, SharedValue } from 'react-native-reanimated';
-import type { NativeBracketDragInteractionState, NativeOrderDragInteractionState } from './nativeOemsDragState';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeLiveLastTradeSharedValue } from '../render/nativeLiveTail';
 import type { NativeChartProjection } from '../render/nativeProjection';
@@ -12,19 +11,18 @@ import type {
   NativeTradeLineGeometry,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeBracketDragInteractionState, NativeOrderDragInteractionState } from './nativeOemsDragState';
 import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 
 import { useLayoutEffect, useMemo } from 'react';
+
 import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
 
 import {
-  clearNativeBracketDragState,
-  clearNativeOrderDragState,
-} from './nativeOemsDragState';
-import {
+  createNativeInteractionGeometryPublisher,
   syncNativePriceAxisTagSources,
-  syncNativeTradeLineInteractionGeometry,
 } from './nativeInteractionSharedValues';
+import { clearNativeBracketDragState, clearNativeOrderDragState } from './nativeOemsDragState';
 import {
   EMPTY_NATIVE_TRADE_LABEL_LAYOUT,
   getNativeTradeLinePriceScale,
@@ -80,6 +78,15 @@ export function useNativeSkiaSharedValueBridge({
   tradeLineGeometries,
   tradeLineRows,
 }: NativeSkiaSharedValueBridgeInput): NativeSkiaSharedValueBridge {
+  const interactionPublisher = useMemo(
+    () =>
+      createNativeInteractionGeometryPublisher({
+        orderDragZones,
+        actionZones: tradeLineActionZones,
+        rows: tradeLineRows,
+      }),
+    [orderDragZones, tradeLineActionZones, tradeLineRows],
+  );
   const resolvedPriceAxisTags = useDerivedValue(() =>
     hasDataViewport && frame
       ? resolveNativePriceAxisTagCenters({
@@ -126,34 +133,22 @@ export function useNativeSkiaSharedValueBridge({
 
   useLayoutEffect(() => {
     if (!hasDataViewport) {
-      syncNativeTradeLineInteractionGeometry({
-        orderDragZones,
-        actionZones: tradeLineActionZones,
-        rows: tradeLineRows,
-        geometries: [],
-      });
+      interactionPublisher.syncGeometry([]);
       syncNativePriceAxisTagSources({ target: sharedPriceAxisTagSources, sources: [] });
       clearNativeOrderDragState(orderDragState);
       clearNativeBracketDragState(bracketDragState);
       return;
     }
-    syncNativeTradeLineInteractionGeometry({
-      orderDragZones,
-      actionZones: tradeLineActionZones,
-      rows: tradeLineRows,
-      geometries: tradeLineGeometries,
-    });
+    interactionPublisher.syncGeometry(tradeLineGeometries);
     syncNativeOemsDragStateForSnapshot();
   }, [
     hasDataViewport,
     bracketDragState,
     orderDragState,
-    orderDragZones,
+    interactionPublisher,
     sharedPriceAxisTagSources,
     syncNativeOemsDragStateForSnapshot,
-    tradeLineActionZones,
     tradeLineGeometries,
-    tradeLineRows,
   ]);
 
   useLayoutEffect(() => {
