@@ -1998,7 +1998,8 @@ back as a direct child of a plain `GestureDetector`.
   its tap without selecting a neighbour. An editable TP/SL's own tag starts only that exact bracket's
   drag when exactly one zone matches; ambiguous matches are refused. An order tag can start its own unique editable order handle, including standalone reduce-only
   TP/SL closing orders (TEAL-296); it never chooses a handle by screen proximity. Attached
-  bracket, liquidation, position and overflow tags never move an underlying order (TEAL-297).
+  bracket, liquidation, position and overflow tags never move an underlying order (TEAL-297), and a touch-down
+  on any drawn tag that arms no handle never falls back to selecting a neighbouring row (TEAL-295).
   Liquidation-only overflow uses the axis lane with neutral colours when no order/position tag can supply geometry. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
   overlay), and picking an order, or a TP/SL of one, selects that order. A tap on any of them waits while the layout
   settles. Native rows still span the gap before the TP/SL chips; the top label's controls take it.
