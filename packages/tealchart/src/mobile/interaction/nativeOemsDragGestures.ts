@@ -42,6 +42,7 @@ import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
   findNativeOrderDragZoneByObjectId,
+  findNativeTradeAxisTagAt,
   findNativeTradeLineActionZone,
   findNativeTradeLineRow,
   isNativeTradeLabelLayoutSettling,
@@ -145,6 +146,7 @@ export function createNativeOrderDragGesture({
       if (
         !point ||
         isNativeReservedControlPoint({ controlZones, frame, resetViewVisible, x: point.x, y: point.y }) ||
+        findNativeTradeAxisTagAt({ tradeLabelLayout: tradeLabelLayout?.value, x: point.x, y: point.y, frame }) ||
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
           rows: tradeLineRows.value,

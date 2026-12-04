@@ -6,6 +6,7 @@ import type { NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tra
 import type {
   NativeBracketDragInteractionState,
   NativeBracketDragSharedValues,
+  NativeOrderDragInteractionState,
   NativeOrderDragSharedValues,
 } from './nativeOemsDragState';
 import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
@@ -22,7 +23,7 @@ import {
   NATIVE_TRADE_LINE_AXIS_TAG_PRIORITY,
 } from '../utils/priceAxisTagSources';
 import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
-import { createNativeBracketDragGesture } from './nativeOemsDragGestures';
+import { createNativeBracketDragGesture, createNativeOrderDragGesture } from './nativeOemsDragGestures';
 import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
@@ -796,6 +797,72 @@ describe('liquidation tag ownership (TEAL-297)', () => {
         undefined,
         expect.objectContaining({ sequence: 1 }),
       );
+    },
+  );
+});
+
+describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
+  it.each(['overflow', 'tp', 'sl', 'body'] as const)(
+    'leaves %s pixels to their owner before the row slop can select a neighbour',
+    (kind) => {
+      const sources =
+        kind === 'overflow'
+          ? Array.from({ length: 30 }, (_, index) => orderSource(`o${index}`, 150 + index))
+          : [
+              orderSource('owner', 200),
+              bracketSource('owner', kind === 'sl' ? 'sl' : 'tp', 100),
+              orderSource('neighbour', 108),
+            ];
+      const layout: NativeTradeLabelLayout = { axisTags: resolveLive(sources), staticPriceScale: null };
+      const tag = layout.axisTags.find((tag) =>
+        kind === 'overflow'
+          ? tag.overflowCount !== undefined
+          : tag.id === `priceLine:owner-${kind === 'sl' ? 'sl' : 'tp'}`,
+      )!;
+      // Just inside the painted tag, within the neighbouring row's 8 pt slop.
+      const point = {
+        x: kind === 'body' ? 150 : frame.priceAxisLeft + 10,
+        y: tag.centerY + (kind === 'overflow' ? -1 : 1) * (tag.height / 2 - 0.25),
+      };
+      const rows = kind === 'body' ? rowsFor([orderSource('body-owner', point.y)]) : rowsFor(sources);
+      const state: NativeOrderDragInteractionState = {
+        active: shared(false),
+        activeObjectId: shared(''),
+        activePrice: shared(0),
+        startPrice: shared(0),
+        pricePerPixel: shared(0),
+        touchArmed: shared(false),
+        touchObjectId: shared(''),
+        touchSequence: shared(0),
+        touchStartedAt: shared(0),
+      };
+      const onSelectTradeLine = vi.fn();
+      const beginOrderMove = vi.fn();
+      const commitOrderMove = vi.fn();
+      const gesture = createNativeOrderDragGesture({
+        beginOrderMove,
+        commitOrderMove,
+        onSelectTradeLine,
+        orderDragState: state,
+        frame,
+        sharedViewport,
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+        orderDragZones: shared([]),
+        tradeLineActionZones: shared([]),
+        tradeLineRows: shared(rows),
+        tradeLabelLayout: shared(layout),
+      }) as unknown as { handlers: Record<string, (...args: any[]) => void> };
+      const fail = vi.fn();
+      gesture.handlers.onTouchesDown({ allTouches: [point], changedTouches: [point] }, { fail });
+      expect(fail).toHaveBeenCalledOnce();
+      if (kind === 'body') expect(onSelectTradeLine).toHaveBeenCalledExactlyOnceWith('order', 'body-owner');
+      else expect(onSelectTradeLine).not.toHaveBeenCalled();
+      expect(state.touchArmed.value).toBe(false);
+      expect(state.touchObjectId.value).toBe('');
+      expect(state.touchSequence.value).toBe(0);
+      expect(state.active.value).toBe(false);
+      expect(beginOrderMove).not.toHaveBeenCalled();
+      expect(commitOrderMove).not.toHaveBeenCalled();
     },
   );
 });
