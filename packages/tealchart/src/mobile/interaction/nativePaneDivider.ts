@@ -63,6 +63,9 @@ export function resolveNativePaneDividerAtY(
   for (let index = 0; index < panes.length - 1; index += 1) {
     const above = panes[index]!;
     const below = panes[index + 1]!;
+    // Collapsed panes retain geometry, but have no draggable divider. Resizing
+    // their boundary would apply the minimum ratio and restore them without a double tap.
+    if (!(above.height > 0) || !(below.height > 0)) continue;
     if (Math.abs(y - above.bottom) > hitZone) continue;
 
     const rects: NativePaneDividerPaneRect[] = [];

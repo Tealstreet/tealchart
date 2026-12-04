@@ -13,8 +13,15 @@ import type {
   NativeViewportGestureOwnerState,
 } from './nativeViewportGestureState';
 
+import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it, vi } from 'vitest';
 
+import { TealchartRenderer } from '../../TealchartRenderer';
+import { computePaneGeometry } from '../../layout/chartGeometry';
+import { PaneManager } from '../../rendering/PaneManager';
+import { IDLE_PANE_MAXIMIZE_STATE, togglePaneMaximize } from '../../utils/paneMaximize';
+import { resolveNativeIndicatorPaneAxisSlots } from '../render/NativeIndicatorPaneAxisLayer';
+import { applyNativePaneHeightOverrides } from '../utils/nativePaneLayoutOverrides';
 import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
 import { createNativeLeftToolRailLayout, resolveNativeLeftToolRailToggleHitRect } from '../utils/leftToolRailLayout';
@@ -3033,4 +3040,221 @@ describe('canvas tap vs pane maximize double tap', () => {
     gesture.handlers.onFinalize({}, true);
     expect(owner.owner.value).toBe('none');
   });
+});
+
+describe('maximized panes through native viewport gestures (TEAL-334)', () => {
+  it.each(['scrub left', 'scrub right', 'pan', 'pinch'])(
+    '%s preserves collapsed layout and raster until double tap',
+    (kind) => {
+      const manager = new PaneManager();
+      manager.addIndicator({ indicatorId: 'volume', overlay: false, yAxisRange: { min: 0, max: 100 } });
+      const dimensions = multiPaneFrame.dimensions;
+      const base = { ...manager.getUnifiedLayout(), timeAxisHeight: dimensions.margins.bottom };
+      let layout = base;
+      let maximizeState = IDLE_PANE_MAXIMIZE_STATE;
+      const toggle = (paneId: string) => {
+        const result = togglePaneMaximize(maximizeState, layout.panes, paneId)!;
+        maximizeState = result.state;
+        layout = applyNativePaneHeightOverrides(base, result.heightRatios);
+      };
+      const makeFrame = () =>
+        createNativeChartFrameFromPanes({
+          dimensions,
+          panes: computePaneGeometry({
+            paneLayout: layout,
+            height: dimensions.height,
+            topOffset: dimensions.margins.top,
+          }),
+        });
+      const doubleTap = () => {
+        const gesture = createNativePaneMaximizeTapGesture(
+          paneMaximizeInput({ frame: makeFrame(), onTogglePaneMaximize: toggle }),
+        ) as any;
+        gesture.handlers.onEnd({ x: 80, y: 60 }, true);
+        gesture.handlers.onFinalize();
+      };
+      const raster = () => {
+        const canvas = createCanvas(dimensions.width, dimensions.height);
+        const renderer = new TealchartRenderer(canvas.getContext('2d') as never, {
+          ...dimensions,
+          devicePixelRatio: 1,
+          showVolume: true,
+        });
+        const bars = [{ time: 1_000, open: 63_000, high: 63_500, low: 62_500, close: 63_200, volume: 50 }];
+        renderer.renderWithLayout(
+          bars,
+          viewportValue,
+          layout,
+          [],
+          [
+            {
+              id: 'volume',
+              scriptId: 'volume',
+              title: 'Volume',
+              type: 'histogram',
+              values: [50],
+              color: '#00ff00',
+              linewidth: 3,
+            },
+          ] as never,
+          { volume: { overlay: false, name: 'Volume' } },
+        );
+        return canvas.toBuffer('image/png');
+      };
+      const expandedGeometry = makeFrame().panes;
+      const expandedRaster = raster();
+      doubleTap();
+      const collapsedFrame = makeFrame();
+      const collapsedGeometry = collapsedFrame.panes;
+      const collapsedRaster = raster();
+      expect(collapsedRaster.equals(expandedRaster)).toBe(false);
+      expect(collapsedGeometry.map((pane) => pane.height)).toEqual([180, 0]);
+
+      const viewport = sharedViewport(viewportValue);
+      const owner = viewportGestureOwner();
+      const panActive = shared(false);
+      const timeScaleActive = shared(false);
+      const pinchActive = shared(false);
+      const onPaneHeightsChange = vi.fn((heights: { paneId: string; heightRatio: number }[]) => {
+        layout = applyNativePaneHeightOverrides(
+          layout,
+          Object.fromEntries(heights.map((pane) => [pane.paneId, pane.heightRatio])),
+        );
+      });
+      const paneDividerBands = shared([]);
+      const commitPanViewport = vi.fn();
+      const common = {
+        beginNativeViewportInteraction: () => {},
+        cancelNativeViewportInteraction: () => {},
+        commitPanViewport,
+        frame: collapsedFrame,
+        sharedViewport: viewport,
+        viewportGestureOwner: owner,
+      };
+      const pan = createNativeChartPanGesture({
+        ...common,
+        onPaneHeightsChange,
+        paneDividerBands,
+        panActive,
+        chartPanGestureState: {
+          active: panActive,
+          indicatorPaneTarget: shared(null),
+          paneDividerTarget: shared(null),
+          paneDividerReleaseLocked: shared(false),
+          sharedViewport: viewport,
+          startViewport: sharedViewport(viewportValue),
+          metrics: gestureMetrics(),
+          priceAutoScale: priceAutoScale(),
+          activeTimePerPixel: shared(0),
+          activePricePerPixel: shared(0),
+        },
+        orderDragZones: shared([]),
+        tradeLabelHeight: 18,
+        tradeLineActionZones: shared([]),
+        tradeLineRows: shared([]),
+      }) as any;
+      if (kind === 'pinch') {
+        const gesture = createNativeChartAxisPinchGesture({
+          ...common,
+          bracketDragActive: shared(false),
+          bracketDragInteractionState: createBracketDragState(),
+          orderDragState: createOrderDragState(),
+          orderDragZones: shared([]),
+          panActive,
+          pinchActive,
+          priceScaleActive: shared(false),
+          timeScaleActive,
+          tradeLabelHeight: 18,
+          tradeLineActionZones: shared([]),
+          tradeLineRows: shared([]),
+          chartAxisPinchGestureState: {
+            active: pinchActive,
+            sharedViewport: viewport,
+            startViewport: sharedViewport(viewportValue),
+            metrics: gestureMetrics(),
+            priceAutoScale: priceAutoScale(),
+            activeAnchorTime: shared(0),
+            activeAnchorPrice: shared(0),
+            activeStartSpanX: shared(0),
+            activeStartSpanY: shared(0),
+          },
+        }) as any;
+        const state = mockStateManager();
+        gesture.handlers.onTouchesDown(
+          {
+            allTouches: [
+              { x: 60, y: 60 },
+              { x: 120, y: 100 },
+            ],
+          },
+          state,
+        );
+        expect(state.activated).toBe(true);
+        gesture.handlers.onTouchesMove({
+          allTouches: [
+            { x: 30, y: 70 },
+            { x: 150, y: 90 },
+          ],
+        });
+        gesture.handlers.onTouchesUp({ numberOfTouches: 1, allTouches: [{ x: 30, y: 70 }] }, state);
+        gesture.handlers.onFinalize({}, true);
+      } else {
+        const scrub = kind !== 'pan';
+        const y = scrub ? collapsedFrame.timeAxisTop + 5 : collapsedFrame.mainPane.bottom - 5;
+        const touch = { changedTouches: [{ x: 80, y }], allTouches: [{ x: 80, y }] };
+        const panState = mockStateManager();
+        pan.handlers.onTouchesDown(touch, panState);
+        let gesture = pan;
+        if (scrub) {
+          gesture = createNativeTimeScaleGesture({
+            ...common,
+            timeScaleActive,
+            timeScaleGestureState: {
+              active: timeScaleActive,
+              sharedViewport: viewport,
+              startViewport: sharedViewport(viewportValue),
+              metrics: gestureMetrics(),
+              priceAutoScale: priceAutoScale(),
+              activeAnchorTime: shared(0),
+            },
+          }) as any;
+          const state = mockStateManager();
+          gesture.handlers.onTouchesDown(touch, state);
+          expect(state.failed).toBe(false);
+        } else {
+          expect(panState.failed).toBe(false);
+        }
+        const movement = { translationX: kind === 'scrub left' ? -35 : 35, translationY: 0 };
+        // Generic pan receives the same rail stream and must never claim its collapsed boundary.
+        if (scrub && !panState.failed) {
+          pan.handlers.onBegin();
+          pan.handlers.onUpdate(movement);
+          pan.handlers.onEnd(movement);
+        }
+        gesture.handlers.onBegin();
+        gesture.handlers.onUpdate(movement);
+        gesture.handlers.onEnd(movement);
+        gesture.handlers.onFinalize({}, true);
+        if (scrub) pan.handlers.onFinalize({}, false);
+      }
+      expect(commitPanViewport).toHaveBeenCalled();
+      expect(readViewport(viewport)).not.toEqual(viewportValue);
+      expect(onPaneHeightsChange).not.toHaveBeenCalled();
+      expect(paneDividerBands.value).toEqual([]);
+      expect(makeFrame().panes).toEqual(collapsedGeometry);
+      expect(
+        resolveNativeIndicatorPaneAxisSlots({
+          frame: makeFrame(),
+          pane: makeFrame().panes[1]!,
+          labelLeft: 180,
+          maxCharacters: 9,
+        }),
+      ).toEqual([]);
+      // Hold the data viewport fixed: only pane/axis/volume geometry may affect this raster.
+      expect(raster().equals(collapsedRaster)).toBe(true);
+      doubleTap();
+      expect(makeFrame().panes).toEqual(expandedGeometry);
+      expect(raster().equals(expandedRaster)).toBe(true);
+    },
+  );
 });
