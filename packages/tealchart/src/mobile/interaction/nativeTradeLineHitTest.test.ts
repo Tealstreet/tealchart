@@ -1132,3 +1132,51 @@ describe('a position label stays on its entry when indicator tags push its axis 
     expect(findNativeTradeLineRow(hit(priceY + 25))).toBeNull();
   });
 });
+
+describe('standalone closing-order axis drag (TEAL-296)', () => {
+  const zones: NativeOrderDragZone[] = [
+    { objectId: 'tp', price: 80, x1: 10, x2: 60 },
+    { objectId: 'other', price: 50, x1: 10, x2: 60 },
+  ];
+  const tag = { id: 'order:tp', centerY: 50, height: 18, trade: true };
+  const at = (axisTag = tag, dragZones = zones) => ({
+    zones: dragZones,
+    rows: [] as NativeTradeLineRow[],
+    tradeLabelLayout: { axisTags: [axisTag], staticPriceScale: null },
+    x: 140,
+    y: 50,
+    sharedViewport,
+    frame,
+    tradeLabelHeight: 18,
+  });
+
+  it('uses the displaced tag owner instead of the order underneath its painted position', () => {
+    expect(findNativeOrderDragZone(at())).toBe(zones[0]);
+    expect(findNativeOrderDragZone(at(tag, [...zones].reverse()))).toBe(zones[0]);
+  });
+
+  it('requires exactly one editable handle for the owner', () => {
+    expect(findNativeOrderDragZone(at(tag, [zones[1]]))).toBeNull();
+    expect(findNativeOrderDragZone(at(tag, [...zones, { ...zones[0] }]))).toBeNull();
+  });
+
+  it.each([
+    { ...tag, id: 'position:tp' },
+    { ...tag, id: 'priceLine:tp-tp', ownerTagId: 'order:tp' },
+    { ...tag, id: 'priceLine:tp-sl', ownerTagId: 'order:tp' },
+    { ...tag, id: 'priceLine:liquidation', ownerTagId: 'order:tp' },
+    { ...tag, overflowCount: 2 },
+    { ...tag, hidden: true },
+  ])('refuses non-order, hidden or overflow tags: %j', (axisTag) => {
+    expect(findNativeOrderDragZone(at(axisTag))).toBeNull();
+  });
+
+  it('does not borrow a nearby tag outside its painted bounds', () => {
+    expect(findNativeOrderDragZone({ ...at(), y: 60 })).toBeNull();
+  });
+
+  it('keeps the label handle and bare line behavior', () => {
+    expect(findNativeOrderDragZone({ ...at(), x: 30, y: 20 })).toBe(zones[0]);
+    expect(findNativeOrderDragZone({ ...at(), x: 90, y: 20 })).toBeNull();
+  });
+});

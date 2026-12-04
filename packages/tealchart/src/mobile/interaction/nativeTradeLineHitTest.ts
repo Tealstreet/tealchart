@@ -439,7 +439,26 @@ export function findNativeOrderDragZoneIndex({
   // label that is the one drawn on top (TEAL-272), so only its own drag zone may take it, and
   // a position drawn over an order refuses the order underneath. Off every label, close
   // labels' slop bands overlap and the nearest centre wins; equal distance keeps the later zone.
-  if (findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame })) return -1;
+  const tag = findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame });
+  if (tag) {
+    const owner = getNativeTradeAxisTagOwner(tag);
+    if (
+      !owner ||
+      owner.objectType !== 'order' ||
+      tag.overflowCount !== undefined ||
+      tag.id !== getNativeTradeLineTagId('order', owner.objectId)
+    )
+      return -1;
+    // Only the order's own tag can borrow its existing editable label handle.
+    // Attached brackets and liquidation tags never move their parent order.
+    let match = -1;
+    for (let index = 0; index < zones.length; index += 1) {
+      if (zones[index].objectId !== owner.objectId) continue;
+      if (match !== -1) return -1;
+      match = index;
+    }
+    return match;
+  }
   const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   if (owner && owner.objectType !== 'order') return -1;
