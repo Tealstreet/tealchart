@@ -37,6 +37,7 @@ import {
   resolveIndicatorReadoutSourceIndex,
 } from '../../rendering/indicatorOutputReadouts';
 import { nativeCrosshairXToTime } from '../interaction/nativeCrosshairContextMenu';
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import { formatNativeTradeLinePrice } from '../utils/tradeLineLayout';
 import { NativeDrawingIcon } from './NativeDrawingIcon';
 import { NativeFloatingOverlay } from './NativeFloatingOverlay';
@@ -907,6 +908,7 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
   const closeStyle = React.useCallback(() => setStyleIndicatorId(undefined), []);
   const [dataWindowIndicatorId, setDataWindowIndicatorId] = React.useState<string>();
   const [sourceIndex, setSourceIndex] = React.useState<number>();
+  const updateSourceIndex = useNativeCallback(setSourceIndex);
   const openDataWindow = React.useCallback((id: string) => setDataWindowIndicatorId(id), []);
   const closeDataWindow = React.useCallback(() => setDataWindowIndicatorId(undefined), []);
   const barTimes = React.useMemo(() => props.bars.map((bar) => ({ time: bar.time })), [props.bars]);
@@ -920,7 +922,7 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
       );
     },
     (next, previous) => {
-      if (next !== previous) runOnJS(setSourceIndex)(next);
+      if (next !== previous) runOnJS(updateSourceIndex)(next);
     },
     [barTimes, props.crosshair, props.sharedViewport, props.frame],
   );

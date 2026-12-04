@@ -1,7 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
-import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
+import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeLiveLastTradeSharedValue } from './nativeLiveTail';
@@ -16,6 +16,7 @@ import { Skia } from '@shopify/react-native-skia';
 import { runOnJS, useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
 import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { AnimatedBracketDragPreview } from './NativeBracketDragPreviewLayer';
@@ -94,6 +95,9 @@ export function NativeChartTradeLinesLayerImpl({
   // and reports that width once, on release, so it outlives the drag in the cache
   // the committed layout measures through.
   const draggedMaxWidth = useSharedValue(0);
+  const reportDragPriceLabelWidth = useNativeCallback((objectId: string, width: number) =>
+    onDragPriceLabelWidth?.(objectId, width),
+  );
   useAnimatedReaction(
     () => {
       const dragged = findNativeTradeLineDragTarget(tradeLineScene.value, orderDragState.activeObjectId.value);
@@ -106,8 +110,8 @@ export function NativeChartTradeLinesLayerImpl({
     },
     (current, previous) => {
       if (previous && previous.objectId !== current?.objectId) {
-        if (draggedMaxWidth.value > 0 && onDragPriceLabelWidth) {
-          runOnJS(onDragPriceLabelWidth)(previous.objectId, draggedMaxWidth.value);
+        if (draggedMaxWidth.value > 0) {
+          runOnJS(reportDragPriceLabelWidth)(previous.objectId, draggedMaxWidth.value);
         }
         draggedMaxWidth.value = 0;
       }

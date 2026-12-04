@@ -57,6 +57,7 @@ import {
   requestNativeSharedViewportSync,
   syncNativeSharedViewportIfChanged,
 } from './nativeViewportSync';
+import { useNativeCallback } from './useNativeCallback';
 
 export interface NativeViewportRuntimeInput {
   autoScaleEnabled: boolean;
@@ -451,12 +452,12 @@ export function useNativeViewportRuntime({
     [frame, projectionViewport],
   );
 
-  const confirmSharedViewportSyncEpoch = useCallback((epoch: number) => {
+  const confirmSharedViewportSyncEpoch = useNativeCallback((epoch: number) => {
     if (pendingSharedViewportSyncEpochRef.current !== epoch) return;
     pendingSharedViewportSyncEpochRef.current = null;
     pendingSharedViewportSyncTargetRef.current = null;
     setPendingSharedViewportSyncEpoch(null);
-  }, []);
+  });
 
   useAnimatedReaction(
     () => {
