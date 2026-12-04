@@ -1,4 +1,3 @@
-import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
@@ -11,9 +10,11 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeCanvasTapCallbacks } from './nativeCanvasTapCallbacks';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
-import type { NativeBracketDragInteractionState } from './nativeOemsDragState';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
+import type { NativeBracketDragInteractionState } from './nativeOemsDragState';
+import type { NativeTradeLabelLayout } from './nativeTradeLineHitTest';
 
 import { Gesture } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-worklets';
@@ -22,7 +23,7 @@ import { snapPriceToTick } from '../../interaction/crosshairSnap';
 import { getNativePaneAtY } from '../render/nativeChartFrame';
 import { isNativeLeftToolRailToggleTap } from '../utils/leftToolRailLayout';
 import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
-import { hideNativeCrosshair, toggleNativeCrosshair } from './nativeCrosshair';
+import { hideNativeCrosshair } from './nativeCrosshair';
 import {
   isNativeCrosshairContextMenuButtonTap,
   isNativeCrosshairOverMainPane,
@@ -33,12 +34,12 @@ import {
   resolveNativeCrosshairSnappedY,
 } from './nativeCrosshairContextMenu';
 import { isNativeGestureControlPoint, isNativeReservedControlPoint } from './nativeGestureControlZones';
+import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
 import {
   clearNativeBracketDragState,
   hasNativeBracketDragPassedCommit,
   isNativeBracketPreviewOf,
 } from './nativeOemsDragState';
-import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
 import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuGesture';
 import {
   isNativeResetViewButtonTap,
@@ -50,6 +51,7 @@ import { isNativeTradeLabelLayoutSettling } from './nativeTradeLineHitTest';
 import { canBeginNativePriceScaleGesture, getNativePriceScaleHitGeometry } from './nativeViewportGestureState';
 
 export interface NativeCanvasTapGestureInput {
+  callbacks: NativeCanvasTapCallbacks;
   chartInteractionEnabled: boolean;
   commitTradeLineAction: (
     objectType: NativeTradeLineObjectType,
@@ -97,12 +99,12 @@ export interface NativeCanvasTapGestureInput {
  * rather than a competitor that has to be told to stand down.
  */
 export function createNativeCanvasTapGesture({
+  callbacks: { toggleCrosshairAt, offerToDrawings },
   chartInteractionEnabled,
   commitTradeLineAction,
   controlZones,
   resetViewVisible,
   crosshair,
-  drawingCrosshairFallbackSuppressedUntilMs,
   drawingPlacementEnabled,
   drawingSelectionEnabled,
   frame,
@@ -110,8 +112,6 @@ export function createNativeCanvasTapGesture({
   barSlotGrid,
   onCanvasClick,
   onContextMenuTap,
-  onDrawingPlacementTap,
-  onDrawingSelectionTap,
   onSelectTradeLine,
   onClearTradeLineSelection,
   onTradeAxisTagOverflowTap,
@@ -128,10 +128,6 @@ export function createNativeCanvasTapGesture({
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
-  const toggleCrosshairAt = (x: number, y: number) => {
-    toggleNativeCrosshair(crosshair, frame, x, y);
-  };
-
   // Fires whether the tap shows or hides the crosshair: web emits on every click.
   const clickAt = (x: number, y: number) => {
     'worklet';
@@ -139,29 +135,6 @@ export function createNativeCanvasTapGesture({
     const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, barSlotGrid);
     const price = snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision);
     runOnJS(onCanvasClick)(time, price);
-  };
-
-  // Drawing hit-testing happens on the JS thread inside the consumer's handler,
-  // so ownership cannot be settled with the rest. Offering the tap and falling
-  // through is still a guarantee rather than an opt-in: the crosshair fires
-  // unless the drawing system actually claims, and no caller can forget to
-  // participate because the fallback lives here, not in them.
-  const offerToDrawings = (x: number, y: number) => {
-    if (drawingPlacementEnabled) {
-      onDrawingPlacementTap(x, y);
-      return;
-    }
-    let claimed = false;
-    onDrawingSelectionTap(x, y, () => {
-      claimed = true;
-    });
-    setTimeout(() => {
-      if (claimed) return;
-      if (Date.now() <= drawingCrosshairFallbackSuppressedUntilMs.value) return;
-      onClearTradeLineSelection();
-      toggleCrosshairAt(x, y);
-      clickAt(x, y);
-    }, 0);
   };
 
   // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
@@ -237,7 +210,10 @@ export function createNativeCanvasTapGesture({
       if (outcome.kind === 'crosshairContextMenu') {
         // The menu opens at the crosshair, not at the finger.
         const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshair.x.value, barSlotGrid);
-        const price = snapPriceToTick(nativeCrosshairYToPrice(crosshair.y.value, sharedViewport, frame), pricePrecision);
+        const price = snapPriceToTick(
+          nativeCrosshairYToPrice(crosshair.y.value, sharedViewport, frame),
+          pricePrecision,
+        );
         const snappedY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
         const layout = resolveNativeCrosshairContextMenuButtonLayout(
           frame,
