@@ -60,6 +60,17 @@ describe('resolveNativePaneDividerAtY', () => {
   it('reports nothing when there is only one pane', () => {
     expect(resolveNativePaneDividerAtY(frameWithPanes([pane('main', 0, 400, 'main')]), 400)).toBeNull();
   });
+
+  it.each([
+    [pane('main', 0, 400, 'main'), pane('pane_1', 400, 0), pane('pane_2', 400, 0)],
+    [pane('main', 0, 0, 'main'), pane('pane_1', 0, 400), pane('pane_2', 400, 0)],
+    [pane('main', 0, 0, 'main'), pane('pane_1', 0, 0), pane('pane_2', 0, 400)],
+  ])('does not expose collapsed boundaries as draggable dividers (%#)', (...panes) => {
+    const frame = frameWithPanes(panes);
+    for (const y of [-5, 0, 5, 395, 400, 405]) {
+      expect(resolveNativePaneDividerAtY(frame, y)).toBeNull();
+    }
+  });
 });
 
 describe('resolveNativePaneDividerHeights', () => {
