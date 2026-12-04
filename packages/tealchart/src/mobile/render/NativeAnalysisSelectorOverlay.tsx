@@ -1,3 +1,4 @@
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import type { LayoutChangeEvent } from 'react-native';
 import type {
   AnalysisRequestIntent,
@@ -150,12 +151,11 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
     if (!enabled) onControlZonesChange([]);
   }, [enabled, onControlZonesChange]);
 
-  const cancelChangedViewport = useCallback(
+  const cancelChangedViewport = useNativeCallback(
     (token: number) => {
       if (mounted.current && selectionGeneration.current === token && manager.getState().active)
         cancel('Selection cancelled because the chart changed. Select the pattern again.');
     },
-    [cancel, manager],
   );
   useAnimatedReaction(
     () => {
@@ -174,7 +174,7 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
     [currentFrame, state.active],
   );
 
-  const begin = useCallback(
+  const begin = useNativeCallback(
     (x: number, y: number, token: number, epoch: number) => {
       if (
         !mounted.current ||
@@ -187,9 +187,8 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
       const frozen = manager.getFrame();
       if (frozen) manager.begin(frozen.plot.left + x, frozen.plot.top + y);
     },
-    [manager],
   );
-  const complete = useCallback(
+  const complete = useNativeCallback(
     (from: number, to: number, token: number, epoch: number) => {
       if (
         !mounted.current ||
@@ -200,9 +199,8 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
         return;
       manager.selectRange({ from: Math.min(from, to), to: Math.max(from, to) });
     },
-    [manager],
   );
-  const interrupted = useCallback(
+  const interrupted = useNativeCallback(
     (token: number, epoch: number) => {
       if (
         mounted.current &&
@@ -212,7 +210,6 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
       )
         cancel('Pattern selection was interrupted. Select the pattern again.');
     },
-    [cancel, manager],
   );
   const gesture = useMemo(
     () =>

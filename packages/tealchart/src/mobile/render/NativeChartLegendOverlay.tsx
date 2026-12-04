@@ -1,3 +1,4 @@
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { LayoutChangeEvent, LayoutRectangle } from 'react-native';
 import type { IndicatorOutputReadout } from '../../rendering/indicatorOutputReadouts';
@@ -907,6 +908,7 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
   const closeStyle = React.useCallback(() => setStyleIndicatorId(undefined), []);
   const [dataWindowIndicatorId, setDataWindowIndicatorId] = React.useState<string>();
   const [sourceIndex, setSourceIndex] = React.useState<number>();
+  const updateSourceIndex = useNativeCallback(setSourceIndex);
   const openDataWindow = React.useCallback((id: string) => setDataWindowIndicatorId(id), []);
   const closeDataWindow = React.useCallback(() => setDataWindowIndicatorId(undefined), []);
   const barTimes = React.useMemo(() => props.bars.map((bar) => ({ time: bar.time })), [props.bars]);
@@ -920,7 +922,7 @@ function NativeChartLegendOverlayRuntime(props: NativeChartLegendOverlayProps) {
       );
     },
     (next, previous) => {
-      if (next !== previous) runOnJS(setSourceIndex)(next);
+      if (next !== previous) runOnJS(updateSourceIndex)(next);
     },
     [barTimes, props.crosshair, props.sharedViewport, props.frame],
   );

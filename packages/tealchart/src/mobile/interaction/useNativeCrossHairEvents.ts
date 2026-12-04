@@ -1,9 +1,10 @@
+import { useNativeCallback } from './useNativeCallback';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { useAnimatedReaction } from 'react-native-reanimated';
 import { runOnJS } from 'react-native-worklets';
@@ -41,20 +42,13 @@ export function useNativeCrossHairEvents({
   pricePrecision,
   sharedViewport,
 }: UseNativeCrossHairEventsInput): void {
-  const onCrossHairMovedRef = useRef(onCrossHairMoved);
-  onCrossHairMovedRef.current = onCrossHairMoved;
-
+  const notifyCrossHairMoved = useNativeCallback(onCrossHairMoved);
   const throttle = useMemo(
-    () =>
-      createNativeCrossHairThrottle(
-        (time, price) => onCrossHairMovedRef.current(time, price),
-        NATIVE_CROSS_HAIR_EMIT_MS,
-      ),
-    [],
+    () => createNativeCrossHairThrottle(notifyCrossHairMoved, NATIVE_CROSS_HAIR_EMIT_MS),
+    [notifyCrossHairMoved],
   );
   useEffect(() => () => throttle.cancel(), [throttle]);
-
-  const pushCrossHair = useMemo(() => (time: number, price: number) => throttle.push(time, price), [throttle]);
+  const pushCrossHair = useNativeCallback((time: number, price: number) => throttle.push(time, price));
 
   useAnimatedReaction(
     () => {

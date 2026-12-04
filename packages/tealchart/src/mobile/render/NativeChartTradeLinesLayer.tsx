@@ -1,3 +1,4 @@
+import { useNativeCallback } from '../interaction/useNativeCallback';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
@@ -94,6 +95,9 @@ export function NativeChartTradeLinesLayerImpl({
   // and reports that width once, on release, so it outlives the drag in the cache
   // the committed layout measures through.
   const draggedMaxWidth = useSharedValue(0);
+  const reportDragPriceLabelWidth = useNativeCallback((objectId: string, width: number) =>
+    onDragPriceLabelWidth?.(objectId, width),
+  );
   useAnimatedReaction(
     () => {
       const dragged = findNativeTradeLineDragTarget(tradeLineScene.value, orderDragState.activeObjectId.value);
@@ -106,8 +110,8 @@ export function NativeChartTradeLinesLayerImpl({
     },
     (current, previous) => {
       if (previous && previous.objectId !== current?.objectId) {
-        if (draggedMaxWidth.value > 0 && onDragPriceLabelWidth) {
-          runOnJS(onDragPriceLabelWidth)(previous.objectId, draggedMaxWidth.value);
+        if (draggedMaxWidth.value > 0) {
+          runOnJS(reportDragPriceLabelWidth)(previous.objectId, draggedMaxWidth.value);
         }
         draggedMaxWidth.value = 0;
       }

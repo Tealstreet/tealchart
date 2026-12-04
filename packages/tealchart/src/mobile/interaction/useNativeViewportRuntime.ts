@@ -1,3 +1,4 @@
+import { useNativeCallback } from './useNativeCallback';
 import type { SharedValue } from 'react-native-reanimated';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../../core/historyBackfill';
 import type { Bar, Viewport, ViewScaleState } from '../../types';
@@ -451,12 +452,12 @@ export function useNativeViewportRuntime({
     [frame, projectionViewport],
   );
 
-  const confirmSharedViewportSyncEpoch = useCallback((epoch: number) => {
+  const confirmSharedViewportSyncEpoch = useNativeCallback((epoch: number) => {
     if (pendingSharedViewportSyncEpochRef.current !== epoch) return;
     pendingSharedViewportSyncEpochRef.current = null;
     pendingSharedViewportSyncTargetRef.current = null;
     setPendingSharedViewportSyncEpoch(null);
-  }, []);
+  });
 
   useAnimatedReaction(
     () => {
