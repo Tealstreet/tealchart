@@ -1796,14 +1796,30 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
     }
   });
 
+  it('selects the displaced axis tag without cancelling its neighbour', () => {
+    const { manager, render, owner, click, dispose } = harness();
+    try {
+      render(Array.from({ length: 6 }, (_, index) => order(`order-${index}`, 100 + index * 12 + 0.3, {
+        draggable: true, lineLength: 0, adjustedY: 100 + index * 18 + 0.3,
+      })));
+      const point = { x: 720, y: 106 };
+      expect(manager.getOrderLineIdAtPoint(point.x, point.y)).toBe('order-0');
+      expect(click(point)).toEqual([]);
+      expect(owner(point)).toBe('order-0');
+    } finally {
+      dispose();
+    }
+  });
+
   it.each([
-    { count: 6, height: 600, spacing: 12, floating: false, docked: false },
-    { count: 20, height: 300, spacing: 3, floating: false, docked: false },
-    { count: 6, height: 600, spacing: 12, floating: true, docked: false },
-    { count: 6, height: 600, spacing: 12, floating: false, docked: true },
+    { count: 6, height: 600, spacing: 12, floating: false, docked: false, separatedTags: false },
+    { count: 20, height: 300, spacing: 3, floating: false, docked: false, separatedTags: false },
+    { count: 6, height: 600, spacing: 12, floating: true, docked: false, separatedTags: false },
+    { count: 6, height: 600, spacing: 12, floating: false, docked: true, separatedTags: false },
+    { count: 6, height: 600, spacing: 12, floating: false, docked: true, separatedTags: true },
   ])(
-    'agrees on a fresh press across $count fractional orders in a $height px pane (floating: $floating, docked: $docked)',
-    ({ count, height, spacing, floating, docked }) => {
+    'agrees on a fresh press across $count fractional orders in a $height px pane (floating: $floating, docked: $docked, separated tags: $separatedTags)',
+    ({ count, height, spacing, floating, docked, separatedTags }) => {
       const { manager, groups, render, dispose, stage } = harness(height);
       const picker = manager as unknown as { findTradingLineAtPoint: (x: number, y: number) => string | null };
       try {
@@ -1819,6 +1835,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
             Array.from({ length: count }, (_, index) =>
               order(`order-${index}`, 100 + index * spacing + fraction, {
                 draggable: true,
+                adjustedY: 100 + index * (separatedTags ? 18 : spacing) + fraction,
                 lineLength: docked ? 0 : floating && index === 2 ? 60 : 97 - (index % 3) * 0.7,
                 floatingLabel: floating && index === 2,
               }),
@@ -1830,7 +1847,7 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
           let actionablePoints = 0;
           let menuPoints = 0;
           // Never hover/promote first; later renders exercise fractional retained-group offsets.
-          for (let y = 70; y <= 130 + (count - 1) * spacing; y += 1) {
+          for (let y = 70; y <= 130 + (count - 1) * (separatedTags ? 18 : spacing); y += 1) {
             for (let x = docked ? 600 : 1; x <= (docked ? 799 : 360); x += 1) {
               const point = { x: x + pointerOffset, y: y + pointerOffset };
               const shape = stage.getIntersection(point);

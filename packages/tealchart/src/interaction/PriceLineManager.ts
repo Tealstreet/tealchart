@@ -1091,17 +1091,8 @@ export class PriceLineManager {
           y1: origin.y + shape.height(),
         }),
       ];
-      for (const group of this.cachedLineGroups.values()) {
-        const rect = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
-        if (!rect?.isVisible()) continue;
-        const tagOrigin = this.getPositionInManagerGroup(rect);
-        pieces = pieces.flatMap((piece) =>
-          subtractHitPiece(piece, snapHitPiece({
-            x0: tagOrigin.x, x1: tagOrigin.x + rect.width(),
-            y0: tagOrigin.y, y1: tagOrigin.y + rect.height(),
-          })),
-        );
-      }
+      for (const tag of this.getPriceAxisTagHitPieces())
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, tag));
       const cuts = [
         ...this.tradeLabels.flatMap((label) => label.pieces.map((piece) => ({ lineId: label.lineId, ...piece }))),
         ...this.getTradeLabelHitGeometry().targets,
@@ -1156,6 +1147,9 @@ export class PriceLineManager {
         // Its reach never enters its own drawn pieces twice; overlapping rects fill the same pixels.
         pieces = [...extent, ...owned];
       }
+      // Axis tags own their pixels, including a docked neighbour's control overhang.
+      for (const tag of this.getPriceAxisTagHitPieces())
+        pieces = pieces.flatMap((piece) => subtractHitPiece(piece, tag));
       context.save();
       context.translate(-origin.x, -origin.y);
       context.beginPath();
@@ -1164,6 +1158,19 @@ export class PriceLineManager {
       context.fillStrokeShape(shape);
       context.restore();
     });
+  }
+
+  private getPriceAxisTagHitPieces(): HitPiece[] {
+    const pieces: HitPiece[] = [];
+    for (const group of this.cachedLineGroups.values()) {
+      const rect = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
+      if (!rect?.isVisible()) continue;
+      const origin = this.getPositionInManagerGroup(rect);
+      pieces.push(snapHitPiece({
+        x0: origin.x, y0: origin.y, x1: origin.x + rect.width(), y1: origin.y + rect.height(),
+      }));
+    }
+    return pieces;
   }
 
   /** A node's offset from this manager's group, through every parent group it sits in. */

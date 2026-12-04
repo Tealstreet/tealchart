@@ -1978,6 +1978,7 @@ back as a direct child of a plain `GestureDetector`.
   (`findUnslottedTradeLabelTargetAt`). Web hit pieces, control edges and axis tags snap in chart coordinates before
   cancelling fractional node/group translations (TEAL-227); passive bands must snap too, or Konva can search
   neighbouring pixels for another order. Exact pickers floor pointers like Konva's 1x hit canvas.
+  Visible axis-tag rectangles are cut out of controls too, so docked overhang cannot cancel a tag's neighbour.
   Test clicks through a real hit canvas (`@napi-rs/canvas`). Native: rows are in
   draw order, and `findNativeTradeLineRowIndex` gives a touch inside a drawn label to the last row drawn there; only in
   the slop around the boxes does the nearest centre win (AGT-162). The drag and action-zone lookups take only the
