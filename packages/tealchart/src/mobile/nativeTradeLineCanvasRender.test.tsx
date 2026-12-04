@@ -1,5 +1,5 @@
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
-import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
+import type { DatafeedBar, FullOrderLineAdapter, IBasicDataFeed, LibrarySymbolInfo } from '../types';
 import type { NativeChartCanvasProps } from './render/NativeChartCanvasLayers';
 
 import React, { memo, Profiler } from 'react';
@@ -226,4 +226,86 @@ it('publishes a whole account price update in the existing line-change frame', a
   expect(onRender).toHaveBeenCalledOnce();
   expect(scenePrices()).toEqual(prices.map((price) => price + 2));
   expect(canvas.renders).toBe(canvasRenders);
+});
+
+it('does not render unchanged order visuals when an account risk refresh reapplies setters', async () => {
+  const ref = React.createRef<SkiaTealchartHandle>();
+  const onRender = vi.fn();
+  render(
+    <Profiler id="unchanged-account-lines" onRender={onRender}>
+      <SkiaTealchart
+        ref={ref}
+        chartKey="teal-329-unchanged-account-lines"
+        symbol="BTCUSDT"
+        interval="1"
+        width={800}
+        height={500}
+        hideLegend
+        showTopBar={false}
+        datafeed={feed()}
+      />
+    </Profiler>,
+  );
+  await waitFor(() => expect(canvas.props?.hasDataViewport).toBe(true));
+  const apply = (line: FullOrderLineAdapter, price: number) => {
+    line
+      .setPrice(price)
+      .setQuantity('1')
+      .setText('Limit [P]')
+      .setTextShort('L [P]')
+      .setQuantityShort('1')
+      .setBodyFont('12px sans-serif')
+      .setQuantityFont('12px sans-serif')
+      .setLineColor('#00ff00')
+      .setLineStyle(4)
+      .setLineWidth(1)
+      .setLineLength(50)
+      .setExtendLeft(false)
+      .setEditable(true)
+      .setCancellable(true)
+      .setBodyTextColor('#00ff00')
+      .setBodyBackgroundColor('#111111')
+      .setBodyBorderColor('#00ff00')
+      .setQuantityTextColor('#00ff00')
+      .setQuantityBackgroundColor('#111111')
+      .setQuantityBorderColor('#00ff00')
+      .setCancelButtonIconColor('#00ff00')
+      .setCancelButtonBackgroundColor('#111111')
+      .setCancelButtonBorderColor('#00ff00')
+      .setCancelTooltip('Cancel')
+      .setModifyTooltip('Drag to modify')
+      .setBrackets({})
+      .setPartialEnabled(false)
+      .setPartialPercents([25, 50, 100])
+      .setContextMenuItems([{ id: 'chase', text: 'Chase limit' }]);
+  };
+  const prices = Array.from({ length: 200 }, (_, index) => 59_900 + index);
+  const lines = await act(async () =>
+    Promise.all(
+      prices.map(async (price) => {
+        const line = await ref.current!.activeChart().createOrderLine();
+        apply(line, price);
+        return line;
+      }),
+    ),
+  );
+  await settle();
+  await waitFor(() => expect(scenePrices()).toEqual(prices));
+  const scene = canvas.props!.tradeLineScene.value;
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+  onRender.mockClear();
+
+  act(() => {
+    for (let pass = 0; pass < 3; pass++) lines.forEach((line, index) => apply(line, prices[index]));
+  });
+  expect(frames).toHaveLength(0);
+  expect(onRender).not.toHaveBeenCalled();
+  expect(canvas.props!.tradeLineScene.value).toBe(scene);
+
+  act(() => lines[0].setPrice(59_800).setQuantity('2').setText('Limit [P] updated'));
+  expect(frames).toHaveLength(1);
+  act(() => frames.shift()!(0));
+  expect(onRender).toHaveBeenCalledOnce();
+  expect(scenePrices()[0]).toBe(59_800);
 });

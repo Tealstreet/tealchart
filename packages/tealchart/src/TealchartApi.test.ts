@@ -5,6 +5,76 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 // Mirrors LINE_REMOVAL_COALESCE_MS; the constant is module-private.
 const LINE_REMOVAL_COALESCE_MS_FOR_TEST = 250;
 
+describe('unchanged order-line publications', () => {
+  it('keeps same-price settlement callbacks without scheduling an unchanged picture', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+    const api = new TealchartApi('BTCUSDT', '60');
+    try {
+      const changed = vi.fn();
+      const priceChanged = vi.fn();
+      api.setOnLinesChanged(changed);
+      api.setOnOrderPriceChanged(priceChanged);
+      const line = await api.createOrderLine({ price: 100, orderId: 'order' });
+      frames.splice(0).forEach((callback) => callback(0));
+      changed.mockClear();
+      line.setPrice(100);
+      expect(priceChanged).toHaveBeenLastCalledWith('order', 100);
+      expect(frames).toHaveLength(0);
+      expect(changed).not.toHaveBeenCalled();
+      line.setPrice(101);
+      expect(line.getPrice()).toBe(101);
+      expect(priceChanged).toHaveBeenLastCalledWith('order', 101);
+      expect(frames).toHaveLength(1);
+      frames.shift()!(0);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      api.dispose();
+      frame.mockRestore();
+    }
+  });
+
+  it('compares compound visuals by value and retains owned snapshots of caller data', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+    const api = new TealchartApi('BTCUSDT', '60');
+    try {
+      const line = await api.createOrderLine({ price: 100 });
+      const brackets = { takeProfit: 120, stopLoss: 90, takeProfitColor: '#00ff00' };
+      const percents = [25, 50, 100];
+      const items = [{ id: 'chase', text: 'Chase', enabled: true }];
+      line.setBrackets(brackets).setPartialPercents(percents).setContextMenuItems(items);
+      frames.splice(0).forEach((callback) => callback(0));
+      const before = getTealchartApiLineRenderSnapshot(api).orderLines[0];
+      line
+        .setBrackets({ ...brackets })
+        .setPartialPercents([...percents])
+        .setContextMenuItems(items.map((item) => ({ ...item })));
+      expect(frames).toHaveLength(0);
+
+      brackets.takeProfit = 121;
+      percents[0] = 30;
+      items[0].enabled = false;
+      expect(before.brackets?.takeProfit).toBe(120);
+      expect(before.partialPercents).toEqual([25, 50, 100]);
+      expect(before.contextMenuItems?.[0].enabled).toBe(true);
+      line.setBrackets(brackets).setPartialPercents(percents).setContextMenuItems(items);
+      expect(frames).toHaveLength(1);
+      const after = getTealchartApiLineRenderSnapshot(api).orderLines[0];
+      expect(after.brackets?.takeProfit).toBe(121);
+      expect(after.partialPercents).toEqual([30, 50, 100]);
+      expect(after.contextMenuItems?.[0].enabled).toBe(false);
+      frames.shift()!(0);
+      line.setBrackets(null).setContextMenuItems([]);
+      expect(frames).toHaveLength(1);
+      expect(getTealchartApiLineRenderSnapshot(api).orderLines[0].brackets).toBeNull();
+    } finally {
+      api.dispose();
+      frame.mockRestore();
+    }
+  });
+});
+
 describe('TealchartApi TradingView compatibility', () => {
   it('supports TradingView-style time scale setters and subscriptions', () => {
     const api = new TealchartApi('BTCUSDT', '60');
@@ -187,7 +257,6 @@ describe('study input execution ownership', () => {
     api.dispose();
   });
 });
-
 
 it('forwards order drag completion through stable callbacks without creating an action', async () => {
   const api = new TealchartApi('BTCUSDT', '60');
