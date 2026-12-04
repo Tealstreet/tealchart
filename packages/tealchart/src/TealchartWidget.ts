@@ -58,7 +58,13 @@ import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIn
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
-import type { ChartSettings, ChartStore, IndicatorInstance, PlotStyleOverride } from './state/chartState';
+import type {
+  ChartSettings,
+  ChartStore,
+  ChartUiPreferences,
+  IndicatorInstance,
+  PlotStyleOverride,
+} from './state/chartState';
 import type { ChartThemeInput } from './theme';
 import type { StudyTemplateSaveLoadAdapter } from './transformer/saveLoadIntegration';
 import type { CreateStudyTemplateOptions, ReadStudyTemplateResult, TvStudyTemplate } from './transformer/studyTemplate';
@@ -191,6 +197,20 @@ export function resolveDefaultLayoutPersistence(options: TealchartWidgetOptions)
     save_load_adapter: defaultAdapter,
     auto_save_delay: options.auto_save_delay ?? DEFAULT_AUTO_SAVE_DELAY_SECONDS,
   };
+}
+
+/** Below this viewport width the web chart is on a phone. */
+export const PHONE_VIEWPORT_MAX_WIDTH = 640;
+
+/**
+ * A phone-width page starts with the drawing rail collapsed, as native always
+ * does (`NATIVE_CHART_UI_DEFAULTS`); a stored preference still wins.
+ */
+export function resolveWebChartUiDefaults(
+  view: Pick<Window, 'innerWidth'> | null | undefined,
+): Partial<ChartUiPreferences> | undefined {
+  const width = view?.innerWidth ?? 0;
+  return width > 0 && width < PHONE_VIEWPORT_MAX_WIDTH ? { leftToolRailCollapsed: true } : undefined;
 }
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
@@ -424,7 +444,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     const hadPersistedStore = hasChartStore(this._chartKey);
 
     // Initialize Nanostores for this chart (in-memory settings, layout ID from localStorage)
-    this._chartStore = getChartStore(this._chartKey);
+    this._chartStore = getChartStore(this._chartKey, {
+      defaultUiPreferences: resolveWebChartUiDefaults(container.ownerDocument?.defaultView),
+    });
 
     // Interval resolution: explicit option wins; otherwise restore the interval
     // a prior widget persisted for this chartKey; otherwise default to '60' (1h).

@@ -34,7 +34,7 @@ import {
 } from './drawings';
 import { DIRTY } from './rendering/RenderScheduler';
 import { clearChartStoreCache, getChartStore } from './state/chartState';
-import { TealchartWidget } from './TealchartWidget';
+import { PHONE_VIEWPORT_MAX_WIDTH, resolveWebChartUiDefaults, TealchartWidget } from './TealchartWidget';
 import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadIntegration';
 
 // Track calls at module level (survives mockReset)
@@ -460,6 +460,44 @@ describe('TealchartWidget', () => {
     } catch {
       // ignore
     }
+  });
+
+  describe('drawing rail default (GLYDE-496)', () => {
+    const viewportWidth = (width: number) => vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
+
+    it('starts collapsed on a phone-width page, as native does', () => {
+      viewportWidth(390);
+      const widget = createWidget(createMockDatafeed(), { chartKey: 'phone-rail' });
+      expect(getChartStore('phone-rail').uiPreferences.get().leftToolRailCollapsed).toBe(true);
+      widget.remove();
+    });
+
+    it('starts open on a desktop-width page', () => {
+      viewportWidth(1440);
+      const widget = createWidget(createMockDatafeed(), { chartKey: 'desktop-rail' });
+      expect(getChartStore('desktop-rail').uiPreferences.get().leftToolRailCollapsed).toBe(false);
+      widget.remove();
+    });
+
+    it('keeps a stored preference over the phone default', () => {
+      viewportWidth(390);
+      localStorage.setItem(
+        'tealstreet:tealchart:stored-rail:ui-preferences',
+        JSON.stringify({ leftToolRailCollapsed: false }),
+      );
+      const widget = createWidget(createMockDatafeed(), { chartKey: 'stored-rail' });
+      expect(getChartStore('stored-rail').uiPreferences.get().leftToolRailCollapsed).toBe(false);
+      widget.remove();
+    });
+
+    it('collapses only below the phone width', () => {
+      expect(resolveWebChartUiDefaults({ innerWidth: PHONE_VIEWPORT_MAX_WIDTH - 1 })).toEqual({
+        leftToolRailCollapsed: true,
+      });
+      expect(resolveWebChartUiDefaults({ innerWidth: PHONE_VIEWPORT_MAX_WIDTH })).toBeUndefined();
+      expect(resolveWebChartUiDefaults({ innerWidth: 0 })).toBeUndefined();
+      expect(resolveWebChartUiDefaults(null)).toBeUndefined();
+    });
   });
 
   describe('loaded analysis ownership', () => {
