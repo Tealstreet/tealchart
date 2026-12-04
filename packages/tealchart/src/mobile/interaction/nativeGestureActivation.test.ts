@@ -2974,7 +2974,7 @@ describe('canvas tap vs pane maximize double tap', () => {
     expect(owner.owner.value).toBe('paneDivider');
   });
 
-  it('routes near-divider touches to pane divider ownership before generic pan', () => {
+  it('resizes a visible divider before generic pan and retains its committed preview', () => {
     const owner = viewportGestureOwner();
     const panActive = shared(false);
     const viewport = sharedViewport(viewportValue);
@@ -3027,9 +3027,17 @@ describe('canvas tap vs pane maximize double tap', () => {
         expect.objectContaining({ paneId: 'pane_1' }),
       ]),
     );
+    const committedHeights = onPaneHeightsChange.mock.calls[0]![0];
+    expect(committedHeights[0].paneId).toBe('main');
+    expect(committedHeights[0].heightRatio).toBeCloseTo(0.1);
+    expect(committedHeights[1].paneId).toBe('pane_1');
+    expect(committedHeights[1].heightRatio).toBeCloseTo(0.9);
     expect(panActive.value).toBe(false);
     const releaseBands = paneDividerBands.value;
-    expect(releaseBands.length).toBeGreaterThan(0);
+    expect(releaseBands).toHaveLength(2);
+    expect(releaseBands[0]!.height).toBeCloseTo(14.4);
+    expect(releaseBands[1]!.height).toBeCloseTo(129.6);
+    expect(releaseBands[1]!.top).toBeCloseTo(releaseBands[0]!.top + releaseBands[0]!.height);
 
     // Android can deliver extra pan updates around release. Once onEnd freezes
     // the final preview bands, those late updates must not yank the bitmap
@@ -3042,12 +3050,15 @@ describe('canvas tap vs pane maximize double tap', () => {
   });
 });
 
-describe('maximized panes through native viewport gestures (TEAL-334)', () => {
+describe.each([1, 3])('maximized panes through native viewport gestures (TEAL-334, %i secondary panes)', (secondaryCount) => {
   it.each(['scrub left', 'scrub right', 'pan', 'pinch'])(
     '%s preserves collapsed layout and raster until double tap',
     (kind) => {
       const manager = new PaneManager();
       manager.addIndicator({ indicatorId: 'volume', overlay: false, yAxisRange: { min: 0, max: 100 } });
+      for (let index = 1; index < secondaryCount; index += 1) {
+        manager.addIndicator({ indicatorId: `study_${index}`, overlay: false, yAxisRange: { min: 0, max: 100 * (index + 1) } });
+      }
       const dimensions = multiPaneFrame.dimensions;
       const base = { ...manager.getUnifiedLayout(), timeAxisHeight: dimensions.margins.bottom };
       let layout = base;
@@ -3108,7 +3119,7 @@ describe('maximized panes through native viewport gestures (TEAL-334)', () => {
       const collapsedGeometry = collapsedFrame.panes;
       const collapsedRaster = raster();
       expect(collapsedRaster.equals(expandedRaster)).toBe(false);
-      expect(collapsedGeometry.map((pane) => pane.height)).toEqual([180, 0]);
+      expect(collapsedGeometry.map((pane) => pane.height)).toEqual([180, ...Array(secondaryCount).fill(0)]);
 
       const viewport = sharedViewport(viewportValue);
       const owner = viewportGestureOwner();
@@ -3242,14 +3253,9 @@ describe('maximized panes through native viewport gestures (TEAL-334)', () => {
       expect(onPaneHeightsChange).not.toHaveBeenCalled();
       expect(paneDividerBands.value).toEqual([]);
       expect(makeFrame().panes).toEqual(collapsedGeometry);
-      expect(
-        resolveNativeIndicatorPaneAxisSlots({
-          frame: makeFrame(),
-          pane: makeFrame().panes[1]!,
-          labelLeft: 180,
-          maxCharacters: 9,
-        }),
-      ).toEqual([]);
+      for (const pane of makeFrame().panes.slice(1)) {
+        expect(resolveNativeIndicatorPaneAxisSlots({ frame: makeFrame(), pane, labelLeft: 180, maxCharacters: 9 })).toEqual([]);
+      }
       // Hold the data viewport fixed: only pane/axis/volume geometry may affect this raster.
       expect(raster().equals(collapsedRaster)).toBe(true);
       doubleTap();
