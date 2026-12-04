@@ -17,13 +17,13 @@ import type {
   NativeTradeLineBracketType,
 } from './nativeOemsDragState';
 
-import { isNativeLiveLastTradeCurrent } from '../render/nativeLiveTail';
 import {
   getNativePriceAxisTagFloor,
   isNativeMainPaneVisible,
   isNativeYInMainPane,
   sharedPriceToNativeY,
 } from '../render/nativeSharedViewport';
+import { isNativeLiveLastTradeCurrent } from '../render/nativeLiveTail';
 import { isNativeBracketPriceLineRefActive } from '../utils/nativeBracketPriceLines';
 import {
   findNativeResolvedPriceAxisTagCenterY,
@@ -388,10 +388,7 @@ export function findNativeTradeLineRowIndex({
     if (
       row.axisTag &&
       tradeLabelLayout &&
-      isNativeResolvedPriceAxisTagHidden(
-        tradeLabelLayout.axisTags,
-        getNativeTradeLineTagId(row.objectType, row.objectId),
-      )
+      isNativeResolvedPriceAxisTagHidden(tradeLabelLayout.axisTags, getNativeTradeLineTagId(row.objectType, row.objectId))
     ) {
       continue;
     }
@@ -462,15 +459,7 @@ export function findNativeOrderDragZoneIndex({
     }
     return match;
   }
-  const rowIndex = findNativeTradeLineRowIndex({
-    rows,
-    tradeLabelLayout,
-    x,
-    y,
-    sharedViewport,
-    frame,
-    tradeLabelHeight,
-  });
+  const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   if (owner && owner.objectType !== 'order') return -1;
   let best = -1;
@@ -547,15 +536,7 @@ export function findNativeTradeLineActionZoneIndex({
   // never shadows the touched label's own ✕. Off every label, all controls compete.
   // A drawn axis tag owns its own pixels: no TP/SL line or control reaching under it takes them.
   if (findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame })) return -1;
-  const rowIndex = findNativeTradeLineRowIndex({
-    rows,
-    tradeLabelLayout,
-    x,
-    y,
-    sharedViewport,
-    frame,
-    tradeLabelHeight,
-  });
+  const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   let best = -1;
   let bestDistance = Infinity;
@@ -589,9 +570,7 @@ export function findNativeTradeLineActionZone(
   return index >= 0 ? args.zones[index] : null;
 }
 
-export function findNativeTradeLineRow(
-  args: Parameters<typeof findNativeTradeLineRowIndex>[0],
-): NativeTradeLineRow | null {
+export function findNativeTradeLineRow(args: Parameters<typeof findNativeTradeLineRowIndex>[0]): NativeTradeLineRow | null {
   'worklet';
   const index = findNativeTradeLineRowIndex(args);
   return index >= 0 ? args.rows[index] : null;
@@ -668,27 +647,27 @@ export function isNativeTradeLineTarget({
   'worklet';
   return Boolean(
     findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame }) ||
-    findNativeTradeLineRow({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight }) ||
-    findNativeTradeLineActionZone({
-      zones: actionZones,
-      rows,
-      tradeLabelLayout,
-      x,
-      y,
-      sharedViewport,
-      frame,
-      tradeLabelHeight,
-    }) ||
-    findNativeOrderDragZone({
-      zones: orderDragZones,
-      rows,
-      tradeLabelLayout,
-      x,
-      y,
-      sharedViewport,
-      frame,
-      tradeLabelHeight,
-    }),
+      findNativeTradeLineRow({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight }) ||
+      findNativeTradeLineActionZone({
+        zones: actionZones,
+        rows,
+        tradeLabelLayout,
+        x,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight,
+      }) ||
+      findNativeOrderDragZone({
+        zones: orderDragZones,
+        rows,
+        tradeLabelLayout,
+        x,
+        y,
+        sharedViewport,
+        frame,
+        tradeLabelHeight,
+      }),
   );
 }
 
