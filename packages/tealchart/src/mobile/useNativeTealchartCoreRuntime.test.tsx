@@ -97,6 +97,25 @@ afterEach(() => {
 });
 
 describe('native per-view frame publication', () => {
+  it('does not reapply props after a later layout action supersedes them', () => {
+    const view = renderHook((props: { propSymbol: string; propInterval: string; override: boolean }) => {
+      const runtime = useNativeTealchartCoreRuntime({ datafeed: feed, theme: 'Dark', ...props });
+      useLayoutEffect(() => {
+        if (!props.override) return;
+        runtime.chartApi.setSymbol('SOL');
+        runtime.chartApi.setResolution('30');
+      }, [props.override, runtime.chartApi]);
+      return runtime;
+    }, { initialProps: { propSymbol: 'BTC', propInterval: '5', override: false } });
+    flushFrame();
+    view.rerender({ propSymbol: 'ETH', propInterval: '15', override: true });
+    expect(cores[0].options.symbol).toBe('SOL');
+    expect(cores[0].options.interval).toBe('30');
+    flushFrame();
+    expect(view.result.current.symbol).toBe('SOL');
+    expect(view.result.current.interval).toBe('30');
+  });
+
   it('applies interval props to the API in the same commit before publication', () => {
     const view = mountView();
     flushFrame();
