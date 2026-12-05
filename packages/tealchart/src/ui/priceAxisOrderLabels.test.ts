@@ -66,6 +66,8 @@ describe('web price-axis drags over order labels', () => {
     document.body.appendChild(container);
     const onAutoScaleDisabled = vi.fn();
     const onMove = vi.fn();
+    const onMouseDown = vi.fn();
+    const onMouseUp = vi.fn();
     const core = new ChartCore({
       container,
       width: 800,
@@ -73,6 +75,8 @@ describe('web price-axis drags over order labels', () => {
       isAutoScale: () => false,
       onAutoScaleDisabled,
       onOrderMove: onMove,
+      onMouseDown,
+      onMouseUp,
     });
     cores.push(core);
     core.setBars([{ time: 0, open: 50, high: 100, low: 0, close: 50, volume: 1 }]);
@@ -92,6 +96,7 @@ describe('web price-axis drags over order labels', () => {
     core.paint(DIRTY.FULL);
     const probe = core as unknown as {
       stage: Konva.Stage;
+      chartContainer: HTMLElement;
       priceLineManager: {
         cachedLineGroups: Map<string, Konva.Group>;
       };
@@ -106,7 +111,7 @@ describe('web price-axis drags over order labels', () => {
       target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button }));
       if (flush) vi.advanceTimersByTime(20);
     };
-    return { core, onAutoScaleDisabled, onMove, probe, point, mouse, tag };
+    return { core, api, onAutoScaleDisabled, onMove, onMouseDown, onMouseUp, probe, point, mouse, tag };
   }
 
   it.each([1, 16])('scales from an order axis tag with %i orders', async (count) => {
@@ -225,4 +230,59 @@ describe('web price-axis drags over order labels', () => {
     expect(release).toHaveBeenCalledOnce();
     expect(second.onAutoScaleDisabled).not.toHaveBeenCalled();
   });
+
+  it('applies order and position snapshots received during a pending tag click', async () => {
+    const { core, api, probe, mouse, onAutoScaleDisabled } = await harness();
+    const position = await api.createPositionLine();
+    position.setPrice(25).setText('Position').setQuantity('1');
+    core.setPositionLines(getTealchartApiLineRenderSnapshot(api).positionLines);
+    core.paint(DIRTY.LINES);
+    const snapshot = getTealchartApiLineRenderSnapshot(api);
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const group = probe.priceLineManager.cachedLineGroups.get(snapshot.orderLines[0].id)!;
+    const box = (group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect.getClientRect();
+    const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    expect(probe.stage.getIntersection(point)?.getAttr('tealchartPriceAxisScaleTarget')).toBe(true);
+    mouse('mousedown', point.x, point.y);
+    expect(onAutoScaleDisabled).not.toHaveBeenCalled();
+    core.setOrderLines(snapshot.orderLines.map((line) => ({ ...line, price: 55 })));
+    core.setPositionLines(snapshot.positionLines.map((line) => ({ ...line, price: 30 })));
+    core.paint(DIRTY.LINES);
+    mouse('mouseup', point.x, point.y);
+    expect(probe.priceLineManager.cachedLineGroups.get(snapshot.orderLines[0].id)!.getAttr('boundData').price).toBe(55);
+    expect(probe.priceLineManager.cachedLineGroups.get(snapshot.positionLines[0].id)!.getAttr('boundData').price).toBe(
+      30,
+    );
+  });
+
+  it.each(['release', 'move', 'active'])(
+    'uses client displacement when the chart moves during a tag press (%s)',
+    async (phase) => {
+      const { core, mouse, point, probe, onAutoScaleDisabled } = await harness();
+      mouse('mousedown', point.x, point.y);
+      const delta = phase === 'active' ? 10 : 0;
+      if (delta) mouse('mousemove', point.x, point.y + delta);
+      const before = core.getViewport();
+      const box = probe.chartContainer.getBoundingClientRect();
+      vi.spyOn(probe.chartContainer, 'getBoundingClientRect').mockReturnValue({ ...box, top: box.top - 20 });
+      if (phase !== 'release') mouse('mousemove', point.x, point.y + delta);
+      mouse('mouseup', point.x, point.y + delta);
+      expect(core.getViewport()).toEqual(before);
+      expect(onAutoScaleDisabled.mock.calls.length).toBe(delta ? 1 : 0);
+    },
+  );
+
+  it.each([false, true])(
+    'balances host press/release when Escape cancels a tag gesture (active: %s)',
+    async (active) => {
+      const { mouse, point, onMouseDown, onMouseUp } = await harness();
+      mouse('mousedown', point.x, point.y);
+      if (active) mouse('mousemove', point.x, point.y + 6);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(onMouseDown).toHaveBeenCalledOnce();
+      expect(onMouseUp).toHaveBeenCalledOnce();
+      mouse('mouseup', point.x, point.y);
+      expect(onMouseUp).toHaveBeenCalledOnce();
+    },
+  );
 });

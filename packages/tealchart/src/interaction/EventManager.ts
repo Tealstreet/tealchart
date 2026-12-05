@@ -422,7 +422,8 @@ export class EventManager {
    * Used by ChartCore to skip expensive updates during drag
    */
   getIsDragging(): boolean {
-    return this.state.isDragging;
+    // A pending tag click monitors the press without holding incoming line snapshots.
+    return this.state.isDragging && this.priceAxisTagDrag !== 'pending';
   }
 
   /** A drag or pinch is moving the chart, so the widget must not write the viewport under it. */
@@ -938,7 +939,10 @@ export class EventManager {
     if (!this.state.dragStartViewport) return;
 
     const dx = x - this.state.dragStartX;
-    const dy = y - this.state.dragStartY;
+    const dy =
+      this.priceAxisTagDrag === 'none'
+        ? y - this.state.dragStartY
+        : this._pendingMouseClientY - this.priceAxisTagStartClientY;
 
     if (this.state.dragMode === 'pan') {
       this.applyActiveDragCursor();
@@ -1035,8 +1039,7 @@ export class EventManager {
 
   private handleWindowMouseUp(e: MouseEvent): void {
     if (this.priceAxisTagDrag !== 'none') {
-      const y = e.clientY - this.container.getBoundingClientRect().top;
-      this.handlePriceAxisZoom(y - this.state.dragStartY);
+      this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
       if (this.priceAxisTagDrag === 'active') {
         // Konva synthesizes its click from mouseup; a completed scale must not open a picker.
         e.stopPropagation();
@@ -1792,6 +1795,7 @@ export class EventManager {
         this.callbacks.onViewportChange?.(this.state.dragStartViewport);
       }
 
+      this.callbacks.onMouseUp?.();
       this.resetDragState();
       this.detachWindowDragListeners();
 
