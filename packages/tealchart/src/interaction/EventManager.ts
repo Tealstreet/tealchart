@@ -86,7 +86,7 @@ export interface EventManagerCallbacks {
   isAutoScale?: (paneId: string) => boolean;
   /** Check if position is over interactive Konva element */
   isOverInteractiveElement?: (x: number, y: number) => boolean;
-  /** Non-draggable axis tags retain clicks but yield vertical mouse drags to scaling. */
+  /** The price-axis column retains tag clicks but exclusively owns vertical scale drags. */
   isOverPriceAxisScaleTarget?: (x: number, y: number) => boolean;
   /** The pointer moved over the price axis: trade-line axis tags take hover there (TEAL-272). */
   onPriceAxisHover?: (x: number, y: number) => void;
@@ -317,6 +317,8 @@ export class EventManager {
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
   private isTouchDragging = false;
+  private touchAxisScaleStartClientY = 0;
+  private touchAxisScalePassedThreshold = false;
   private touchPanIntent: 'pending' | 'chart' | 'page' = 'pending';
   private touchCrosshairLocked = false;
   private crosshairPinned = false;
@@ -471,7 +473,7 @@ export class EventManager {
     shouldShowCrosshair: boolean;
     divider: ReturnType<NonNullable<EventManagerCallbacks['getDividerAtY']>> | null;
   } {
-    const isOverPriceAxis = x > dims.width - dims.priceAxisWidth;
+    const isOverPriceAxis = x >= dims.width - dims.priceAxisWidth;
     const divider = this.callbacks.getDividerAtY?.(y) ?? null;
     const isOverPaneDivider = divider !== null && divider !== undefined;
     const inDeadZone = y < dims.topMargin || y > dims.height - dims.timeAxisHeight;
@@ -617,10 +619,11 @@ export class EventManager {
 
     const axisTag = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     if (axisTag && e.button !== 0) return;
-    if (this.callbacks.isOverInteractiveElement?.(x, y) && !axisTag) {
+    const interactive = this.callbacks.isOverInteractiveElement?.(x, y) ?? false;
+    if (interactive && !axisTag) {
       return;
     }
-    this.priceAxisTagDrag = axisTag ? 'pending' : 'none';
+    this.priceAxisTagDrag = axisTag && interactive ? 'pending' : 'none';
     this.priceAxisTagStartClientY = e.clientY;
     this.priceAxisTagPassedThreshold = false;
 
@@ -678,7 +681,7 @@ export class EventManager {
       return;
     }
 
-    const isOverPriceAxis = x > dims.width - dims.priceAxisWidth;
+    const isOverPriceAxis = x >= dims.width - dims.priceAxisWidth;
 
     const viewport = this.callbacks.getViewport();
     this.state.isDragging = true;
@@ -705,7 +708,7 @@ export class EventManager {
     }
 
     // Notify that auto-scale should be disabled when user zooms the price axis
-    if (isOverPriceAxis && !axisTag) {
+    if (isOverPriceAxis && this.priceAxisTagDrag === 'none') {
       this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
     }
 
@@ -1062,6 +1065,9 @@ export class EventManager {
     const dx = Math.abs(mouseX - this.state.dragStartX);
     const dy = Math.abs(mouseY - this.state.dragStartY);
     const wasClick = dx < 5 && dy < 5;
+    if (this.state.dragMode === 'priceAxisZoom') {
+      this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
+    }
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
     if (!wasClick && this.state.dragMode === 'pendingDrawing') {
@@ -1379,8 +1385,8 @@ export class EventManager {
     const x = firstTouch.clientX - rect.left;
     const y = firstTouch.clientY - rect.top;
 
-    // Skip if over interactive element
-    if (this.callbacks.isOverInteractiveElement?.(x, y)) {
+    const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
+    if (!axisTarget && this.callbacks.isOverInteractiveElement?.(x, y)) {
       return;
     }
 
@@ -1389,20 +1395,19 @@ export class EventManager {
       const drawingDragOptions = getTouchDrawingDragOptions(firstTouch);
       this.touchStart = { x, y, time: Date.now(), drawingDragOptions };
       this.isTouchDragging = false;
+      this.touchAxisScaleStartClientY = firstTouch.clientY;
+      this.touchAxisScalePassedThreshold = false;
       this.touchPanIntent = 'pending';
       this.touchYPanUnlocked = false;
 
       const dims = this.callbacks.getDimensions();
-      const isOverPriceAxis = x > dims.width - dims.priceAxisWidth;
+      const isOverPriceAxis = x >= dims.width - dims.priceAxisWidth;
 
-      const drawingDragPending = invokeDrawingDragCallback(
-        this.callbacks.onDrawingDragPending,
-        x,
-        y,
-        'touch',
-        drawingDragOptions,
-      );
+      const drawingDragPending =
+        !axisTarget &&
+        invokeDrawingDragCallback(this.callbacks.onDrawingDragPending, x, y, 'touch', drawingDragOptions);
       const drawingDragStarted =
+        !axisTarget &&
         !drawingDragPending &&
         invokeDrawingDragCallback(this.callbacks.onDrawingDragStart, x, y, 'touch', drawingDragOptions);
 
@@ -1438,11 +1443,6 @@ export class EventManager {
             this.touchYPanUnlocked = true; // Allow Y-axis zooming immediately for price axis drag
           }
         }
-      }
-
-      // Notify that auto-scale should be disabled when user zooms the price axis
-      if (isOverPriceAxis && !drawingDragStarted) {
-        this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
       }
 
       // Start long-press timer for context menu
@@ -1482,6 +1482,13 @@ export class EventManager {
 
     if (this.touchPanIntent === 'page') return;
     if (e.touches.length === 1 && this.touchStart) {
+      if (
+        this.state.dragMode === 'priceAxisZoom' &&
+        Math.abs(e.touches[0].clientY - this.touchAxisScaleStartClientY) > TOUCH_TAP_THRESHOLD
+      ) {
+        this.touchAxisScalePassedThreshold = true;
+        this.clearLongPressTimer();
+      }
       if (this.state.dragMode === 'pan' && this.touchPanIntent === 'pending') {
         const rect = this.container.getBoundingClientRect();
         const dx = e.touches[0].clientX - rect.left - this.touchStart.x;
@@ -1520,10 +1527,17 @@ export class EventManager {
       const drawingDragOptions = getTouchDrawingDragOptions(touch);
 
       const dx = x - this.state.dragStartX;
-      const dy = y - this.state.dragStartY;
+      const axisScale = this.state.dragMode === 'priceAxisZoom';
+      const dy = axisScale ? touch.clientY - this.touchAxisScaleStartClientY : y - this.state.dragStartY;
       const distance = Math.hypot(x - this.touchStart.x, y - this.touchStart.y);
 
-      if (distance > TOUCH_TAP_THRESHOLD) {
+      const moved = axisScale
+        ? this.touchAxisScalePassedThreshold || Math.abs(dy) > TOUCH_TAP_THRESHOLD
+        : distance > TOUCH_TAP_THRESHOLD;
+      if (moved) {
+        if (!this.isTouchDragging && this.state.dragMode === 'priceAxisZoom') {
+          this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
+        }
         this.isTouchDragging = true;
         this.clearLongPressTimer();
         this.state.isDragging = true;
@@ -1545,6 +1559,8 @@ export class EventManager {
         } else if (this.state.dragMode === 'drawing') {
           invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, x, y, 'touch', drawingDragOptions);
           this.scheduleRender();
+        } else if (this.state.dragMode === 'priceAxisZoom') {
+          this.handlePriceAxisZoom(dy);
         } else if (this.touchCrosshairLocked) {
           // Move crosshair proportionally
           const rawX = this.touchCrosshairPosition.x + dx;
@@ -1553,8 +1569,6 @@ export class EventManager {
           this.crosshair.x = point.x;
           this.crosshair.y = point.y;
           this.callbacks.onCrossHairMoved?.(point.x, point.y);
-        } else if (this.state.dragMode === 'priceAxisZoom') {
-          this.handlePriceAxisZoom(dy);
         } else {
           this.handlePan(dx, dy);
           // Update crosshair to follow data during touch pan
@@ -1610,6 +1624,19 @@ export class EventManager {
       const drawingDragOptions = changedTouch ? getTouchDrawingDragOptions(changedTouch) : undefined;
       const endDistance = Math.hypot(endX - this.touchStart.x, endY - this.touchStart.y);
 
+      const axisDeltaY = changedTouch ? changedTouch.clientY - this.touchAxisScaleStartClientY : 0;
+      if (
+        this.state.dragMode === 'priceAxisZoom' &&
+        (this.isTouchDragging || this.touchAxisScalePassedThreshold || Math.abs(axisDeltaY) > TOUCH_TAP_THRESHOLD)
+      ) {
+        if (!this.isTouchDragging) this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
+        this.isTouchDragging = true;
+        this.state.isDragging = true;
+        if (e.type === 'touchend' && this.pinchStartViewport === null) this.handlePriceAxisZoom(axisDeltaY);
+        // Konva synthesizes tap from touchend even after movement on a non-draggable tag.
+        e.stopPropagation();
+      }
+
       if (
         !this.isTouchDragging &&
         e.type === 'touchend' &&
@@ -1636,7 +1663,9 @@ export class EventManager {
         endDistance <= TOUCH_TAP_THRESHOLD
       ) {
         // This was a tap, not a drag
-        this.handleTap(this.touchStart.x, this.touchStart.y);
+        if (!this.callbacks.isOverInteractiveElement?.(this.touchStart.x, this.touchStart.y)) {
+          this.handleTap(this.touchStart.x, this.touchStart.y);
+        }
       } else if (this.state.isDragging) {
         if (this.state.dragMode === 'drawing') {
           if (e.type === 'touchcancel') {
@@ -1675,8 +1704,25 @@ export class EventManager {
       // Re-initialize drag from current position
       const touch = e.touches[0];
       const rect = this.container.getBoundingClientRect();
+      const pane = this.callbacks.getPaneAtY?.(this.touchStart?.y ?? this.state.dragStartY);
+      const viewport = this.callbacks.getViewport();
+      if (this.state.dragMode === 'priceAxisZoom') {
+        const range =
+          this.state.draggedPaneId === 'main'
+            ? { yMin: viewport.priceMin, yMax: viewport.priceMax }
+            : pane?.paneId === this.state.draggedPaneId ? pane : null;
+        if (range) {
+          this.state.dragStartPaneYRange = { yMin: range.yMin, yMax: range.yMax };
+          this.state.dragStartAnchorPrice =
+            this.state.draggedPaneId === 'main'
+              ? (this.callbacks.getPriceFromY?.(touch.clientY - rect.top) ?? (range.yMin + range.yMax) / 2)
+              : (range.yMin + range.yMax) / 2;
+        }
+      }
       this.state.dragStartX = touch.clientX - rect.left;
       this.state.dragStartY = touch.clientY - rect.top;
+      this.touchAxisScaleStartClientY = touch.clientY;
+      this.touchAxisScalePassedThreshold = false;
       this.state.dragStartViewport = { ...this.callbacks.getViewport() };
     }
 

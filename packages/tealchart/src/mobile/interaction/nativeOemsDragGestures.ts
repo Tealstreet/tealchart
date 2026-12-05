@@ -145,6 +145,7 @@ export function createNativeOrderDragGesture({
       const point = getNativeTouchPoint(event);
       if (
         !point ||
+        point.x >= frame.priceAxisHitLeft ||
         isNativeReservedControlPoint({ controlZones, frame, resetViewVisible, x: point.x, y: point.y }) ||
         findNativeTradeLineActionZone({
           zones: tradeLineActionZones.value,
@@ -172,8 +173,8 @@ export function createNativeOrderDragGesture({
             frame,
             tradeLabelHeight,
           });
-      // A drawn tag owns its pixels (TEAL-295): only its own order's handle may arm (TEAL-296),
-      // never a neighbour's row slop. While the layout trails a switch, select nothing either.
+      // Selection fallback belongs to chart-area rows; axis tags are handled by taps.
+      // While the layout trails a switch, select nothing either.
       if (
         !zone &&
         onSelectTradeLine &&

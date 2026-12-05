@@ -1704,7 +1704,16 @@ describe('native gesture activation', () => {
     expect(pinchActive.value).toBe(false);
   });
 
-  it('drags a displaced standalone TP axis tag through its owner lease', () => {
+  it.each([
+    'order:tp',
+    'order:sl',
+    'order:limit',
+    'position:position',
+    'priceLine:parent-tp',
+    'priceLine:parent-sl',
+    'overflow',
+    'bare',
+  ])('scales an axis drag over %s without amending an order', (tagId) => {
     const viewport = sharedViewport(viewportValue);
     const price = (viewportValue.priceMin + viewportValue.priceMax) / 2;
     const beginOrderMove = vi.fn();
@@ -1716,7 +1725,7 @@ describe('native gesture activation', () => {
       frame,
       orderDragState,
       orderDragZones: shared([
-        { objectId: 'tp', price, x1: 40, x2: 120 },
+        { objectId: tagId.replace('order:', ''), price, x1: 40, x2: 220 },
         { objectId: 'neighbor', price, x1: 40, x2: 120 },
       ]),
       sharedViewport: viewport,
@@ -1724,21 +1733,104 @@ describe('native gesture activation', () => {
       tradeLineActionZones: shared([]),
       tradeLineRows: shared([]),
       tradeLabelLayout: shared({
-        axisTags: [{ id: 'order:tp', centerY: 88, height: 18, trade: true }],
+        axisTags: tagId === 'bare' ? [] : [{ id: tagId, centerY: 88, height: 18, trade: true }],
         staticPriceScale: null,
       }),
     }) as any;
     const touch = { x: frame.priceAxisRight - 5, y: 88 };
     const accepted = mockStateManager();
     gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, accepted);
-    expect(accepted.failed).toBe(false);
-    expect(beginOrderMove).not.toHaveBeenCalled();
+    // Even a stray activation callback must not acquire an order lease.
     gesture.handlers.onStart(touch);
     gesture.handlers.onUpdate({ translationY: 20 });
     gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
-    expect(beginOrderMove).toHaveBeenCalledWith('tp', expect.any(Object));
-    expect(commitOrderMove).toHaveBeenCalledWith('tp', expect.any(Number), expect.objectContaining({ sequence: 1 }));
-    expect(commitOrderMove.mock.calls[0][1]).toBeLessThan(price);
+    expect(beginOrderMove).not.toHaveBeenCalled();
+    expect(commitOrderMove).not.toHaveBeenCalled();
+    expect(accepted.failed).toBe(true);
+
+    const active = shared(false);
+    const scale = createNativePriceScaleGesture({
+      beginNativeViewportInteraction: vi.fn(),
+      cancelNativeViewportInteraction: vi.fn(),
+      commitPanViewport: vi.fn(),
+      frame,
+      priceScaleActive: active,
+      priceScaleGestureState: {
+        active,
+        sharedViewport: viewport,
+        startViewport: sharedViewport(viewportValue),
+        priceAutoScale: priceAutoScale(),
+        activeAnchorPrice: shared(0),
+        indicatorPaneTarget: shared(null),
+      },
+      sharedViewport: viewport,
+      viewportGestureOwner: viewportGestureOwner(),
+    }) as any;
+    const scaling = mockStateManager();
+    scale.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, scaling);
+    expect(scaling.failed).toBe(false);
+    scale.handlers.onBegin(touch);
+    scale.handlers.onUpdate({ y: touch.y + 20, translationY: 20 });
+    scale.handlers.onEnd({ translationY: 20 });
+    expect(readViewport(viewport).priceMax - readViewport(viewport).priceMin).not.toBeCloseTo(
+      viewportValue.priceMax - viewportValue.priceMin,
+    );
+    expect(commitOrderMove).not.toHaveBeenCalled();
+  });
+
+  it.each(['tp', 'sl'] as const)('never amends an attached %s from its axis tag', (actionType) => {
+    const viewport = sharedViewport(viewportValue);
+    const beginBracketMove = vi.fn();
+    const commitBracketMove = vi.fn();
+    const touch = { x: frame.priceAxisHitLeft, y: 88 };
+    const gesture = createNativeBracketDragGesture({
+      beginBracketMove,
+      commitBracketMove,
+      clearNativeBracketDrag: vi.fn(),
+      bracketDragInteractionState: createBracketDragState(),
+      frame,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineRows: shared([]),
+      tradeLineActionZones: shared([
+        {
+          objectType: 'order',
+          objectId: 'parent',
+          actionType,
+          price: 63000,
+          entryPrice: 62500,
+          dragPrice: 63000,
+          partialEnabled: false,
+          positionNotional: 0,
+          positionIsLong: true,
+          color: '#00c878',
+          lineColor: '#00c878',
+          x1: 0,
+          x2: 220,
+          lineDrag: true,
+        },
+      ]),
+      tradeLabelLayout: shared({
+        axisTags: [
+          {
+            id: `priceLine:parent-${actionType}`,
+            ownerTagId: 'order:parent',
+            centerY: 88,
+            height: 18,
+            trade: true,
+          },
+        ],
+        staticPriceScale: null,
+      }),
+    }) as any;
+    const admitted = mockStateManager();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, admitted);
+    gesture.handlers.onBegin(touch);
+    gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(beginBracketMove).not.toHaveBeenCalled();
+    expect(commitBracketMove).not.toHaveBeenCalled();
+    expect(admitted.failed).toBe(true);
   });
 
   it('does not commit an order move from touch-down without pan activation', () => {
@@ -1904,7 +1996,7 @@ describe('native gesture activation', () => {
 
     const rowOnly = mockStateManager();
     orderDragGesture.handlers.onTouchesDown(
-      { changedTouches: [{ x: 180, y: centerY }], allTouches: [{ x: 180, y: centerY }] },
+      { changedTouches: [{ x: 160, y: centerY }], allTouches: [{ x: 160, y: centerY }] },
       rowOnly,
     );
 
@@ -2903,7 +2995,7 @@ describe('canvas tap vs pane maximize double tap', () => {
     expect(beginNativeViewportInteraction).not.toHaveBeenCalled();
   });
 
-  it('prevents axis gestures from starting while a pane divider owns the stream', () => {
+  it.each([false, true])('gives a pane-divider crossing to its origin column (axis: %s)', (axis) => {
     const owner = viewportGestureOwner();
     const panActive = shared(false);
     const priceScaleActive = shared(false);
@@ -2954,12 +3046,12 @@ describe('canvas tap vs pane maximize double tap', () => {
 
     panGesture.handlers.onTouchesDown(
       {
-        changedTouches: [{ x: 100, y: multiPaneFrame.mainPane.bottom }],
-        allTouches: [{ x: 100, y: multiPaneFrame.mainPane.bottom }],
+        changedTouches: [{ x: axis ? multiPaneFrame.priceAxisHitLeft : 100, y: multiPaneFrame.mainPane.bottom }],
+        allTouches: [{ x: axis ? multiPaneFrame.priceAxisHitLeft : 100, y: multiPaneFrame.mainPane.bottom }],
       },
       mockStateManager(),
     );
-    expect(owner.owner.value).toBe('paneDivider');
+    expect(owner.owner.value).toBe(axis ? 'none' : 'paneDivider');
 
     const manager = mockStateManager();
     priceScaleGesture.handlers.onTouchesDown(
@@ -2970,8 +3062,13 @@ describe('canvas tap vs pane maximize double tap', () => {
       manager,
     );
 
-    expect(manager.failed).toBe(true);
-    expect(owner.owner.value).toBe('paneDivider');
+    expect(manager.failed).toBe(!axis);
+    expect(owner.owner.value).toBe(axis ? 'priceScale' : 'paneDivider');
+    if (axis) {
+      priceScaleGesture.handlers.onBegin({ y: multiPaneFrame.mainPane.bottom });
+      priceScaleGesture.handlers.onUpdate({ y: multiPaneFrame.mainPane.bottom + 20, translationY: 20 });
+      expect(readViewport(viewport).priceMax - readViewport(viewport).priceMin).not.toBeCloseTo(2000);
+    }
   });
 
   it('resizes a visible divider before generic pan and retains its committed preview', () => {

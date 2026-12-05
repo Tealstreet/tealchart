@@ -50,7 +50,7 @@ describe('web price-axis drags over order labels', () => {
     document.body.innerHTML = '';
   });
 
-  async function harness(count = 1) {
+  async function harness(count = 1, lineLength = 50) {
     const container = document.createElement('div');
     container.getBoundingClientRect = () => ({
       x: 0,
@@ -86,6 +86,7 @@ describe('web price-axis drags over order labels', () => {
     for (let index = 0; index < count; index++) {
       (await api.createOrderLine())
         .setPrice(50 + index * 0.01)
+        .setLineLength(lineLength)
         .setText(`Limit ${index}`)
         .setQuantity('1')
         .onMove(onMove)
@@ -111,7 +112,17 @@ describe('web price-axis drags over order labels', () => {
       target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button }));
       if (flush) vi.advanceTimersByTime(20);
     };
-    return { core, api, onAutoScaleDisabled, onMove, onMouseDown, onMouseUp, probe, point, mouse, tag };
+    const touch = (type: string, x: number, y: number, flush = true) => {
+      const pointTouch = { identifier: 1, clientX: x, clientY: y };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        touches: { value: type === 'touchend' ? [] : [pointTouch] },
+        changedTouches: { value: [pointTouch] },
+      });
+      target.dispatchEvent(event);
+      if (flush) vi.advanceTimersByTime(20);
+    };
+    return { core, api, onAutoScaleDisabled, onMove, onMouseDown, onMouseUp, probe, point, mouse, touch, tag };
   }
 
   it.each([1, 16])('scales from an order axis tag with %i orders', async (count) => {
@@ -127,11 +138,174 @@ describe('web price-axis drags over order labels', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
-  it('scales on bare axis as a control', async () => {
+  it.each([0, 1, 5, 10])('scales instead of amending a docked order handle at axis offset %i', async (offset) => {
+    const { core, mouse, probe, onMove, point } = await harness(1, 0);
+    const axisLeft = (core as unknown as { margins: { right: number } }).margins.right;
+    const x = 800 - axisLeft + offset;
+    const before = core.getViewport()!;
+    mouse('mousedown', x, point.y);
+    mouse('mousemove', x, point.y + 40);
+    mouse('mouseup', x, point.y + 40);
+    expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
+      before.priceMax - before.priceMin,
+    );
+    expect(onMove).not.toHaveBeenCalled();
+    expect(probe.stage.getIntersection({ x, y: point.y })?.draggable()).not.toBe(true);
+  });
+
+  it.each([true, false])('scales a web touch axis drag without amending (flush moves: %s)', async (flushMoves) => {
+    const { core, touch, point, onMove } = await harness();
+    const before = core.getViewport()!;
+    touch('touchstart', point.x, point.y);
+    touch('touchmove', point.x, point.y + 40, flushMoves);
+    touch('touchend', point.x, point.y + 40);
+    expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
+      before.priceMax - before.priceMin,
+    );
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 4, 12])('cancels a pending axis long press only after scale movement (%i px)', async (delta) => {
+    const { core, touch, point, onMove } = await harness();
+    const manager = (
+      core as unknown as {
+        eventManager: { emitContextMenuForPoint: (x: number, y: number) => void };
+      }
+    ).eventManager;
+    const menu = vi.spyOn(manager, 'emitContextMenuForPoint').mockImplementation(() => {});
+    const before = core.getViewport();
+    touch('touchstart', point.x, point.y, false);
+    vi.advanceTimersByTime(495);
+    if (delta) touch('touchmove', point.x, point.y + delta, false);
+    vi.advanceTimersByTime(5);
+    expect(menu.mock.calls.length).toBe(delta > 10 ? 0 : 1);
+    if (delta > 10) {
+      vi.advanceTimersByTime(16);
+      expect(core.getViewport()).not.toEqual(before);
+    }
+    touch('touchend', point.x, point.y + delta);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('preserves an accepted axis range when both pinch fingers lift (zoom: %s)', async (zoom) => {
+    const { core, probe, point, onMove } = await harness();
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const initial = { identifier: 1, clientX: point.x, clientY: 300 };
+    const first = { ...initial, clientY: 320 };
+    const second = { identifier: 2, clientX: point.x, clientY: 360 };
+    const send = (type: string, touches: (typeof first)[], changedTouches: (typeof first)[]) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: changedTouches } });
+      target.dispatchEvent(event);
+      vi.advanceTimersByTime(20);
+      return event;
+    };
+    send('touchstart', [initial], [initial]);
+    send('touchmove', [first], [first]);
+    const scaled = core.getViewport()!;
+    expect(scaled.priceMax - scaled.priceMin).not.toBeCloseTo(100);
+    send('touchstart', [first, second], [second]);
+    const movedFirst = { ...first, clientY: 300 };
+    const movedSecond = { ...second, clientY: zoom ? 380 : 340 };
+    send('touchmove', [movedFirst, movedSecond], [movedFirst, movedSecond]);
+    const accepted = core.getViewport()!;
+    if (zoom) expect(accepted).not.toEqual(scaled);
+    else expect(accepted).toEqual(scaled);
+    const tap = vi.fn();
+    probe.stage.on('touchend.axisPinchRelease', tap);
+    send('touchend', [], [movedFirst, movedSecond]);
+    expect(core.getViewport()).toEqual(accepted);
+    expect(tap).not.toHaveBeenCalled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { scaledBeforePinch: false, resumedDelta: 0 },
+    { scaledBeforePinch: true, resumedDelta: 0 },
+    { scaledBeforePinch: false, resumedDelta: 20 },
+    { scaledBeforePinch: true, resumedDelta: 20 },
+  ])('rebases axis scale geometry after a pinch: %j', async ({ scaledBeforePinch, resumedDelta }) => {
+    const { core, probe, point, onMove } = await harness();
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const initial = { identifier: 1, clientX: point.x, clientY: 300 };
+    const first = { ...initial, clientY: scaledBeforePinch ? 320 : 300 };
+    const second = { identifier: 2, clientX: point.x, clientY: 340 };
+    const send = (type: string, touches: (typeof first)[], changedTouches: (typeof first)[]) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: changedTouches } });
+      target.dispatchEvent(event);
+      vi.advanceTimersByTime(20);
+    };
+    send('touchstart', [initial], [initial]);
+    if (scaledBeforePinch) send('touchmove', [first], [first]);
+    send('touchstart', [first, second], [second]);
+    const movedFirst = { ...first, clientY: first.clientY - 20 };
+    const movedSecond = { ...second, clientY: 320 };
+    send('touchmove', [movedFirst, movedSecond], [movedFirst, movedSecond]);
+    send('touchend', [movedFirst], [movedSecond]);
+    const beforeRelease = core.getViewport()!;
+    const resumed = { ...movedFirst, clientY: movedFirst.clientY + resumedDelta };
+    if (resumedDelta) send('touchmove', [resumed], [resumed]);
+    send('touchend', [], [resumed]);
+    const after = core.getViewport()!;
+    expect(after.startTime).toBe(beforeRelease.startTime);
+    expect(after.endTime).toBe(beforeRelease.endTime);
+    if (resumedDelta === 0) {
+      expect(after.priceMin).toBeCloseTo(beforeRelease.priceMin, 10);
+      expect(after.priceMax).toBeCloseTo(beforeRelease.priceMax, 10);
+    } else {
+      expect((after.priceMax - after.priceMin) / (beforeRelease.priceMax - beforeRelease.priceMin)).toBeCloseTo(
+        Math.exp(resumedDelta * 0.005),
+      );
+    }
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it.each(['tap', 'drag', 'release-before-frame', 'out-and-back'])(
+    'keeps web touch overflow taps but consumes scale releases (%s)',
+    async (action) => {
+      const { core, touch, probe, onMove, onAutoScaleDisabled } = await harness(80);
+      const group = [...probe.priceLineManager.cachedLineGroups.values()].find(
+        (candidate) => candidate.getAttr('boundData').axisTagOverflowCount !== undefined,
+      )!;
+      const tag = (group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect;
+      const box = tag.getClientRect();
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.ceil(box.y) + 1;
+      const before = core.getViewport();
+      touch('touchstart', x, y);
+      if (action !== 'tap') touch('touchmove', x, y + 12, action === 'drag');
+      if (action === 'out-and-back') touch('touchmove', x, y, false);
+      touch('touchend', x, y + (action === 'tap' || action === 'out-and-back' ? 0 : 12));
+      expect(document.querySelector(`[aria-label="${TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL}"]`) !== null).toBe(
+        action === 'tap',
+      );
+      expect(onAutoScaleDisabled.mock.calls.length).toBe(action === 'tap' ? 0 : 1);
+      expect(onMove).not.toHaveBeenCalled();
+      if (action === 'drag' || action === 'release-before-frame') expect(core.getViewport()).not.toEqual(before);
+      if (action !== 'tap') {
+        touch('touchstart', x, y);
+        touch('touchend', x, y);
+        expect(document.querySelector(`[aria-label="${TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL}"]`)).not.toBeNull();
+      }
+    },
+  );
+
+  it('keeps double-click reset on bare price axis', async () => {
+    const { core, mouse, point } = await harness();
+    const reset = vi.spyOn(core, 'resetViewport');
+    for (let index = 0; index < 2; index++) {
+      mouse('mousedown', point.x, 100);
+      mouse('mouseup', point.x, 100);
+    }
+    expect(reset).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])('scales on bare axis (flush moves: %s)', async (flushMoves) => {
     const { core, mouse, point } = await harness();
     const before = core.getViewport()!;
     mouse('mousedown', point.x, 100);
-    mouse('mousemove', point.x, 140);
+    mouse('mousemove', point.x, 140, 0, flushMoves);
     mouse('mouseup', point.x, 140);
     expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
       before.priceMax - before.priceMin,
@@ -242,7 +416,7 @@ describe('web price-axis drags over order labels', () => {
     const group = probe.priceLineManager.cachedLineGroups.get(snapshot.orderLines[0].id)!;
     const box = (group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect.getClientRect();
     const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-    expect(probe.stage.getIntersection(point)?.getAttr('tealchartPriceAxisScaleTarget')).toBe(true);
+    expect(probe.stage.getIntersection(point)).not.toBeNull();
     mouse('mousedown', point.x, point.y);
     expect(onAutoScaleDisabled).not.toHaveBeenCalled();
     core.setOrderLines(snapshot.orderLines.map((line) => ({ ...line, price: 55 })));

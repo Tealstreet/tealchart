@@ -660,7 +660,7 @@ describe('liquidation tag ownership (TEAL-297)', () => {
     });
   });
 
-  it('drags only the exact SL from its displaced tag, leaving liquidation pixels inert', () => {
+  it('keeps SL tags selectable while restricting SL amendment to the chart area', () => {
     const layout: NativeTradeLabelLayout = { axisTags: resolveLive(sources), staticPriceScale: null };
     const tag = layout.axisTags.find((tag) => tag.id === 'priceLine:stop-owner-sl')!;
     expect(tag.centerY).not.toBeCloseTo(200);
@@ -677,7 +677,7 @@ describe('liquidation tag ownership (TEAL-297)', () => {
       frame,
       tradeLabelHeight: TRADE_LABEL_HEIGHT,
     };
-    expect(findNativeBracketDragZone(point)).toBe(sl);
+    expect(findNativeBracketDragZone(point)).toBeNull();
     expect(findNativeBracketDragZone({ ...point, zones: [foreign, tp, cancel] })).toBeNull();
     expect(findNativeTradeLineActionZone(point)).toBeNull();
     expect(tapCanvasAt(layout, point.rows, tag.centerY, false, point.zones)).toEqual({
@@ -723,7 +723,7 @@ describe('liquidation tag ownership (TEAL-297)', () => {
   });
 
   it.each(['live', 'held', 'settling', 'liquidation'] as const)(
-    'admits and commits only the live SL tag gesture (%s)',
+    'never admits or commits an SL axis-tag drag (%s)',
     (mode) => {
       const layout: NativeTradeLabelLayout = {
         axisTags: resolveLive(sources),
@@ -775,28 +775,12 @@ describe('liquidation tag ownership (TEAL-297)', () => {
       const fail = vi.fn();
       gesture.handlers.onTouchesDown({ allTouches: [point], changedTouches: [point] }, { fail });
       gesture.handlers.onBegin(point);
-      if (mode !== 'live') {
-        expect(fail).toHaveBeenCalledOnce();
-        expect(state.active.value).toBe(false);
-        expect(beginBracketMove).not.toHaveBeenCalled();
-        expect(commitBracketMove).not.toHaveBeenCalled();
-        return;
-      }
-      expect(fail).not.toHaveBeenCalled();
-      expect(state.activeObjectId.value).toBe('stop-owner');
-      expect(state.activeBracketType.value).toBe('sl');
-      expect(state.activePrice.value).toBe(sl.price);
       gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
       gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
-      expect(beginBracketMove).toHaveBeenCalledOnce();
-      expect(commitBracketMove).toHaveBeenCalledExactlyOnceWith(
-        'order',
-        'stop-owner',
-        'sl',
-        sl.price - 20 * (1000 / 364),
-        undefined,
-        expect.objectContaining({ sequence: 1 }),
-      );
+      expect(fail).toHaveBeenCalledOnce();
+      expect(state.active.value).toBe(false);
+      expect(beginBracketMove).not.toHaveBeenCalled();
+      expect(commitBracketMove).not.toHaveBeenCalled();
     },
   );
 });
@@ -885,9 +869,7 @@ describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
     },
   );
 
-  // Codex's combined regression on #1611 against #1612: the TEAL-295 guard must not refuse an
-  // order's own tag, even with a neighbour's row slop reaching under the finger (TEAL-296).
-  it('still drags an order by its own tag when it is drawn over a neighbour row', () => {
+  it('refuses an order axis-tag drag even when it is drawn over a neighbour row', () => {
     // The fixed last-trade tag displaces the owner's tag down onto the neighbour's line.
     const sources = [lastTradeSource(195), orderSource('owner', 196), orderSource('neighbour', 215)];
     const { layout, state, gesture, touchDown, onSelectTradeLine, beginOrderMove, commitOrderMove } =
@@ -907,20 +889,14 @@ describe('order drag touch-down on drawn axis tags (TEAL-295)', () => {
         tradeLabelHeight: TRADE_LABEL_HEIGHT,
       })?.objectId,
     ).toBe('neighbour');
-    expect(touchDown(point)).not.toHaveBeenCalled();
-    expect(state.touchArmed.value).toBe(true);
-    expect(state.touchObjectId.value).toBe('owner');
-    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    expect(touchDown(point)).toHaveBeenCalledOnce();
+    expect(state.touchArmed.value).toBe(false);
+    expect(state.touchObjectId.value).toBe('');
     gesture.handlers.onStart(point);
     gesture.handlers.onUpdate({ translationY: 20 });
     gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
-    expect(onSelectTradeLine).toHaveBeenCalledExactlyOnceWith('order', 'owner');
-    expect(beginOrderMove).toHaveBeenCalledExactlyOnceWith('owner', expect.any(Object));
-    expect(commitOrderMove).toHaveBeenCalledExactlyOnceWith(
-      'owner',
-      expect.any(Number),
-      expect.objectContaining({ sequence: 1 }),
-    );
-    expect(commitOrderMove.mock.calls[0][1]).toBeLessThan(sources[0].price);
+    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    expect(beginOrderMove).not.toHaveBeenCalled();
+    expect(commitOrderMove).not.toHaveBeenCalled();
   });
 });

@@ -1107,7 +1107,10 @@ export class PriceLineManager {
       context.save();
       context.translate(-origin.x, -origin.y);
       context.beginPath();
-      for (const piece of pieces) context.rect(piece.x0, piece.y0, piece.x1 - piece.x0, piece.y1 - piece.y0);
+      for (const piece of pieces) {
+        const right = Math.min(piece.x1, this.options.width - this.options.margins.right);
+        if (right > piece.x0) context.rect(piece.x0, piece.y0, right - piece.x0, piece.y1 - piece.y0);
+      }
       context.closePath();
       context.fillStrokeShape(shape);
       context.restore();
@@ -1156,7 +1159,10 @@ export class PriceLineManager {
       context.save();
       context.translate(-origin.x, -origin.y);
       context.beginPath();
-      for (const piece of pieces) context.rect(piece.x0, piece.y0, piece.x1 - piece.x0, piece.y1 - piece.y0);
+      for (const piece of pieces) {
+        const right = Math.min(piece.x1, this.options.width - this.options.margins.right);
+        if (right > piece.x0) context.rect(piece.x0, piece.y0, right - piece.x0, piece.y1 - piece.y0);
+      }
       context.closePath();
       context.fillStrokeShape(shape);
       context.restore();
@@ -1293,7 +1299,7 @@ export class PriceLineManager {
     // and hovering it brings that order's label on top.
     const tagLineId = this.findTradeLineAxisTagAt(x, y);
     if (tagLineId) return tagLineId;
-    if (this.isOnVisiblePriceAxisTag(x, y)) return null;
+    if (x >= this.options.width - this.options.margins.right || this.isOnVisiblePriceAxisTag(x, y)) return null;
     let topBox: { lineId: string; zIndex: number } | null = null;
     for (const label of this.getPaintedTradeLabels()) {
       if (!label.pieces.some((box) => x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1)) continue;
@@ -1754,7 +1760,6 @@ export class PriceLineManager {
     for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
     if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
     rect.listening(true);
-    rect.setAttr('tealchartPriceAxisScaleTarget', true);
     rect.hitFunc((context, shape) => {
       const origin = this.getPositionInManagerGroup(shape);
       const box = snapHitPiece({

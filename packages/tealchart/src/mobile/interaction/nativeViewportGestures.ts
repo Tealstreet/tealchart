@@ -248,9 +248,11 @@ export function createNativeChartPanGesture({
         stateManager.fail();
         return;
       }
-      // A boundary between panes resizes them; it never pans or rescales, so it
-      // claims the touch outright and the other targets stay null.
-      const divider = frame && onPaneHeightsChange ? resolveNativePaneDividerAtY(frame, point.y) : null;
+      // Pane dividers own chart-area drags; the axis column always scales.
+      const divider =
+        frame && point.x < frame.priceAxisHitLeft && onPaneHeightsChange
+          ? resolveNativePaneDividerAtY(frame, point.y)
+          : null;
       chartPanGestureState.paneDividerTarget.value = divider;
       if (divider) {
         if (!claimNativeViewportOwner(viewportGestureOwner, 'paneDivider')) {
@@ -643,11 +645,6 @@ export function createNativePriceScaleGesture({
         stateManager.fail();
         return;
       }
-      if (resolveNativePaneDividerAtY(frame, point.y)) {
-        stateManager.fail();
-        return;
-      }
-
       indicatorPane.value = null;
       if (canBeginNativePriceScaleGesture(geometry, point.x, point.y)) {
         if (!claimNativeViewportOwner(viewportGestureOwner, 'priceScale')) {
