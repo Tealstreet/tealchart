@@ -1487,6 +1487,7 @@ export class EventManager {
         Math.abs(e.touches[0].clientY - this.touchAxisScaleStartClientY) > TOUCH_TAP_THRESHOLD
       ) {
         this.touchAxisScalePassedThreshold = true;
+        this.clearLongPressTimer();
       }
       if (this.state.dragMode === 'pan' && this.touchPanIntent === 'pending') {
         const rect = this.container.getBoundingClientRect();
@@ -1631,7 +1632,7 @@ export class EventManager {
         if (!this.isTouchDragging) this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
         this.isTouchDragging = true;
         this.state.isDragging = true;
-        if (e.type === 'touchend') this.handlePriceAxisZoom(axisDeltaY);
+        if (e.type === 'touchend' && this.pinchStartViewport === null) this.handlePriceAxisZoom(axisDeltaY);
         // Konva synthesizes tap from touchend even after movement on a non-draggable tag.
         e.stopPropagation();
       }
