@@ -113,6 +113,31 @@ function chart(datafeed: IBasicDataFeed, symbol: string, ref?: React.Ref<SkiaTea
 const lastFrame = () => drawn.frames.at(-1)!;
 const drawsOkx = () => lastFrame().hasDataViewport && lastFrame().bars.some((bar) => bar.close === OKX_PRICE);
 
+it('clears an imperative market when a replacement feed restores the requested market before RAF', async () => {
+  const { datafeed, pending } = switchingFeed();
+  const ref = createRef<SkiaTealchartHandle>();
+  const mounted = render(chart(datafeed, 'BTCUSD', ref));
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  act(() => ref.current!.activeChart().setSymbol('BTC-PERP'));
+  await waitFor(() => expect(pending).toHaveLength(1));
+  const imperativePrice = 60_000;
+  act(() => pending[0]!.onResult(okxBars().map((bar) => ({ ...bar, close: imperativePrice }))));
+  await waitFor(() => expect(lastFrame().hasDataViewport &&
+    lastFrame().bars.some((bar) => bar.close === imperativePrice)).toBe(true));
+  vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  try {
+    mounted.rerender(chart(switchingFeed().datafeed, 'BTCUSD', ref));
+    expect(ref.current!.activeChart().symbol()).toBe('BTCUSD');
+    expect(lastFrame().hasDataViewport &&
+      lastFrame().bars.some((bar) => bar.close === imperativePrice)).toBe(false);
+    expect(screen.queryByLabelText('Loading chart')).toBeTruthy();
+  } finally {
+    mounted.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(['success', 'failure'])('keeps a prop interval through a pre-RAF rerender and %s', async (outcome) => {
   const { datafeed, pending } = switchingFeed();
   const ref = createRef<SkiaTealchartHandle>();
