@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('publishes cursor-price PnL and paints it over empty plot and a passive position line', async () => {
+it('merges RiskIndicator context and paints left-position crosshair PnL over the plot', async () => {
   const backing = new WeakMap<HTMLCanvasElement, Canvas>();
   for (const dimension of ['width', 'height'] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, dimension)!;
@@ -31,17 +31,17 @@ it('publishes cursor-price PnL and paints it over empty plot and a passive posit
       if (canvas) canvas[dimension] = this[dimension];
     });
   }
-  const painted = new Map<HTMLCanvasElement, string[]>();
+  const painted = new Map<HTMLCanvasElement, Array<{ text: string; x: number; y: number }>>();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     if (!backing.has(this)) {
       const canvas = createCanvas(this.width || 1, this.height || 1);
       backing.set(this, canvas);
-      const text: string[] = [];
+      const text: Array<{ text: string; x: number; y: number }> = [];
       painted.set(this, text);
       const ctx = canvas.getContext('2d');
       const fillText = ctx.fillText.bind(ctx);
       ctx.fillText = (text, x, y, maxWidth) => {
-        painted.get(this)!.push(text);
+        painted.get(this)!.push({ text, x, y });
         fillText(text, x, y, maxWidth);
       };
     }
@@ -83,15 +83,39 @@ it('publishes cursor-price PnL and paints it over empty plot and a passive posit
     .setExtendLeft(true)
     .onClose(() => {});
   const tooltipArgs: IndicatorTooltipArgs[] = [];
-  // The consuming app supplies PnL; this fixture checks the package's provider contract.
-  class PnlProvider extends BarsIndicator {
+  const exchange = {
+    store: { ordersRisk: [], positions: [{ entryPrice: 100, size: 2 }], orders: [] },
+  };
+  const calculateRiskAtPrice = vi.fn(
+    (
+      price: number,
+      _symbol: string,
+      _ordersRisk: unknown[],
+      positions: typeof exchange.store.positions,
+      _orders: unknown[],
+    ) => (price - positions[0].entryPrice) * positions[0].size,
+  );
+  let showCrossHairPnl = true;
+  let privacyMode = false;
+  // Match the consuming RiskIndicator's context dependency, gates and left placement.
+  class RiskIndicator extends BarsIndicator {
     override getTooltipText(args: IndicatorTooltipArgs) {
       tooltipArgs.push(args);
-      return [{ text: `PnL $${((args.price - position.getPrice()) * 2).toFixed(2)}`, position: 'hover' as const }];
+      if ((!args.exchange && !args.price) || !showCrossHairPnl || privacyMode) return [];
+      const source = args.exchange as unknown as typeof exchange;
+      const pnl = calculateRiskAtPrice(
+        args.price,
+        args.symbol,
+        source.store.ordersRisk,
+        source.store.positions,
+        source.store.orders,
+      );
+      return [{ text: `Long 2, PnL $${pnl.toFixed(2)}`, position: 'left' as const }];
     }
   }
   const manager = new JailbreakIndicatorManager();
-  manager.register('host-pnl', new PnlProvider(), {}, false);
+  manager.register('risk', new RiskIndicator(), {}, false);
+  manager.setTooltipContext({ exchange, symbol: 'BTCUSDT' });
   const onCrossHairMoved = vi.fn();
   const core = new ChartCore({
     container,
@@ -99,7 +123,8 @@ it('publishes cursor-price PnL and paints it over empty plot and a passive posit
     height: 600,
     margins: { top: 10, right: 80, bottom: 30, left: 0 },
     interval: '1',
-    renderOptions: { showVolume: false },
+    chartLabelMinX: 58,
+    renderOptions: { showVolume: false, exchange: 'render-exchange-name', symbol: 'render-symbol' },
     onCrossHairMoved,
   });
   try {
@@ -149,10 +174,41 @@ it('publishes cursor-price PnL and paints it over empty plot and a passive posit
       flush();
       expect(tooltipArgs.length, `provider at y=${y}`).toBeGreaterThan(0);
       const args = tooltipArgs.at(-1)!;
+      expect(args.exchange).toBe(exchange);
+      expect(args.symbol).toBe('BTCUSDT');
       expect(args.price).toBeCloseTo(120 - (y / 570) * 40, 8);
       expect(onCrossHairMoved).toHaveBeenCalledWith(args.price, expect.any(Number));
-      expect(overlayText).toContain(`PnL $${((args.price - 100) * 2).toFixed(2)}`);
+      expect(calculateRiskAtPrice).toHaveBeenLastCalledWith(
+        args.price,
+        'BTCUSDT',
+        exchange.store.ordersRisk,
+        exchange.store.positions,
+        exchange.store.orders,
+      );
+      const pnlText = overlayText.find(({ text }) => text === `Long 2, PnL $${((args.price - 100) * 2).toFixed(2)}`);
+      expect(pnlText).toBeDefined();
+      expect(pnlText!.x).toBe(71);
+      expect(pnlText!.y).toBeCloseTo(y - 10 + 5 / 1.2, 8);
       expect(args.bars[0].time).toBe(1_700_000_000);
+    }
+    for (const [enabled, privateMode] of [
+      [false, false],
+      [true, true],
+      [true, false],
+    ]) {
+      showCrossHairPnl = enabled;
+      privacyMode = privateMode;
+      tooltipArgs.length = 0;
+      overlayText.length = 0;
+      calculateRiskAtPrice.mockClear();
+      container
+        .querySelector('.konvajs-content')!
+        .dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 200, clientY: 200 }));
+      flush();
+      expect(tooltipArgs.length).toBeGreaterThan(0);
+      const shouldShow = enabled && !privateMode;
+      expect(calculateRiskAtPrice.mock.calls.length > 0).toBe(shouldShow);
+      expect(overlayText.some(({ text }) => text.includes('PnL'))).toBe(shouldShow);
     }
   } finally {
     core.dispose();
