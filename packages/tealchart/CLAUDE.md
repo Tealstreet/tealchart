@@ -1993,7 +1993,7 @@ back as a direct child of a plain `GestureDetector`.
   Web hit pieces, control edges and axis tags snap in chart coordinates before
   cancelling fractional node/group translations (TEAL-227); passive bands must snap too, or Konva can search
   neighbouring pixels for another order. Exact pickers floor pointers like Konva's 1x hit canvas.
-  Visible axis-tag rectangles are cut out of controls too, so docked overhang cannot cancel a tag's neighbour.
+  The entire price-axis column is cut out of chart-area control hit regions, so docked overhang cannot amend an order.
   Test clicks through a real hit canvas (`@napi-rs/canvas`). Native: rows are in
   draw order, and `findNativeTradeLineRowIndex` gives a touch inside a drawn label to the last row drawn there; only in
   the slop around the boxes does the nearest centre win (AGT-162). The drag and action-zone lookups take only the
@@ -2014,11 +2014,10 @@ back as a direct child of a plain `GestureDetector`.
   (`findNativeTradeAxisTagAt`): packed tags abut, and an 18 pt band selected the neighbour. A tap on one selects its
   order, a TP/SL tag's its owner. A drawn tag owns its pixels: the order-drag and action-zone lookups yield there,
   so a TP/SL line's band reaching onto the axis never takes another tag's touch. A liquidation tag consumes
-  its tap without selecting a neighbour. An editable TP/SL's own tag starts only that exact bracket's
-  drag when exactly one zone matches; ambiguous matches are refused. An order tag can start its own unique editable order handle, including standalone reduce-only
-  TP/SL closing orders (TEAL-296); it never chooses a handle by screen proximity. Attached
-  bracket, liquidation, position and overflow tags never move an underlying order (TEAL-297), and a touch-down
-  on any drawn tag that arms no handle never falls back to selecting a neighbouring row (TEAL-295).
+  its tap without selecting a neighbour. Every drag starting in the price-axis column scales its pane,
+  including over editable order and TP/SL tags (TEAL-354). No axis tag borrows an amend handle.
+  Order and bracket amendment starts only from chart-area handles or lines; tag taps still select
+  their owner, and menus and overflow pickers remain available.
   Liquidation-only overflow uses the axis lane with neutral colours when no order/position tag can supply geometry. Tapping "+N" opens the one picker (`onTradeAxisTagOverflowTap`, the context-menu
   overlay), and picking an order, or a TP/SL of one, selects that order. A tap on any of them waits while the layout
   settles. Native rows still span the gap before the TP/SL chips; the top label's controls take it.

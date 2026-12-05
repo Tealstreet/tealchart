@@ -1133,7 +1133,7 @@ describe('a position label stays on its entry when indicator tags push its axis 
   });
 });
 
-describe('standalone closing-order axis drag (TEAL-296)', () => {
+describe('price-axis drag ownership (TEAL-354)', () => {
   const zones: NativeOrderDragZone[] = [
     { objectId: 'tp', price: 80, x1: 10, x2: 60 },
     { objectId: 'other', price: 50, x1: 10, x2: 60 },
@@ -1150,9 +1150,9 @@ describe('standalone closing-order axis drag (TEAL-296)', () => {
     tradeLabelHeight: 18,
   });
 
-  it('uses the displaced tag owner instead of the order underneath its painted position', () => {
-    expect(findNativeOrderDragZone(at())).toBe(zones[0]);
-    expect(findNativeOrderDragZone(at(tag, [...zones].reverse()))).toBe(zones[0]);
+  it('never borrows an order handle from an axis tag', () => {
+    expect(findNativeOrderDragZone(at())).toBeNull();
+    expect(findNativeOrderDragZone(at(tag, [...zones].reverse()))).toBeNull();
   });
 
   it('requires exactly one editable handle for the owner', () => {

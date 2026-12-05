@@ -50,7 +50,7 @@ describe('web price-axis drags over order labels', () => {
     document.body.innerHTML = '';
   });
 
-  async function harness(count = 1) {
+  async function harness(count = 1, lineLength = 50) {
     const container = document.createElement('div');
     container.getBoundingClientRect = () => ({
       x: 0,
@@ -86,6 +86,7 @@ describe('web price-axis drags over order labels', () => {
     for (let index = 0; index < count; index++) {
       (await api.createOrderLine())
         .setPrice(50 + index * 0.01)
+        .setLineLength(lineLength)
         .setText(`Limit ${index}`)
         .setQuantity('1')
         .onMove(onMove)
@@ -124,6 +125,44 @@ describe('web price-axis drags over order labels', () => {
     expect(after.priceMax - after.priceMin).not.toBeCloseTo(before.priceMax - before.priceMin);
     expect(after.startTime).toBe(before.startTime);
     expect(after.endTime).toBe(before.endTime);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1, 5, 10])('scales instead of amending a docked order handle at axis offset %i', async (offset) => {
+    const { core, mouse, probe, onMove, point } = await harness(1, 0);
+    const axisLeft = (core as unknown as { margins: { right: number } }).margins.right;
+    const x = 800 - axisLeft + offset;
+    const before = core.getViewport()!;
+    mouse('mousedown', x, point.y);
+    mouse('mousemove', x, point.y + 40);
+    mouse('mouseup', x, point.y + 40);
+    expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
+      before.priceMax - before.priceMin,
+    );
+    expect(onMove).not.toHaveBeenCalled();
+    expect(probe.stage.getIntersection({ x, y: point.y })?.draggable()).not.toBe(true);
+  });
+
+  it('scales a web touch drag over an order axis tag without amending', async () => {
+    const { core, probe, point, onMove } = await harness();
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const touch = (type: string, y: number) => {
+      const pointTouch = { identifier: 1, clientX: point.x, clientY: y };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        touches: { value: type === 'touchend' ? [] : [pointTouch] },
+        changedTouches: { value: [pointTouch] },
+      });
+      target.dispatchEvent(event);
+      vi.advanceTimersByTime(20);
+    };
+    const before = core.getViewport()!;
+    touch('touchstart', point.y);
+    touch('touchmove', point.y + 40);
+    touch('touchend', point.y + 40);
+    expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
+      before.priceMax - before.priceMin,
+    );
     expect(onMove).not.toHaveBeenCalled();
   });
 
@@ -242,7 +281,7 @@ describe('web price-axis drags over order labels', () => {
     const group = probe.priceLineManager.cachedLineGroups.get(snapshot.orderLines[0].id)!;
     const box = (group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect.getClientRect();
     const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-    expect(probe.stage.getIntersection(point)?.getAttr('tealchartPriceAxisScaleTarget')).toBe(true);
+    expect(probe.stage.getIntersection(point)).not.toBeNull();
     mouse('mousedown', point.x, point.y);
     expect(onAutoScaleDisabled).not.toHaveBeenCalled();
     core.setOrderLines(snapshot.orderLines.map((line) => ({ ...line, price: 55 })));

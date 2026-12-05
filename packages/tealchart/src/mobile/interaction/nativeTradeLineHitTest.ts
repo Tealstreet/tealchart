@@ -31,7 +31,7 @@ import {
   isNativeResolvedPriceAxisTagHidden,
   resolveNativePriceAxisTagStackKeepingTradeTags,
 } from '../utils/priceAxisTagLayout';
-import { getNativePriceLineTagId, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
+import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 
 export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
 /** Half-height of the band along an editable TP/SL line: thin, so pans across the line still pan. */
@@ -435,30 +435,10 @@ export function findNativeOrderDragZoneIndex({
   tradeLabelHeight: number;
 }): number {
   'worklet';
-  // The label a tap or long-press here would pick owns the touch, ties included: on a drawn
-  // label that is the one drawn on top (TEAL-272), so only its own drag zone may take it, and
-  // a position drawn over an order refuses the order underneath. Off every label, close
-  // labels' slop bands overlap and the nearest centre wins; equal distance keeps the later zone.
-  const tag = findNativeTradeAxisTagAt({ tradeLabelLayout, x, y, frame });
-  if (tag) {
-    const owner = getNativeTradeAxisTagOwner(tag);
-    if (
-      !owner ||
-      owner.objectType !== 'order' ||
-      tag.overflowCount !== undefined ||
-      tag.id !== getNativeTradeLineTagId('order', owner.objectId)
-    )
-      return -1;
-    // Only the order's own tag can borrow its existing editable label handle.
-    // Attached brackets and liquidation tags never move their parent order.
-    let match = -1;
-    for (let index = 0; index < zones.length; index += 1) {
-      if (zones[index].objectId !== owner.objectId) continue;
-      if (match !== -1) return -1;
-      match = index;
-    }
-    return match;
-  }
+  // Axis-column drags exclusively scale, including over editable order tags.
+  if (x >= frame.priceAxisHitLeft) return -1;
+  // In the chart area the top painted label owns the touch; outside labels,
+  // overlapping slop bands choose the nearest centre, with later zones winning ties.
   const rowIndex = findNativeTradeLineRowIndex({ rows, tradeLabelLayout, x, y, sharedViewport, frame, tradeLabelHeight });
   const owner = rowIndex >= 0 ? rows[rowIndex] : null;
   if (owner && owner.objectType !== 'order') return -1;
@@ -585,29 +565,8 @@ export function isNativeBracketActionType(
 
 export function findNativeBracketDragZoneIndex(args: Parameters<typeof findNativeTradeLineActionZoneIndex>[0]): number {
   'worklet';
-  // A TP/SL tag can drag only its unique editable bracket line. Other tags
-  // (including liquidations and overflow) keep blocking every underlying zone.
-  const tag = findNativeTradeAxisTagAt(args);
-  if (tag) {
-    const owner = getNativeTradeAxisTagOwner(tag);
-    if (!owner || tag.overflowCount !== undefined) return -1;
-    let match = -1;
-    for (let index = 0; index < args.zones.length; index += 1) {
-      const zone = args.zones[index];
-      if (
-        zone.lineDrag &&
-        isNativeBracketActionType(zone.actionType) &&
-        zone.objectType === owner.objectType &&
-        zone.objectId === owner.objectId &&
-        tag.id === getNativePriceLineTagId(`${zone.objectId}-${zone.actionType}`)
-      ) {
-        if (match !== -1) return -1;
-        match = index;
-      }
-    }
-    return match;
-  }
-  // Else a bracket drag starts only from the control the tap resolver would choose.
+  if (args.x >= args.frame.priceAxisHitLeft) return -1;
+  // Chart-area bracket controls retain their own drag targets.
   const index = findNativeTradeLineActionZoneIndex(args);
   return index >= 0 && isNativeBracketActionType(args.zones[index].actionType) ? index : -1;
 }
