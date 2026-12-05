@@ -275,7 +275,13 @@ export class EventManager {
   private container: HTMLElement;
   private callbacks: EventManagerCallbacks;
   private priceAxisTagDrag: 'none' | 'pending' | 'active' = 'none';
-  private readonly boundCancelledAxisTagRelease = (event: MouseEvent): void => event.stopPropagation();
+  private priceAxisTagStartClientY = 0;
+  private priceAxisTagPassedThreshold = false;
+  private readonly boundCancelledAxisTagRelease = (event: MouseEvent): void => {
+    this.clearCancelledAxisTagRelease();
+    event.stopPropagation();
+  };
+  private readonly boundNewMousePress = (): void => this.clearCancelledAxisTagRelease();
 
   // Interaction state
   private state: InteractionState = {
@@ -576,7 +582,7 @@ export class EventManager {
   }
 
   private detach(): void {
-    window.removeEventListener('mouseup', this.boundCancelledAxisTagRelease, { capture: true });
+    this.clearCancelledAxisTagRelease();
     // Container events
     this.container.removeEventListener('mousedown', this.boundMouseDown, { capture: true });
     this.container.removeEventListener('mousemove', this.boundMouseMove, { capture: true });
@@ -603,7 +609,6 @@ export class EventManager {
   // ============================================================================
 
   private handleMouseDown(e: MouseEvent): void {
-    window.removeEventListener('mouseup', this.boundCancelledAxisTagRelease, { capture: true });
     // Skip if over interactive element (like order lines)
     const rect = this.container.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -615,6 +620,8 @@ export class EventManager {
       return;
     }
     this.priceAxisTagDrag = axisTag ? 'pending' : 'none';
+    this.priceAxisTagStartClientY = e.clientY;
+    this.priceAxisTagPassedThreshold = false;
 
     // A new interaction interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
@@ -872,6 +879,9 @@ export class EventManager {
 
   private handleWindowMouseMove(e: MouseEvent): void {
     if (!this.state.isDragging) return;
+    if (this.priceAxisTagDrag === 'pending' && Math.abs(e.clientY - this.priceAxisTagStartClientY) >= 5) {
+      this.priceAxisTagPassedThreshold = true;
+    }
     // Store coordinates and defer to RAF
     this._pendingMouseClientX = e.clientX;
     this._pendingMouseClientY = e.clientY;
@@ -1182,8 +1192,10 @@ export class EventManager {
     if (this.priceAxisTagDrag !== 'none') {
       // Escape/blur retires the gesture, but its later release still belongs to it.
       window.addEventListener('mouseup', this.boundCancelledAxisTagRelease, { capture: true, once: true });
+      window.addEventListener('mousedown', this.boundNewMousePress, { capture: true, once: true });
     }
     this.priceAxisTagDrag = 'none';
+    this.priceAxisTagPassedThreshold = false;
     this.state.isDragging = false;
     this.state.dragMode = 'none';
     this.state.dragStartViewport = null;
@@ -1195,6 +1207,11 @@ export class EventManager {
     this._pendingMouseDrawingDragOptions = undefined;
     this._pendingMouseDrawingDragStartOptions = undefined;
     this.activeDrawingPointerId = null;
+  }
+
+  private clearCancelledAxisTagRelease(): void {
+    window.removeEventListener('mouseup', this.boundCancelledAxisTagRelease, { capture: true });
+    window.removeEventListener('mousedown', this.boundNewMousePress, { capture: true });
   }
 
   private handleWindowBlur(): void {
@@ -1859,7 +1876,7 @@ export class EventManager {
   private handlePriceAxisZoom(dy: number): void {
     if (!this.state.dragStartViewport || !this.state.dragStartPaneYRange || !this.state.draggedPaneId) return;
     if (this.priceAxisTagDrag === 'pending') {
-      if (Math.abs(dy) < 5) return;
+      if (!this.priceAxisTagPassedThreshold && Math.abs(dy) < 5) return;
       this.priceAxisTagDrag = 'active';
       this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId);
     }

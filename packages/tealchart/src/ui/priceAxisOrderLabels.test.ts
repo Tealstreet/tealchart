@@ -102,9 +102,9 @@ describe('web price-axis drags over order labels', () => {
     const box = tag.getClientRect();
     const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
     const target = container.querySelector('.konvajs-content')!;
-    const mouse = (type: string, x: number, y: number, button = 0) => {
+    const mouse = (type: string, x: number, y: number, button = 0, flush = true) => {
       target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button }));
-      vi.advanceTimersByTime(20);
+      if (flush) vi.advanceTimersByTime(20);
     };
     return { core, onAutoScaleDisabled, onMove, probe, point, mouse, tag };
   }
@@ -157,7 +157,7 @@ describe('web price-axis drags over order labels', () => {
     expect(onAutoScaleDisabled).not.toHaveBeenCalled();
   });
 
-  it.each(['click', 'drag', 'escape', 'blur'])(
+  it.each(['click', 'drag', 'escape', 'blur', 'out-and-back'])(
     'keeps overflow clicks but consumes scale releases (%s)',
     async (action) => {
       const { core, mouse, probe, onAutoScaleDisabled, onMove } = await harness(80);
@@ -170,7 +170,11 @@ describe('web price-axis drags over order labels', () => {
       const y = Math.round(box.y + box.height / 2);
       const before = core.getViewport()!;
       mouse('mousedown', x, y);
-      if (action !== 'click') mouse('mousemove', x, y + 6);
+      if (action === 'out-and-back') {
+        mouse('mousemove', x, y + 6, 0, false);
+        mouse('mousemove', x, y, 0, false);
+      }
+      if (action !== 'click' && action !== 'out-and-back') mouse('mousemove', x, y + 6);
       if (action === 'escape') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       if (action === 'blur') window.dispatchEvent(new Event('blur'));
       mouse('mouseup', x, y + (action === 'drag' ? 6 : 0));
@@ -205,5 +209,20 @@ describe('web price-axis drags over order labels', () => {
     mouse('mouseup', point.x, point.y + 5);
     expect(core.getViewport()).not.toEqual(before);
     expect(onAutoScaleDisabled).toHaveBeenCalledOnce();
+  });
+
+  it('lets another chart receive a new click after an axis release is lost outside the window', async () => {
+    const first = await harness();
+    const second = await harness();
+    const release = vi.fn();
+    const secondTag = second.tag;
+    secondTag.on('mouseup', release);
+    first.mouse('mousedown', first.point.x, first.point.y);
+    first.mouse('mousemove', first.point.x, first.point.y + 6);
+    window.dispatchEvent(new Event('blur'));
+    second.mouse('mousedown', second.point.x, second.point.y);
+    second.mouse('mouseup', second.point.x, second.point.y);
+    expect(release).toHaveBeenCalledOnce();
+    expect(second.onAutoScaleDisabled).not.toHaveBeenCalled();
   });
 });
