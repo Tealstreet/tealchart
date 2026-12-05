@@ -76,11 +76,11 @@ export function useNativeTealchartCoreRuntime({
   // identity, and later parent layout actions can supersede this request.
   useLayoutEffect(() => {
     if (propSymbol && chartApi.symbol() !== propSymbol) chartApi.setSymbol(propSymbol);
-  }, [chartApi, propSymbol]);
+  }, [chartApi, datafeed, propSymbol]);
 
   useLayoutEffect(() => {
     if (propInterval && chartApi.resolution() !== propInterval) chartApi.setResolution(propInterval);
-  }, [chartApi, propInterval]);
+  }, [chartApi, datafeed, propInterval]);
 
   const coreResult = useTealchartCore({
     datafeed,
