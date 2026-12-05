@@ -1257,7 +1257,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const requestedDataRef = useRef({ key: requestedDataKey, pending: false });
   if (requestedDataRef.current.key !== requestedDataKey)
     requestedDataRef.current = { key: requestedDataKey, pending: true };
-  if (requestedDataKey === `${symbol}\n${interval}`) requestedDataRef.current.pending = false;
+  useLayoutEffect(() => {
+    // The runtime's earlier layout effect has applied these props to the API.
+    // A later imperative switch may supersede them before core publication.
+    requestedDataRef.current.pending = false;
+  }, [requestedDataKey]);
   // A prop switch renders before the core's next publication. Reject the old
   // market in that render; the API also exposes imperative switches synchronously.
   const requestedSymbol = requestedDataRef.current.pending ? propSymbol : chartApi.symbol();

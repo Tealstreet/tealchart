@@ -1840,6 +1840,8 @@ the first publication after mount or datafeed replacement.
 Market guards read pending props or the API's synchronous imperative identity,
 rejecting old-market candles and showing loading on intervening renders before
 core publication. Failure notices replace the loader at the shared frame boundary.
+The pending-prop override retires in layout after the API applies it, so an
+imperative switch before publication can supersede that prop request.
 
 A tick that only moves the last bar does not render React. `useTealchartCore`
 hands every emit to `onLatestBar` before dispatching; the chart publishes the
