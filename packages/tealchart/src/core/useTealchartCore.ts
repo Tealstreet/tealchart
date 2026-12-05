@@ -10,7 +10,7 @@ import type { ChartWidgetBarsChangedContext, ChartWidgetDataContext, IIndicatorM
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from './historyBackfill';
 import type { ScheduleFramePublication } from './useFramePublication';
 
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 
 import { TIME_AXIS_HEIGHT } from '../types';
 import { normalizeResolution } from '../utils/normalizeResolution';
@@ -357,8 +357,22 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
     };
   }, [enabled, options.datafeed, options.realtimeUpdateThrottleMs, dispatchCoreState, forceUpdate]);
 
-  // Handle symbol prop changes
+  // Native props settle before parent layout actions can supersede them.
+  useLayoutEffect(() => {
+    if (!options.schedulePublication || !core) return;
+    if (!Object.is(lastSymbolPropRef.current, options.symbol)) {
+      lastSymbolPropRef.current = options.symbol;
+      core.setSymbol(options.symbol);
+    }
+    if (!Object.is(lastIntervalPropRef.current, options.interval)) {
+      lastIntervalPropRef.current = options.interval;
+      if (options.interval) core.setInterval(options.interval);
+    }
+  }, [core, options.interval, options.schedulePublication, options.symbol]);
+
+  // Handle web symbol prop changes
   useEffect(() => {
+    if (options.schedulePublication) return;
     if (!core) {
       lastSymbolPropRef.current = options.symbol;
       return;
@@ -366,10 +380,11 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
     if (Object.is(lastSymbolPropRef.current, options.symbol)) return;
     lastSymbolPropRef.current = options.symbol;
     core.setSymbol(options.symbol);
-  }, [options.symbol, core]);
+  }, [options.symbol, options.schedulePublication, core]);
 
   // Handle interval prop changes
   useEffect(() => {
+    if (options.schedulePublication) return;
     if (!core) {
       lastIntervalPropRef.current = options.interval;
       return;
@@ -377,7 +392,7 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
     if (Object.is(lastIntervalPropRef.current, options.interval)) return;
     lastIntervalPropRef.current = options.interval;
     if (options.interval) core.setInterval(options.interval);
-  }, [options.interval, core]);
+  }, [options.interval, options.schedulePublication, core]);
 
   // Handle indicator manager changes
   useEffect(() => {

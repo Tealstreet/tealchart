@@ -72,6 +72,16 @@ export function useNativeTealchartCoreRuntime({
     indicatorManagerRef.current.setOnUpdate(forceUpdate);
   }
 
+  // Apply API props before the core's prop effects. Host callbacks see the new
+  // identity, and later parent layout actions can supersede this request.
+  useLayoutEffect(() => {
+    if (propSymbol && chartApi.symbol() !== propSymbol) chartApi.setSymbol(propSymbol);
+  }, [chartApi, propSymbol]);
+
+  useLayoutEffect(() => {
+    if (propInterval && chartApi.resolution() !== propInterval) chartApi.setResolution(propInterval);
+  }, [chartApi, propInterval]);
+
   const coreResult = useTealchartCore({
     datafeed,
     symbol: propSymbol,
@@ -154,25 +164,6 @@ export function useNativeTealchartCoreRuntime({
       tealscriptExecutionBackend,
     });
   }, [tealscriptExecutionBackend]);
-
-  // Keyed on the PROP, in a layout effect, so `chartApi.symbol()` answers with
-  // the market the host asked for in the same commit the host asked for it.
-  //
-  // TradingView is imperative — a host calls chart(i).setSymbol() and reads
-  // chart(i).symbol() back immediately — and hosts wire their trading layer on
-  // that guarantee. Going through core state instead put the api two commits
-  // behind: prop -> core.setSymbol -> symbolChanged dispatch -> re-render ->
-  // apply. Anything reading the api inside that window, such as a host
-  // rebuilding line managers when the market changes, bound to the market the
-  // chart had just left.
-  useLayoutEffect(() => {
-    if (propSymbol && chartApi.symbol() !== propSymbol) chartApi.setSymbol(propSymbol);
-  }, [chartApi, propSymbol]);
-
-  // Interval props must reach the API before the render guard retires them too.
-  useLayoutEffect(() => {
-    if (propInterval && chartApi.resolution() !== propInterval) chartApi.setResolution(propInterval);
-  }, [chartApi, propInterval]);
 
   // The core's own symbol still drives data loading, and reaches the api by the
   // path above once it settles. Kept so a symbol changed from inside the chart

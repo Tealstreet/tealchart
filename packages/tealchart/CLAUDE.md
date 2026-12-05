@@ -1843,6 +1843,8 @@ core publication. Failure notices replace the loader at the shared frame boundar
 The pending-prop override retires in layout after the API applies it, so an
 imperative switch before publication can supersede that prop request.
 Both symbol and interval props reach the API in layout before that retirement.
+Native core prop effects also settle in layout so passive effects cannot
+overwrite a later imperative action from the parent layout phase.
 
 A tick that only moves the last bar does not render React. `useTealchartCore`
 hands every emit to `onLatestBar` before dispatching; the chart publishes the
