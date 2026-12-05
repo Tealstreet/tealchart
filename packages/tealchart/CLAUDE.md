@@ -1835,6 +1835,8 @@ The core applies every state transition synchronously to its pending snapshot;
 the boundary publishes that snapshot and invalidates React once per frame per
 view. Host callbacks and drag settlement remain synchronous. Native line
 notifications bypass the API's separate RAF so they reach the same boundary.
+Imperative core actions read the live core ref at call time, including before
+the first publication after mount or datafeed replacement.
 
 A tick that only moves the last bar does not render React. `useTealchartCore`
 hands every emit to `onLatestBar` before dispatching; the chart publishes the

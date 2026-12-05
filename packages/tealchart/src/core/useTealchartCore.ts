@@ -389,30 +389,30 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
   // Actions (no-op when disabled)
   const setSymbol = useCallback(
     (s: string) => {
-      core?.setSymbol(s);
+      coreRef.current?.setSymbol(s);
     },
-    [core],
+    [],
   );
 
   const setIntervalAction = useCallback(
     (i: string) => {
-      core?.setInterval(i);
+      coreRef.current?.setInterval(i);
     },
-    [core],
+    [],
   );
 
   const setIndicatorManager = useCallback(
     (manager: IIndicatorManager) => {
-      core?.setIndicatorManager(manager);
+      coreRef.current?.setIndicatorManager(manager);
     },
-    [core],
+    [],
   );
 
   const requestMoreBars = useCallback(
     (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => {
-      core?.requestMoreBars(direction, hint);
+      coreRef.current?.requestMoreBars(direction, hint);
     },
-    [core],
+    [],
   );
 
   return {
