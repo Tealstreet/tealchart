@@ -317,6 +317,8 @@ export class EventManager {
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
   private isTouchDragging = false;
+  private touchAxisScaleStartClientY = 0;
+  private touchAxisScalePassedThreshold = false;
   private touchPanIntent: 'pending' | 'chart' | 'page' = 'pending';
   private touchCrosshairLocked = false;
   private crosshairPinned = false;
@@ -617,10 +619,11 @@ export class EventManager {
 
     const axisTag = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     if (axisTag && e.button !== 0) return;
-    if (this.callbacks.isOverInteractiveElement?.(x, y) && !axisTag) {
+    const interactive = this.callbacks.isOverInteractiveElement?.(x, y) ?? false;
+    if (interactive && !axisTag) {
       return;
     }
-    this.priceAxisTagDrag = axisTag ? 'pending' : 'none';
+    this.priceAxisTagDrag = axisTag && interactive ? 'pending' : 'none';
     this.priceAxisTagStartClientY = e.clientY;
     this.priceAxisTagPassedThreshold = false;
 
@@ -705,7 +708,7 @@ export class EventManager {
     }
 
     // Notify that auto-scale should be disabled when user zooms the price axis
-    if (isOverPriceAxis && !axisTag) {
+    if (isOverPriceAxis && this.priceAxisTagDrag === 'none') {
       this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
     }
 
@@ -1389,6 +1392,8 @@ export class EventManager {
       const drawingDragOptions = getTouchDrawingDragOptions(firstTouch);
       this.touchStart = { x, y, time: Date.now(), drawingDragOptions };
       this.isTouchDragging = false;
+      this.touchAxisScaleStartClientY = firstTouch.clientY;
+      this.touchAxisScalePassedThreshold = false;
       this.touchPanIntent = 'pending';
       this.touchYPanUnlocked = false;
 
@@ -1474,6 +1479,12 @@ export class EventManager {
 
     if (this.touchPanIntent === 'page') return;
     if (e.touches.length === 1 && this.touchStart) {
+      if (
+        this.state.dragMode === 'priceAxisZoom' &&
+        Math.abs(e.touches[0].clientY - this.touchAxisScaleStartClientY) > TOUCH_TAP_THRESHOLD
+      ) {
+        this.touchAxisScalePassedThreshold = true;
+      }
       if (this.state.dragMode === 'pan' && this.touchPanIntent === 'pending') {
         const rect = this.container.getBoundingClientRect();
         const dx = e.touches[0].clientX - rect.left - this.touchStart.x;
@@ -1512,10 +1523,14 @@ export class EventManager {
       const drawingDragOptions = getTouchDrawingDragOptions(touch);
 
       const dx = x - this.state.dragStartX;
-      const dy = y - this.state.dragStartY;
+      const axisScale = this.state.dragMode === 'priceAxisZoom';
+      const dy = axisScale ? touch.clientY - this.touchAxisScaleStartClientY : y - this.state.dragStartY;
       const distance = Math.hypot(x - this.touchStart.x, y - this.touchStart.y);
 
-      if (distance > TOUCH_TAP_THRESHOLD) {
+      const moved = axisScale
+        ? this.touchAxisScalePassedThreshold || Math.abs(dy) > TOUCH_TAP_THRESHOLD
+        : distance > TOUCH_TAP_THRESHOLD;
+      if (moved) {
         if (!this.isTouchDragging && this.state.dragMode === 'priceAxisZoom') {
           this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
         }
@@ -1604,6 +1619,19 @@ export class EventManager {
       const endY = changedTouch ? changedTouch.clientY - rect.top : this.touchStart.y;
       const drawingDragOptions = changedTouch ? getTouchDrawingDragOptions(changedTouch) : undefined;
       const endDistance = Math.hypot(endX - this.touchStart.x, endY - this.touchStart.y);
+
+      const axisDeltaY = changedTouch ? changedTouch.clientY - this.touchAxisScaleStartClientY : 0;
+      if (
+        this.state.dragMode === 'priceAxisZoom' &&
+        (this.isTouchDragging || this.touchAxisScalePassedThreshold || Math.abs(axisDeltaY) > TOUCH_TAP_THRESHOLD)
+      ) {
+        if (!this.isTouchDragging) this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
+        this.isTouchDragging = true;
+        this.state.isDragging = true;
+        if (e.type === 'touchend') this.handlePriceAxisZoom(axisDeltaY);
+        // Konva synthesizes tap from touchend even after movement on a non-draggable tag.
+        e.stopPropagation();
+      }
 
       if (
         !this.isTouchDragging &&
