@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+
+import type { Canvas } from '@napi-rs/canvas';
+import type Konva from 'konva';
+
+import { createCanvas } from '@napi-rs/canvas';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL } from '../interaction/tradeAxisTagPicker';
+import { DIRTY } from '../rendering/RenderScheduler';
+import { clearChartStoreCache } from '../state/chartState';
+import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
+import { ChartCore } from './ChartCore';
+
+describe('web price-axis drags over order labels', () => {
+  const cores: ChartCore[] = [];
+  const apis: TealchartApi[] = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const backing = new WeakMap<HTMLCanvasElement, Canvas>();
+    for (const dimension of ['width', 'height'] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, dimension)!;
+      vi.spyOn(HTMLCanvasElement.prototype, dimension, 'set').mockImplementation(function (
+        this: HTMLCanvasElement,
+        value: number,
+      ) {
+        descriptor.set!.call(this, value);
+        const raster = backing.get(this);
+        if (raster) raster[dimension] = this[dimension];
+      });
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+      if (!backing.has(this)) backing.set(this, createCanvas(this.width || 1, this.height || 1));
+      return backing.get(this)!.getContext('2d') as unknown as CanvasRenderingContext2D;
+    } as unknown as HTMLCanvasElement['getContext']);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+      window.setTimeout(() => callback(0), 16),
+    );
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
+    vi.stubGlobal('devicePixelRatio', 1);
+  });
+
+  afterEach(() => {
+    cores.splice(0).forEach((core) => core.dispose());
+    apis.splice(0).forEach((api) => api.dispose());
+    clearChartStoreCache();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
+
+  async function harness(count = 1) {
+    const container = document.createElement('div');
+    container.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(container);
+    const onAutoScaleDisabled = vi.fn();
+    const onMove = vi.fn();
+    const core = new ChartCore({
+      container,
+      width: 800,
+      height: 600,
+      isAutoScale: () => false,
+      onAutoScaleDisabled,
+      onOrderMove: onMove,
+    });
+    cores.push(core);
+    core.setBars([{ time: 0, open: 50, high: 100, low: 0, close: 50, volume: 1 }]);
+    core.setViewport({ startTime: 0, endTime: 100000, priceMin: 0, priceMax: 100 });
+    const api = new TealchartApi('BTCUSDT', '60');
+    apis.push(api);
+    for (let index = 0; index < count; index++) {
+      (await api.createOrderLine())
+        .setPrice(50 + index * 0.01)
+        .setText(`Limit ${index}`)
+        .setQuantity('1')
+        .onMove(onMove)
+        .setContextMenuItems([{ id: 'chase', text: 'Chase this order' }])
+        .onContextMenuItemClick(vi.fn());
+    }
+    core.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
+    core.paint(DIRTY.FULL);
+    const probe = core as unknown as {
+      stage: Konva.Stage;
+      priceLineManager: {
+        cachedLineGroups: Map<string, Konva.Group>;
+      };
+    };
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const group = [...probe.priceLineManager.cachedLineGroups.values()][0];
+    const tag = (group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect;
+    const box = tag.getClientRect();
+    const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    const target = container.querySelector('.konvajs-content')!;
+    const mouse = (type: string, x: number, y: number, button = 0) => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button }));
+      vi.advanceTimersByTime(20);
+    };
+    return { core, onAutoScaleDisabled, onMove, probe, point, mouse, tag };
+  }
+
+  it.each([1, 16])('scales from an order axis tag with %i orders', async (count) => {
+    const { core, mouse, point, onMove } = await harness(count);
+    const before = core.getViewport()!;
+    mouse('mousedown', point.x, point.y);
+    mouse('mousemove', point.x, point.y + 40);
+    mouse('mouseup', point.x, point.y + 40);
+    const after = core.getViewport()!;
+    expect(after.priceMax - after.priceMin).not.toBeCloseTo(before.priceMax - before.priceMin);
+    expect(after.startTime).toBe(before.startTime);
+    expect(after.endTime).toBe(before.endTime);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('scales on bare axis as a control', async () => {
+    const { core, mouse, point } = await harness();
+    const before = core.getViewport()!;
+    mouse('mousedown', point.x, 100);
+    mouse('mousemove', point.x, 140);
+    mouse('mouseup', point.x, 140);
+    expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
+      before.priceMax - before.priceMin,
+    );
+  });
+
+  it('keeps a tag click and sub-threshold drift from changing auto scale or the viewport', async () => {
+    const { core, mouse, point, onAutoScaleDisabled, probe } = await harness();
+    const before = core.getViewport();
+    const manager = probe.priceLineManager as unknown as { selectLine: (id: string) => void };
+    const select = vi.spyOn(manager, 'selectLine');
+    mouse('mousedown', point.x, point.y);
+    mouse('mousemove', point.x, point.y + 4);
+    mouse('mouseup', point.x, point.y + 4);
+    expect(select).toHaveBeenCalledOnce();
+    expect(core.getViewport()).toEqual(before);
+    expect(onAutoScaleDisabled).not.toHaveBeenCalled();
+  });
+
+  it('keeps an order context menu on its axis tag without starting a scale', async () => {
+    const { core, mouse, point, onAutoScaleDisabled } = await harness();
+    const before = core.getViewport();
+    mouse('mousedown', point.x, point.y, 2);
+    mouse('contextmenu', point.x, point.y, 2);
+    mouse('mouseup', point.x, point.y, 2);
+    expect(document.body.textContent).toContain('Chase this order');
+    expect(core.getViewport()).toEqual(before);
+    expect(onAutoScaleDisabled).not.toHaveBeenCalled();
+  });
+
+  it.each(['click', 'drag', 'escape', 'blur'])(
+    'keeps overflow clicks but consumes scale releases (%s)',
+    async (action) => {
+      const { core, mouse, probe, onAutoScaleDisabled, onMove } = await harness(80);
+      const group = [...probe.priceLineManager.cachedLineGroups.values()].find(
+        (candidate) => candidate.getAttr('boundData').axisTagOverflowCount !== undefined,
+      )!;
+      const tag = (group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect;
+      const box = tag.getClientRect();
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 2);
+      const before = core.getViewport()!;
+      mouse('mousedown', x, y);
+      if (action !== 'click') mouse('mousemove', x, y + 6);
+      if (action === 'escape') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (action === 'blur') window.dispatchEvent(new Event('blur'));
+      mouse('mouseup', x, y + (action === 'drag' ? 6 : 0));
+      expect(document.querySelector(`[aria-label="${TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL}"]`) !== null).toBe(
+        action === 'click',
+      );
+      expect(onAutoScaleDisabled.mock.calls.length).toBe(action === 'click' ? 0 : 1);
+      expect(onMove).not.toHaveBeenCalled();
+      if (action === 'drag') expect(core.getViewport()).not.toEqual(before);
+    },
+  );
+
+  it('keeps a chart-area order handle draggable for amendment', async () => {
+    const { core, probe, onMove } = await harness();
+    const group = [...probe.priceLineManager.cachedLineGroups.values()][0];
+    const handle = group.findOne((node: Konva.Node) => node.draggable())!;
+    const pointer = vi.spyOn(probe.stage, 'getPointerPosition');
+    const before = core.getViewport();
+    pointer.mockReturnValue({ x: 100, y: 300 });
+    handle.fire('dragstart');
+    pointer.mockReturnValue({ x: 100, y: 340 });
+    handle.fire('dragmove');
+    handle.fire('dragend');
+    expect(onMove).toHaveBeenCalledOnce();
+    expect(core.getViewport()).toEqual(before);
+  });
+
+  it('scales from the mouseup position when movement precedes the next animation frame', async () => {
+    const { core, point, mouse, onAutoScaleDisabled } = await harness();
+    const before = core.getViewport();
+    mouse('mousedown', point.x, point.y);
+    mouse('mouseup', point.x, point.y + 5);
+    expect(core.getViewport()).not.toEqual(before);
+    expect(onAutoScaleDisabled).toHaveBeenCalledOnce();
+  });
+});
