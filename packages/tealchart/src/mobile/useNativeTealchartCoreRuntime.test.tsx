@@ -97,6 +97,16 @@ afterEach(() => {
 });
 
 describe('native per-view frame publication', () => {
+  it('applies interval props to the API in the same commit before publication', () => {
+    const view = mountView();
+    flushFrame();
+    view.rerender({ propInterval: '15' });
+    expect(view.result.current.chartApi.resolution()).toBe('15');
+    expect(cores[0].options.interval).toBe('15');
+    flushFrame();
+    expect(view.result.current.interval).toBe('15');
+  });
+
   it('publishes data, line and indicator invalidations once with the newest complete state', () => {
     const view = mountView();
     flushFrame();
