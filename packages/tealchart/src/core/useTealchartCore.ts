@@ -8,6 +8,7 @@
 import type { Bar, IBasicDataFeed, UnifiedPaneLayout } from '../types';
 import type { ChartWidgetBarsChangedContext, ChartWidgetDataContext, IIndicatorManager } from './ChartWidgetCore';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from './historyBackfill';
+import type { ScheduleFramePublication } from './useFramePublication';
 
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 
@@ -28,6 +29,8 @@ export interface UseTealchartCoreOptions {
   interval?: string;
   indicatorManager?: IIndicatorManager;
   realtimeUpdateThrottleMs?: number;
+  /** The view's shared render boundary; ingestion and host callbacks remain synchronous. */
+  schedulePublication?: ScheduleFramePublication;
   onSymbolChange?: (symbol: string) => void;
   onIntervalChange?: (interval: string) => void;
   /**
@@ -255,7 +258,8 @@ export function tealchartCoreStateReducer(
  * ```
  */
 export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchartCoreReturn {
-  const forceUpdate = useForceUpdate();
+  const immediateForceUpdate = useForceUpdate();
+  const forceUpdate = options.schedulePublication ?? immediateForceUpdate;
   const coreRef = useRef<ChartWidgetCore | null>(null);
   const lastIntervalPropRef = useRef(options.interval);
   const lastSymbolPropRef = useRef(options.symbol);
@@ -266,7 +270,7 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
   // Whether the hook is enabled (datafeed provided)
   const enabled = !!options.datafeed;
 
-  const [coreState, dispatchCoreState] = useReducer(tealchartCoreStateReducer, {
+  const [immediateCoreState, dispatchImmediateCoreState] = useReducer(tealchartCoreStateReducer, {
     bars: [],
     barsContext: null,
     isLoading: enabled,
@@ -277,6 +281,22 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
     interval: normalizeResolution(options.interval, '1h'),
     unifiedLayout: EMPTY_PANE_LAYOUT,
   });
+  const pendingCoreState = useRef(immediateCoreState);
+  const publishedCoreState = useRef(immediateCoreState);
+  const publishCoreState = useCallback(() => {
+    publishedCoreState.current = pendingCoreState.current;
+  }, []);
+  const dispatchCoreState = useCallback((action: TealchartCoreStateAction) => {
+    if (!options.schedulePublication) {
+      dispatchImmediateCoreState(action);
+      return;
+    }
+    const nextState = tealchartCoreStateReducer(pendingCoreState.current, action);
+    if (nextState === pendingCoreState.current) return;
+    pendingCoreState.current = nextState;
+    options.schedulePublication(publishCoreState);
+  }, [options.schedulePublication, publishCoreState]);
+  const coreState = options.schedulePublication ? publishedCoreState.current : immediateCoreState;
 
   const core = coreRef.current;
 
@@ -335,7 +355,7 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
       instance.dispose();
       coreRef.current = null;
     };
-  }, [enabled, options.datafeed, options.realtimeUpdateThrottleMs]);
+  }, [enabled, options.datafeed, options.realtimeUpdateThrottleMs, dispatchCoreState, forceUpdate]);
 
   // Handle symbol prop changes
   useEffect(() => {

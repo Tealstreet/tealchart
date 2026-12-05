@@ -9,8 +9,9 @@ import type { ChartWidgetBarsChangedContext, IIndicatorManager } from '../core/C
 import type { ChartThemeInput } from '../theme';
 import type { Bar, IBasicDataFeed } from '../types';
 
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { useFramePublication } from '../core/useFramePublication';
 import { useTealchartCore } from '../core/useTealchartCore';
 import { getIndicatorById } from '../indicators/builtinIndicators';
 import { TealchartApi } from '../TealchartApi';
@@ -50,11 +51,11 @@ export function useNativeTealchartCoreRuntime({
   realtimeUpdateThrottleMs,
   theme,
 }: NativeTealchartCoreRuntimeInput) {
-  const [, forceUpdate] = useReducer((value: number) => value + 1, 0);
+  const forceUpdate = useFramePublication();
   const chartApiRef = useRef<TealchartApi | null>(null);
   if (!chartApiRef.current) {
     chartApiRef.current = new TealchartApi(propSymbol, propInterval);
-    chartApiRef.current.setOnLinesChanged(forceUpdate);
+    chartApiRef.current.setOnLinesChanged(forceUpdate, { deferToFrame: false });
   }
   const chartApi = chartApiRef.current;
   const [imperativeTheme, setImperativeTheme] = useState<ChartThemeInput | null>(null);
@@ -77,6 +78,7 @@ export function useNativeTealchartCoreRuntime({
     interval: propInterval,
     indicatorManager: indicatorManagerRef.current as unknown as IIndicatorManager,
     realtimeUpdateThrottleMs,
+    schedulePublication: forceUpdate,
     onSymbolChange,
     onIntervalChange,
     onLatestBar,
@@ -94,9 +96,8 @@ export function useNativeTealchartCoreRuntime({
   } = coreResult;
 
   useLayoutEffect(() => {
-    // Price setters already publish through this frame-coalesced notification.
-    // A second per-price subscription enqueues one React update for every order.
-    chartApi.setOnLinesChanged(forceUpdate);
+    // Lines share the data/indicator boundary; a separate line RAF adds a frame of latency.
+    chartApi.setOnLinesChanged(forceUpdate, { deferToFrame: false });
     chartApi.setOnSymbolChange((nextSymbol) => coreResult.setSymbol(nextSymbol));
     chartApi.setOnIntervalChange((nextInterval) => coreResult.setInterval(nextInterval));
     chartApi.setOnStudyCreate(async (request) => {

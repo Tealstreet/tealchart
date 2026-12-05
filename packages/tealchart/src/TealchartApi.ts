@@ -473,6 +473,7 @@ export class TealchartApi {
   private _executionLines: Map<string, InternalExecutionLineAdapter> = new Map();
   private _lineIdCounter = 0;
   private _onLinesChanged?: () => void;
+  private _deferLineNotificationsToFrame = true;
   private _lineChangeFrame: ReturnType<typeof requestAnimationFrame> | null = null;
   private _lineRemovalTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly _pendingLineRemovals = new Map<string, () => void>();
@@ -492,6 +493,10 @@ export class TealchartApi {
    * renderer would have waited for anyway.
    */
   private _notifyLinesChanged(): void {
+    if (!this._deferLineNotificationsToFrame) {
+      this._onLinesChanged?.();
+      return;
+    }
     if (this._lineChangeFrame !== null) return;
     this._lineChangeFrame = requestAnimationFrame(() => {
       this._lineChangeFrame = null;
@@ -2562,8 +2567,9 @@ export class TealchartApi {
   /**
    * @internal Set callback for when lines are changed (triggers re-render)
    */
-  setOnLinesChanged(callback: () => void): void {
+  setOnLinesChanged(callback: () => void, options: { deferToFrame?: boolean } = {}): void {
     this._onLinesChanged = callback;
+    this._deferLineNotificationsToFrame = options.deferToFrame ?? true;
   }
 
   /**

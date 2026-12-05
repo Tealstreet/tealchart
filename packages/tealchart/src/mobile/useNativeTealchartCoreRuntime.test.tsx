@@ -5,7 +5,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useNativeTealchartCoreRuntime } from './useNativeTealchartCoreRuntime';
+import { type NativeTealchartCoreRuntimeInput, useNativeTealchartCoreRuntime } from './useNativeTealchartCoreRuntime';
 
 const cores = vi.hoisted(() => [] as Array<{ options: ChartWidgetCoreOptions; dispose: () => void }>);
 const managers = vi.hoisted(() => [] as Array<{ update: () => void }>);
@@ -13,18 +13,28 @@ const managers = vi.hoisted(() => [] as Array<{ update: () => void }>);
 vi.mock('../core/ChartWidgetCore', () => ({
   ChartWidgetCore: class {
     dispose = vi.fn();
-    constructor(public options: ChartWidgetCoreOptions) { cores.push(this); }
+    constructor(public options: ChartWidgetCoreOptions) {
+      cores.push(this);
+    }
     initialize() {}
-    getUnifiedLayout() { return { panes: [], timeAxisHeight: 24 }; }
+    getUnifiedLayout() {
+      return { panes: [], timeAxisHeight: 24 };
+    }
     setIndicatorManager() {}
+    setSymbol(symbol: string) { this.options.onSymbolChange?.(symbol); }
+    setInterval(interval: string) { this.options.onIntervalChange?.(interval); }
   },
 }));
 
 vi.mock('./MobileIndicatorManager', () => ({
   MobileIndicatorManager: class {
     update = () => {};
-    constructor() { managers.push(this); }
-    setOnUpdate(callback: () => void) { this.update = callback; }
+    constructor() {
+      managers.push(this);
+    }
+    setOnUpdate(callback: () => void) {
+      this.update = callback;
+    }
     setRuntimeOptionsProvider() {}
     setLibrariesProvider() {}
     setRequestDatafeedProvider() {}
@@ -35,13 +45,19 @@ vi.mock('./MobileIndicatorManager', () => ({
 const context = { symbol: 'BTC', interval: '5', requestId: 1, source: 'history' as const };
 const bar: Bar = { time: 1_000, open: 10, high: 12, low: 9, close: 11, volume: 20 };
 
-function mountView() {
+function mountView(options: Partial<NativeTealchartCoreRuntimeInput> = {}) {
   let commits = 0;
   const view = renderHook(() => {
     const runtime = useNativeTealchartCoreRuntime({
-      datafeed: feed, propSymbol: 'BTC', propInterval: '5', theme: 'Dark',
+      datafeed: feed,
+      propSymbol: 'BTC',
+      propInterval: '5',
+      theme: 'Dark',
+      ...options,
     });
-    useLayoutEffect(() => { commits += 1; });
+    useLayoutEffect(() => {
+      commits += 1;
+    });
     return runtime;
   });
   return { ...view, commits: () => commits };
@@ -87,8 +103,12 @@ describe('native per-view frame publication', () => {
     act(() => core.onLoadingChanged?.(false, context));
     act(() => managers[0].update());
     let line: Awaited<ReturnType<typeof view.result.current.chartApi.createPositionLine>>;
-    act(() => { view.result.current.chartApi.createPositionLine().then((value) => { line = value; }); });
-    act(() => { line!.setPrice(12).setQuantity('3'); });
+    act(() => {
+      view.result.current.chartApi.createPositionLine().then((value) => { line = value; });
+    });
+    act(() => {
+      line!.setPrice(12).setQuantity('3');
+    });
     expect(line!.getPrice()).toBe(12);
     expect(view.commits()).toBe(before);
     expect(frames.size).toBe(1);
@@ -99,6 +119,26 @@ describe('native per-view frame publication', () => {
     expect(view.result.current.isLoading).toBe(false);
     expect(view.result.current.sourceIdentity).toBe('replacement');
     expect(frames.size).toBe(0);
+  });
+
+  it('settles host symbol callbacks and every latest bar before publishing the matching data', () => {
+    const onSymbolChange = vi.fn();
+    const onLatestBar = vi.fn();
+    const view = mountView({ onSymbolChange, onLatestBar });
+    flushFrame();
+    const before = view.commits();
+    act(() => view.result.current.chartApi.setSymbol('ETH'));
+    expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ETH');
+    expect(view.result.current.chartApi.symbol()).toBe('ETH');
+    const currentBar = { ...bar, close: 15 };
+    act(() => cores[0].options.onBarsChanged?.([currentBar], { ...context, symbol: 'ETH' }));
+    act(() => cores[0].options.onBarsChanged?.([bar], context));
+    expect(onLatestBar.mock.calls.map(([value]) => value)).toEqual([currentBar, bar]);
+    expect(view.commits()).toBe(before);
+    flushFrame();
+    expect(view.result.current.symbol).toBe('ETH');
+    expect(view.result.current.bars).toEqual([currentBar]);
+    expect(view.commits()).toBe(before + 1);
   });
 
   it('keeps each view independent and cancels an unmounted view publication', () => {

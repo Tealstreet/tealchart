@@ -1830,6 +1830,12 @@ there is a test pinning the alphabet for that reason.
 
 ## The live last bar on native
 
+Native core data, line and indicator invalidations share `useFramePublication`.
+The core applies every state transition synchronously to its pending snapshot;
+the boundary publishes that snapshot and invalidates React once per frame per
+view. Host callbacks and drag settlement remain synchronous. Native line
+notifications bypass the API's separate RAF so they reach the same boundary.
+
 A tick that only moves the last bar does not render React. `useTealchartCore`
 hands every emit to `onLatestBar` before dispatching; the chart publishes the
 bar and the last-trade line's price, colour and text into shared values
