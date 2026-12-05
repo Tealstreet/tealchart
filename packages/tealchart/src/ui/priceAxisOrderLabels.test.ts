@@ -165,26 +165,45 @@ describe('web price-axis drags over order labels', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
-  it('rebases the axis touch anchor when a pinch returns to one finger', async () => {
+  it.each([
+    { scaledBeforePinch: false, resumedDelta: 0 },
+    { scaledBeforePinch: true, resumedDelta: 0 },
+    { scaledBeforePinch: false, resumedDelta: 20 },
+    { scaledBeforePinch: true, resumedDelta: 20 },
+  ])('rebases axis scale geometry after a pinch: %j', async ({ scaledBeforePinch, resumedDelta }) => {
     const { core, probe, point, onMove } = await harness();
     const target = probe.chartContainer.querySelector('.konvajs-content')!;
-    const first = { identifier: 1, clientX: point.x, clientY: 300 };
+    const initial = { identifier: 1, clientX: point.x, clientY: 300 };
+    const first = { ...initial, clientY: scaledBeforePinch ? 320 : 300 };
     const second = { identifier: 2, clientX: point.x, clientY: 340 };
-    const send = (type: string, touches: typeof first[], changedTouches: typeof first[]) => {
+    const send = (type: string, touches: (typeof first)[], changedTouches: (typeof first)[]) => {
       const event = new Event(type, { bubbles: true, cancelable: true });
       Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: changedTouches } });
       target.dispatchEvent(event);
       vi.advanceTimersByTime(20);
     };
-    send('touchstart', [first], [first]);
+    send('touchstart', [initial], [initial]);
+    if (scaledBeforePinch) send('touchmove', [first], [first]);
     send('touchstart', [first, second], [second]);
-    const movedFirst = { ...first, clientY: 280 };
+    const movedFirst = { ...first, clientY: first.clientY - 20 };
     const movedSecond = { ...second, clientY: 320 };
     send('touchmove', [movedFirst, movedSecond], [movedFirst, movedSecond]);
     send('touchend', [movedFirst], [movedSecond]);
-    const beforeRelease = core.getViewport();
-    send('touchend', [], [movedFirst]);
-    expect(core.getViewport()).toEqual(beforeRelease);
+    const beforeRelease = core.getViewport()!;
+    const resumed = { ...movedFirst, clientY: movedFirst.clientY + resumedDelta };
+    if (resumedDelta) send('touchmove', [resumed], [resumed]);
+    send('touchend', [], [resumed]);
+    const after = core.getViewport()!;
+    expect(after.startTime).toBe(beforeRelease.startTime);
+    expect(after.endTime).toBe(beforeRelease.endTime);
+    if (resumedDelta === 0) {
+      expect(after.priceMin).toBeCloseTo(beforeRelease.priceMin, 10);
+      expect(after.priceMax).toBeCloseTo(beforeRelease.priceMax, 10);
+    } else {
+      expect((after.priceMax - after.priceMin) / (beforeRelease.priceMax - beforeRelease.priceMin)).toBeCloseTo(
+        Math.exp(resumedDelta * 0.005),
+      );
+    }
     expect(onMove).not.toHaveBeenCalled();
   });
 

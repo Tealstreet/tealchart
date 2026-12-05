@@ -1703,6 +1703,21 @@ export class EventManager {
       // Re-initialize drag from current position
       const touch = e.touches[0];
       const rect = this.container.getBoundingClientRect();
+      const pane = this.callbacks.getPaneAtY?.(this.touchStart?.y ?? this.state.dragStartY);
+      const viewport = this.callbacks.getViewport();
+      if (this.state.dragMode === 'priceAxisZoom') {
+        const range =
+          this.state.draggedPaneId === 'main'
+            ? { yMin: viewport.priceMin, yMax: viewport.priceMax }
+            : pane?.paneId === this.state.draggedPaneId ? pane : null;
+        if (range) {
+          this.state.dragStartPaneYRange = { yMin: range.yMin, yMax: range.yMax };
+          this.state.dragStartAnchorPrice =
+            this.state.draggedPaneId === 'main'
+              ? (this.callbacks.getPriceFromY?.(touch.clientY - rect.top) ?? (range.yMin + range.yMax) / 2)
+              : (range.yMin + range.yMax) / 2;
+        }
+      }
       this.state.dragStartX = touch.clientX - rect.left;
       this.state.dragStartY = touch.clientY - rect.top;
       this.touchAxisScaleStartClientY = touch.clientY;
