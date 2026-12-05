@@ -1754,6 +1754,7 @@ export class PriceLineManager {
     for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
     if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
     rect.listening(true);
+    rect.setAttr('tealchartPriceAxisScaleTarget', true);
     rect.hitFunc((context, shape) => {
       const origin = this.getPositionInManagerGroup(shape);
       const box = snapHitPiece({

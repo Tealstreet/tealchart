@@ -86,6 +86,8 @@ export interface EventManagerCallbacks {
   isAutoScale?: (paneId: string) => boolean;
   /** Check if position is over interactive Konva element */
   isOverInteractiveElement?: (x: number, y: number) => boolean;
+  /** Non-draggable axis tags retain clicks but yield vertical mouse drags to scaling. */
+  isOverPriceAxisScaleTarget?: (x: number, y: number) => boolean;
   /** The pointer moved over the price axis: trade-line axis tags take hover there (TEAL-272). */
   onPriceAxisHover?: (x: number, y: number) => void;
   /** Interactive, but drawn by the crosshair - so it must not stand it down. */
@@ -272,6 +274,14 @@ const MIN_ZOOM_VELOCITY = 0.00025; // below this the glide stops
 export class EventManager {
   private container: HTMLElement;
   private callbacks: EventManagerCallbacks;
+  private priceAxisTagDrag: 'none' | 'pending' | 'active' = 'none';
+  private priceAxisTagStartClientY = 0;
+  private priceAxisTagPassedThreshold = false;
+  private readonly boundCancelledAxisTagRelease = (event: MouseEvent): void => {
+    this.clearCancelledAxisTagRelease();
+    event.stopPropagation();
+  };
+  private readonly boundNewMousePress = (): void => this.clearCancelledAxisTagRelease();
 
   // Interaction state
   private state: InteractionState = {
@@ -412,7 +422,8 @@ export class EventManager {
    * Used by ChartCore to skip expensive updates during drag
    */
   getIsDragging(): boolean {
-    return this.state.isDragging;
+    // A pending tag click monitors the press without holding incoming line snapshots.
+    return this.state.isDragging && this.priceAxisTagDrag !== 'pending';
   }
 
   /** A drag or pinch is moving the chart, so the widget must not write the viewport under it. */
@@ -572,6 +583,7 @@ export class EventManager {
   }
 
   private detach(): void {
+    this.clearCancelledAxisTagRelease();
     // Container events
     this.container.removeEventListener('mousedown', this.boundMouseDown, { capture: true });
     this.container.removeEventListener('mousemove', this.boundMouseMove, { capture: true });
@@ -603,9 +615,14 @@ export class EventManager {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    if (this.callbacks.isOverInteractiveElement?.(x, y)) {
+    const axisTag = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
+    if (axisTag && e.button !== 0) return;
+    if (this.callbacks.isOverInteractiveElement?.(x, y) && !axisTag) {
       return;
     }
+    this.priceAxisTagDrag = axisTag ? 'pending' : 'none';
+    this.priceAxisTagStartClientY = e.clientY;
+    this.priceAxisTagPassedThreshold = false;
 
     // A new interaction interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
@@ -615,7 +632,7 @@ export class EventManager {
     const dims = this.callbacks.getDimensions();
 
     // Check if over a pane divider first
-    const divider = this.callbacks.getDividerAtY?.(y);
+    const divider = axisTag ? null : this.callbacks.getDividerAtY?.(y);
     if (divider) {
       this.state.isDragging = true;
       this.state.dragMode = 'paneDivider';
@@ -630,6 +647,7 @@ export class EventManager {
 
     const drawingDragOptions = getMouseDrawingDragOptions(e);
     if (
+      !axisTag &&
       e.button === 0 &&
       invokeDrawingDragCallback(this.callbacks.onDrawingDragPending, x, y, 'mouse', drawingDragOptions)
     ) {
@@ -645,6 +663,7 @@ export class EventManager {
     }
 
     if (
+      !axisTag &&
       e.button === 0 &&
       invokeDrawingDragCallback(this.callbacks.onDrawingDragStart, x, y, 'mouse', drawingDragOptions)
     ) {
@@ -686,7 +705,7 @@ export class EventManager {
     }
 
     // Notify that auto-scale should be disabled when user zooms the price axis
-    if (isOverPriceAxis) {
+    if (isOverPriceAxis && !axisTag) {
       this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
     }
 
@@ -861,6 +880,9 @@ export class EventManager {
 
   private handleWindowMouseMove(e: MouseEvent): void {
     if (!this.state.isDragging) return;
+    if (this.priceAxisTagDrag === 'pending' && Math.abs(e.clientY - this.priceAxisTagStartClientY) >= 5) {
+      this.priceAxisTagPassedThreshold = true;
+    }
     // Store coordinates and defer to RAF
     this._pendingMouseClientX = e.clientX;
     this._pendingMouseClientY = e.clientY;
@@ -917,7 +939,10 @@ export class EventManager {
     if (!this.state.dragStartViewport) return;
 
     const dx = x - this.state.dragStartX;
-    const dy = y - this.state.dragStartY;
+    const dy =
+      this.priceAxisTagDrag === 'none'
+        ? y - this.state.dragStartY
+        : this._pendingMouseClientY - this.priceAxisTagStartClientY;
 
     if (this.state.dragMode === 'pan') {
       this.applyActiveDragCursor();
@@ -1013,6 +1038,21 @@ export class EventManager {
   }
 
   private handleWindowMouseUp(e: MouseEvent): void {
+    if (this.priceAxisTagDrag !== 'none') {
+      this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
+      if (this.priceAxisTagDrag === 'active') {
+        // Konva synthesizes its click from mouseup; a completed scale must not open a picker.
+        e.stopPropagation();
+        this.callbacks.onViewportChange?.(this.callbacks.getViewport());
+      }
+      this.callbacks.onMouseUp?.();
+      this.priceAxisTagDrag = 'none';
+      this.resetDragState();
+      this.detachWindowDragListeners();
+      this.callbacks.onCursorChange?.('crosshair');
+      this.scheduleRender();
+      return;
+    }
     this.callbacks.onMouseUp?.();
 
     // Double-click detection — only if mouse didn't move (click, not drag)
@@ -1127,13 +1167,13 @@ export class EventManager {
 
   private attachWindowDragListeners(): void {
     window.addEventListener('mousemove', this.boundWindowMouseMove);
-    window.addEventListener('mouseup', this.boundWindowMouseUp);
+    window.addEventListener('mouseup', this.boundWindowMouseUp, { capture: true });
     window.addEventListener('blur', this.boundWindowBlur);
   }
 
   private detachWindowDragListeners(): void {
     window.removeEventListener('mousemove', this.boundWindowMouseMove);
-    window.removeEventListener('mouseup', this.boundWindowMouseUp);
+    window.removeEventListener('mouseup', this.boundWindowMouseUp, { capture: true });
     window.removeEventListener('blur', this.boundWindowBlur);
   }
 
@@ -1152,6 +1192,13 @@ export class EventManager {
   }
 
   private resetDragState(): void {
+    if (this.priceAxisTagDrag !== 'none') {
+      // Escape/blur retires the gesture, but its later release still belongs to it.
+      window.addEventListener('mouseup', this.boundCancelledAxisTagRelease, { capture: true, once: true });
+      window.addEventListener('mousedown', this.boundNewMousePress, { capture: true, once: true });
+    }
+    this.priceAxisTagDrag = 'none';
+    this.priceAxisTagPassedThreshold = false;
     this.state.isDragging = false;
     this.state.dragMode = 'none';
     this.state.dragStartViewport = null;
@@ -1163,6 +1210,11 @@ export class EventManager {
     this._pendingMouseDrawingDragOptions = undefined;
     this._pendingMouseDrawingDragStartOptions = undefined;
     this.activeDrawingPointerId = null;
+  }
+
+  private clearCancelledAxisTagRelease(): void {
+    window.removeEventListener('mouseup', this.boundCancelledAxisTagRelease, { capture: true });
+    window.removeEventListener('mousedown', this.boundNewMousePress, { capture: true });
   }
 
   private handleWindowBlur(): void {
@@ -1743,6 +1795,7 @@ export class EventManager {
         this.callbacks.onViewportChange?.(this.state.dragStartViewport);
       }
 
+      this.callbacks.onMouseUp?.();
       this.resetDragState();
       this.detachWindowDragListeners();
 
@@ -1826,6 +1879,11 @@ export class EventManager {
 
   private handlePriceAxisZoom(dy: number): void {
     if (!this.state.dragStartViewport || !this.state.dragStartPaneYRange || !this.state.draggedPaneId) return;
+    if (this.priceAxisTagDrag === 'pending') {
+      if (!this.priceAxisTagPassedThreshold && Math.abs(dy) < 5) return;
+      this.priceAxisTagDrag = 'active';
+      this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId);
+    }
 
     const { yMin: startPriceMin, yMax: startPriceMax } = this.state.dragStartPaneYRange;
     const scaledViewport = scaleViewportPricesFromAxisDrag(

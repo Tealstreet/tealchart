@@ -669,6 +669,9 @@ export class ChartCore {
         return this.isOverKonvaInteractiveElement(x, y);
       },
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
+      isOverPriceAxisScaleTarget: (x, y) =>
+        x > this.options.width - this.margins.right &&
+        this.stage?.getIntersection({ x, y })?.getAttr('tealchartPriceAxisScaleTarget') === true,
       // A trade line's axis tag hovers its line, which brings a covered order's label on top.
       onPriceAxisHover: (x, y) => {
         // A Konva line drag is not EventManager's, so its own state is checked here.

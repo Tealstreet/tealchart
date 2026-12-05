@@ -113,6 +113,15 @@ erases; remove them before Worklets serializes bodies. JSX uses its own plugin.
 
 ## Web order drag completion
 
+Web trade-axis tags keep their click selection, overflow picker and order context
+menu. A left mouse drag past 5 CSS pixels vertically scales the price axis from
+the original pointer anchor, including over a tag; clicks leave auto scale alone.
+Scaling consumes the release so Konva cannot open a picker after a drag.
+Chart-area order and bracket amend handles retain their existing drag ownership.
+Pending tag clicks accept incoming order/position snapshots. Tag movement uses
+client displacement, so moving the chart alone cannot activate or change scaling.
+Escape balances the host press/release callbacks just as blur does.
+
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
 Web `PriceLineManager` reports every order drag end, including in-place,
 out-and-back and cancelled drags. A moved drag invokes `onMove` first, then
