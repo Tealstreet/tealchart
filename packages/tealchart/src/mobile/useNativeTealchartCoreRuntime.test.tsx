@@ -21,8 +21,14 @@ vi.mock('../core/ChartWidgetCore', () => ({
       return { panes: [], timeAxisHeight: 24 };
     }
     setIndicatorManager() {}
-    setSymbol(symbol: string) { this.options.onSymbolChange?.(symbol); }
-    setInterval(interval: string) { this.options.onIntervalChange?.(interval); }
+    setSymbol(symbol: string) {
+      this.options.symbol = symbol;
+      this.options.onSymbolChange?.(symbol);
+    }
+    setInterval(interval: string) {
+      this.options.interval = interval;
+      this.options.onIntervalChange?.(interval);
+    }
   },
 }));
 
@@ -47,19 +53,19 @@ const bar: Bar = { time: 1_000, open: 10, high: 12, low: 9, close: 11, volume: 2
 
 function mountView(options: Partial<NativeTealchartCoreRuntimeInput> = {}) {
   let commits = 0;
-  const view = renderHook(() => {
+  const view = renderHook((props: Partial<NativeTealchartCoreRuntimeInput>) => {
     const runtime = useNativeTealchartCoreRuntime({
       datafeed: feed,
       propSymbol: 'BTC',
       propInterval: '5',
       theme: 'Dark',
-      ...options,
+      ...props,
     });
     useLayoutEffect(() => {
       commits += 1;
     });
     return runtime;
-  });
+  }, { initialProps: options });
   return { ...view, commits: () => commits };
 }
 
@@ -154,5 +160,40 @@ describe('native per-view frame publication', () => {
     flushFrame();
     expect(second.commits()).toBe(before + 1);
     expect(cores[0].dispose).toHaveBeenCalledOnce();
+  });
+
+  it('routes imperative actions to the initialized core before the first frame', () => {
+    const onSymbolChange = vi.fn();
+    const onIntervalChange = vi.fn();
+    const view = mountView({ onSymbolChange, onIntervalChange });
+    act(() => {
+      view.result.current.chartApi.setSymbol('ETH');
+      view.result.current.chartApi.setResolution('15');
+    });
+    expect(cores[0].options.symbol).toBe('ETH');
+    expect(cores[0].options.interval).toBe('15');
+    expect(onSymbolChange).toHaveBeenCalledExactlyOnceWith('ETH');
+    expect(onIntervalChange).toHaveBeenCalledExactlyOnceWith('15');
+    flushFrame();
+    expect(view.result.current.symbol).toBe('ETH');
+    expect(view.result.current.interval).toBe('15');
+  });
+
+  it('routes imperative actions to the replacement core before its first frame', () => {
+    const view = mountView();
+    flushFrame();
+    view.rerender({ datafeed: {} as IBasicDataFeed });
+    expect(cores[0].dispose).toHaveBeenCalledOnce();
+    act(() => {
+      view.result.current.chartApi.setSymbol('ETH');
+      view.result.current.chartApi.setResolution('15');
+    });
+    expect(cores[1].options.symbol).toBe('ETH');
+    expect(cores[1].options.interval).toBe('15');
+    expect(cores[0].options.symbol).toBe('BTC');
+    expect(cores[0].options.interval).toBe('5');
+    flushFrame();
+    expect(view.result.current.symbol).toBe('ETH');
+    expect(view.result.current.interval).toBe('15');
   });
 });
