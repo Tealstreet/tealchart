@@ -169,6 +169,11 @@ export function useNativeTealchartCoreRuntime({
     if (propSymbol && chartApi.symbol() !== propSymbol) chartApi.setSymbol(propSymbol);
   }, [chartApi, propSymbol]);
 
+  // Interval props must reach the API before the render guard retires them too.
+  useLayoutEffect(() => {
+    if (propInterval && chartApi.resolution() !== propInterval) chartApi.setResolution(propInterval);
+  }, [chartApi, propInterval]);
+
   // The core's own symbol still drives data loading, and reaches the api by the
   // path above once it settles. Kept so a symbol changed from inside the chart
   // converges too; a no-op whenever the layout effect already applied it.
