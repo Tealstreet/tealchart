@@ -132,7 +132,10 @@ it('replaces the loader with the failure notice when the load fails', async () =
   await waitFor(() => expect(pending).toHaveLength(1));
   expect(loader()).toBeTruthy();
 
-  act(() => pending[0]!.onError('[venue] GET /kline failed with 403 Forbidden'));
+  await act(async () => {
+    pending[0]!.onError('[venue] GET /kline failed with 403 Forbidden');
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
 
   expect(screen.getByText('Chart data unavailable')).toBeTruthy();
   expect(loader()).toBeNull();

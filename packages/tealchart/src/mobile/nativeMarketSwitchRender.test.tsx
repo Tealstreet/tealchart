@@ -118,14 +118,24 @@ it('clears the previous symbol at once and shows the failure explicitly', async 
   await waitFor(() => expect(drawsOkx()).toBe(true));
 
   mounted.rerender(chart(datafeed, 'BTCUSDT'));
+  expect(drawsOkx()).toBe(false);
+  expect(screen.queryByLabelText('Loading chart')).toBeTruthy();
   await waitFor(() => expect(pending).toHaveLength(1));
   expect(drawsOkx()).toBe(false);
   expect(screen.queryByText('Chart data unavailable')).toBeNull();
 
-  act(() => pending[0]!.onError('[woo] GET /v1/kline failed with 403 Forbidden'));
+  await act(async () => {
+    pending[0]!.onError('[woo] GET /v1/kline failed with 403 Forbidden');
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
 
   expect(drawsOkx()).toBe(false);
   expect(screen.getByText('Chart data unavailable')).toBeTruthy();
+
+  mounted.rerender(chart(datafeed, 'ETHUSDT'));
+  expect(drawsOkx()).toBe(false);
+  expect(screen.queryByLabelText('Loading chart')).toBeTruthy();
+  expect(screen.queryByText('Chart data unavailable')).toBeNull();
 });
 
 it('draws nothing of the previous symbol through a slow load, then the new market', async () => {
@@ -134,6 +144,8 @@ it('draws nothing of the previous symbol through a slow load, then the new marke
   await waitFor(() => expect(drawsOkx()).toBe(true));
 
   mounted.rerender(chart(datafeed, 'BTC-PERP'));
+  expect(drawsOkx()).toBe(false);
+  expect(screen.queryByLabelText('Loading chart')).toBeTruthy();
   await waitFor(() => expect(pending).toHaveLength(1));
   expect(drawsOkx()).toBe(false);
 

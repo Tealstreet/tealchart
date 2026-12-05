@@ -1837,6 +1837,9 @@ view. Host callbacks and drag settlement remain synchronous. Native line
 notifications bypass the API's separate RAF so they reach the same boundary.
 Imperative core actions read the live core ref at call time, including before
 the first publication after mount or datafeed replacement.
+Prop-driven market changes reject old-market candles and show loading in the
+prop's own render, before the deferred core publication. Failure notices replace
+the loader at the shared frame boundary.
 
 A tick that only moves the last bar does not render React. `useTealchartCore`
 hands every emit to `onLatestBar` before dispatching; the chart publishes the

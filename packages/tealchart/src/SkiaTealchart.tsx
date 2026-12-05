@@ -1253,11 +1253,22 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     };
   }, [cancelNativeMaximizeHoldTimeout, nativeMaximizeReleaseHold]);
 
+  const requestedDataKey = `${propSymbol}\n${normalizeResolution(propInterval)}`;
+  const requestedDataRef = useRef({ key: requestedDataKey, pending: false });
+  if (requestedDataRef.current.key !== requestedDataKey)
+    requestedDataRef.current = { key: requestedDataKey, pending: true };
+  if (requestedDataKey === `${symbol}\n${interval}`) requestedDataRef.current.pending = false;
+  // A prop switch renders before the core's next publication. Reject the old
+  // market in that render, while imperative changes keep using the core identity.
+  const requestedSymbol = requestedDataRef.current.pending ? propSymbol : symbol;
+  const requestedInterval = requestedDataRef.current.pending ? normalizeResolution(propInterval) : interval;
+  const requestedLoading = requestedDataRef.current.pending || isLoading;
+  const requestedLoadFailed = !requestedDataRef.current.pending && loadFailed;
   const nativeBarsReadyForRequestedData = nativeBarsMatchRequestedData({
     barsContext,
     barsLength: bars.length,
-    interval,
-    symbol,
+    interval: requestedInterval,
+    symbol: requestedSymbol,
   });
 
   const {
@@ -1278,8 +1289,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     barsMarket: getNativeLiveTailMarket(barsContext),
     barsMatchRequestedData: nativeBarsReadyForRequestedData,
     frame,
-    interval,
-    isLoading,
+    interval: requestedInterval,
+    isLoading: requestedLoading,
     liveEdgeRightMargin,
     loadedBarsInterval,
     onRequestMoreBars: requestMoreBars,
@@ -1291,7 +1302,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     priceAutoScale,
     priceScaleActive,
     sharedViewport,
-    symbol: nativeViewportMarket(symbol, sourceIdentity),
+    symbol: nativeViewportMarket(requestedSymbol, sourceIdentity),
     timeScaleActive,
     viewportGestureOwner,
     viewportSyncEpoch,
@@ -1313,33 +1324,33 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const nativeRenderTransitionPending = shouldDimNativeRenderForTransition({
     barsContext,
     barsLength: bars.length,
-    interval,
-    isLoading,
-    loadFailed,
-    symbol,
+    interval: requestedInterval,
+    isLoading: requestedLoading,
+    loadFailed: requestedLoadFailed,
+    symbol: requestedSymbol,
   });
   const shouldHoldNativeRenderSnapshot = shouldHoldNativeRenderSnapshotForTransition({
     barsContext,
     barsLength: bars.length,
     hasDataViewport,
-    interval,
-    isLoading,
-    loadFailed,
+    interval: requestedInterval,
+    isLoading: requestedLoading,
+    loadFailed: requestedLoadFailed,
     previousBarsContext: nativeRenderSnapshotRef.current.barsContext,
     previousBarsLength: nativeRenderSnapshotRef.current.bars.length,
     previousHasDataViewport: nativeRenderSnapshotRef.current.hasDataViewport,
     previousProjectionReady: Boolean(nativeRenderSnapshotRef.current.projection),
     projectionReady: Boolean(projection),
-    symbol,
+    symbol: requestedSymbol,
     viewportGestureActive: nativeViewportGestureActive,
   });
   // The core keeps the previous market's bars until the new ones land; drawing
   // them, even faded, put okx-t's candles under woo-t's symbol (AGT-127).
   const nativeLiveBarsBelongToOtherMarket = nativeBarsBelongToOtherMarket({
     barsContext,
-    interval,
-    loadFailed,
-    symbol,
+    interval: requestedInterval,
+    loadFailed: requestedLoadFailed,
+    symbol: requestedSymbol,
   });
   const clearedNativeRenderSnapshot = useMemo(
     () => ({ ...liveNativeRenderSnapshot, bars: EMPTY_NATIVE_RENDER_BARS, hasDataViewport: false, liveMarket: '' }),
@@ -1380,11 +1391,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     [nativeRenderProjection],
   );
   const nativeRenderViewport = nativeRenderSnapshot.viewport;
-  const analysisPropKey = `${propSymbol}\n${normalizeResolution(propInterval)}`;
-  const analysisPropsRef = useRef({ key: analysisPropKey, pending: false });
-  if (analysisPropsRef.current.key !== analysisPropKey)
-    analysisPropsRef.current = { key: analysisPropKey, pending: true };
-  if (analysisPropKey === `${symbol}\n${interval}`) analysisPropsRef.current.pending = false;
   const analysisRenderBlocked =
     nativeRenderTransitionPending || dataLoadRenderBlocked ||
     shouldHoldNativeRenderSnapshot || !hasDataViewport;
@@ -1400,7 +1406,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         currentInterval: state.interval,
         requestedSymbol: chartApi.symbol(),
         requestedInterval: chartApi.resolution(),
-        pendingProps: analysisPropsRef.current.pending,
+        pendingProps: requestedDataRef.current.pending,
         renderBlocked: state.renderBlocked,
         visibleRange: {
           from: sharedViewport.startTime.value,
@@ -2609,12 +2615,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   // only covers a chart with nothing to draw: first load, or another market's
   // bars cleared away (AGT-127). Failure replaces it with the explicit notice.
   const nativeLoaderPhase = resolveTealchartLoaderPhase({
-    failed: loadFailed,
+    failed: requestedLoadFailed,
     hasBars: nativeRenderBars.length > 0,
-    loading: isLoading,
+    loading: requestedLoading,
   });
   // The frozen layout keeps its size either way; only the bitmap is withheld.
-  const resizeSnapshotDrawn = resizeSnapshotVisible && resizeSnapshot.symbol === symbol;
+  const resizeSnapshotDrawn = resizeSnapshotVisible && resizeSnapshot.symbol === requestedSymbol;
 
   useLayoutEffect(() => {
     if (!resizeFreeze) {
