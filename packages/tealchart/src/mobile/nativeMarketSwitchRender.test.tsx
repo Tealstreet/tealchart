@@ -1,11 +1,11 @@
 import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
 
-import React from 'react';
+import React, { createRef } from 'react';
 
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { SkiaTealchart } from '../SkiaTealchart';
+import { SkiaTealchart, type SkiaTealchartHandle } from '../SkiaTealchart';
 
 // AGT-127, end to end through the native host: woo-t's BTCUSDT chart showed
 // okx-t's BTCUSD candles while its history loaded, and kept them once the load
@@ -94,9 +94,10 @@ function switchingFeed() {
   return { datafeed, pending };
 }
 
-function chart(datafeed: IBasicDataFeed, symbol: string) {
+function chart(datafeed: IBasicDataFeed, symbol: string, ref?: React.Ref<SkiaTealchartHandle>) {
   return (
     <SkiaTealchart
+      ref={ref}
       chartKey="agt-127"
       symbol={symbol}
       interval="1"
@@ -111,6 +112,25 @@ function chart(datafeed: IBasicDataFeed, symbol: string) {
 
 const lastFrame = () => drawn.frames.at(-1)!;
 const drawsOkx = () => lastFrame().hasDataViewport && lastFrame().bars.some((bar) => bar.close === OKX_PRICE);
+
+it('rejects old-market bars on a parent render after an imperative switch before RAF', async () => {
+  const { datafeed } = switchingFeed();
+  const ref = createRef<SkiaTealchartHandle>();
+  const mounted = render(chart(datafeed, 'BTCUSD', ref));
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  try {
+    act(() => ref.current!.activeChart().setSymbol('BTCUSDT'));
+    mounted.rerender(chart(datafeed, 'BTCUSD', ref));
+    expect(ref.current!.activeChart().symbol()).toBe('BTCUSDT');
+    expect(drawsOkx()).toBe(false);
+    expect(screen.queryByLabelText('Loading chart')).toBeTruthy();
+  } finally {
+    mounted.unmount();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('clears the previous symbol at once and shows the failure explicitly', async () => {
   const { datafeed, pending } = switchingFeed();
