@@ -97,6 +97,24 @@ afterEach(() => {
 });
 
 describe('native per-view frame publication', () => {
+  it('restores requested API identity when a replacement datafeed recreates the core', () => {
+    const view = mountView();
+    flushFrame();
+    act(() => {
+      view.result.current.chartApi.setSymbol('ETH');
+      view.result.current.chartApi.setResolution('15');
+    });
+    flushFrame();
+    view.rerender({ datafeed: {} as IBasicDataFeed });
+    expect(view.result.current.chartApi.symbol()).toBe('BTC');
+    expect(view.result.current.chartApi.resolution()).toBe('5');
+    expect(cores[1].options.symbol).toBe('BTC');
+    expect(cores[1].options.interval).toBe('5');
+    flushFrame();
+    expect(view.result.current.symbol).toBe('BTC');
+    expect(view.result.current.interval).toBe('5');
+  });
+
   it('does not reapply props after a later layout action supersedes them', () => {
     const view = renderHook((props: { propSymbol: string; propInterval: string; override: boolean }) => {
       const runtime = useNativeTealchartCoreRuntime({ datafeed: feed, theme: 'Dark', ...props });
