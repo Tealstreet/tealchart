@@ -1259,11 +1259,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     requestedDataRef.current = { key: requestedDataKey, pending: true };
   if (requestedDataKey === `${symbol}\n${interval}`) requestedDataRef.current.pending = false;
   // A prop switch renders before the core's next publication. Reject the old
-  // market in that render, while imperative changes keep using the core identity.
-  const requestedSymbol = requestedDataRef.current.pending ? propSymbol : symbol;
-  const requestedInterval = requestedDataRef.current.pending ? normalizeResolution(propInterval) : interval;
-  const requestedLoading = requestedDataRef.current.pending || isLoading;
-  const requestedLoadFailed = !requestedDataRef.current.pending && loadFailed;
+  // market in that render; the API also exposes imperative switches synchronously.
+  const requestedSymbol = requestedDataRef.current.pending ? propSymbol : chartApi.symbol();
+  const requestedInterval = requestedDataRef.current.pending ? normalizeResolution(propInterval) : chartApi.resolution();
+  const requestedContextPending = requestedDataRef.current.pending || requestedSymbol !== symbol || requestedInterval !== interval;
+  const requestedLoading = requestedContextPending || isLoading;
+  const requestedLoadFailed = !requestedContextPending && loadFailed;
   const nativeBarsReadyForRequestedData = nativeBarsMatchRequestedData({
     barsContext,
     barsLength: bars.length,
