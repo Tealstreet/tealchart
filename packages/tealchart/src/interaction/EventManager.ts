@@ -1065,6 +1065,9 @@ export class EventManager {
     const dx = Math.abs(mouseX - this.state.dragStartX);
     const dy = Math.abs(mouseY - this.state.dragStartY);
     const wasClick = dx < 5 && dy < 5;
+    if (this.state.dragMode === 'priceAxisZoom') {
+      this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
+    }
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
     if (!wasClick && this.state.dragMode === 'pendingDrawing') {
@@ -1702,6 +1705,8 @@ export class EventManager {
       const rect = this.container.getBoundingClientRect();
       this.state.dragStartX = touch.clientX - rect.left;
       this.state.dragStartY = touch.clientY - rect.top;
+      this.touchAxisScaleStartClientY = touch.clientY;
+      this.touchAxisScalePassedThreshold = false;
       this.state.dragStartViewport = { ...this.callbacks.getViewport() };
     }
 

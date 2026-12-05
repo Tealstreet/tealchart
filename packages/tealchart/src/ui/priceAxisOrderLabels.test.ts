@@ -165,6 +165,29 @@ describe('web price-axis drags over order labels', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
+  it('rebases the axis touch anchor when a pinch returns to one finger', async () => {
+    const { core, probe, point, onMove } = await harness();
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const first = { identifier: 1, clientX: point.x, clientY: 300 };
+    const second = { identifier: 2, clientX: point.x, clientY: 340 };
+    const send = (type: string, touches: typeof first[], changedTouches: typeof first[]) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: changedTouches } });
+      target.dispatchEvent(event);
+      vi.advanceTimersByTime(20);
+    };
+    send('touchstart', [first], [first]);
+    send('touchstart', [first, second], [second]);
+    const movedFirst = { ...first, clientY: 280 };
+    const movedSecond = { ...second, clientY: 320 };
+    send('touchmove', [movedFirst, movedSecond], [movedFirst, movedSecond]);
+    send('touchend', [movedFirst], [movedSecond]);
+    const beforeRelease = core.getViewport();
+    send('touchend', [], [movedFirst]);
+    expect(core.getViewport()).toEqual(beforeRelease);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
   it.each(['tap', 'drag', 'release-before-frame', 'out-and-back'])(
     'keeps web touch overflow taps but consumes scale releases (%s)',
     async (action) => {
@@ -205,11 +228,11 @@ describe('web price-axis drags over order labels', () => {
     expect(reset).toHaveBeenCalledOnce();
   });
 
-  it('scales on bare axis as a control', async () => {
+  it.each([true, false])('scales on bare axis (flush moves: %s)', async (flushMoves) => {
     const { core, mouse, point } = await harness();
     const before = core.getViewport()!;
     mouse('mousedown', point.x, 100);
-    mouse('mousemove', point.x, 140);
+    mouse('mousemove', point.x, 140, 0, flushMoves);
     mouse('mouseup', point.x, 140);
     expect(core.getViewport()!.priceMax - core.getViewport()!.priceMin).not.toBeCloseTo(
       before.priceMax - before.priceMin,
