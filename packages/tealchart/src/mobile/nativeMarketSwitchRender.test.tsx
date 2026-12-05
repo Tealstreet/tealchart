@@ -132,6 +132,34 @@ it('rejects old-market bars on a parent render after an imperative switch before
   }
 });
 
+it('shows failure for an imperative market that superseded a prop switch before RAF', async () => {
+  const { datafeed, pending } = switchingFeed();
+  const ref = createRef<SkiaTealchartHandle>();
+  const mounted = render(chart(datafeed, 'BTCUSD', ref));
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  try {
+    mounted.rerender(chart(datafeed, 'BTCUSDT', ref));
+    act(() => ref.current!.activeChart().setSymbol('BTC-PERP'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    vi.unstubAllGlobals();
+    await act(async () => {
+      pending[1]!.onError('latest market unavailable');
+      for (const callback of frames.splice(0)) callback(0);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(ref.current!.activeChart().symbol()).toBe('BTC-PERP');
+    expect(drawsOkx()).toBe(false);
+    expect(screen.getByText('Chart data unavailable')).toBeTruthy();
+    expect(screen.queryByLabelText('Loading chart')).toBeNull();
+  } finally {
+    mounted.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('clears the previous symbol at once and shows the failure explicitly', async () => {
   const { datafeed, pending } = switchingFeed();
   const mounted = render(chart(datafeed, 'BTCUSD'));
