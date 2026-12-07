@@ -98,6 +98,7 @@ import {
   buildOrderLineContextMenuItems,
   hasOrderLineContextMenu,
   ORDER_LINE_CONTEXT_MENU_LABEL,
+  POSITION_LINE_CONTEXT_MENU_LABEL,
 } from './interaction/orderLineContextMenu';
 import { isNativeGestureControlPoint } from './mobile/interaction/nativeGestureControlZones';
 import {
@@ -1962,34 +1963,37 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     orderDragState,
     pricePrecision: nativePricePrecision,
   });
-  const latestNativeOrderLinesRef = useRef(lineSnapshot.orderLines);
-  latestNativeOrderLinesRef.current = lineSnapshot.orderLines;
-  const findNativeOrderLine = useCallback(
-    (objectId: string) => latestNativeOrderLinesRef.current.find((line) => getOrderObjectId(line) === objectId),
+  const latestNativeMenuLinesRef = useRef([...lineSnapshot.orderLines, ...lineSnapshot.positionLines]);
+  latestNativeMenuLinesRef.current = [...lineSnapshot.orderLines, ...lineSnapshot.positionLines];
+  const findNativeContextMenuLine = useCallback(
+    (objectId: string) => latestNativeMenuLinesRef.current.find(
+      (line) => ('closeable' in line ? getPositionObjectId(line) : getOrderObjectId(line)) === objectId,
+    ),
     [],
   );
   const handleNativeOrderLineContextMenu = useCallback(
     (objectId: string, anchorX: number, anchorY: number) => {
-      const line = findNativeOrderLine(objectId);
+      const line = findNativeContextMenuLine(objectId);
       if (!line || !hasOrderLineContextMenu(line)) return;
-      const items = buildOrderLineContextMenuItems(line, { anchorX, anchorY }, () => findNativeOrderLine(objectId));
-      setNativeSelectedTradeLine({ objectType: 'order', objectId });
+      const items = buildOrderLineContextMenuItems(line, { anchorX, anchorY }, () => findNativeContextMenuLine(objectId));
+      const isPosition = 'closeable' in line;
+      setNativeSelectedTradeLine({ objectType: isPosition ? 'position' : 'order', objectId });
       setNativeContextMenu({
-        accessibilityLabel: ORDER_LINE_CONTEXT_MENU_LABEL,
+        accessibilityLabel: isPosition ? POSITION_LINE_CONTEXT_MENU_LABEL : ORDER_LINE_CONTEXT_MENU_LABEL,
         anchorX,
         anchorY,
         items,
         orderLineId: objectId,
       });
-      onOrderLineContextMenuOpen?.(objectId);
+      if (!isPosition) onOrderLineContextMenuOpen?.(objectId);
     },
-    [findNativeOrderLine, onOrderLineContextMenuOpen],
+    [findNativeContextMenuLine, onOrderLineContextMenuOpen],
   );
   // An order that filled or went pending under its open menu takes the menu with it.
   useEffect(() => {
     const orderLineId = nativeContextMenu?.orderLineId;
-    if (orderLineId && !hasOrderLineContextMenu(findNativeOrderLine(orderLineId))) setNativeContextMenu(null);
-  }, [findNativeOrderLine, lineSnapshot.orderLines, nativeContextMenu?.orderLineId]);
+    if (orderLineId && !hasOrderLineContextMenu(findNativeContextMenuLine(orderLineId))) setNativeContextMenu(null);
+  }, [findNativeContextMenuLine, lineSnapshot.orderLines, lineSnapshot.positionLines, nativeContextMenu?.orderLineId]);
 
   useEffect(() => {
     if (!nativeSelectedTradeLine) return;

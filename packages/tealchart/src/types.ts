@@ -1493,6 +1493,8 @@ export interface PositionLineRenderData {
   positionData: PositionData | null;
   /** Current OEMS action lifecycle state for presentation and input blocking. */
   actionState?: OemsLineActionState;
+  /** Optional menu, with the same item shape and interaction as order lines. */
+  contextMenuItems?: readonly OrderLineContextMenuItem[];
   /** Adapter callbacks carried through render data for direct invocation */
   callbacks?: {
     onTPClick?: OemsActionCallback;
@@ -1503,6 +1505,7 @@ export interface PositionLineRenderData {
     onSLMoveEnd?: OemsPriceActionCallback;
     onClose?: OemsActionCallback;
     onReverse?: OemsActionCallback;
+    onContextMenuItemClick?: OrderLineContextMenuItemClickCallback;
   };
 }
 
@@ -1643,6 +1646,10 @@ export interface TealstreetPositionLineExtensions {
   onSLMove(callback: OemsPriceActionCallback): this;
   onTPMoveEnd(callback: OemsPriceActionCallback): this;
   onSLMoveEnd(callback: OemsPriceActionCallback): this;
+  /** Opt in to the line menu; an empty list removes it. */
+  setContextMenuItems(items: readonly OrderLineContextMenuItem[]): this;
+  getContextMenuItems(): readonly OrderLineContextMenuItem[];
+  onContextMenuItemClick(callback: OrderLineContextMenuItemClickCallback): this;
 }
 
 /**
@@ -1690,6 +1697,7 @@ export interface PositionLineCallbacks {
   onSLMove: OemsPriceActionCallback | null;
   onTPMoveEnd: OemsPriceActionCallback | null;
   onSLMoveEnd: OemsPriceActionCallback | null;
+  onContextMenuItemClick: OrderLineContextMenuItemClickCallback | null;
 }
 
 /**

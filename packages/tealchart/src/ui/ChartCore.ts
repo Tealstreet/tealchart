@@ -60,6 +60,7 @@ import {
   buildOrderLineContextMenuItems,
   hasOrderLineContextMenu,
   ORDER_LINE_CONTEXT_MENU_LABEL,
+  POSITION_LINE_CONTEXT_MENU_LABEL,
 } from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
@@ -866,7 +867,7 @@ export class ChartCore {
     this.tradingRuntime.setOrderLines(lines);
     // An order that filled or went pending under its open menu takes the menu with it.
     const menuLineId = this.orderLineContextMenu?.lineId;
-    if (menuLineId && !hasOrderLineContextMenu(this.findOrderLine(menuLineId))) this.closeOrderLineContextMenu();
+    if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
@@ -878,6 +879,8 @@ export class ChartCore {
   setPositionLines(lines: PositionLineRenderData[]): void {
     if (this.eventManager.getIsDragging() || this.priceLineManager?.isDragging()) return;
     this.tradingRuntime.setPositionLines(lines);
+    const menuLineId = this.orderLineContextMenu?.lineId;
+    if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
@@ -1574,30 +1577,33 @@ export class ChartCore {
     }, 0);
   }
 
-  private findOrderLine(lineId: string): OrderLineRenderData | undefined {
-    return this.orderLines.find((line) => this.getOrderObjectId(line) === lineId);
+  private findContextMenuLine(lineId: string): OrderLineRenderData | PositionLineRenderData | undefined {
+    return (
+      this.orderLines.find((line) => this.getOrderObjectId(line) === lineId) ??
+      this.positionLines.find((line) => this.getPositionObjectId(line) === lineId)
+    );
   }
 
   /**
-   * Right-click on an order line with menu items opens that line's menu. A
+   * Right-click on a trading line with menu items opens that line's menu. A
    * line without one falls through to the chart's menu, as it always did.
    */
   private handleOrderLineContextMenu(x: number, y: number, clientX: number, clientY: number): boolean {
-    const lineId = this.priceLineManager?.getOrderLineIdAtPoint(x, y);
-    const line = lineId ? this.findOrderLine(lineId) : undefined;
+    const lineId = this.priceLineManager?.getTradingLineIdAtPoint(x, y);
+    const line = lineId ? this.findContextMenuLine(lineId) : undefined;
     if (!lineId || !line || !hasOrderLineContextMenu(line)) return false;
 
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
     this.priceLineManager?.selectLine(lineId);
     const items = buildOrderLineContextMenuItems(line, { anchorX: clientX, anchorY: clientY }, () =>
-      this.findOrderLine(lineId),
+      this.findContextMenuLine(lineId),
     );
     const menu = new ContextMenu({
       items,
       x: clientX,
       y: clientY,
-      ariaLabel: ORDER_LINE_CONTEXT_MENU_LABEL,
+      ariaLabel: 'closeable' in line ? POSITION_LINE_CONTEXT_MENU_LABEL : ORDER_LINE_CONTEXT_MENU_LABEL,
       autoFocus: true,
       overlayHost: this.options.overlayHost,
       renderOptions: this.options.renderOptions,

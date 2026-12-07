@@ -1541,6 +1541,7 @@ export class TealchartApi {
       brackets: null,
       partialEnabled: false,
       positionData: null,
+      contextMenuItems: [],
     };
 
     // Callbacks (not part of render data)
@@ -1555,6 +1556,8 @@ export class TealchartApi {
     let _onSLMove: OemsPriceActionCallback | null = null;
     let _onTPMoveEnd: OemsPriceActionCallback | null = null;
     let _onSLMoveEnd: OemsPriceActionCallback | null = null;
+
+    let _onContextMenuItemClick: OrderLineContextMenuItemClickCallback | null = null;
 
     // Stable references for snapshot callbacks.
     const positionLines = this._positionLines;
@@ -1909,6 +1912,31 @@ export class TealchartApi {
         return this;
       },
 
+      // TEALSTREET: Context menu (right-click / long-press)
+      setContextMenuItems(items: readonly OrderLineContextMenuItem[]) {
+        const previous = data.contextMenuItems ?? [];
+        if (
+          previous.length === items.length &&
+          previous.every(
+            (item, index) =>
+              item.id === items[index].id && item.text === items[index].text && item.enabled === items[index].enabled,
+          )
+        )
+          return this;
+        // Frozen copies, so a host mutating its array or items cannot change an open menu's rows.
+        data.contextMenuItems = items.map((item) => Object.freeze({ ...item }));
+        notifyChange();
+        return this;
+      },
+      getContextMenuItems(): readonly OrderLineContextMenuItem[] {
+        return data.contextMenuItems ?? [];
+      },
+      onContextMenuItemClick(callback: OrderLineContextMenuItemClickCallback) {
+        _onContextMenuItemClick = callback;
+        notifyChange();
+        return this;
+      },
+
       // @internal: Get render data for canvas drawing
       _getRenderData(): PositionLineRenderData {
         return {
@@ -1922,6 +1950,7 @@ export class TealchartApi {
             onSLMoveEnd: _onSLMoveEnd ?? undefined,
             onClose: _onCloseCallback ?? undefined,
             onReverse: _onReverseCallback ?? undefined,
+            onContextMenuItemClick: _onContextMenuItemClick ?? undefined,
           },
         };
       },
@@ -1931,6 +1960,7 @@ export class TealchartApi {
         return {
           onClose: _onCloseCallback,
           onReverse: _onReverseCallback,
+          onContextMenuItemClick: _onContextMenuItemClick,
           onModify: _onModifyCallback,
           pnlCalculator: _pnlCalculator,
           onTPClick: _onTPClick,

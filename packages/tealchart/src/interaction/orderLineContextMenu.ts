@@ -1,7 +1,10 @@
-import type { ContextMenuItem, OrderLineContextMenuItem, OrderLineRenderData } from '../types';
+import type { ContextMenuItem, OrderLineContextMenuItem, OrderLineRenderData, PositionLineRenderData } from '../types';
 
 /** Read by screen readers as the menu's name, on web and native alike. */
 export const ORDER_LINE_CONTEXT_MENU_LABEL = 'Order actions';
+export const POSITION_LINE_CONTEXT_MENU_LABEL = 'Position actions';
+
+type TradingLineMenuData = OrderLineRenderData | PositionLineRenderData;
 
 /**
  * What the line's menu would show, or nothing when it has no menu: a line needs
@@ -9,13 +12,13 @@ export const ORDER_LINE_CONTEXT_MENU_LABEL = 'Order actions';
  * (a cancel in flight, say) has none either, so the menu cannot race it.
  */
 export function getOrderLineContextMenuItems(
-  line: OrderLineRenderData | null | undefined,
+  line: TradingLineMenuData | null | undefined,
 ): readonly OrderLineContextMenuItem[] {
   if (!line?.callbacks?.onContextMenuItemClick || line.actionState?.isPending) return [];
   return line.contextMenuItems ?? [];
 }
 
-export function hasOrderLineContextMenu(line: OrderLineRenderData | null | undefined): boolean {
+export function hasOrderLineContextMenu(line: TradingLineMenuData | null | undefined): boolean {
   return getOrderLineContextMenuItems(line).length > 0;
 }
 
@@ -27,9 +30,9 @@ export function hasOrderLineContextMenu(line: OrderLineRenderData | null | undef
  * while the menu was up, the click does nothing.
  */
 export function buildOrderLineContextMenuItems(
-  line: OrderLineRenderData,
+  line: TradingLineMenuData,
   anchor: { anchorX: number; anchorY: number },
-  resolveLine: () => OrderLineRenderData | null | undefined,
+  resolveLine: () => TradingLineMenuData | null | undefined,
 ): ContextMenuItem[] {
   return getOrderLineContextMenuItems(line).map(({ id: itemId, text, enabled }) => ({
     position: 'top',

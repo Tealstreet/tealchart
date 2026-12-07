@@ -590,6 +590,14 @@ export class PriceLineManager {
     return this.labelBounds.some((bound) => bound.lineId === lineId && bound.type === 'order') ? lineId : null;
   }
 
+  /** Painted ownership for order and position context menus. */
+  getTradingLineIdAtPoint(x: number, y: number): string | null {
+    const lineId = this.findTradingLineAtPoint(x, y, true);
+    return lineId && this.labelBounds.some(
+      (bound) => bound.lineId === lineId && (bound.type === 'order' || bound.type === 'position'),
+    ) ? lineId : null;
+  }
+
   clearHover(): void {
     this.axisTagHoveredLineId = null;
     if (this.hoveredLineIds.size === 0) return;

@@ -120,7 +120,7 @@ function feed(): IBasicDataFeed {
   };
 }
 
-async function mountWithLimit() {
+async function mountWithLimit(position = false) {
   const ref = React.createRef<SkiaTealchartHandle>();
   render(
     <SkiaTealchart
@@ -138,7 +138,10 @@ async function mountWithLimit() {
   await waitFor(() => expect(captured.onOpen).not.toBeNull());
   const onContextMenuItemClick = vi.fn();
   const line = await act(async () => {
-    const created = await ref.current!.activeChart().createOrderLine({ price: 59_950, quantity: 1 });
+    const chart = ref.current!.activeChart();
+    const created = position
+      ? await chart.createPositionLine({ price: 59_950, quantity: 1 })
+      : await chart.createOrderLine({ price: 59_950, quantity: 1 });
     created
       .setContextMenuItems([{ id: 'chase', text: 'Chase this order' }])
       .onContextMenuItemClick(onContextMenuItemClick);
@@ -508,4 +511,55 @@ it.each([
   expect(onOrderLineContextMenuOpen).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Chase this order' })).toBeNull();
   line.remove();
+});
+
+it('opens a position menu from its painted label, axis tag and double-tap, then retires it on removal', async () => {
+  const { line, onContextMenuItemClick } = await mountWithLimit(true);
+  const { sharedPriceToNativeLineY } = await import('./interaction/nativeTradeLineHitTest');
+  const input = captured.input!;
+  const row = input.tradeLineRows.value.find((entry) => entry.objectType === 'position' && entry.contextMenu)!;
+  expect(row).toBeDefined();
+  const y = sharedPriceToNativeLineY(row.price, input.sharedViewport, input.frame!);
+  const x = row.x1! + 4;
+  const hold = (hitX: number, hitY: number) => {
+    const manager = {
+      failed: false,
+      fail() {
+        this.failed = true;
+      },
+    };
+    const handlers = captured.gesture!.handlers;
+    handlers.onTouchesDown({ allTouches: [{ x: hitX, y: hitY }] }, manager);
+    if (!manager.failed) act(() => handlers.onStart({ x: hitX, y: hitY }));
+    handlers.onFinalize();
+    return !manager.failed;
+  };
+  expect(hold(row.x1! - 8, y)).toBe(false);
+  expect(hold(x, y)).toBe(true);
+  expect(screen.getByLabelText('Position actions')).toBeTruthy();
+  act(() => screen.getByRole('button', { name: 'Chase this order' }).click());
+  expect(onContextMenuItemClick).toHaveBeenCalledWith({ itemId: 'chase', anchorX: x, anchorY: y });
+
+  const tag = input.tradeLabelLayout!.value.axisTags.find((entry) => entry.id === `position:${row.objectId}`)!;
+  expect(tag).toBeDefined();
+  expect(hold(input.frame!.priceAxisHitLeft + 4, tag.centerY)).toBe(true);
+  act(() => screen.getByRole('button', { name: 'Chase this order' }).click());
+
+  const manager = { fail: vi.fn() };
+  const doubleTap = captured.doubleTap!.handlers;
+  act(() => {
+    doubleTap.onTouchesDown({ allTouches: [{ x, y }] }, manager);
+    doubleTap.onTouchesDown({ allTouches: [{ x, y }] }, manager);
+    doubleTap.onEnd({ x, y }, true);
+    doubleTap.onFinalize();
+  });
+  expect(manager.fail).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Position actions')).toBeTruthy();
+  await act(async () => {
+    line.remove();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(screen.queryByLabelText('Position actions')).toBeNull();
+  act(() => captured.onOpen!(row.objectId, x, y));
+  expect(screen.queryByLabelText('Position actions')).toBeNull();
 });

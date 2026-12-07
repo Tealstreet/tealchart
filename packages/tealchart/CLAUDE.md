@@ -1385,6 +1385,13 @@ then calls `SkiaTealchart`'s `onOrderLineContextMenuOpen`, once, for host
 feedback such as a haptic; a long-press on no menu line never calls it. A click
 re-reads the live line, and an open menu closes when its line loses the menu.
 
+Position lines opt in to the same menu with `setContextMenuItems(items)` and
+`onContextMenuItemClick(callback)`, using `OrderLineContextMenuItem` and its click
+event shape. Empty items or an omitted callback leave existing behavior intact.
+Web right-click and native long-press/double-tap use the existing label/tag
+ownership and menu UI, named “Position actions”. Pending actions suppress it;
+clicks re-read the live position and removed positions dismiss the menu.
+
 `rendering/priceLineLayout.ts` is the shared measurement/collision/clipping pass.
 `TealchartRenderer.computeExternalPriceLineLabelBounds` supplies existing
 measurement and grow-only tag widths against a host's actual projection.

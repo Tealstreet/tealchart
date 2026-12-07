@@ -1244,6 +1244,19 @@ describe('PriceLineManager order-line context-menu hit test', () => {
     });
   });
 
+  it('finds the painted position for trading menus while preserving order-only hit queries', () => {
+    withStage((manager) => {
+      manager.update([
+        { ...makeOrderBound(100), lineLength: 100 },
+        { ...makePositionBound(104), lineLength: 100 },
+      ]);
+      expect(manager.getTradingLineIdAtPoint(20, 104)).toBe('position-1');
+      expect(manager.getOrderLineIdAtPoint(20, 104)).toBeNull();
+      expect(manager.getTradingLineIdAtPoint(730, 104)).toBe('position-1');
+      expect(manager.getTradingLineIdAtPoint(300, 104)).toBeNull();
+    });
+  });
+
   it('answers with nothing where a position owns the point, as hover would', () => {
     withStage((manager) => {
       manager.update([{ ...makeOrderBound(100), lineLength: 100 }, { ...makePositionBound(104), lineLength: 100 }]);
