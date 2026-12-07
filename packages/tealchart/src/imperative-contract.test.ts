@@ -267,7 +267,11 @@ const TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS = [
 ].sort();
 
 const TEALSTREET_SERIALIZABLE_POSITION_METHODS = [...TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS];
-const TEALSTREET_POSITION_EXTENSION_METHODS = [...TEALSTREET_SERIALIZABLE_POSITION_METHODS, 'setPnlCalculator'].sort();
+const TEALSTREET_POSITION_EXTENSION_METHODS = [
+  ...TEALSTREET_SERIALIZABLE_POSITION_METHODS,
+  'setPnlCalculator',
+  ...TEALCHART_ORDER_CONTEXT_MENU_METHODS,
+].sort();
 
 function hasOrderExtensions(adapter: IOrderLineAdapter): adapter is IOrderLineAdapter & TealstreetOrderLineExtensions {
   const record = adapter as unknown as Record<string, unknown>;

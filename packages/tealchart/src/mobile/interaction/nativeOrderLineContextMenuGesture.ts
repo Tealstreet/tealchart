@@ -82,9 +82,9 @@ export function findNativeOrderLineContextMenuRow({
   if (tag) {
     if (!labelOnly) return null;
     const owner = getNativeTradeAxisTagOwner(tag);
-    if (!owner || owner.objectType !== 'order' || tag.overflowCount !== undefined) return null;
+    if (!owner || tag.overflowCount !== undefined) return null;
     return (
-      rows.find((row) => row.objectType === 'order' && row.objectId === owner.objectId && row.contextMenu) ?? null
+      rows.find((row) => row.objectType === owner.objectType && row.objectId === owner.objectId && row.contextMenu) ?? null
     );
   }
   const hitArgs = {
@@ -93,7 +93,7 @@ export function findNativeOrderLineContextMenuRow({
   };
   if (findNativeTradeLineActionZone({ ...hitArgs, zones: tradeLineActionZones })) return null;
   const labelOrTag = findNativeTradeLineRow(hitArgs);
-  if (labelOrTag) return labelOrTag.objectType === 'order' && labelOrTag.contextMenu ? labelOrTag : null;
+  if (labelOrTag) return labelOrTag.contextMenu ? labelOrTag : null;
   if (labelOnly) return null;
 
   // Off every label: the nearest menu line whose band holds the point; on a tie, the one drawn on top.
@@ -103,7 +103,7 @@ export function findNativeOrderLineContextMenuRow({
   let nearestDistance = Infinity;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
-    if (row.objectType !== 'order' || !row.contextMenu) continue;
+    if (!row.contextMenu) continue;
     if (
       x < (row.contextMenuX1 ?? row.x1 ?? frame.contentLeft) ||
       x > (row.contextMenuX2 ?? row.x2 ?? frame.priceAxisHitLeft)

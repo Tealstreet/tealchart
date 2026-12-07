@@ -783,7 +783,7 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
           }
         : null,
     actionZones,
-    ...(isOrderLineRenderData(line) && hasOrderLineContextMenu(line) ? { contextMenu: true as const } : {}),
+    ...(hasOrderLineContextMenu(line) ? { contextMenu: true as const } : {}),
   };
 }
 

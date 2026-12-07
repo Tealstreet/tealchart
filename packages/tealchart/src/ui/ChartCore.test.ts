@@ -2927,3 +2927,145 @@ describe('ChartCore order-line context menu', () => {
     core.dispose();
   });
 });
+
+describe('ChartCore position-line context menu', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    eventManagerInstances.length = 0;
+    stubCanvasContext();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('devicePixelRatio', 1);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    clearChartStoreCache();
+    document.body.innerHTML = '';
+  });
+
+  async function setup(line: PositionLineRenderData, onPositionClose?: () => Promise<void>) {
+    const { ChartCore } = await import('./ChartCore');
+    const onContextMenu = vi.fn(() => []);
+    const core = new ChartCore({ container, width: 800, height: 600, onContextMenu, onPositionClose });
+    core.setBars(makeBars(5));
+    core.setPositionLines([line]);
+    core.paint(DIRTY.FULL);
+    const manager = (
+      core as unknown as {
+        priceLineManager: {
+          getTradingLineIdAtPoint(x: number, y: number): string | null;
+          cachedLineGroups: Map<string, Konva.Group>;
+        };
+      }
+    ).priceLineManager;
+    // Find a painted label/tag point, then the bare line at its projected price.
+    let point: { x: number; y: number } | null = null;
+    for (let y = 0; y < 600 && !point; y += 1) {
+      for (let x = 0; x < 800 && !point; x += 4) {
+        if (manager.getTradingLineIdAtPoint(x, y) === line.id) point = { x, y };
+      }
+    }
+    const callbacks = eventManagerInstances.at(-1)!.callbacks;
+    const bareLinePoint = { x: 600, y: manager.cachedLineGroups.get(line.id)!.getAttr('lineY') as number };
+    return { callbacks, core, onContextMenu, point: point!, bareLinePoint };
+  }
+
+  const openMenu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Position actions"]');
+
+  it('opens the line menu on right-click and reports the chosen item with the page anchor', async () => {
+    const onContextMenuItemClick = vi.fn();
+    const { callbacks, core, point } = await setup(
+      makePositionLine({
+        contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+        callbacks: { onContextMenuItemClick },
+      }),
+    );
+    expect(point).not.toBeNull();
+
+    expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 312, 208)).toBe(true);
+    const menu = openMenu();
+    expect(menu).not.toBeNull();
+    const item = menu!.querySelector<HTMLElement>('[role="menuitem"]')!;
+    expect(item.textContent).toBe('Chase this order');
+    expect(document.activeElement).toBe(item);
+
+    item.click();
+    expect(onContextMenuItemClick).toHaveBeenCalledWith({ itemId: 'chase', anchorX: 312, anchorY: 208 });
+    expect(openMenu()).toBeNull();
+    core.dispose();
+  });
+
+  it('leaves a line without menu items to the chart menu', async () => {
+    const { callbacks, core, point } = await setup(makePositionLine());
+    expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 312, 208)).toBe(false);
+    expect(openMenu()).toBeNull();
+    core.dispose();
+  });
+
+  it('declines a right-click on the bare position line so the chart menu can handle it (TEAL-318)', async () => {
+    const onContextMenuItemClick = vi.fn();
+    const { callbacks, core, bareLinePoint } = await setup(
+      makePositionLine({
+        contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+        callbacks: { onContextMenuItemClick },
+      }),
+    );
+    expect(callbacks.onTradingLineContextMenu?.(bareLinePoint.x, bareLinePoint.y, 600, 200)).toBe(false);
+    expect(openMenu()).toBeNull();
+    expect(onContextMenuItemClick).not.toHaveBeenCalled();
+    core.dispose();
+  });
+
+  it('leaves a point off every line to the chart menu', async () => {
+    const { callbacks, core } = await setup(
+      makePositionLine({
+        contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+        callbacks: { onContextMenuItemClick: vi.fn() },
+      }),
+    );
+    expect(callbacks.onTradingLineContextMenu?.(400, 2, 400, 2)).toBe(false);
+    core.dispose();
+  });
+
+  it('closes the menu when its position leaves the chart, and on dispose', async () => {
+    const line = makePositionLine({
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+      callbacks: { onContextMenuItemClick: vi.fn() },
+    });
+    const { callbacks, core, point } = await setup(line);
+
+    callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10);
+    expect(openMenu()).not.toBeNull();
+    core.setPositionLines([]);
+    expect(openMenu()).toBeNull();
+
+    core.setPositionLines([line]);
+    callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10);
+    expect(openMenu()).not.toBeNull();
+    core.dispose();
+    expect(openMenu()).toBeNull();
+  });
+
+  it('does not open, and closes an open menu, while a close on the position is in flight', async () => {
+    const line = makePositionLine({
+      contextMenuItems: [{ id: 'chase', text: 'Chase this order' }],
+      callbacks: { onContextMenuItemClick: vi.fn() },
+    });
+    const { callbacks, core, point } = await setup(line, () => new Promise<void>(() => {}));
+    callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10);
+    expect(openMenu()).not.toBeNull();
+
+    (core as unknown as { handlePositionClose(id: string): void }).handlePositionClose('position-1');
+    core.setPositionLines([{ ...line }]);
+    expect(openMenu()).toBeNull();
+    expect(callbacks.onTradingLineContextMenu?.(point.x, point.y, 10, 10)).toBe(false);
+    expect(openMenu()).toBeNull();
+    core.dispose();
+  });
+});

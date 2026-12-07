@@ -187,11 +187,11 @@ describe('native order-line context menu long-press', () => {
     expect(onOpen).toHaveBeenCalledWith('order-1', 60, centerY);
   });
 
-  it('never arms on a line without menu items, on a position, off the line, or on the cancel button', () => {
+  it('never arms without menu items, off the line, or on the cancel button', () => {
     const cases: { rows?: NativeTradeLineRow[]; actionZones?: NativeTradeLineActionZone[]; x: number; y: number }[] = [
       { rows: [{ objectType: 'order', objectId: 'order-1', price, x1: 40, x2: 120 }], x: 60, y: centerY },
       {
-        rows: [{ objectType: 'position', objectId: 'pos-1', price, x1: 40, x2: 120, contextMenu: true }],
+        rows: [{ objectType: 'position', objectId: 'pos-1', price, x1: 40, x2: 120 }],
         x: 60,
         y: centerY,
       },
@@ -208,7 +208,7 @@ describe('native order-line context menu long-press', () => {
         y: centerY,
       },
       { rows: [lineRow(), { objectType: 'order', objectId: 'order-1', price, x1: 150, x2: 170 }], x: 160, y: centerY },
-      // Only an order's line has a menu, whatever a row claims.
+      // Bare position lines still fall through, even when they have menu items.
       { rows: [lineRow({ objectType: 'position' })], x: 140, y: centerY },
       // Below the main pane: a line at its bottom edge is not under a finger on the time axis.
       {
