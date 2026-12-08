@@ -45,6 +45,7 @@ import type { NativeIndicatorTailCommit } from './mobile/render/nativeIndicatorT
 import type { NativePriceAxisTagSource } from './mobile/utils/priceAxisTagSources';
 import type { NativeLiveTailCommit } from './mobile/render/nativeLiveTail';
 import type { NativePaneSnapshot } from './mobile/render/NativePaneDividerResizeLayer';
+import type { NativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
 import type { NativeReleaseHold } from './mobile/interaction/nativeReleaseHold';
 import type { NativeSelectedTradeLine, NativeTradeLineObjectType } from './mobile/utils/tradeLineLayout';
 import type { NativeLayoutApplyContext } from './mobile/useNativeLayoutPersistence';
@@ -169,7 +170,7 @@ import {
 import { NativeResetViewButtonOverlay } from './mobile/render/NativeResetViewButtonOverlay';
 import { measureNativeSkiaAxisCharacterWidth } from './mobile/render/nativeSkiaText';
 import { NativeTopBarOverlay } from './mobile/render/NativeTopBarOverlay';
-import { buildNativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
+import { buildNativeTradeLineScene, shareNativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
 import { NativeUserDrawingObjectTreePanel } from './mobile/render/NativeUserDrawingObjectTreePanel';
 import {
   NativeUserDrawingSelectionActionOverlay,
@@ -2145,8 +2146,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   });
   const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision } =
     nativeSkiaBridge;
-  const tradeLineScene = useMemo(
-    () =>
+  const previousTradeLineSceneRef = useRef<NativeTradeLineScene | null>(null);
+  const tradeLineScene = useMemo(() => {
+    const scene = shareNativeTradeLineScene(
+      previousTradeLineSceneRef.current,
       buildNativeTradeLineScene({
         geometries: tradeLineGeometries,
         getOrderObjectId,
@@ -2156,8 +2159,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         priceCharacterWidth: measureNativeSkiaAxisCharacterWidth(tradeAxisFont),
         tradeLabelHeight: TRADE_LABEL_HEIGHT,
       }),
-    [lineSnapshot.orderLines, lineSnapshot.positionLines, tradeAxisFont, tradeLineGeometries],
-  );
+    );
+    previousTradeLineSceneRef.current = scene;
+    return scene;
+  }, [lineSnapshot.orderLines, lineSnapshot.positionLines, tradeAxisFont, tradeLineGeometries]);
   // The "+N" axis tag's picker (TEAL-272): the only way to an order whose tag the axis cannot
   // hold. Picking one selects it, which draws its label on top for its own ✕ and drag.
   const latestTradeLineSceneRef = useRef(tradeLineScene);
