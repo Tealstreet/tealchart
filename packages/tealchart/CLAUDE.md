@@ -413,6 +413,13 @@ trace-undetermined label clamping/table sizing rules remain in
 raster questions. `nativeDrawingWorklet.test.ts` exercises serialized mobile
 Babel worklets as well as ordinary Skia draw-call tests. Interactive user
 drawings remain in `NativeUserDrawingLayer`.
+Native fib retracement and extension (TEAL-414) do not have their own geometry.
+Each one is a UI-thread picture built by the web painter
+(`drawings/fibLevelPaint.ts`), using the web level math in `coordinates.ts`
+through `nativeDrawingContext`. Its drawing space is the live shared viewport
+over the main pane, so its levels, labels, colours and dashes match web. Those
+shared helpers carry `'worklet'`; `nativeDrawingWorklet.test.ts` runs them
+serialized.
 Serialized-worklet test loaders must preserve the plugin's `__closure` container
 shape (named object or indexed array) while recursively materializing imports.
 Turning an array closure into an object fails before the UI body can paint.
