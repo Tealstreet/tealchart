@@ -96,12 +96,15 @@ zoom, pan, axis drag, auto scale or resize changed the price range.
 Tealchart has no log or percent price scale. Native drawings already share
 `sharedPriceToNativeY` and the frame with the candles.
 
-**A web vertical pan keeps the price under the pointer (TEAL-415).** `EventManager`
-converts drag pixels to prices with the pane height `ChartCore.getPaneAtY` reports,
-so that lookup uses `RENDERED_PANE_TOP_OFFSET` too. With `margins.top` the pane came
-out shorter than the painted one, and under the top bar the candles outran the
-pointer. `ChartCore.verticalPan.test.ts` drags the real `EventManager` and pins it
-with and without the top bar and with an indicator pane.
+**Web pointer input under the top bar uses the same origin (TEAL-415, TEAL-417).**
+`ChartCore.getPaneAtY` and the crosshair snap's pane lookup use
+`RENDERED_PANE_TOP_OFFSET` too. `EventManager` converts vertical-pan pixels to
+prices with the pane height `getPaneAtY` reports, and a select-tool click needs a
+pane there. With `margins.top` the pane came out shorter than the painted one, so
+candles outran the pointer on a vertical pan, and a click on a drawing under the
+top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
+the real `EventManager` for both, with and without the top bar and with an
+indicator pane.
 
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native

@@ -240,7 +240,7 @@ export interface ChartCoreOptions {
 // origin. Offsetting by margins.top squeezed drawings into a shorter pane, so they slid
 // off their candles whenever the price range changed (TEAL-413), and made a vertical pan
 // outrun the pointer (TEAL-415). TealchartRenderer.test.ts,
-// ChartCore.drawingAnchors.test.ts and ChartCore.verticalPan.test.ts lock the origins together.
+// ChartCore.drawingAnchors.test.ts and ChartCore.topBarPointer.test.ts lock the origins together.
 const RENDERED_PANE_TOP_OFFSET = 0;
 
 // TradingView-style blue resize highlight drawn over a hovered pane divider.
@@ -1747,8 +1747,9 @@ export class ChartCore {
 
   private getPaneAtY(y: number): { paneId: string; yMin: number; yMax: number; paneHeight: number } | null {
     const layout = this.getUnifiedLayout();
-    // A vertical pan converts pixels to prices with this paneHeight, so it must be the
-    // rendered pane's: margins.top made candles outrun the pointer (TEAL-415).
+    // A vertical pan converts pixels to prices with this paneHeight, and drawing clicks need
+    // a pane here, so it is the rendered pane: margins.top made candles outrun the pointer
+    // (TEAL-415) and dropped clicks on drawings under the top bar (TEAL-417).
     const panes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
@@ -1784,7 +1785,7 @@ export class ChartCore {
     const panes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     });
     const pane = panes.find((candidate) => y >= candidate.top && y < candidate.bottom);
     if (pane?.id !== 'main') return { x: snappedX, y };

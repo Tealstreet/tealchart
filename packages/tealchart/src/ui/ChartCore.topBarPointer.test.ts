@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
+import type { UserDrawing, UserDrawingSelectionAtPointResult, UserDrawingState } from '../drawings';
 import type { Bar, ChartMargins, UnifiedPaneLayout } from '../types';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_USER_DRAWING_STYLE, resolveUserDrawingSelectionAtPoint } from '../drawings';
 import { clearChartStoreCache } from '../state/chartState';
 import { TealchartRenderer } from '../TealchartRenderer';
 import { TIME_AXIS_HEIGHT } from '../types';
@@ -59,7 +61,7 @@ function makeBars(count: number): Bar[] {
   });
 }
 
-describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', () => {
+describe('ChartCore pointer input under the top bar', () => {
   const bars = makeBars(80);
   const width = 800;
   const height = 600;
@@ -94,7 +96,13 @@ describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', 
     vi.unstubAllGlobals();
   });
 
-  async function createCore(margins: Partial<ChartMargins>, layout?: UnifiedPaneLayout) {
+  async function createCore(
+    margins: Partial<ChartMargins>,
+    layout?: UnifiedPaneLayout,
+    onUserDrawingSelection?: ConstructorParameters<
+      typeof import('./ChartCore').ChartCore
+    >[0]['onUserDrawingSelection'],
+  ) {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const { ChartCore } = await import('./ChartCore');
@@ -107,6 +115,7 @@ describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', 
       renderOptions: { showVolume: false },
       // A manually scaled chart: auto scale would refit the main pane's prices mid-drag.
       isAutoScale: () => false,
+      onUserDrawingSelection,
     });
     core.setBars(bars);
     if (layout) core.setUnifiedPaneLayout(layout);
@@ -121,6 +130,10 @@ describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', 
   function valueAt(core: Core, y: number): number {
     const layout = (core as unknown as { getUnifiedLayout(): UnifiedPaneLayout }).getUnifiedLayout();
     return core.getRenderer().publicYToPaneValueWithLayout(y, core.getViewport()!, layout).value;
+  }
+
+  function click(container: HTMLElement, at: { x: number; y: number }): void {
+    drag(container, at, []);
   }
 
   function drag(container: HTMLElement, from: { x: number; y: number }, steps: readonly number[]): number {
@@ -145,7 +158,7 @@ describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', 
   it.each([
     ['without a top bar', { top: 0 }],
     ['under the web top bar', { top: 36 }],
-  ] as const)('in the main pane %s', async (_name, margins) => {
+  ] as const)('a vertical pan keeps the price under the pointer in the main pane %s (TEAL-415)', async (_name, margins) => {
     const { core, container } = await createCore(margins);
 
     for (const [startY, steps] of [
@@ -174,7 +187,7 @@ describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', 
     ['main', 'under the web top bar', { top: 36 }],
     ['pane_1', 'without a top bar', { top: 0 }],
     ['pane_1', 'under the web top bar', { top: 36 }],
-  ] as const)('in the %s pane with an indicator pane open %s', async (paneId, _name, margins) => {
+  ] as const)('a vertical pan keeps the value under the pointer in the %s pane with an indicator pane open %s (TEAL-415)', async (paneId, _name, margins) => {
     const { core, container } = await createCore(margins, withIndicatorPane);
     const pane = core
       .getRenderer()
@@ -185,6 +198,48 @@ describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', 
     const valueAtPointer = valueAt(core, startY);
     const endY = drag(container, { x: pointerX, y: startY }, [15, 15]);
     expect(valueAt(core, endY)).toBeCloseTo(valueAtPointer, 6);
+
+    core.dispose();
+  });
+
+  it('a click selects a drawing painted under the top bar (TEAL-417)', async () => {
+    const margins = { top: 36 };
+    const topBarY = 18;
+    let state: UserDrawingState | null = null;
+    const selections: UserDrawingSelectionAtPointResult[] = [];
+    const { core, container } = await createCore(margins, undefined, (point, spaces, options) => {
+      const result = resolveUserDrawingSelectionAtPoint(state!, point, spaces, options);
+      selections.push(result);
+      return result;
+    });
+    const priceUnderTopBar = valueAt(core, topBarY);
+    const horizontalLine = {
+      id: 'under-top-bar',
+      kind: 'horizontalLine',
+      paneId: 'main',
+      price: priceUnderTopBar,
+      visible: true,
+      locked: false,
+      createdAt: 0,
+      updatedAt: 0,
+      style: { ...DEFAULT_USER_DRAWING_STYLE, labelsVisible: false },
+    } as UserDrawing;
+    state = {
+      version: 1,
+      activeTool: 'select',
+      selection: null,
+      draft: null,
+      textEdit: null,
+      drawings: [horizontalLine],
+    };
+    core.setUserDrawingState(state);
+    flushFrames();
+
+    click(container, { x: pointerX, y: topBarY });
+
+    expect(selections).toHaveLength(1);
+    expect(selections[0]!.hit).toBe(true);
+    expect(selections[0]!.state.selection?.drawingId).toBe('under-top-bar');
 
     core.dispose();
   });
