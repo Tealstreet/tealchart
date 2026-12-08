@@ -2030,7 +2030,12 @@ export class ChartCore {
       height: this.options.height,
       topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
-    if (!mainPane || mainPane.height <= 0) return null;
+    if (!mainPane) return null;
+    // The selection surface stacks above the opaque web top bar, so it starts below the bar:
+    // a press there must reach the top-bar controls. Its bottom stays at the painted divider.
+    const top = Math.max(mainPane.top, this.margins.top);
+    const plotHeight = mainPane.bottom - top;
+    if (plotHeight <= 0) return null;
     return {
       identity,
       scaleIdentity: JSON.stringify(this.options.renderOptions),
@@ -2040,9 +2045,9 @@ export class ChartCore {
       projectionRight: this.options.width,
       plot: {
         left: this.margins.left,
-        top: mainPane.top,
+        top,
         width: this.options.width - this.margins.left - this.margins.right,
-        height: mainPane.height,
+        height: plotHeight,
       },
     };
   }
