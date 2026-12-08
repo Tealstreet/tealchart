@@ -2,12 +2,15 @@ import type { NativeChartFrame } from '../render/nativeChartFrame';
 
 import {
   PARTIAL_BRACKET_MARKER_INTERVAL,
-  PARTIAL_BRACKET_PERCENTS,
   PARTIAL_BRACKET_ZONE_HALF_WIDTH,
-  resolvePartialBracketLadderDirection,
+  partialBracketScalePercents,
+  resolvePartialBracketScaleStep,
 } from '../../interaction/partialBrackets';
 
 export const NATIVE_PARTIAL_PREVIEW_INSET_X = 8;
+// The scale's span plus room for its end chips, so a start with space to its
+// left keeps the largest chip exactly under the finger.
+const NATIVE_PARTIAL_ZONE_HALF_WIDTH = PARTIAL_BRACKET_ZONE_HALF_WIDTH + PARTIAL_BRACKET_MARKER_INTERVAL / 2;
 
 function clampWorklet(value: number, min: number, max: number): number {
   'worklet';
@@ -23,12 +26,12 @@ export function resolveNativePartialBracketZone(
   const boundsLeft = frame.contentLeft + NATIVE_PARTIAL_PREVIEW_INSET_X;
   const boundsRight = Math.max(boundsLeft, frame.priceAxisLeft - NATIVE_PARTIAL_PREVIEW_INSET_X);
   const zoneLeft = clampWorklet(
-    dragStartX - PARTIAL_BRACKET_ZONE_HALF_WIDTH,
+    dragStartX - NATIVE_PARTIAL_ZONE_HALF_WIDTH,
     boundsLeft,
     Math.max(boundsLeft, boundsRight - PARTIAL_BRACKET_MARKER_INTERVAL),
   );
   const zoneRight = clampWorklet(
-    dragStartX + PARTIAL_BRACKET_ZONE_HALF_WIDTH,
+    dragStartX + NATIVE_PARTIAL_ZONE_HALF_WIDTH,
     Math.min(boundsRight, zoneLeft + PARTIAL_BRACKET_MARKER_INTERVAL),
     boundsRight,
   );
@@ -38,15 +41,13 @@ export function resolveNativePartialBracketZone(
 /**
  * Resolved once, when the drag begins, and held in the drag state. Deriving it
  * in the preview instead re-read the live frame, so a resize mid-drag could
- * still flip the ladder with the finger at rest.
+ * move the bands with the finger at rest.
  */
-export function resolveNativePartialBracketLadderDirection(frame: NativeChartFrame, dragStartX: number): 1 | -1 {
+export function resolveNativePartialBracketScaleStep(frame: NativeChartFrame, dragStartX: number): number {
   'worklet';
-  const { zoneLeft, zoneRight } = resolveNativePartialBracketZone(frame, dragStartX);
-  return resolvePartialBracketLadderDirection({
+  return resolvePartialBracketScaleStep({
     dragStartX,
-    zoneLeft,
-    zoneRight,
-    bandCount: PARTIAL_BRACKET_PERCENTS.length,
+    travelLeft: frame.contentLeft + NATIVE_PARTIAL_PREVIEW_INSET_X,
+    bandCount: partialBracketScalePercents().length,
   });
 }

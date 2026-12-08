@@ -37,7 +37,7 @@ import {
   updateNativeBracketDragState,
   updateNativeOrderDragState,
 } from './nativeOemsDragState';
-import { resolveNativePartialBracketLadderDirection } from './nativePartialBracketZone';
+import { resolveNativePartialBracketScaleStep } from './nativePartialBracketZone';
 import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
@@ -371,7 +371,7 @@ export function createNativeBracketDragGesture({
         getLiveNativePricePerPixel(sharedViewport, frame),
         event.x,
         event.y,
-        resolveNativePartialBracketLadderDirection(frame, event.x),
+        resolveNativePartialBracketScaleStep(frame, event.x),
       );
       if (hasNativeBracketTouchState(bracketDragInteractionState)) {
         runOnJS(beginBracketMove)(zone.objectType, zone.objectId, zone.actionType as NativeTradeLineBracketType, {

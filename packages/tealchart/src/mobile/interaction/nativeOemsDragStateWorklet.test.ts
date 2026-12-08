@@ -22,7 +22,9 @@ function loadDragState(): Record<string, unknown> {
   const code = transformNativeWorklet(readFileSync(file, 'utf8'), file);
   new Function('require', 'exports', code)((name: string) => {
     // Only the bracket worklets reach it, and none runs here.
-    if (name === '../../interaction/partialBrackets') return { calculatePartialBracketPercentFromDelta: () => 100 };
+    if (name === '../../interaction/partialBrackets') {
+      return { calculatePartialBracketScalePercent: () => 100, PARTIAL_BRACKET_MARKER_INTERVAL: 55 };
+    }
     throw new Error(`Unexpected runtime dependency ${name}`);
   }, exports);
   return exports;

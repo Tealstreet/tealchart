@@ -132,7 +132,7 @@ const props = {
     activePositionIsLong: makeShared(() => true),
     activePartialPercent: makeShared(() => 100),
     activePartialEnabled: makeShared(() => false),
-    activeLadderDirection: makeShared(() => 1),
+    activeScaleStep: makeShared(() => 55),
     activeColor: makeShared(() => ''),
     activeLineColor: makeShared(() => ''),
   },

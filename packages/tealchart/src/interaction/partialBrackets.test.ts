@@ -4,11 +4,15 @@ import {
   calculatePartialBracketIndexFromDelta,
   calculatePartialBracketPercent,
   calculatePartialBracketPercentFromDelta,
+  calculatePartialBracketScaleIndex,
+  calculatePartialBracketScalePercent,
   PARTIAL_BRACKET_DIMMED_OPACITY,
   PARTIAL_BRACKET_MARKER_INTERVAL,
-  PARTIAL_BRACKET_PERCENTS,
-  resolvePartialBracketLadderDirection,
+  PARTIAL_BRACKET_MIN_SCALE_STEP,
+  partialBracketScalePercents,
   resolvePartialBracketMarkers,
+  resolvePartialBracketScaleMarkers,
+  resolvePartialBracketScaleStep,
 } from './partialBrackets';
 
 const BASE = {
@@ -151,42 +155,151 @@ describe('resolvePartialBracketMarkers', () => {
       }
     });
   });
-
-  // The side used to follow the sign of the drag, so a finger wobbling across
-  // the origin swapped every chip to the other side mid-drag. Native pins it.
-  describe('a pinned ladder direction', () => {
-    it('holds every marker still while the finger crosses the origin', () => {
-      const centers = (currentX: number) =>
-        resolvePartialBracketMarkers({ ...BASE, currentX, ladderDirection: -1 }).map((marker) => marker.centerX);
-      const still = centers(400);
-      for (const currentX of [240, 390, 410, 560]) {
-        expect(centers(currentX)).toEqual(still);
-      }
-      expect(still[4]).toBe(400 - PARTIAL_BRACKET_MARKER_INTERVAL * 4);
-    });
-
-    it('still selects by distance on the side the ladder is not drawn on', () => {
-      const active = resolvePartialBracketMarkers({ ...BASE, currentX: 500, ladderDirection: -1 }).find(
-        (marker) => marker.isActive,
-      );
-      expect(active?.percent).toBe(calculatePartialBracketPercentFromDelta(100));
-    });
-  });
 });
 
-describe('resolvePartialBracketLadderDirection', () => {
-  const bandCount = PARTIAL_BRACKET_PERCENTS.length;
+// Native's one-directional scale: smallest on the left, largest under the
+// start, dragging right increases.
+describe('partial bracket scale (left to right)', () => {
+  const STEP = PARTIAL_BRACKET_MARKER_INTERVAL;
 
-  it('draws to the right when the whole ladder fits there', () => {
-    expect(resolvePartialBracketLadderDirection({ dragStartX: 400, zoneLeft: 0, zoneRight: 800, bandCount })).toBe(1);
+  it('orders the percents smallest first', () => {
+    expect(partialBracketScalePercents()).toEqual([10, 25, 50, 75, 100]);
+    expect(partialBracketScalePercents([11, 33, 47, 71, 92])).toEqual([11, 33, 47, 71, 92]);
   });
 
-  it('draws toward the open chart from a start near the right edge', () => {
-    expect(resolvePartialBracketLadderDirection({ dragStartX: 700, zoneLeft: 0, zoneRight: 760, bandCount })).toBe(-1);
+  it('starts full size and steps down one band per step of leftward travel', () => {
+    expect(calculatePartialBracketScalePercent(0)).toBe(100);
+    expect(calculatePartialBracketScalePercent(-STEP)).toBe(75);
+    expect(calculatePartialBracketScalePercent(-2 * STEP)).toBe(50);
+    expect(calculatePartialBracketScalePercent(-3 * STEP)).toBe(25);
+    expect(calculatePartialBracketScalePercent(-4 * STEP)).toBe(10);
+    expect(calculatePartialBracketScalePercent(-1000)).toBe(10);
   });
 
-  it('takes the roomier side when neither fits', () => {
-    expect(resolvePartialBracketLadderDirection({ dragStartX: 150, zoneLeft: 0, zoneRight: 200, bandCount })).toBe(-1);
-    expect(resolvePartialBracketLadderDirection({ dragStartX: 50, zoneLeft: 0, zoneRight: 200, bandCount })).toBe(1);
+  it('splits bands on the midpoints between chips', () => {
+    expect(calculatePartialBracketScalePercent(-27)).toBe(100);
+    expect(calculatePartialBracketScalePercent(-28)).toBe(75);
+    expect(calculatePartialBracketScalePercent(-82)).toBe(75);
+    expect(calculatePartialBracketScalePercent(-83)).toBe(50);
+  });
+
+  // The old ladder read |deltaX|, so moving right also shrank the bracket.
+  it('holds the largest anywhere right of the start', () => {
+    for (const delta of [1, 30, 90, 220, 1000]) {
+      expect(calculatePartialBracketScalePercent(delta)).toBe(100);
+    }
+  });
+
+  it('never decreases as the finger moves right, at any step size', () => {
+    for (const step of [PARTIAL_BRACKET_MIN_SCALE_STEP, 18, 37, STEP]) {
+      let previous = -Infinity;
+      for (let delta = -400; delta <= 100; delta += 1) {
+        const index = calculatePartialBracketScaleIndex(delta, 5, step);
+        expect(index).toBeGreaterThanOrEqual(previous);
+        previous = index;
+      }
+      expect(previous).toBe(4);
+      expect(calculatePartialBracketScaleIndex(-4 * step, 5, step)).toBe(0);
+    }
+  });
+
+  it('keys duplicates by slot', () => {
+    expect(calculatePartialBracketScaleIndex(-STEP, 5)).toBe(3);
+    expect(calculatePartialBracketScalePercent(-STEP, STEP, [100, 25, 25, 25, 10])).toBe(25);
+  });
+
+  it('falls back to the full interval for an unusable step', () => {
+    expect(calculatePartialBracketScaleIndex(-STEP, 5, 0)).toBe(3);
+    expect(calculatePartialBracketScaleIndex(-STEP, 5, Number.NaN)).toBe(3);
+    expect(calculatePartialBracketScaleIndex(Number.NaN, 5)).toBe(4);
+  });
+
+  describe('travel step', () => {
+    it('uses the full interval when the start has room for the whole scale', () => {
+      expect(resolvePartialBracketScaleStep({ dragStartX: 400, travelLeft: 0, bandCount: 5 })).toBe(STEP);
+    });
+
+    // Without this a start near the left edge could never reach the smallest.
+    it('compresses so the smallest stays reachable from a start near the left edge', () => {
+      const step = resolvePartialBracketScaleStep({ dragStartX: 80, travelLeft: 8, bandCount: 5 });
+      expect(step).toBe(18);
+      expect(calculatePartialBracketScalePercent(8 - 80, step)).toBe(10);
+    });
+
+    it('has a floor so one pixel never spans several bands', () => {
+      expect(resolvePartialBracketScaleStep({ dragStartX: 10, travelLeft: 8, bandCount: 5 })).toBe(
+        PARTIAL_BRACKET_MIN_SCALE_STEP,
+      );
+    });
+  });
+
+  describe('markers', () => {
+    const SCALE = { dragStartX: 400, zoneLeft: 0, zoneRight: 800, characterWidth: 6, paddingX: 6 };
+    const scaleAt = (currentX: number, overrides: Record<string, unknown> = {}) =>
+      resolvePartialBracketScaleMarkers({ ...SCALE, ...overrides, currentX });
+
+    it('lays out smallest to largest, left to right, largest under the start', () => {
+      const markers = scaleAt(400);
+      expect(markers.map((marker) => marker.percent)).toEqual([10, 25, 50, 75, 100]);
+      expect(markers[4].centerX).toBe(400);
+      expect(markers[0].centerX).toBe(400 - 4 * STEP);
+      for (let i = 1; i < markers.length; i += 1) {
+        expect(markers[i].centerX - markers[i - 1].centerX).toBe(STEP);
+      }
+    });
+
+    it('highlights the chip under the finger at every position across the scale', () => {
+      for (let currentX = 400 - 4 * STEP - 40; currentX <= 440; currentX += 1) {
+        const markers = scaleAt(currentX);
+        const active = markers.filter((marker) => marker.isActive);
+        expect(active).toHaveLength(1);
+        const nearest = markers.reduce((best, marker) =>
+          Math.abs(marker.centerX - currentX) < Math.abs(best.centerX - currentX) ? marker : best,
+        );
+        expect(active[0].percent).toBe(nearest.percent);
+      }
+    });
+
+    it('highlights exactly one slot with duplicate percents', () => {
+      const markers = scaleAt(400 - STEP, { partialPercents: [100, 25, 25, 25, 10] });
+      expect(markers.filter((marker) => marker.isActive).map((marker) => marker.centerX)).toEqual([400 - STEP]);
+    });
+
+    it('holds still while the finger moves', () => {
+      const still = scaleAt(400).map((marker) => marker.centerX);
+      for (const currentX of [100, 250, 399, 401, 700]) {
+        expect(scaleAt(currentX).map((marker) => marker.centerX)).toEqual(still);
+      }
+    });
+
+    it('shifts as one piece to stay in the zone from a start near the left edge', () => {
+      const markers = scaleAt(80, { dragStartX: 80, zoneLeft: 8 });
+      expect(markers[0].centerX - markers[0].width / 2).toBeGreaterThanOrEqual(8);
+      for (let i = 1; i < markers.length; i += 1) {
+        expect(markers[i].centerX - markers[i - 1].centerX).toBe(STEP);
+      }
+    });
+
+    it('draws the chips closer in a zone narrower than the row, keeping every one inside', () => {
+      const markers = scaleAt(280, { dragStartX: 280, zoneLeft: 70, zoneRight: 292 });
+      expect(markers[0].centerX - markers[0].width / 2).toBeGreaterThanOrEqual(70);
+      expect(markers[4].centerX + markers[4].width / 2).toBeLessThanOrEqual(292);
+      for (let i = 1; i < markers.length; i += 1) {
+        expect(markers[i].centerX - markers[i - 1].centerX).toBeLessThan(STEP);
+        expect(markers[i].centerX - markers[i - 1].centerX).toBeGreaterThanOrEqual(markers[i].width);
+      }
+    });
+
+    it('still walks the highlight across the whole shifted row with the compressed step', () => {
+      const step = resolvePartialBracketScaleStep({ dragStartX: 80, travelLeft: 8, bandCount: 5 });
+      const seen = new Set<number>();
+      for (let currentX = 80; currentX >= 8; currentX -= 1) {
+        const active = scaleAt(currentX, { dragStartX: 80, zoneLeft: 8, scaleStep: step }).find(
+          (marker) => marker.isActive,
+        );
+        seen.add(active!.percent);
+      }
+      expect([...seen]).toEqual([100, 75, 50, 25, 10]);
+    });
   });
 });

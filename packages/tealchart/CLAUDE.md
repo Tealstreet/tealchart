@@ -1647,6 +1647,23 @@ passes the prop through `useNativeOemsLineRuntime`, whose ref holds it only
 from a layout effect until cleanup: neither a suspended render's listener nor an
 unmounted chart's hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
 
+### Native partial TP/SL scale
+
+A partial TP/SL drag on native picks its size from one left-to-right scale
+(`resolvePartialBracketScaleMarkers`): smallest percent on the left, the largest
+under the drag origin. A drag with no sideways movement stays full size, moving
+left steps down, moving back right steps up, and anything right of the origin
+holds the largest. The travel per band (`activeScaleStep`) is fixed when the
+drag begins and compresses only when the origin is too close to the left edge
+for the full 55px interval. Web keeps its own ladder, which reads distance in
+either direction (`calculatePartialBracketPercent`).
+
+The thumb covers everything below the touch point, so the chips and the summary
+pill stack above the finger (`resolveNativePartialScaleLayout`); near the pane
+top the pill drops below and steps sideways off the thumb, and a row with no
+room above slides so the selected chip lands beside the finger. The selected
+chip is filled with the bracket colour, drawn larger, and the rest dim.
+
 ## Frame timing on native
 
 Two bugs lived here, and both are invisible on web because the browser's
