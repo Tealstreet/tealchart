@@ -805,11 +805,15 @@ describe('ChartCore viewport management', () => {
 
       testCore.handleUserDrawingInput(160, 120, 'mouse', { constrainedPlacement: true });
 
-      const expectedConstrainedEnd = testCore.resolveUserDrawingInputPoint(160, 160);
+      const expectedConstrainedEnd = testCore.resolveUserDrawingInputPoint(160, 160)!;
       expect(onUserDrawingInput).toHaveBeenCalledWith(
         expect.objectContaining({
           paneId: 'main',
-          anchor: expectedConstrainedEnd?.anchor,
+          // The constraint round-trips price -> y -> price, which can move the last float digit.
+          anchor: {
+            time: expect.closeTo(expectedConstrainedEnd.anchor.time, 9),
+            price: expect.closeTo(expectedConstrainedEnd.anchor.price, 9),
+          },
         }),
       );
       expect(onUserDrawingInput).not.toHaveBeenCalledWith(

@@ -234,15 +234,13 @@ export interface ChartCoreOptions {
 // Constants
 // ============================================================================
 
-// Pane overlays (the divider line + pane legends) sit on top of the drawn pane
-// content, so they must use the renderer's computePanesLayout origin, which lays panes
-// out from y=0 (candles draw behind the transparent top bar). Offsetting by margins.top
-// would place them below the real pane boundary and content would bleed past the
-// divider. The regression test in TealchartRenderer.test.ts locks these two origins
-// together. (Drawing input + pane hit-testing still pass margins.top; those map screen
-// points to prices and should also match the renderer, but reconciling them changes
-// drawing placement and is tracked as a separate, verified follow-up.)
-const PANE_OVERLAY_TOP_OFFSET = 0;
+// The renderer's computePanesLayout lays panes out from y=0 (candles draw behind the
+// transparent top bar). Anything placed against drawn pane content - divider, pane
+// legends, user drawings and their input - must use that origin. Offsetting by
+// margins.top squeezed drawings into a shorter pane, so they slid off their candles
+// whenever the price range changed (TEAL-413). TealchartRenderer.test.ts and
+// ChartCore.drawingAnchors.test.ts lock the origins together.
+const RENDERED_PANE_TOP_OFFSET = 0;
 
 // TradingView-style blue resize highlight drawn over a hovered pane divider.
 
@@ -1267,7 +1265,7 @@ export class ChartCore {
     const panes = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: PANE_OVERLAY_TOP_OFFSET,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     });
     return panes.filter((pane) => pane.type === 'indicator').map((pane) => ({ paneId: pane.id, top: pane.top }));
   }
@@ -1836,7 +1834,7 @@ export class ChartCore {
     const panes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).map((pane) => {
       const yRange =
         pane.type === 'main' && !pane.fixedRange
@@ -2066,7 +2064,7 @@ export class ChartCore {
     const computedPanes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     });
     const spaces = new Map<string, DrawingCoordinateSpace>();
 
@@ -2108,7 +2106,7 @@ export class ChartCore {
     const computedPanes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
-      topOffset: PANE_OVERLAY_TOP_OFFSET,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     });
 
     const DIVIDER_HIT_ZONE = 6; // Pixels around divider that count as "over divider"
