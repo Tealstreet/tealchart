@@ -239,7 +239,8 @@ export interface ChartCoreOptions {
 // legends, user drawings and their input, pane hit-testing and pan - must use that
 // origin. Offsetting by margins.top squeezed drawings into a shorter pane, so they slid
 // off their candles whenever the price range changed (TEAL-413), and made a vertical pan
-// outrun the pointer (TEAL-415). TealchartRenderer.test.ts,
+// outrun the pointer (TEAL-415). The analysis highlight and price-line visibility follow it
+// too (TEAL-419). TealchartRenderer.test.ts,
 // ChartCore.drawingAnchors.test.ts and ChartCore.topBarPointer.test.ts lock the origins together.
 const RENDERED_PANE_TOP_OFFSET = 0;
 
@@ -2027,7 +2028,7 @@ export class ChartCore {
     const mainPane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
     if (!mainPane || mainPane.height <= 0) return null;
     return {
@@ -2058,7 +2059,7 @@ export class ChartCore {
     const mainPane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
     return (mainPane?.height ?? 0) > 0;
   }

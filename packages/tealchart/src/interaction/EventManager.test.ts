@@ -1255,6 +1255,40 @@ describe('EventManager drawing drag routing', () => {
     vi.unstubAllGlobals();
   });
 
+  it('falls back to the full pane stack, top bar included, when the pane reports no height', () => {
+    // Panes are laid out from y=0 under the transparent top bar, so the fallback is
+    // height - timeAxisHeight (600 - 24), never also less topMargin.
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      rafCallbacks.push(callback);
+      return rafCallbacks.length;
+    });
+    const flushRafFrame = () => {
+      for (const callback of rafCallbacks.splice(0)) callback(0);
+    };
+
+    const container = createContainer();
+    const onViewportChangeInternal = vi.fn();
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        getPaneAtY: () => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 0 }),
+        onViewportChangeInternal,
+      }),
+    );
+
+    container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 400, clientY: 200 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 400, clientY: 272 }));
+    flushRafFrame();
+
+    const viewport = onViewportChangeInternal.mock.calls.at(-1)?.[0];
+    expect(viewport.priceMin).toBeCloseTo((72 * 100) / 576, 9);
+    expect(viewport.priceMax).toBeCloseTo(100 + (72 * 100) / 576, 9);
+
+    manager.dispose();
+    vi.unstubAllGlobals();
+  });
+
   it('does not pin an indicator pane when the pan is purely sideways', () => {
     const rafCallbacks: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {

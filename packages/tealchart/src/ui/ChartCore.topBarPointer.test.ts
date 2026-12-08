@@ -103,6 +103,7 @@ describe('ChartCore pointer input under the top bar', () => {
       typeof import('./ChartCore').ChartCore
     >[0]['onUserDrawingSelection'],
     pricePrecision?: number,
+    chartHeight = height,
   ) {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -110,7 +111,7 @@ describe('ChartCore pointer input under the top bar', () => {
     const core = new ChartCore({
       container,
       width,
-      height,
+      height: chartHeight,
       margins,
       interval: '1',
       renderOptions: { showVolume: false, pricePrecision },
@@ -296,5 +297,52 @@ describe('ChartCore pointer input under the top bar', () => {
     expect(selections[0]!.state.selection?.drawingId).toBe('under-top-bar');
 
     core.dispose();
+  });
+
+  describe('analysis highlight and price-line visibility (TEAL-419)', () => {
+    function unifiedLayout(core: Core): UnifiedPaneLayout {
+      return (core as unknown as { getUnifiedLayout(): UnifiedPaneLayout }).getUnifiedLayout();
+    }
+
+    it.each([
+      ['without a top bar', { top: 0 }, undefined],
+      ['under the web top bar', { top: 36 }, undefined],
+      ['without a top bar, with an indicator pane', { top: 0 }, withIndicatorPane],
+      ['under the web top bar, with an indicator pane', { top: 36 }, withIndicatorPane],
+    ] as const)('the selection highlight covers exactly the painted main pane %s', async (_name, margins, layout) => {
+      const { core } = await createCore(margins, layout);
+      const main = core
+        .getRenderer()
+        .computePanesLayout(unifiedLayout(core), height)
+        .find((pane) => pane.type === 'main')!;
+
+      const frame = core.getAnalysisSelectionFrame('selection')!;
+      expect(frame).not.toBeNull();
+      expect(frame.plot.top).toBeCloseTo(main.top, 6);
+      expect(frame.plot.top + frame.plot.height).toBeCloseTo(main.bottom, 6);
+
+      core.dispose();
+    });
+
+    // 36 + TIME_AXIS_HEIGHT is 62: a chart shorter than that still paints its candles under the
+    // top bar, so its price lines stay; one shorter than the time axis paints no main pane at all.
+    it.each([
+      [40, 'under the web top bar', { top: 36 }],
+      [55, 'under the web top bar', { top: 36 }],
+      [40, 'without a top bar', { top: 0 }],
+      [20, 'under the web top bar', { top: 36 }],
+      [20, 'without a top bar', { top: 0 }],
+    ] as const)('a %ipx-tall chart shows price lines exactly when its main pane is painted %s', async (chartHeight, _name, margins) => {
+      const { core } = await createCore(margins, undefined, undefined, undefined, chartHeight);
+      const painted = core
+        .getRenderer()
+        .computePanesLayout(unifiedLayout(core), chartHeight)
+        .find((pane) => pane.type === 'main')!;
+      const visible = (core as unknown as { isMainPaneVisible(): boolean }).isMainPaneVisible();
+
+      expect(visible).toBe(painted.height > 0);
+
+      core.dispose();
+    });
   });
 });

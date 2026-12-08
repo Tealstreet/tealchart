@@ -105,6 +105,9 @@ candles outran the pointer on a vertical pan, and a click on a drawing under the
 top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
 the real `EventManager` for both, with and without the top bar and with an
 indicator pane.
+The analysis selection highlight and the main-pane visibility gate on price
+lines lay out from the same origin (TEAL-419); with `margins.top` the highlight
+overshot the painted main pane and a chart under 62 px tall hid its price lines.
 
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native
