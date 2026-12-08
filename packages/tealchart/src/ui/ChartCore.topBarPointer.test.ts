@@ -102,6 +102,7 @@ describe('ChartCore pointer input under the top bar', () => {
     onUserDrawingSelection?: ConstructorParameters<
       typeof import('./ChartCore').ChartCore
     >[0]['onUserDrawingSelection'],
+    pricePrecision?: number,
   ) {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -112,7 +113,7 @@ describe('ChartCore pointer input under the top bar', () => {
       height,
       margins,
       interval: '1',
-      renderOptions: { showVolume: false },
+      renderOptions: { showVolume: false, pricePrecision },
       // A manually scaled chart: auto scale would refit the main pane's prices mid-drag.
       isAutoScale: () => false,
       onUserDrawingSelection,
@@ -201,6 +202,59 @@ describe('ChartCore pointer input under the top bar', () => {
 
     core.dispose();
   });
+
+  const evenPanes: UnifiedPaneLayout = {
+    panes: [
+      { id: 'main', type: 'main', heightRatio: 0.5, yMin: 0, yMax: 0, fixedRange: false },
+      { id: 'pane_1', type: 'indicator', heightRatio: 0.5, yMin: 0, yMax: 100, fixedRange: true },
+    ],
+    timeAxisHeight: TIME_AXIS_HEIGHT,
+  };
+
+  function hover(container: HTMLElement, at: { x: number; y: number }): void {
+    container
+      .querySelector('canvas')!
+      .dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: at.x, clientY: at.y }));
+    flushFrames();
+  }
+
+  it.each([
+    ['without a top bar', { top: 0 }],
+    ['under the web top bar', { top: 36 }],
+  ] as const)(
+    'the crosshair snaps to a price tick only where the main pane is painted %s (TEAL-415)',
+    async (_name, margins) => {
+      // A coarse tick, so a snapped crosshair visibly leaves the pointer's y.
+      const tickSize = 100;
+      const { core, container } = await createCore(margins, evenPanes, undefined, tickSize);
+      const renderer = core.getRenderer();
+      const [main, indicator] = renderer.computePanesLayout(evenPanes, height);
+      const layout = (core as unknown as { getUnifiedLayout(): UnifiedPaneLayout }).getUnifiedLayout();
+      const crosshair = () => (core as unknown as { crosshair: { visible: boolean; y: number } }).crosshair;
+
+      // Inside the painted indicator pane, past the divider's 6px hit zone. A pane lookup offset
+      // by margins.top still puts this y in the main pane and snaps it to a price tick.
+      const indicatorY = main!.bottom + 12;
+      expect(indicatorY).toBeGreaterThanOrEqual(indicator!.top);
+      hover(container, { x: pointerX, y: indicatorY });
+      expect(crosshair().visible).toBe(true);
+      expect(crosshair().y).toBe(indicatorY);
+
+      // Inside the painted main pane the crosshair lands on the nearest tick's painted y.
+      const mainY = main!.top + main!.height * 0.4 + 0.37;
+      hover(container, { x: pointerX, y: mainY });
+      const snappedPrice =
+        Math.round(renderer.publicYToPriceWithLayout(mainY, core.getViewport()!, layout) / tickSize) * tickSize;
+      expect(crosshair().visible).toBe(true);
+      expect(crosshair().y).toBeCloseTo(
+        renderer.publicPriceToYWithLayout(snappedPrice, core.getViewport()!, layout),
+        6,
+      );
+      expect(Math.abs(crosshair().y - mainY)).toBeGreaterThan(0.01);
+
+      core.dispose();
+    },
+  );
 
   it('a click selects a drawing painted under the top bar (TEAL-417)', async () => {
     const margins = { top: 36 };
