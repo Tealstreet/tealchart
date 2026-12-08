@@ -1,17 +1,28 @@
 import type { SkCanvas, SkFont } from '@shopify/react-native-skia';
 import type { DrawingCoordinateSpace, DrawingScreenFibLevels } from '../../drawings/coordinates';
-import type { FibExtensionDrawing, FibRetracementDrawing, UserDrawing } from '../../drawings/types';
+import type {
+  FibExtensionDrawing,
+  FibRetracementDrawing,
+  TrendBasedFibExtensionDrawing,
+  UserDrawing,
+} from '../../drawings/types';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
 
-import { resolveFibExtensionFromAnchors, resolveFibRetracementFromAnchors } from '../../drawings/coordinates';
+import {
+  resolveFibExtensionFromAnchors,
+  resolveFibRetracementFromAnchors,
+  resolveTrendBasedFibExtensionFromAnchors,
+} from '../../drawings/coordinates';
 import { paintUserDrawingFibLevels } from '../../drawings/fibLevelPaint';
 import { createNativeDrawingContext } from './nativeDrawingContext';
 
-export type NativeFibLevelDrawing = FibRetracementDrawing | FibExtensionDrawing;
+export type NativeFibLevelDrawing = FibRetracementDrawing | FibExtensionDrawing | TrendBasedFibExtensionDrawing;
 
 export function isNativeFibLevelDrawing(drawing: UserDrawing): drawing is NativeFibLevelDrawing {
-  return drawing.kind === 'fibRetracement' || drawing.kind === 'fibExtension';
+  return (
+    drawing.kind === 'fibRetracement' || drawing.kind === 'fibExtension' || drawing.kind === 'trendBasedFibExtension'
+  );
 }
 
 /** The web drawing space over the live viewport: projects exactly as `sharedPriceToNativeY`/`sharedTimeToNativeX`. */
@@ -47,9 +58,14 @@ export function resolveNativeFibLevels(
 ): DrawingScreenFibLevels {
   'worklet';
   const space = createNativeMainPaneDrawingSpace(frame, sharedViewport);
-  return drawing.kind === 'fibExtension'
-    ? resolveFibExtensionFromAnchors(drawing.points[0], drawing.points[1], space)
-    : resolveFibRetracementFromAnchors(drawing.points[0], drawing.points[1], space);
+  switch (drawing.kind) {
+    case 'trendBasedFibExtension':
+      return resolveTrendBasedFibExtensionFromAnchors(drawing.points[0], drawing.points[1], drawing.points[2], space);
+    case 'fibExtension':
+      return resolveFibExtensionFromAnchors(drawing.points[0], drawing.points[1], space);
+    case 'fibRetracement':
+      return resolveFibRetracementFromAnchors(drawing.points[0], drawing.points[1], space);
+  }
 }
 
 export function paintNativeFibLevelDrawing(

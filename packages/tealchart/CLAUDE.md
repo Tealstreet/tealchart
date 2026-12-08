@@ -433,15 +433,15 @@ trace-undetermined label clamping/table sizing rules remain in
 raster questions. `nativeDrawingWorklet.test.ts` exercises serialized mobile
 Babel worklets as well as ordinary Skia draw-call tests. Interactive user
 drawings remain in `NativeUserDrawingLayer`.
-Native fib retracement and extension (TEAL-414) do not have their own geometry.
-Each one is a UI-thread picture built by the web painter
-(`drawings/fibLevelPaint.ts`), using the web level math in `coordinates.ts`
-through `nativeDrawingContext`. Its drawing space is the live shared viewport
+Native fib retracement, extension (TEAL-414) and trend-based extension
+(TEAL-418) do not have their own geometry. Each one is a UI-thread picture
+built by the web painter (`drawings/fibLevelPaint.ts`), using the web level
+math in `coordinates.ts` through `nativeDrawingContext`. Its drawing space is the live shared viewport
 over the main pane, so its levels, labels, colours and dashes match web, and a
 hidden fib paints nothing, as on web. `style.opacity` is not applied on native
 yet, so a fib below full opacity paints opaque on mobile. Those shared helpers
 carry `'worklet'`; `nativeDrawingWorklet.test.ts` runs them serialized, for
-both kinds.
+all three kinds.
 Serialized-worklet test `onUI` turns any plain function reached from a worklet
 into a stub that throws when called, as the UI runtime does on device, so a
 missing `'worklet'` directive on the UI path fails the test instead of quietly
