@@ -15,6 +15,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
+import { clearChartStoreCache } from '../state/chartState';
 
 // TEAL-402: what the host costs the JS thread to feed the native chart under a market move.
 // The server publishes candles and the account every 60 ms, so each frame carries one live
@@ -63,6 +64,7 @@ vi.mock('./TealscriptWebViewWorkerHost', () => ({
 
 afterEach(() => {
   cleanup();
+  clearChartStoreCache();
   vi.useRealTimers();
   vi.restoreAllMocks();
   canvas.renders = 0;

@@ -9,6 +9,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
+import { clearChartStoreCache } from '../state/chartState';
 
 // TEAL-402: a position's PnL moves on every price frame. A change that only rewrites label
 // text, and lays out exactly as committed, reaches the canvas's scene without rendering the chart.
@@ -64,6 +65,7 @@ vi.mock('./TealscriptWebViewWorkerHost', () => ({
 
 afterEach(() => {
   cleanup();
+  clearChartStoreCache();
   vi.restoreAllMocks();
   canvas.renders = 0;
   canvas.props = null;
