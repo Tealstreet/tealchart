@@ -112,7 +112,8 @@ function sceneTexts(): string[] {
 async function mountWithPosition() {
   const ref = React.createRef<SkiaTealchartHandle>();
   const onRender = vi.fn();
-  render(
+  const datafeed = feed();
+  const chart = () => (
     <Profiler id="chart" onRender={onRender}>
       <SkiaTealchart
         ref={ref}
@@ -123,10 +124,11 @@ async function mountWithPosition() {
         height={500}
         hideLegend
         showTopBar={false}
-        datafeed={feed()}
+        datafeed={datafeed}
       />
-    </Profiler>,
+    </Profiler>
   );
+  const view = render(chart());
   await waitFor(() => expect(canvas.props?.hasDataViewport).toBe(true));
   const position = (await act(async () => {
     const line = (await ref.current!.activeChart().createPositionLine()) as FullPositionLineAdapter;
@@ -138,7 +140,7 @@ async function mountWithPosition() {
   const frames: FrameRequestCallback[] = [];
   vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
   onRender.mockClear();
-  return { frames, onRender, position };
+  return { frames, onRender, position, rerender: () => act(() => view.rerender(chart())) };
 }
 
 it('writes a same-width PnL change to the scene without rendering the chart', async () => {
@@ -238,4 +240,24 @@ it('folds a direct write into the next render without a second scene write', asy
   const rendered = canvas.props!.tradeLineScene.value.lines[0]!;
   expect(rendered.price).toBe(59_960);
   expect(rendered.segments).toBe(directScene.lines[0]!.segments);
+});
+
+it('puts the committed label back when a render follows a direct write and the PnL returns', async () => {
+  const { frames, position, rerender } = await mountWithPosition();
+
+  act(() => {
+    position.setPnl('+$13.75');
+  });
+  act(() => frames.shift()!(0));
+  expect(sceneTexts()).toContain('+$13.75');
+
+  // Back to the committed value, and an unrelated render lands before the notification.
+  act(() => {
+    position.setPnl('+$12.50');
+  });
+  rerender();
+  act(() => frames.shift()?.(0));
+
+  expect(sceneTexts()).toContain('+$12.50');
+  expect(sceneTexts()).not.toContain('+$13.75');
 });

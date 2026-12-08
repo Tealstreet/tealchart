@@ -2235,17 +2235,29 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   // Order and position lines reach the canvas only through this shared value, so a
   // line change re-records the lines and nothing else (TEAL-279).
   const tradeLineSceneShared = useSharedValue(tradeLineScene);
+  // Compared with what was last written, not keyed on the memo: after a direct write below,
+  // a render whose lines went back to the committed ones keeps the memo's old scene, which
+  // must still replace the newer one on the canvas.
+  const writtenTradeLineSceneRef = useRef(tradeLineScene);
   useLayoutEffect(() => {
+    if (writtenTradeLineSceneRef.current === tradeLineScene) return;
+    writtenTradeLineSceneRef.current = tradeLineScene;
     tradeLineSceneShared.value = tradeLineScene;
-  }, [tradeLineScene, tradeLineSceneShared]);
+  });
   // A position's PnL and notional move on every price frame. When a line change only rewrites
   // label text (and what a TP/SL drag prices from) and lays out exactly as committed, the scene
   // and zones are written to the same shared values here, without rendering the chart
   // (TEAL-402). A held projection draws the scene from a prop, so it always renders.
   const nativeTradeLineCommitRef = useRef<NativeTradeLineDirectCommit | null>(null);
+  // Zones a direct write published; the next commit republishes its own for the same reason.
+  const nativeDirectZonesWrittenRef = useRef(false);
   const nativeTradeLinesDirectEligible =
     nativeRenderHasDataViewport && !staticNativeRenderProjection && !staticTradeLabelLayout;
   useLayoutEffect(() => {
+    if (nativeDirectZonesWrittenRef.current && nativeRenderHasDataViewport) {
+      syncInteractionGeometry(tradeLineGeometries);
+    }
+    nativeDirectZonesWrittenRef.current = false;
     nativeTradeLineCommitRef.current = nativeTradeLinesDirectEligible
       ? { ...lineSnapshot, geometries: tradeLineGeometries, scene: tradeLineScene }
       : null;
@@ -2268,8 +2280,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       previousTradeLineSceneRef.current = scene;
       latestTradeLineSceneRef.current = scene;
       nativeTradeLineCommitRef.current = { ...resolved, scene };
-      if (scene !== committed.scene) tradeLineSceneShared.value = scene;
+      if (scene !== writtenTradeLineSceneRef.current) {
+        writtenTradeLineSceneRef.current = scene;
+        tradeLineSceneShared.value = scene;
+      }
       syncInteractionGeometry(resolved.geometries);
+      nativeDirectZonesWrittenRef.current = true;
       return true;
     };
   });
