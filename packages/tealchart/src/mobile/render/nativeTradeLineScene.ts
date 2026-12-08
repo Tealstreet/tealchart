@@ -200,3 +200,54 @@ export function buildNativeTradeLineScene({
   }
   return { lines };
 }
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * `next`, with every subtree equal to the one at the same place in `previous` replaced by
+ * `previous`'s own object. Worklets caches a serialized value by object identity, so an
+ * unchanged subtree costs nothing when the scene is written again (TEAL-388).
+ */
+export function shareEqualStructure<T>(previous: T, next: T): T {
+  if (Object.is(previous, next)) return previous;
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    if (previous.length !== next.length) return next.map((value, i) => shareEqualStructure(previous[i], value)) as T;
+    let same = true;
+    const shared = next.map((value, i) => {
+      const result = shareEqualStructure(previous[i], value);
+      if (result !== previous[i]) same = false;
+      return result;
+    });
+    return (same ? previous : shared) as T;
+  }
+  if (isPlainObject(previous) && isPlainObject(next)) {
+    const keys = Object.keys(next);
+    let same = keys.length === Object.keys(previous).length;
+    const shared: Record<string, unknown> = {};
+    for (const key of keys) {
+      const result = shareEqualStructure(previous[key], next[key]);
+      if (result !== previous[key] || !(key in previous)) same = false;
+      shared[key] = result;
+    }
+    return (same ? previous : shared) as T;
+  }
+  return next;
+}
+
+/** The new scene, keeping every line (and part of a line) unchanged since `previous` as it was. */
+export function shareNativeTradeLineScene(
+  previous: NativeTradeLineScene | null,
+  next: NativeTradeLineScene,
+): NativeTradeLineScene {
+  if (!previous) return next;
+  const before = new Map(previous.lines.map((line) => [line.tagId, line]));
+  let same = previous.lines.length === next.lines.length;
+  const lines = next.lines.map((line, i) => {
+    const earlier = before.get(line.tagId);
+    const shared = earlier ? shareEqualStructure(earlier, line) : line;
+    if (shared !== previous.lines[i]) same = false;
+    return shared;
+  });
+  return same ? previous : { lines };
+}
