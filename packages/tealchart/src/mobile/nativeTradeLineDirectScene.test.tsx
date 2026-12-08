@@ -142,7 +142,7 @@ async function mountWithPosition() {
   const frames: FrameRequestCallback[] = [];
   vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
   onRender.mockClear();
-  return { frames, onRender, position, rerender: () => act(() => view.rerender(chart())) };
+  return { frames, onRender, position, ref, rerender: () => act(() => view.rerender(chart())) };
 }
 
 it('writes a same-width PnL change to the scene without rendering the chart', async () => {
@@ -262,4 +262,36 @@ it('puts the committed label back when a render follows a direct write and the P
 
   expect(sceneTexts()).toContain('+$12.50');
   expect(sceneTexts()).not.toContain('+$13.75');
+});
+
+it('writes a same-width order amend directly, and a cancel drops the label', async () => {
+  const { frames, onRender, ref } = await mountWithPosition();
+  const order = await act(async () =>
+    (await ref.current!.activeChart().createOrderLine()).setPrice(60_050).setQuantity('0.40').setText('Limit'),
+  );
+  act(() => frames.shift()!(0));
+  expect(onRender).toHaveBeenCalled();
+  expect(sceneTexts()).toContain('0.40');
+  onRender.mockClear();
+
+  act(() => {
+    order.setQuantity('0.45');
+  });
+  act(() => frames.shift()!(0));
+  expect(onRender).not.toHaveBeenCalled();
+  expect(sceneTexts()).toContain('0.45');
+  expect(sceneTexts()).not.toContain('0.40');
+
+  act(() => {
+    order.remove();
+  });
+  await waitFor(
+    () => {
+      while (frames.length > 0) act(() => frames.shift()!(0));
+      expect(sceneTexts()).not.toContain('0.45');
+    },
+    { timeout: 3_000 },
+  );
+  expect(onRender).toHaveBeenCalled();
+  expect(sceneTexts()).toContain('+$12.50');
 });
