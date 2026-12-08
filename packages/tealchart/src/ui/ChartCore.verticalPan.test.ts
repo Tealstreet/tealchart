@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+
+import type { Bar, ChartMargins, UnifiedPaneLayout } from '../types';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { clearChartStoreCache } from '../state/chartState';
+import { TealchartRenderer } from '../TealchartRenderer';
+import { TIME_AXIS_HEIGHT } from '../types';
+
+function stubCanvas(): void {
+  const noop = () => {};
+  const ctx = {
+    canvas: { width: 800, height: 600 },
+    font: '',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    textAlign: 'left',
+    textBaseline: 'top',
+    globalAlpha: 1,
+    lineCap: 'butt',
+    save: noop,
+    restore: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    stroke: noop,
+    fill: noop,
+    fillRect: noop,
+    clearRect: noop,
+    strokeRect: noop,
+    fillText: noop,
+    measureText: (text: string) => ({ width: text.length * 7 }),
+    setLineDash: noop,
+    arc: noop,
+    ellipse: noop,
+    clip: noop,
+    rect: noop,
+    roundRect: noop,
+    createLinearGradient: () => ({ addColorStop: noop }),
+    getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 0]) }),
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+    transform: noop,
+    setTransform: noop,
+    scale: noop,
+    translate: noop,
+    rotate: noop,
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  HTMLCanvasElement.prototype.getContext = (() => ctx) as any;
+}
+
+function makeBars(count: number): Bar[] {
+  return Array.from({ length: count }, (_, i) => {
+    const mid = 50_000 + Math.sin(i / 4) * 400 + i * 6;
+    return { time: 1_000_000 + i * 60_000, open: mid - 20, high: mid + 60, low: mid - 70, close: mid + 25, volume: 1 };
+  });
+}
+
+describe('ChartCore vertical pan keeps the price under the pointer (TEAL-415)', () => {
+  const bars = makeBars(80);
+  const width = 800;
+  const height = 600;
+  const pointerX = 300;
+
+  // EventManager stores the frame id after requesting it, so a frame must run later, not inline.
+  let frames = new Map<number, FrameRequestCallback>();
+  let nextFrameId = 1;
+  function flushFrames(): void {
+    while (frames.size > 0) {
+      const pending = frames;
+      frames = new Map();
+      pending.forEach((cb) => cb(0));
+    }
+  }
+
+  beforeEach(() => {
+    stubCanvas();
+    frames = new Map();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+    vi.stubGlobal('devicePixelRatio', 1);
+  });
+
+  afterEach(() => {
+    clearChartStoreCache();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+  });
+
+  async function createCore(margins: Partial<ChartMargins>, layout?: UnifiedPaneLayout) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const { ChartCore } = await import('./ChartCore');
+    const core = new ChartCore({
+      container,
+      width,
+      height,
+      margins,
+      interval: '1',
+      renderOptions: { showVolume: false },
+      // A manually scaled chart: auto scale would refit the main pane's prices mid-drag.
+      isAutoScale: () => false,
+    });
+    core.setBars(bars);
+    if (layout) core.setUnifiedPaneLayout(layout);
+    core.setViewport(TealchartRenderer.calculateViewport(bars));
+    flushFrames();
+    return { core, container };
+  }
+
+  type Core = Awaited<ReturnType<typeof createCore>>['core'];
+
+  /** The value the renderer paints at `y`, in whichever pane `y` lands in. */
+  function valueAt(core: Core, y: number): number {
+    const layout = (core as unknown as { getUnifiedLayout(): UnifiedPaneLayout }).getUnifiedLayout();
+    return core.getRenderer().publicYToPaneValueWithLayout(y, core.getViewport()!, layout).value;
+  }
+
+  function drag(container: HTMLElement, from: { x: number; y: number }, steps: readonly number[]): number {
+    // The press lands on the chart's own canvas, where the pointer is.
+    const canvas = container.querySelector('canvas')!;
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: from.x, clientY: from.y }),
+    );
+    flushFrames();
+    let y = from.y;
+    for (const dy of steps) {
+      y += dy;
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: from.x, clientY: y }));
+      flushFrames();
+    }
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: from.x, clientY: y }));
+    flushFrames();
+    return y;
+  }
+
+  // 36 is the web top bar's height, which the widget passes as margins.top.
+  it.each([
+    ['without a top bar', { top: 0 }],
+    ['under the web top bar', { top: 36 }],
+  ] as const)('in the main pane %s', async (_name, margins) => {
+    const { core, container } = await createCore(margins);
+
+    for (const [startY, steps] of [
+      [250, [40, 40]],
+      [300, [-30, -90]],
+    ] as const) {
+      const priceAtPointer = valueAt(core, startY);
+      const endY = drag(container, { x: pointerX, y: startY }, steps);
+      expect(endY).not.toBe(startY);
+      expect(valueAt(core, endY), `drag from ${startY} to ${endY}`).toBeCloseTo(priceAtPointer, 6);
+    }
+
+    core.dispose();
+  });
+
+  const withIndicatorPane: UnifiedPaneLayout = {
+    panes: [
+      { id: 'main', type: 'main', heightRatio: 0.7, yMin: 0, yMax: 0, fixedRange: false },
+      { id: 'pane_1', type: 'indicator', heightRatio: 0.3, yMin: 0, yMax: 100, fixedRange: true },
+    ],
+    timeAxisHeight: TIME_AXIS_HEIGHT,
+  };
+
+  it.each([
+    ['main', 'without a top bar', { top: 0 }],
+    ['main', 'under the web top bar', { top: 36 }],
+    ['pane_1', 'without a top bar', { top: 0 }],
+    ['pane_1', 'under the web top bar', { top: 36 }],
+  ] as const)('in the %s pane with an indicator pane open %s', async (paneId, _name, margins) => {
+    const { core, container } = await createCore(margins, withIndicatorPane);
+    const pane = core
+      .getRenderer()
+      .computePanesLayout(withIndicatorPane, height)
+      .find((candidate) => candidate.id === paneId)!;
+
+    const startY = pane.top + pane.height * 0.35;
+    const valueAtPointer = valueAt(core, startY);
+    const endY = drag(container, { x: pointerX, y: startY }, [15, 15]);
+    expect(valueAt(core, endY)).toBeCloseTo(valueAtPointer, 6);
+
+    core.dispose();
+  });
+});
