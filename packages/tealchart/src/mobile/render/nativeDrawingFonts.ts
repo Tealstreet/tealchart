@@ -1,9 +1,12 @@
 import type { SkFont } from '@shopify/react-native-skia';
 import type { DrawingOutput } from '@tealstreet/tealscript';
+import type { UserDrawing } from '../../drawings/types';
 
 import { matchFont } from '@shopify/react-native-skia';
 import { Platform } from 'react-native';
 
+import { resolveUserDrawingFibLevelFont } from '../../drawings/fibLevelPaint';
+import { normalizeUserDrawingFontFamily, normalizeUserDrawingFontSize } from '../../drawings/types';
 import { drawingFont } from '../../rendering/TealScriptDrawingText';
 
 /** Prepare font host objects on JS; the painter measures and draws on UI. */
@@ -26,4 +29,19 @@ export function createNativeDrawingFonts(drawings: readonly DrawingOutput[]): Re
       for (const cell of drawing.cells) add(cell.textSize, cell.textFontFamily, cell.textFormatting);
   }
   return fonts;
+}
+
+/** The fib label font, keyed by the canvas font the shared fib painter sets. */
+export function createNativeFibLevelFonts(drawing: UserDrawing): Record<string, SkFont> {
+  const family = normalizeUserDrawingFontFamily(drawing.style.fontFamily ?? 'sans-serif');
+  return {
+    [resolveUserDrawingFibLevelFont(drawing)]: matchFont({
+      fontSize: normalizeUserDrawingFontSize(drawing.style.fontSize ?? 12),
+      ...(family === 'monospace'
+        ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }
+        : family === 'serif'
+          ? { fontFamily: Platform.OS === 'ios' ? 'Times New Roman' : 'serif' }
+          : {}),
+    }),
+  };
 }

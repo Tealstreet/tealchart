@@ -915,6 +915,7 @@ export type ResolvedUserDrawingGeometry =
     };
 
 export function timeToDrawingX(time: number, space: DrawingCoordinateSpace): number {
+  'worklet';
   const width = space.chartRight - space.chartLeft;
   const timeRange = space.viewport.endTime - space.viewport.startTime;
   if (timeRange === 0) return space.chartLeft + width / 2;
@@ -982,6 +983,7 @@ export function resolveTableFromAnchor(
 }
 
 export function priceToDrawingY(price: number, space: DrawingCoordinateSpace): number {
+  'worklet';
   const valueRange = space.pane.yMax - space.pane.yMin;
   if (valueRange === 0) return space.pane.top + space.pane.height / 2;
   return space.pane.top + ((space.pane.yMax - price) / valueRange) * space.pane.height;
@@ -995,6 +997,7 @@ export function drawingYToPrice(y: number, space: DrawingCoordinateSpace): numbe
 }
 
 export function anchorToScreenPoint(anchor: UserDrawingAnchor, space: DrawingCoordinateSpace): DrawingScreenPoint {
+  'worklet';
   return {
     x: timeToDrawingX(anchor.time, space),
     y: priceToDrawingY(anchor.price, space),
@@ -2019,6 +2022,7 @@ export const GANN_FAN_LEVELS = [
 export const GANN_BOX_LEVELS = [0, 0.125, 0.25, 1 / 3, 0.5, 2 / 3, 0.75, 0.875, 1] as const;
 
 export function formatFibRetracementRatio(ratio: number): string {
+  'worklet';
   return ratio === 0 || ratio === 0.5 || ratio === 1 ? String(ratio) : ratio.toFixed(3);
 }
 
@@ -2062,6 +2066,7 @@ export function resolveFibLevelsFromAnchors(
   space: DrawingCoordinateSpace,
   levels: readonly number[],
 ): DrawingScreenFibLevels {
+  'worklet';
   const start = anchorToScreenPoint(first, space);
   const end = anchorToScreenPoint(second, space);
   const x1 = Math.min(start.x, end.x);
@@ -2097,6 +2102,7 @@ export function resolveFibRetracementFromAnchors(
   second: UserDrawingAnchor,
   space: DrawingCoordinateSpace,
 ): DrawingScreenFibLevels {
+  'worklet';
   return resolveFibLevelsFromAnchors(first, second, space, FIB_RETRACEMENT_LEVELS);
 }
 
@@ -2105,6 +2111,7 @@ export function resolveFibExtensionFromAnchors(
   second: UserDrawingAnchor,
   space: DrawingCoordinateSpace,
 ): DrawingScreenFibLevels {
+  'worklet';
   return resolveFibLevelsFromAnchors(first, second, space, FIB_EXTENSION_LEVELS);
 }
 

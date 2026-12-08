@@ -4,13 +4,17 @@ import type { UserDrawing, UserDrawingAnchor, UserDrawingRenderEntry } from '../
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativePrimitiveClip } from './nativePrimitiveClip';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
+import type { NativeFibLevelDrawing } from './nativeUserDrawingFibLevels';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 
-import { Group, Skia, Path as SkiaPath } from '@shopify/react-native-skia';
+import { createPicture, Group, Picture, Skia, Path as SkiaPath } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
+import { resolveUserDrawingFibLevelFont } from '../../drawings/fibLevelPaint';
+import { createNativeFibLevelFonts } from './nativeDrawingFonts';
 import { sharedPriceToNativeY, sharedTimeToNativeX } from './nativeSharedViewport';
+import { isNativeFibLevelDrawing, paintNativeFibLevelDrawing } from './nativeUserDrawingFibLevels';
 
 interface NativeDrawingPoint {
   x: number;
@@ -371,6 +375,40 @@ function AnimatedNativeUserDrawingImpl({
 const AnimatedNativeUserDrawing = React.memo(AnimatedNativeUserDrawingImpl);
 AnimatedNativeUserDrawing.displayName = 'AnimatedNativeUserDrawing';
 
+/** Fib levels and labels come from the web painter, projected on the UI thread from the live viewport. */
+export function AnimatedNativeFibLevelDrawingImpl({
+  drawing,
+  frame,
+  opacity,
+  selected,
+  sharedViewport,
+}: {
+  drawing: NativeFibLevelDrawing;
+  frame: NativeChartFrame;
+  opacity: number;
+  selected: boolean;
+  sharedViewport: NativeViewportSharedValues;
+}) {
+  const font = useMemo(() => resolveUserDrawingFibLevelFont(drawing), [drawing]);
+  const fonts = useMemo(() => createNativeFibLevelFonts(drawing), [drawing]);
+  const picture = useDerivedValue(() =>
+    createPicture((canvas) => paintNativeFibLevelDrawing(canvas, drawing, frame, sharedViewport, fonts, font)),
+  );
+  const handlePath = useDerivedValue(() => createNativeUserDrawingHandlePath(drawing, frame, sharedViewport));
+
+  return (
+    <>
+      <Group opacity={opacity}>
+        <Picture picture={picture} />
+      </Group>
+      {selected && <SkiaPath path={handlePath} color={NATIVE_SELECTION_COLOR} style="fill" opacity={opacity} />}
+    </>
+  );
+}
+
+export const AnimatedNativeFibLevelDrawing = React.memo(AnimatedNativeFibLevelDrawingImpl);
+AnimatedNativeFibLevelDrawing.displayName = 'AnimatedNativeFibLevelDrawing';
+
 export function AnimatedNativeDraftAnchorsImpl({
   anchors,
   color,
@@ -407,16 +445,29 @@ export function NativeUserDrawingLayerImpl({
 }) {
   return (
     <Group clip={plotPrimitiveClip}>
-      {entries.map((entry) => (
-        <AnimatedNativeUserDrawing
-          key={`${entry.phase}-${entry.drawing.id}`}
-          drawing={entry.drawing}
-          frame={frame}
-          opacity={entry.phase === 'draft' ? NATIVE_DRAFT_OPACITY : 1}
-          selected={entry.selected}
-          sharedViewport={sharedViewport}
-        />
-      ))}
+      {entries.map((entry) => {
+        const key = `${entry.phase}-${entry.drawing.id}`;
+        const opacity = entry.phase === 'draft' ? NATIVE_DRAFT_OPACITY : 1;
+        return isNativeFibLevelDrawing(entry.drawing) ? (
+          <AnimatedNativeFibLevelDrawing
+            key={key}
+            drawing={entry.drawing}
+            frame={frame}
+            opacity={opacity}
+            selected={entry.selected}
+            sharedViewport={sharedViewport}
+          />
+        ) : (
+          <AnimatedNativeUserDrawing
+            key={key}
+            drawing={entry.drawing}
+            frame={frame}
+            opacity={opacity}
+            selected={entry.selected}
+            sharedViewport={sharedViewport}
+          />
+        );
+      })}
       {draftAnchors.length > 0 && (
         <AnimatedNativeDraftAnchors
           anchors={draftAnchors}
