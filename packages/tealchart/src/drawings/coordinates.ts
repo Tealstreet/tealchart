@@ -2121,6 +2121,7 @@ export function resolveTrendBasedFibExtensionFromAnchors(
   retrace: UserDrawingAnchor,
   space: DrawingCoordinateSpace,
 ): DrawingScreenFibLevels {
+  'worklet';
   const first = anchorToScreenPoint(trendStart, space);
   const second = anchorToScreenPoint(trendEnd, space);
   const third = anchorToScreenPoint(retrace, space);

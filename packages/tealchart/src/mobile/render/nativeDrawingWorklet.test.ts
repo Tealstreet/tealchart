@@ -391,4 +391,46 @@ describe('all drawing families in the serialized native painter', () => {
       '2.618 261.80',
     ]);
   });
+  it('projects and paints a trend-based fib extension from its retrace in the UI function body', () => {
+    const fib = loadWorklets(resolve('src/mobile/render/nativeUserDrawingFibLevels.ts'));
+    const drawPath = vi.fn();
+    const drawText = vi.fn();
+    const canvas = { drawPath, drawText } as unknown as SkCanvas;
+    const paint = onUI(fib.paintNativeFibLevelDrawing) as (...args: unknown[]) => void;
+    paint(
+      canvas,
+      {
+        kind: 'trendBasedFibExtension',
+        points: [
+          { time: 0, price: 0 },
+          { time: 50, price: 40 },
+          { time: 100, price: 20 },
+        ],
+        style: { lineColor: '#ff0000', lineWidth: 1, lineStyle: 'solid' },
+      },
+      { contentLeft: 0, contentWidth: 200, mainPane: { id: 'main', top: 0, bottom: 100, height: 100 } },
+      { startTime: { value: 0 }, endTime: { value: 100 }, priceMin: { value: 0 }, priceMax: { value: 200 } },
+      { '12px sans-serif': Skia.Font(null, 12) },
+      '12px sans-serif',
+    );
+    const ratios = [0, 0.382, 0.618, 1, 1.272, 1.414, 1.618, 2, 2.618];
+    expect(drawPath).toHaveBeenCalledTimes(ratios.length);
+    ratios.forEach((ratio, index) => {
+      const path = drawPath.mock.calls[index]![0];
+      expect(path.moveTo.mock.calls[0][0]).toBe(0);
+      expect(path.moveTo.mock.calls[0][1]).toBeCloseTo(100 - (20 + ratio * 40) / 2, 9);
+      expect(path.lineTo.mock.calls[0][0]).toBe(200);
+    });
+    expect(drawText.mock.calls.map((call) => call[0])).toEqual([
+      '0 20.00',
+      '0.382 35.28',
+      '0.618 44.72',
+      '1 60.00',
+      '1.272 70.88',
+      '1.414 76.56',
+      '1.618 84.72',
+      '2.000 100.00',
+      '2.618 124.72',
+    ]);
+  });
 });

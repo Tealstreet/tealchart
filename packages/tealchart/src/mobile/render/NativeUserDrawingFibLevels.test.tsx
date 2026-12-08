@@ -1,5 +1,5 @@
-import type { ReactElement, ReactNode } from 'react';
 import type { SkCanvas } from '@shopify/react-native-skia';
+import type { ReactElement, ReactNode } from 'react';
 import type { UserDrawing, UserDrawingAnchor } from '../../drawings';
 import type { NativeFibLevelDrawing } from './nativeUserDrawingFibLevels';
 
@@ -12,13 +12,13 @@ import {
   FIB_RETRACEMENT_LEVELS,
   formatFibRetracementRatio,
 } from '../../drawings';
+import { createNativeChartFrameFromPanes } from './nativeChartFrame';
+import { sharedPriceToNativeY, sharedTimeToNativeX } from './nativeSharedViewport';
 import {
   AnimatedNativeFibLevelDrawing,
   AnimatedNativeFibLevelDrawingImpl,
   NativeUserDrawingLayerImpl,
 } from './NativeUserDrawingLayer';
-import { createNativeChartFrameFromPanes } from './nativeChartFrame';
-import { sharedPriceToNativeY, sharedTimeToNativeX } from './nativeSharedViewport';
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>();
@@ -50,22 +50,25 @@ type SharedViewport = ReturnType<typeof createSharedViewport>;
 
 const firstAnchor: UserDrawingAnchor = { time: 20, price: 63000 };
 const secondAnchor: UserDrawingAnchor = { time: 60, price: 65000 };
+// The trend-based extension's retrace: its levels project the first leg from here, out to this time.
+const retraceAnchor: UserDrawingAnchor = { time: 80, price: 64000 };
 
 function createFibDrawing(
   kind: NativeFibLevelDrawing['kind'],
   style: Partial<UserDrawing['style']> = {},
 ): NativeFibLevelDrawing {
-  return {
+  const base = {
     id: kind,
-    kind,
     paneId: 'main',
     visible: true,
     locked: false,
     createdAt: 1,
     updatedAt: 1,
     style: { ...DEFAULT_USER_DRAWING_STYLE, ...style },
-    points: [firstAnchor, secondAnchor],
   };
+  return kind === 'trendBasedFibExtension'
+    ? { ...base, kind, points: [firstAnchor, secondAnchor, retraceAnchor] }
+    : { ...base, kind, points: [firstAnchor, secondAnchor] };
 }
 
 interface PaintedLine {
@@ -122,11 +125,9 @@ function mountFibDrawing(drawing: NativeFibLevelDrawing, sharedViewport: SharedV
           });
         },
       ),
-      drawText: vi.fn(
-        (text: string, x: number, y: number, paint: { setColor: { mock: { lastCall?: unknown[] } } }) => {
-          texts.push({ text, x, y, color: paint.setColor.mock.lastCall?.[0] });
-        },
-      ),
+      drawText: vi.fn((text: string, x: number, y: number, paint: { setColor: { mock: { lastCall?: unknown[] } } }) => {
+        texts.push({ text, x, y, color: paint.setColor.mock.lastCall?.[0] });
+      }),
     } as unknown as SkCanvas;
     vi.mocked(createPicture).mockImplementationOnce((paint) => {
       paint?.(canvas);
@@ -138,13 +139,20 @@ function mountFibDrawing(drawing: NativeFibLevelDrawing, sharedViewport: SharedV
 }
 
 /** What each level must be, read off the candle projection rather than the drawing code. */
-function expectedLevels(levels: readonly number[], sharedViewport: SharedViewport) {
+function expectedLevels(
+  kind: NativeFibLevelDrawing['kind'],
+  levels: readonly number[],
+  sharedViewport: SharedViewport,
+) {
+  // A trend-based extension spans its first and third anchors and projects the first leg from the retrace.
+  const endAnchor = kind === 'trendBasedFibExtension' ? retraceAnchor : secondAnchor;
+  const basePrice = kind === 'trendBasedFibExtension' ? retraceAnchor.price : firstAnchor.price;
   const firstX = sharedTimeToNativeX(firstAnchor.time, sharedViewport, frame);
-  const secondX = sharedTimeToNativeX(secondAnchor.time, sharedViewport, frame);
-  const left = Math.min(firstX, secondX);
-  const right = Math.max(firstX, secondX);
+  const endX = sharedTimeToNativeX(endAnchor.time, sharedViewport, frame);
+  const left = Math.min(firstX, endX);
+  const right = Math.max(firstX, endX);
   return levels.map((ratio) => {
-    const price = firstAnchor.price + (secondAnchor.price - firstAnchor.price) * ratio;
+    const price = basePrice + (secondAnchor.price - firstAnchor.price) * ratio;
     const y = sharedPriceToNativeY(price, sharedViewport, frame);
     return { left, right, price, ratio, y };
   });
@@ -152,11 +160,12 @@ function expectedLevels(levels: readonly number[], sharedViewport: SharedViewpor
 
 function expectLevelsAnchored(
   paint: ReturnType<typeof mountFibDrawing>,
+  kind: NativeFibLevelDrawing['kind'],
   levels: readonly number[],
   sharedViewport: SharedViewport,
 ) {
   const { lines, texts } = paint();
-  const expected = expectedLevels(levels, sharedViewport);
+  const expected = expectedLevels(kind, levels, sharedViewport);
   expect(lines).toHaveLength(expected.length);
   expect(texts).toHaveLength(expected.length);
   expected.forEach((level, index) => {
@@ -174,6 +183,7 @@ function expectLevelsAnchored(
 const FIB_CASES = [
   { kind: 'fibRetracement', levels: FIB_RETRACEMENT_LEVELS },
   { kind: 'fibExtension', levels: FIB_EXTENSION_LEVELS },
+  { kind: 'trendBasedFibExtension', levels: FIB_EXTENSION_LEVELS },
 ] as const;
 
 describe('native fib level drawings', () => {
@@ -181,36 +191,37 @@ describe('native fib level drawings', () => {
     const sharedViewport = createSharedViewport();
     const paint = mountFibDrawing(createFibDrawing(kind), sharedViewport);
 
-    const initial = expectLevelsAnchored(paint, levels, sharedViewport);
-    // The 0 and 1 levels sit on the two anchors.
-    expect(initial[0]!.price).toBe(firstAnchor.price);
-    expect(initial[levels.indexOf(1)]!.price).toBe(secondAnchor.price);
+    const initial = expectLevelsAnchored(paint, kind, levels, sharedViewport);
+    // The 0 level sits on the first anchor (the retrace, for a trend-based extension) and 1 one full leg on.
+    const basePrice = kind === 'trendBasedFibExtension' ? retraceAnchor.price : firstAnchor.price;
+    expect(initial[0]!.price).toBe(basePrice);
+    expect(initial[levels.indexOf(1)]!.price).toBe(basePrice + secondAnchor.price - firstAnchor.price);
 
     // Time zoom in, then out: x follows the anchors' times, y does not move.
     sharedViewport.startTime.value = 30;
     sharedViewport.endTime.value = 50;
-    const zoomedIn = expectLevelsAnchored(paint, levels, sharedViewport);
+    const zoomedIn = expectLevelsAnchored(paint, kind, levels, sharedViewport);
     expect(zoomedIn[0]!.right - zoomedIn[0]!.left).toBeGreaterThan(initial[0]!.right - initial[0]!.left);
     expect(zoomedIn.map((level) => level.y)).toEqual(initial.map((level) => level.y));
 
     sharedViewport.startTime.value = -200;
     sharedViewport.endTime.value = 300;
-    expectLevelsAnchored(paint, levels, sharedViewport);
+    expectLevelsAnchored(paint, kind, levels, sharedViewport);
 
     // Pan.
     sharedViewport.startTime.value = 40;
     sharedViewport.endTime.value = 140;
-    expectLevelsAnchored(paint, levels, sharedViewport);
+    expectLevelsAnchored(paint, kind, levels, sharedViewport);
 
     // Price scale: compress, then stretch. Every level must stay on its own price.
     sharedViewport.priceMin.value = 58000;
     sharedViewport.priceMax.value = 70000;
-    const compressed = expectLevelsAnchored(paint, levels, sharedViewport);
+    const compressed = expectLevelsAnchored(paint, kind, levels, sharedViewport);
     expect(compressed[1]!.y).not.toBeCloseTo(initial[1]!.y, 1);
 
     sharedViewport.priceMin.value = 63800;
     sharedViewport.priceMax.value = 64200;
-    expectLevelsAnchored(paint, levels, sharedViewport);
+    expectLevelsAnchored(paint, kind, levels, sharedViewport);
   });
 
   it('paints levels in the line colour and style and labels in the text colour, as web does', () => {
@@ -238,14 +249,19 @@ describe('native fib level drawings', () => {
     expect(hiddenLabels.texts).toHaveLength(0);
   });
 
-  it('routes both fib kinds through the fib painter in the drawing layer', () => {
-    const drawings = [createFibDrawing('fibRetracement'), createFibDrawing('fibExtension')];
+  it('routes every fib level kind through the fib painter in the drawing layer', () => {
+    const drawings = FIB_CASES.map(({ kind }) => createFibDrawing(kind));
     const layer = NativeUserDrawingLayerImpl({
       draftAnchors: [],
       entries: drawings.map((drawing) => ({ drawing, phase: 'committed' as const, selected: false })),
       frame,
       plotPrimitiveClip: {
-        value: { x: frame.contentLeft, y: frame.mainPane.top, width: frame.contentWidth, height: frame.mainPane.height },
+        value: {
+          x: frame.contentLeft,
+          y: frame.mainPane.top,
+          width: frame.contentWidth,
+          height: frame.mainPane.height,
+        },
       } as never,
       sharedViewport: createSharedViewport() as never,
     }) as ReactElement<{ children?: ReactNode }>;
@@ -256,6 +272,7 @@ describe('native fib level drawings', () => {
     expect(fibChildren.map((child) => (child.props as { drawing: UserDrawing }).drawing.kind)).toEqual([
       'fibRetracement',
       'fibExtension',
+      'trendBasedFibExtension',
     ]);
   });
 });
