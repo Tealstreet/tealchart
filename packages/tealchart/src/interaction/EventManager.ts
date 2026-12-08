@@ -1871,7 +1871,8 @@ export class EventManager {
     // Calculate price per pixel using the actual pane height (not full chart height)
     const { yMin: startYMin, yMax: startYMax } = this.state.dragStartPaneYRange;
     const priceRange = startYMax - startYMin;
-    const paneHeight = this.state.dragStartPaneHeight || dims.height - dims.timeAxisHeight - dims.topMargin;
+    // Panes are laid out from y=0, under the transparent top bar, so topMargin is not subtracted.
+    const paneHeight = this.state.dragStartPaneHeight || dims.height - dims.timeAxisHeight;
     const pricePerPixel = priceRange / paneHeight;
 
     // Pan by price delta (vertical) - inverted because Y increases downward
