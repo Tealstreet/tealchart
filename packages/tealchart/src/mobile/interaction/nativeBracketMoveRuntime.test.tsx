@@ -42,7 +42,7 @@ function fixture() {
     activePositionIsLong: value(true),
     activePartialPercent: value(100),
     activePartialEnabled: value(false),
-    activeLadderDirection: value(1),
+    activeScaleStep: value(55),
     activeColor: value(''),
     activeLineColor: value(''),
     startPrice: value(110),

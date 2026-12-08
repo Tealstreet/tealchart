@@ -34,6 +34,8 @@ import { useMemo } from 'react';
 
 import { useSharedValue } from 'react-native-reanimated';
 
+import { PARTIAL_BRACKET_MARKER_INTERVAL } from '../../interaction/partialBrackets';
+
 export interface NativeSkiaInteractionRuntime {
   bracketDragActive: ReturnType<typeof useSharedValue<boolean>>;
   paneDividerBands: SharedValue<NativePaneDividerBand[]>;
@@ -126,7 +128,7 @@ export function useNativeSkiaInteractionRuntime({
   const activeBracketDragPartialEnabled = useSharedValue(false);
   const activeBracketDragColor = useSharedValue('');
   const activeBracketDragLineColor = useSharedValue('');
-  const activeBracketDragLadderDirection = useSharedValue(1);
+  const activeBracketDragScaleStep = useSharedValue(PARTIAL_BRACKET_MARKER_INTERVAL);
   const panActive = useSharedValue(false);
   const pinchActive = useSharedValue(false);
   const priceScaleActive = useSharedValue(false);
@@ -227,14 +229,14 @@ export function useNativeSkiaInteractionRuntime({
       activePositionIsLong: activeBracketDragPositionIsLong,
       activePartialPercent: activeBracketDragPartialPercent,
       activePartialEnabled: activeBracketDragPartialEnabled,
-      activeLadderDirection: activeBracketDragLadderDirection,
+      activeScaleStep: activeBracketDragScaleStep,
       activeColor: activeBracketDragColor,
       activeLineColor: activeBracketDragLineColor,
     }),
     [
       activeBracketDragColor,
       activeBracketDragLineColor,
-      activeBracketDragLadderDirection,
+      activeBracketDragScaleStep,
       activeBracketDragCurrentX,
       activeBracketDragStartY,
       activeBracketDragCurrentY,

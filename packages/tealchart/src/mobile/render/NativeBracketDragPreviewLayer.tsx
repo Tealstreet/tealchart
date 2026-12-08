@@ -1,4 +1,5 @@
 import type { SharedValue } from 'react-native-reanimated';
+import type { PartialBracketScaleMarker } from '../../interaction/partialBrackets';
 import type { NativeBracketDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
@@ -8,7 +9,7 @@ import { DashPathEffect, Group, RoundedRect, Skia, Line as SkiaLine } from '@sho
 import { useDerivedValue } from 'react-native-reanimated';
 
 import { DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR } from '../../constants';
-import { PARTIAL_BRACKET_PERCENTS, resolvePartialBracketMarkers } from '../../interaction/partialBrackets';
+import { partialBracketScalePercents, resolvePartialBracketScaleMarkers } from '../../interaction/partialBrackets';
 import { resolveNativePartialBracketZone } from '../interaction/nativePartialBracketZone';
 import { getNativeDarkLabelBackgroundColor, NATIVE_PRICE_AXIS_TAG_TEXT_COLOR } from '../utils/nativeColor';
 import { NATIVE_PRICE_AXIS_TAG_MIN_WIDTH, NATIVE_PRICE_AXIS_TAG_PADDING_X } from '../utils/nativePriceAxisLane';
@@ -24,14 +25,22 @@ import { measureNativeSkiaAxisCharacterWidth, NativeAnimatedSkiaText } from './n
 
 const PARTIAL_MARKER_HEIGHT = 18;
 const PARTIAL_MARKER_PADDING_X = 6;
-const PARTIAL_MARKER_MIN_GAP = 8;
 const PARTIAL_MAIN_LABEL_HEIGHT = 22;
-// Roughly a fingertip. The markers and the summary pill are read *while* the
-// finger is down, so they have to clear it rather than merely not overlap the
-// drag zone - the old 5px put them directly under the thumb.
-const PARTIAL_THUMB_CLEARANCE = 44;
+// The selected chip is drawn this much larger, filled with the bracket colour,
+// while the rest dim, so the choice reads at a glance under a moving finger.
+export const NATIVE_PARTIAL_ACTIVE_MARKER_SCALE = 1.3;
+export const NATIVE_PARTIAL_INACTIVE_MARKER_OPACITY = 0.45;
+// Roughly a fingertip above the touch point, and the thumb's half width at it.
+// The thumb covers everything below the touch, so the chips and the pill sit
+// above it, and anything forced level with or below it moves sideways clear.
+export const NATIVE_PARTIAL_THUMB_CLEARANCE = 44;
+export const NATIVE_PARTIAL_THUMB_HALF_WIDTH = 30;
 const PARTIAL_SURFACE_GAP = 6;
-export const NATIVE_BRACKET_PARTIAL_MARKER_TEXTS = PARTIAL_BRACKET_PERCENTS.map((percent) => `${percent}%`);
+const PARTIAL_PANE_EDGE = 2;
+export const NATIVE_BRACKET_PARTIAL_SCALE_PERCENTS = partialBracketScalePercents();
+export const NATIVE_BRACKET_PARTIAL_MARKER_TEXTS = NATIVE_BRACKET_PARTIAL_SCALE_PERCENTS.map(
+  (percent) => `${percent}%`,
+);
 
 function clampWorklet(value: number, min: number, max: number): number {
   'worklet';
@@ -76,63 +85,123 @@ export function formatNativeBracketPartialPreviewLabel({
   return `${pnlSign}$${formatNativeSignedFixed(pnl, 2)} | ${typeLabel} | ${percentText}`;
 }
 
+export interface NativePartialScaleLayout {
+  /** Left to right, smallest first, at their final drawn centres. */
+  markers: PartialBracketScaleMarker[];
+  /** Top of the scale row at its normal chip height; the selected chip grows
+   *  around the row's centre line. */
+  markerTop: number;
+  labelTop: number;
+  labelX: number;
+}
+
 /**
- * Where the marker rail and the summary pill sit relative to the finger.
+ * Where the scale row and the summary pill sit relative to the finger.
  *
- * Resolved as a pair rather than independently: each one alone would happily
- * fall back to the same side as the other near a pane edge and land on top of
- * it. The pill takes the far side by default and stacks behind the markers when
- * both are forced to share.
+ * Both stack above the touch point, the selected chip nearest it, because the
+ * thumb covers everything below. The old placement put the chips below the
+ * finger whenever the drag went down, straight under the thumb.
  *
- * The final clamp can pull a surface back inside the clearance on a short pane.
- * That is deliberate - off-screen is worse than close to the thumb.
+ * Near the pane top there is not room for both: the row keeps the space above
+ * and the pill drops below the finger, moved sideways off the thumb. With no
+ * room even for the row it is pinned to the top and slid along so the selected
+ * chip lands beside the finger instead of under it. Anything still level with
+ * or below the touch point clears the thumb's width.
  */
-export function resolveNativePartialSurfaceTops({
-  draggingDown,
+export function resolveNativePartialScaleLayout({
+  boundsLeft,
+  boundsRight,
+  characterWidth,
+  dragStartX,
+  fingerX,
   fingerY,
-  labelHeight,
-  markerHeight,
+  labelWidth,
   paneBottom,
   paneTop,
+  scaleStep,
+  zoneLeft,
+  zoneRight,
 }: {
-  draggingDown: boolean;
+  boundsLeft: number;
+  boundsRight: number;
+  characterWidth: number;
+  dragStartX: number;
+  fingerX: number;
   fingerY: number;
-  labelHeight: number;
-  markerHeight: number;
+  labelWidth: number;
   paneBottom: number;
   paneTop: number;
-}): { labelTop: number; markerTop: number } {
+  scaleStep: number;
+  zoneLeft: number;
+  zoneRight: number;
+}): NativePartialScaleLayout {
   'worklet';
-  const fitsBelow = (top: number, height: number) => top + height <= paneBottom - 2;
-  const fitsAbove = (top: number) => top >= paneTop + 2;
+  const markers = resolvePartialBracketScaleMarkers({
+    dragStartX,
+    currentX: fingerX,
+    zoneLeft,
+    zoneRight,
+    characterWidth,
+    paddingX: PARTIAL_MARKER_PADDING_X,
+    scaleStep,
+  });
+  const top = paneTop + PARTIAL_PANE_EDGE;
+  const bottom = paneBottom - PARTIAL_PANE_EDGE;
+  const thumbTop = fingerY - NATIVE_PARTIAL_THUMB_CLEARANCE;
+  const activeHeight = PARTIAL_MARKER_HEIGHT * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE;
+  const labelHeight = PARTIAL_MAIN_LABEL_HEIGHT;
 
-  const markerBelow = fingerY + PARTIAL_THUMB_CLEARANCE;
-  const markerAbove = fingerY - PARTIAL_THUMB_CLEARANCE - markerHeight;
-  const markersGoBelow = draggingDown
-    ? fitsBelow(markerBelow, markerHeight) || !fitsAbove(markerAbove)
-    : !fitsAbove(markerAbove) && fitsBelow(markerBelow, markerHeight);
-  const markerRaw = markersGoBelow ? markerBelow : markerAbove;
+  let rowTop = thumbTop - activeHeight;
+  let labelTop = rowTop - PARTIAL_SURFACE_GAP - labelHeight;
+  if (labelTop < top) {
+    if (rowTop < top) rowTop = top;
+    const below = Math.max(fingerY + NATIVE_PARTIAL_THUMB_CLEARANCE, rowTop + activeHeight + PARTIAL_SURFACE_GAP);
+    labelTop = below + labelHeight <= bottom ? below : rowTop + activeHeight + PARTIAL_SURFACE_GAP;
+    // A pane too short for both still never draws them on top of each other.
+    const overflow = labelTop + labelHeight - bottom;
+    if (overflow > 0) {
+      labelTop -= overflow;
+      rowTop -= overflow;
+    }
+  }
 
-  // Opposite side from the markers where it fits, otherwise stacked beyond
-  // them. Both stay unclamped here on purpose: stacking off a clamped marker
-  // and then clamping again collapses the two onto the same edge.
-  const labelFar = markersGoBelow ? fingerY - PARTIAL_THUMB_CLEARANCE - labelHeight : fingerY + PARTIAL_THUMB_CLEARANCE;
-  const labelFarFits = markersGoBelow ? fitsAbove(labelFar) : fitsBelow(labelFar, labelHeight);
-  const labelRaw = labelFarFits
-    ? labelFar
-    : markersGoBelow
-      ? markerRaw + markerHeight + PARTIAL_SURFACE_GAP
-      : markerRaw - PARTIAL_SURFACE_GAP - labelHeight;
+  // Slide the row only while it shares height with the thumb.
+  if (rowTop + activeHeight > thumbTop) {
+    let active = markers[0];
+    for (const marker of markers) if (marker.isActive) active = marker;
+    const half = (active.width * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE) / 2;
+    const reach = NATIVE_PARTIAL_THUMB_HALF_WIDTH + half;
+    if (Math.abs(active.centerX - fingerX) < reach) {
+      const toLeft = fingerX - reach - active.centerX;
+      const toRight = fingerX + reach - active.centerX;
+      const leftFits = active.centerX + toLeft - half >= boundsLeft;
+      const rightFits = active.centerX + toRight + half <= boundsRight;
+      const shift =
+        leftFits && (!rightFits || -toLeft <= toRight)
+          ? toLeft
+          : rightFits
+            ? toRight
+            : -toLeft <= toRight
+              ? toLeft
+              : toRight;
+      for (const marker of markers) marker.centerX += shift;
+    }
+  }
 
-  // Shift the pair as one so their separation survives. Clamping them
-  // independently is what let them land on top of each other near an edge.
-  const unionTop = Math.min(markerRaw, labelRaw);
-  const unionBottom = Math.max(markerRaw + markerHeight, labelRaw + labelHeight);
-  let shift = 0;
-  if (unionBottom > paneBottom - 2) shift = paneBottom - 2 - unionBottom;
-  if (unionTop + shift < paneTop + 2) shift = paneTop + 2 - unionTop;
+  let labelX = clampWorklet(fingerX - labelWidth / 2, zoneLeft, Math.max(zoneLeft, zoneRight - labelWidth));
+  if (labelTop + labelHeight > thumbTop) {
+    const leftX = fingerX - NATIVE_PARTIAL_THUMB_HALF_WIDTH - labelWidth;
+    const rightX = fingerX + NATIVE_PARTIAL_THUMB_HALF_WIDTH;
+    if (leftX >= boundsLeft) labelX = leftX;
+    else if (rightX + labelWidth <= boundsRight) labelX = rightX;
+  }
 
-  return { labelTop: labelRaw + shift, markerTop: markerRaw + shift };
+  return {
+    markers,
+    markerTop: rowTop + (activeHeight - PARTIAL_MARKER_HEIGHT) / 2,
+    labelTop,
+    labelX,
+  };
 }
 
 function isNativeBracketPreviewYVisible(value: number, frame: NativeChartFrame): boolean {
@@ -144,61 +213,59 @@ export function NativePartialMarker({
   activeColor,
   axisCharacterWidth,
   dragState,
+  layout,
   markerIndex,
-  markerBaselineY,
-  markerTop,
-  zoneLeft,
-  zoneRight,
   axisFont,
 }: {
   activeColor: SharedValue<string>;
   axisCharacterWidth: number;
   dragState: NativeBracketDragSharedValues;
+  layout: SharedValue<NativePartialScaleLayout>;
   markerIndex: number;
-  markerBaselineY: SharedValue<number>;
-  markerTop: SharedValue<number>;
-  zoneLeft: SharedValue<number>;
-  zoneRight: SharedValue<number>;
   axisFont: ReturnType<typeof Skia.Font>;
 }) {
-  const text = `${PARTIAL_BRACKET_PERCENTS[markerIndex]}%`;
+  const text = NATIVE_BRACKET_PARTIAL_MARKER_TEXTS[markerIndex];
   const inactiveMarkerFill = getNativeDarkLabelBackgroundColor();
   const markerWidth = Math.ceil(text.length * axisCharacterWidth) + PARTIAL_MARKER_PADDING_X * 2;
-  // One shared resolver decides where every marker sits, which arm is drawn,
-  // and which of them dim - so the ladder cannot drift from web's.
-  const resolved = useDerivedValue(
-    () =>
-      resolvePartialBracketMarkers({
-        dragStartX: dragState.activeDragStartX.value,
-        currentX: dragState.activeDragCurrentX.value,
-        zoneLeft: zoneLeft.value,
-        zoneRight: zoneRight.value,
-        characterWidth: axisCharacterWidth,
-        paddingX: PARTIAL_MARKER_PADDING_X,
-        minGap: PARTIAL_MARKER_MIN_GAP,
-        ladderDirection: dragState.activeLadderDirection.value,
-      })[markerIndex],
-  );
-  const markerX = useDerivedValue(() => resolved.value.centerX - resolved.value.width / 2);
+  const markerCenterX = useDerivedValue(() => layout.value.markers[markerIndex].centerX);
+  const markerTop = useDerivedValue(() => layout.value.markerTop);
+  const markerX = useDerivedValue(() => markerCenterX.value - markerWidth / 2);
   const markerTextX = useDerivedValue(() => markerX.value + PARTIAL_MARKER_PADDING_X);
-  const isActive = useDerivedValue(() => dragState.activePartialEnabled.value && resolved.value.isActive);
-  const markerBorderColor = useDerivedValue(() => (isActive.value ? activeColor.value : 'rgba(160, 166, 176, 0.45)'));
+  const markerBaselineY = useDerivedValue(() => markerTop.value + 13);
+  const isActive = useDerivedValue(
+    () => dragState.activePartialEnabled.value && layout.value.markers[markerIndex].isActive,
+  );
+  // Solid bracket colour with dark text, the drag's own axis tag styling, so
+  // the selected chip and the price it applies to read as one thing.
   const markerFill = useDerivedValue(() => (isActive.value ? activeColor.value : inactiveMarkerFill));
+  const markerBorderColor = useDerivedValue(() => (isActive.value ? activeColor.value : 'rgba(160, 166, 176, 0.45)'));
+  const markerTextColor = useDerivedValue<string>(() =>
+    isActive.value ? DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR : NATIVE_PRICE_AXIS_TAG_TEXT_COLOR,
+  );
+  const markerTransform = useDerivedValue(() => {
+    const scale = isActive.value ? NATIVE_PARTIAL_ACTIVE_MARKER_SCALE : 1;
+    const centerY = markerTop.value + PARTIAL_MARKER_HEIGHT / 2;
+    return [
+      { translateX: markerCenterX.value },
+      { translateY: centerY },
+      { scale },
+      { translateX: -markerCenterX.value },
+      { translateY: -centerY },
+    ];
+  });
   const markerOpacity = useDerivedValue(() => {
     if (!dragState.activeObjectId.value || !dragState.activePartialEnabled.value) return 0;
-    // Crowded markers dim rather than disappearing, so the ladder stops
-    // blinking out and back under the finger.
-    return (isActive.value ? 0.94 : 0.74) * resolved.value.opacity;
+    return isActive.value ? 1 : NATIVE_PARTIAL_INACTIVE_MARKER_OPACITY;
   });
 
   return (
-    <Group opacity={markerOpacity}>
+    <Group opacity={markerOpacity} transform={markerTransform}>
       <RoundedRect
         x={markerX}
         y={markerTop}
         width={markerWidth}
         height={PARTIAL_MARKER_HEIGHT}
-        r={3}
+        r={4}
         color={markerFill}
       />
       <RoundedRect
@@ -206,52 +273,30 @@ export function NativePartialMarker({
         y={markerTop}
         width={markerWidth}
         height={PARTIAL_MARKER_HEIGHT}
-        r={3}
+        r={4}
         color={markerBorderColor}
         style="stroke"
         strokeWidth={1}
       />
-      <NativeAnimatedSkiaText
-        x={markerTextX}
-        y={markerBaselineY}
-        text={text}
-        font={axisFont}
-        color={NATIVE_PRICE_AXIS_TAG_TEXT_COLOR}
-      />
+      <NativeAnimatedSkiaText x={markerTextX} y={markerBaselineY} text={text} font={axisFont} color={markerTextColor} />
     </Group>
   );
 }
 
 export function NativePartialBoundaryLine({
-  dragState,
+  layout,
   markerIndex,
   zoneBottom,
-  zoneLeft,
-  zoneRight,
   zoneTop,
 }: {
-  dragState: NativeBracketDragSharedValues;
+  layout: SharedValue<NativePartialScaleLayout>;
   markerIndex: number;
   zoneBottom: SharedValue<number>;
-  zoneLeft: SharedValue<number>;
-  zoneRight: SharedValue<number>;
   zoneTop: SharedValue<number>;
 }) {
-  // Same ladder as the markers, so a boundary line cannot sit anywhere its
-  // marker does not.
-  const markerX = useDerivedValue(
-    () =>
-      resolvePartialBracketMarkers({
-        dragStartX: dragState.activeDragStartX.value,
-        currentX: dragState.activeDragCurrentX.value,
-        zoneLeft: zoneLeft.value,
-        zoneRight: zoneRight.value,
-        characterWidth: 0,
-        paddingX: 0,
-        minGap: 0,
-        ladderDirection: dragState.activeLadderDirection.value,
-      })[markerIndex].centerX,
-  );
+  // Same layout as the chips, so a boundary line cannot sit anywhere its chip
+  // does not.
+  const markerX = useDerivedValue(() => layout.value.markers[markerIndex].centerX);
   const markerLineStart = useDerivedValue(() => ({ x: markerX.value, y: zoneTop.value }));
   const markerLineEnd = useDerivedValue(() => ({ x: markerX.value, y: zoneBottom.value }));
 
@@ -349,39 +394,10 @@ export function AnimatedBracketDragPreview({
   const zoneLeft = useDerivedValue(() => partialZone.value.zoneLeft);
   const zoneRight = useDerivedValue(() => partialZone.value.zoneRight);
   const zoneWidth = useDerivedValue(() => Math.max(1, zoneRight.value - zoneLeft.value));
-  // The drawn zone is the arm the ladder is pinned to for this drag, matching
-  // the one-sided marker ladder above it. zoneLeft/zoneRight stay two-sided
-  // because they are also the bounds the ladder is clamped inside.
-  const armLeft = useDerivedValue(() =>
-    dragState.activeLadderDirection.value < 0
-      ? zoneLeft.value
-      : clampWorklet(dragState.activeDragStartX.value, zoneLeft.value, zoneRight.value),
-  );
-  const armRight = useDerivedValue(() =>
-    dragState.activeLadderDirection.value < 0
-      ? clampWorklet(dragState.activeDragStartX.value, zoneLeft.value, zoneRight.value)
-      : zoneRight.value,
-  );
-  const armWidth = useDerivedValue(() => Math.max(1, armRight.value - armLeft.value));
   const dragOrigin = useDerivedValue(() => ({
     x: clampWorklet(dragState.activeDragStartX.value, partialZone.value.boundsLeft, partialZone.value.boundsRight),
     y: entryY.value,
   }));
-  const zoneLeftOnBracket = useDerivedValue(() => ({ x: armLeft.value, y: y.value }));
-  const zoneRightOnBracket = useDerivedValue(() => ({ x: armRight.value, y: y.value }));
-  const partialSurfaceTops = useDerivedValue(() =>
-    resolveNativePartialSurfaceTops({
-      // Ties (no movement yet) read as downward, matching the old default side.
-      draggingDown: dragState.activeDragCurrentY.value >= dragState.activeDragStartY.value,
-      fingerY: dragState.activeDragCurrentY.value,
-      labelHeight: PARTIAL_MAIN_LABEL_HEIGHT,
-      markerHeight: PARTIAL_MARKER_HEIGHT,
-      paneBottom: frame.mainPane.bottom,
-      paneTop: frame.mainPane.top,
-    }),
-  );
-  const markerTop = useDerivedValue(() => partialSurfaceTops.value.markerTop);
-  const markerBaselineY = useDerivedValue(() => markerTop.value + 13);
   const partialLabelText = useDerivedValue(() =>
     formatNativeBracketPartialPreviewLabel({
       bracketType: dragState.activeBracketType.value,
@@ -395,14 +411,30 @@ export function AnimatedBracketDragPreview({
   const partialLabelWidth = useDerivedValue(
     () => Math.ceil(partialLabelText.value.length * axisCharacterWidth) + PARTIAL_MARKER_PADDING_X * 2,
   );
-  const partialLabelX = useDerivedValue(() =>
-    clampWorklet(
-      dragState.activeDragCurrentX.value - partialLabelWidth.value / 2,
-      zoneLeft.value,
-      Math.max(zoneLeft.value, zoneRight.value - partialLabelWidth.value),
-    ),
+  const partialLayout = useDerivedValue(() =>
+    resolveNativePartialScaleLayout({
+      boundsLeft: partialZone.value.boundsLeft,
+      boundsRight: partialZone.value.boundsRight,
+      characterWidth: axisCharacterWidth,
+      dragStartX: dragState.activeDragStartX.value,
+      fingerX: dragState.activeDragCurrentX.value,
+      fingerY: dragState.activeDragCurrentY.value,
+      labelWidth: partialLabelWidth.value,
+      paneBottom: frame.mainPane.bottom,
+      paneTop: frame.mainPane.top,
+      scaleStep: dragState.activeScaleStep.value,
+      zoneLeft: zoneLeft.value,
+      zoneRight: zoneRight.value,
+    }),
   );
-  const partialLabelY = useDerivedValue(() => partialSurfaceTops.value.labelTop);
+  // The drawn zone spans the scale, smallest chip to largest.
+  const armLeft = useDerivedValue(() => partialLayout.value.markers[0].centerX);
+  const armRight = useDerivedValue(() => partialLayout.value.markers[partialLayout.value.markers.length - 1].centerX);
+  const armWidth = useDerivedValue(() => Math.max(1, armRight.value - armLeft.value));
+  const zoneLeftOnBracket = useDerivedValue(() => ({ x: armLeft.value, y: y.value }));
+  const zoneRightOnBracket = useDerivedValue(() => ({ x: armRight.value, y: y.value }));
+  const partialLabelX = useDerivedValue(() => partialLayout.value.labelX);
+  const partialLabelY = useDerivedValue(() => partialLayout.value.labelTop);
   const partialLabelBaselineY = useDerivedValue(() => partialLabelY.value + 15);
   const partialLabelTextX = useDerivedValue(() => partialLabelX.value + PARTIAL_MARKER_PADDING_X);
   const previewOpacity = useDerivedValue(() =>
@@ -431,28 +463,23 @@ export function AnimatedBracketDragPreview({
         </RoundedRect>
         <SkiaLine p1={dragOrigin} p2={zoneLeftOnBracket} color={color} strokeWidth={1} opacity={0.6} />
         <SkiaLine p1={dragOrigin} p2={zoneRightOnBracket} color={color} strokeWidth={1} opacity={0.6} />
-        {PARTIAL_BRACKET_PERCENTS.slice(1).map((percent, index) => (
+        {NATIVE_BRACKET_PARTIAL_MARKER_TEXTS.slice(0, -1).map((text, index) => (
           <NativePartialBoundaryLine
-            key={`partial-line-${percent}`}
-            dragState={dragState}
-            markerIndex={index + 1}
+            key={`partial-line-${index}-${text}`}
+            layout={partialLayout}
+            markerIndex={index}
             zoneBottom={zoneBottom}
-            zoneLeft={zoneLeft}
-            zoneRight={zoneRight}
             zoneTop={zoneTop}
           />
         ))}
-        {PARTIAL_BRACKET_PERCENTS.map((percent, index) => (
+        {NATIVE_BRACKET_PARTIAL_MARKER_TEXTS.map((text, index) => (
           <NativePartialMarker
-            key={`partial-marker-${percent}`}
-            activeColor={color}
+            key={`partial-marker-${index}-${text}`}
+            activeColor={lineColor}
             axisCharacterWidth={axisCharacterWidth}
             dragState={dragState}
+            layout={partialLayout}
             markerIndex={index}
-            markerBaselineY={markerBaselineY}
-            markerTop={markerTop}
-            zoneLeft={zoneLeft}
-            zoneRight={zoneRight}
             axisFont={axisFont}
           />
         ))}

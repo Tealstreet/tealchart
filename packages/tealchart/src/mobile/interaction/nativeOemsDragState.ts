@@ -6,7 +6,10 @@ import type {
   NativeTradeLineObjectType,
 } from '../utils/tradeLineLayout';
 
-import { calculatePartialBracketPercentFromDelta } from '../../interaction/partialBrackets';
+import {
+  calculatePartialBracketScalePercent,
+  PARTIAL_BRACKET_MARKER_INTERVAL,
+} from '../../interaction/partialBrackets';
 
 export type NativeTradeLineBracketType = 'tp' | 'sl';
 
@@ -56,9 +59,9 @@ export interface NativeBracketDragSharedValues {
   activePositionIsLong: SharedValue<boolean>;
   activePartialPercent: SharedValue<number>;
   activePartialEnabled: SharedValue<boolean>;
-  /** Side the partial ladder is drawn on (1 right, -1 left), fixed when the
-   *  drag begins so neither the finger nor a frame change can flip it. */
-  activeLadderDirection: SharedValue<number>;
+  /** Finger travel per partial-scale band, fixed when the drag begins so a
+   *  frame change mid-drag cannot move the bands under the finger. */
+  activeScaleStep: SharedValue<number>;
   activeColor: SharedValue<string>;
   /** The bracket's own colour, for the preview's price line stroke. */
   activeLineColor: SharedValue<string>;
@@ -193,7 +196,7 @@ export function clearNativeBracketDragState(state: NativeBracketDragInteractionS
   state.activePositionIsLong.value = true;
   state.activePartialPercent.value = 100;
   state.activePartialEnabled.value = false;
-  state.activeLadderDirection.value = 1;
+  state.activeScaleStep.value = PARTIAL_BRACKET_MARKER_INTERVAL;
   state.activeColor.value = '';
   state.activeLineColor.value = '';
   state.active.value = false;
@@ -205,7 +208,7 @@ export function beginNativeBracketDragState(
   pricePerPixel: number,
   dragStartX = 0,
   dragStartY = 0,
-  ladderDirection = 1,
+  scaleStep = PARTIAL_BRACKET_MARKER_INTERVAL,
 ): boolean {
   'worklet';
   if (zone.actionType !== 'tp' && zone.actionType !== 'sl') return false;
@@ -223,7 +226,7 @@ export function beginNativeBracketDragState(
   state.activePositionIsLong.value = zone.positionIsLong;
   state.activePartialPercent.value = 100;
   state.activePartialEnabled.value = zone.partialEnabled;
-  state.activeLadderDirection.value = ladderDirection;
+  state.activeScaleStep.value = scaleStep;
   state.activeColor.value = zone.color;
   state.activeLineColor.value = zone.lineColor;
   state.startPrice.value = zone.dragPrice ?? zone.price;
@@ -242,7 +245,7 @@ export function updateNativeBracketDragState(
   state.activeDragCurrentX.value = state.activeDragStartX.value + translationX;
   state.activeDragCurrentY.value = state.activeDragStartY.value + translationY;
   state.activePartialPercent.value = state.activePartialEnabled.value
-    ? calculatePartialBracketPercentFromDelta(translationX)
+    ? calculatePartialBracketScalePercent(translationX, state.activeScaleStep.value)
     : 100;
   return true;
 }

@@ -4,8 +4,11 @@ import type { NativeBracketDragSharedValues } from '../interaction/nativeOemsDra
 import { matchFont, Line as SkiaLine } from '@shopify/react-native-skia';
 import { describe, expect, it } from 'vitest';
 
-import { PARTIAL_BRACKET_PERCENTS } from '../../interaction/partialBrackets';
-import { resolveNativePartialBracketLadderDirection } from '../interaction/nativePartialBracketZone';
+import { PARTIAL_BRACKET_MARKER_INTERVAL } from '../../interaction/partialBrackets';
+import {
+  resolveNativePartialBracketScaleStep,
+  resolveNativePartialBracketZone,
+} from '../interaction/nativePartialBracketZone';
 
 import {
   AnimatedBracketDragPreview,
@@ -13,7 +16,12 @@ import {
   NativePartialBoundaryLine,
   NativePartialMarker,
   NATIVE_BRACKET_PARTIAL_MARKER_TEXTS,
-  resolveNativePartialSurfaceTops,
+  NATIVE_BRACKET_PARTIAL_SCALE_PERCENTS,
+  NATIVE_PARTIAL_ACTIVE_MARKER_SCALE,
+  NATIVE_PARTIAL_INACTIVE_MARKER_OPACITY,
+  NATIVE_PARTIAL_THUMB_CLEARANCE,
+  NATIVE_PARTIAL_THUMB_HALF_WIDTH,
+  resolveNativePartialScaleLayout,
 } from './NativeBracketDragPreviewLayer';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { NativePriceAxisTagAnimatedText, NativePriceAxisTagBox } from './NativePriceAxisTag';
@@ -84,72 +92,134 @@ function bracketDragState(): NativeBracketDragSharedValues {
     activePositionIsLong: shared(true),
     activePartialPercent: shared(100),
     activePartialEnabled: shared(false),
-    activeLadderDirection: shared(1),
+    activeScaleStep: shared(55),
     activeColor: shared('#12c48b'),
     activeLineColor: shared('#f97316'),
   };
 }
 
-describe('partial preview surface placement', () => {
-  const pane = { paneBottom: 400, paneTop: 0 };
-  const sizes = { labelHeight: 22, markerHeight: 18 };
-  const clearance = 44;
+describe('partial scale layout', () => {
+  const CHAR = 6.6;
+  const MARKER_HEIGHT = 18;
+  const LABEL_HEIGHT = 22;
+  const activeHeight = MARKER_HEIGHT * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE;
 
-  // The markers and pill are read while the finger is down, so both have to
-  // clear the fingertip, not merely miss the drag zone.
-  it('keeps both surfaces a thumb away from the finger', () => {
-    const down = resolveNativePartialSurfaceTops({ draggingDown: true, fingerY: 200, ...sizes, ...pane });
+  function layoutFor(fingerX: number, fingerY: number, dragStartX: number, labelWidth = 170, layoutFrame = frame) {
+    const zone = resolveNativePartialBracketZone(layoutFrame, dragStartX);
+    return {
+      zone,
+      layout: resolveNativePartialScaleLayout({
+        ...zone,
+        characterWidth: CHAR,
+        dragStartX,
+        fingerX,
+        fingerY,
+        labelWidth,
+        paneBottom: layoutFrame.mainPane.bottom,
+        paneTop: layoutFrame.mainPane.top,
+        scaleStep: resolveNativePartialBracketScaleStep(layoutFrame, dragStartX),
+      }),
+    };
+  }
 
-    expect(down.markerTop).toBeGreaterThanOrEqual(200 + clearance);
-    expect(down.labelTop + sizes.labelHeight).toBeLessThanOrEqual(200 - clearance);
+  function activeChipRect(layout: ReturnType<typeof resolveNativePartialScaleLayout>) {
+    const active = layout.markers.find((marker) => marker.isActive)!;
+    const width = active.width * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE;
+    const top = layout.markerTop + MARKER_HEIGHT / 2 - activeHeight / 2;
+    return { left: active.centerX - width / 2, right: active.centerX + width / 2, top, bottom: top + activeHeight };
+  }
+
+  // The thumb covers the touch point and everything below it.
+  function underThumb(rect: { left: number; right: number; bottom: number }, fingerX: number, fingerY: number) {
+    return (
+      rect.bottom > fingerY - NATIVE_PARTIAL_THUMB_CLEARANCE &&
+      rect.left < fingerX + NATIVE_PARTIAL_THUMB_HALF_WIDTH &&
+      rect.right > fingerX - NATIVE_PARTIAL_THUMB_HALF_WIDTH
+    );
+  }
+
+  it('stacks the selected chip and the pill above the finger, the chip nearest it', () => {
+    const { layout } = layoutFor(270, 250, 270);
+    const chip = activeChipRect(layout);
+
+    expect(chip.bottom).toBeLessThanOrEqual(250 - NATIVE_PARTIAL_THUMB_CLEARANCE);
+    expect(layout.labelTop + LABEL_HEIGHT).toBeLessThanOrEqual(chip.top);
   });
 
-  it('mirrors the sides when dragging up', () => {
-    const up = resolveNativePartialSurfaceTops({ draggingDown: false, fingerY: 200, ...sizes, ...pane });
-
-    expect(up.markerTop + sizes.markerHeight).toBeLessThanOrEqual(200 - clearance);
-    expect(up.labelTop).toBeGreaterThanOrEqual(200 + clearance);
+  // The chips used to go below the finger on a downward drag, under the thumb.
+  it('stays above the finger whichever way the drag goes', () => {
+    for (const fingerY of [140, 250, 380]) {
+      expect(activeChipRect(layoutFor(270, fingerY, 270).layout).bottom).toBeLessThanOrEqual(
+        fingerY - NATIVE_PARTIAL_THUMB_CLEARANCE,
+      );
+    }
   });
 
-  // Resolved as a pair for this reason: independently, both fall back to the
-  // same side near an edge and land on top of each other.
-  it('stacks rather than overlapping when one side has no room', () => {
-    const nearBottom = resolveNativePartialSurfaceTops({ draggingDown: true, fingerY: 380, ...sizes, ...pane });
-    const markerSpan = [nearBottom.markerTop, nearBottom.markerTop + sizes.markerHeight];
-    const labelSpan = [nearBottom.labelTop, nearBottom.labelTop + sizes.labelHeight];
-
-    // Both are forced above the finger here; which one ends up outermost does
-    // not matter, only that they do not sit on top of each other.
-    const overlaps = markerSpan[0] < labelSpan[1] && labelSpan[0] < markerSpan[1];
-    expect(overlaps).toBe(false);
-    expect(markerSpan[1]).toBeLessThanOrEqual(380);
-    expect(labelSpan[1]).toBeLessThanOrEqual(380);
+  it('sits the selected chip directly above the finger at both ends of the scale', () => {
+    // Room for the whole row left of the start, as on a phone's open chart.
+    const start = 330;
+    for (const fingerX of [start, start - 4 * PARTIAL_BRACKET_MARKER_INTERVAL]) {
+      const active = layoutFor(fingerX, 250, start, 170, wideFrame).layout.markers.find((marker) => marker.isActive)!;
+      expect(active.centerX).toBe(fingerX);
+    }
   });
 
-  // The pane can be shorter than the two surfaces plus their clearance. They
-  // still must not be drawn on top of each other - unreadable beats cramped.
-  it('never overlaps the two surfaces, at any pane height or finger position', () => {
+  it('never puts the selected chip under the thumb, at any finger position', () => {
+    for (const layoutFrame of [frame, wideFrame]) {
+      const { mainPane } = layoutFrame;
+      for (const dragStartX of [layoutFrame.contentLeft + 20, 160, layoutFrame.priceAxisLeft - 12]) {
+        const step = resolveNativePartialBracketScaleStep(layoutFrame, dragStartX);
+        // Both ends of the scale, between bands, and past either end.
+        const fingerXs = [dragStartX + 60, dragStartX, dragStartX - step / 2, dragStartX - 2 * step, dragStartX - 4 * step];
+        for (const rawX of fingerXs) {
+          const fingerX = Math.max(0, rawX);
+          for (let fingerY = mainPane.top; fingerY <= mainPane.bottom; fingerY += 4) {
+            const { layout, zone } = layoutFor(fingerX, fingerY, dragStartX, 170, layoutFrame);
+            const chip = activeChipRect(layout);
+            const sample = { dragStartX, fingerX, fingerY };
+
+            expect({ ...sample, covered: underThumb(chip, fingerX, fingerY) }).toEqual({ ...sample, covered: false });
+            expect(chip.top).toBeGreaterThanOrEqual(mainPane.top);
+            expect(chip.bottom).toBeLessThanOrEqual(mainPane.bottom);
+            expect(chip.left).toBeGreaterThanOrEqual(zone.boundsLeft - 8);
+            expect(chip.right).toBeLessThanOrEqual(zone.boundsRight + 8);
+          }
+        }
+      }
+    }
+  });
+
+  it('moves the pill off the thumb when it has to drop below the finger', () => {
+    const fingerY = frame.mainPane.top + 50;
+    for (const fingerX of [160, 260]) {
+      const { layout } = layoutFor(fingerX, fingerY, 260, 90);
+      expect(layout.labelTop).toBeGreaterThan(fingerY);
+      expect(
+        underThumb({ left: layout.labelX, right: layout.labelX + 90, bottom: layout.labelTop + LABEL_HEIGHT }, fingerX, fingerY),
+      ).toBe(false);
+    }
+  });
+
+  it('never draws the chips and the pill on top of each other, at any pane height', () => {
     for (let paneBottom = 60; paneBottom <= 420; paneBottom += 20) {
       for (let fingerY = 0; fingerY <= paneBottom; fingerY += 10) {
-        for (const draggingDown of [true, false]) {
-          const tops = resolveNativePartialSurfaceTops({
-            draggingDown,
-            fingerY,
-            ...sizes,
-            paneBottom,
-            paneTop: 0,
-          });
-          const overlaps =
-            tops.markerTop < tops.labelTop + sizes.labelHeight &&
-            tops.labelTop < tops.markerTop + sizes.markerHeight;
-
-          expect({ draggingDown, fingerY, overlaps, paneBottom }).toEqual({
-            draggingDown,
-            fingerY,
-            overlaps: false,
-            paneBottom,
-          });
-        }
+        const layout = resolveNativePartialScaleLayout({
+          boundsLeft: 8,
+          boundsRight: 380,
+          characterWidth: CHAR,
+          dragStartX: 300,
+          fingerX: 300,
+          fingerY,
+          labelWidth: 170,
+          paneBottom,
+          paneTop: 0,
+          scaleStep: PARTIAL_BRACKET_MARKER_INTERVAL,
+          zoneLeft: 80,
+          zoneRight: 380,
+        });
+        const chip = activeChipRect(layout);
+        const overlaps = chip.top < layout.labelTop + LABEL_HEIGHT && layout.labelTop < chip.bottom;
+        expect({ fingerY, overlaps, paneBottom }).toEqual({ fingerY, overlaps: false, paneBottom });
       }
     }
   });
@@ -262,17 +332,18 @@ describe('AnimatedBracketDragPreview', () => {
     expect(labels[0].props.maxCharacters).toBe(Number.MAX_SAFE_INTEGER);
     expect(labels[0].props.characterSet).not.toContain('%');
     expect(markers).toHaveLength(NATIVE_BRACKET_PARTIAL_MARKER_TEXTS.length);
-    expect(markers.map((marker) => `${PARTIAL_BRACKET_PERCENTS[marker.props.markerIndex]}%`)).toEqual(
-      NATIVE_BRACKET_PARTIAL_MARKER_TEXTS,
-    );
+    expect(markers.map((marker) => `${NATIVE_BRACKET_PARTIAL_SCALE_PERCENTS[marker.props.markerIndex]}%`)).toEqual([
+      '10%',
+      '25%',
+      '50%',
+      '75%',
+      '100%',
+    ]);
     expect(boundaries).toHaveLength(NATIVE_BRACKET_PARTIAL_MARKER_TEXTS.length - 1);
   });
 
-  // The ladder used to pick its side from the sign of the finger's offset, so
-  // a finger wobbling across the drag origin swapped the chips from one side
-  // to the other mid-drag and the one under the thumb was never the one aimed at.
-  describe('partial chips hold still for the whole drag', () => {
-    function partialChipXs(layerFrame: typeof frame, dragState: NativeBracketDragSharedValues) {
+  describe('partial chips', () => {
+    function renderChips(layerFrame: typeof frame, dragState: NativeBracketDragSharedValues) {
       const layer = AnimatedBracketDragPreview({
         axisFont: matchFont({ fontSize: 11 }),
         dragState,
@@ -290,25 +361,31 @@ describe('AnimatedBracketDragPreview', () => {
         }),
         chips: markers.map((marker) => {
           const group = NativePartialMarker(marker.props as Parameters<typeof NativePartialMarker>[0]);
-          const [chip] = group.props.children as ReactElement[];
-          return chip.props.x.value as number;
+          const [fill, , text] = group.props.children as ReactElement[];
+          return {
+            x: fill.props.x.value as number,
+            fill: fill.props.color.value as string,
+            opacity: group.props.opacity.value as number,
+            scale: (group.props.transform.value as Array<Record<string, number>>)[2].scale,
+            textColor: text.props.color.value as string,
+          };
         }),
       });
     }
 
-    function startedPartialDrag() {
+    function startedPartialDrag(layerFrame = frame) {
       const dragState = bracketDragState();
       dragState.activePartialEnabled.value = true;
-      dragState.activeLadderDirection.value = resolveNativePartialBracketLadderDirection(
-        frame,
+      dragState.activeScaleStep.value = resolveNativePartialBracketScaleStep(
+        layerFrame,
         dragState.activeDragStartX.value,
       );
       return dragState;
     }
 
-    it('while the finger crosses the drag origin', () => {
+    it('run left to right, smallest first, and hold still while the finger moves', () => {
       const dragState = startedPartialDrag();
-      const read = partialChipXs(frame, dragState);
+      const read = renderChips(frame, dragState);
       const startX = dragState.activeDragStartX.value;
       const samples = [-160, -60, -10, 0, 10, 60, 160].map((offset) => {
         dragState.activeDragCurrentX.value = startX + offset;
@@ -316,31 +393,41 @@ describe('AnimatedBracketDragPreview', () => {
       });
 
       for (const sample of samples) {
-        expect(sample).toEqual(samples[0]);
+        expect(sample.chips.map((chip) => chip.x)).toEqual(samples[0].chips.map((chip) => chip.x));
+        expect(sample.boundaries).toEqual(samples[0].boundaries);
       }
-      // Started near the price axis, so the ladder runs leftward into the open
-      // chart rather than being shoved back over it in reverse order.
       for (let index = 1; index < samples[0].chips.length; index += 1) {
-        expect(samples[0].chips[index]).toBeLessThan(samples[0].chips[index - 1]);
+        expect(samples[0].chips[index].x).toBeGreaterThan(samples[0].chips[index - 1].x);
       }
     });
 
-    // Deriving the side in the preview re-read the live frame, so a resize
-    // mid-drag could flip the ladder with the finger at rest.
-    it('when the frame changes mid-drag', () => {
+    it('fill, enlarge and darken the text of the selected chip and dim the rest', () => {
+      const dragState = startedPartialDrag(wideFrame);
+      dragState.activeDragCurrentX.value = dragState.activeDragStartX.value - 2 * PARTIAL_BRACKET_MARKER_INTERVAL;
+      const { chips } = renderChips(wideFrame, dragState)();
+
+      expect(chips.map((chip) => chip.scale)).toEqual([1, 1, NATIVE_PARTIAL_ACTIVE_MARKER_SCALE, 1, 1]);
+      expect(chips[2]).toMatchObject({ fill: '#f97316', opacity: 1, textColor: DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR });
+      for (const index of [0, 1, 3, 4]) {
+        expect(chips[index].opacity).toBe(NATIVE_PARTIAL_INACTIVE_MARKER_OPACITY);
+        expect(chips[index].fill).not.toBe('#f97316');
+      }
+    });
+
+    // Deriving the bands in the preview re-read the live frame, so a resize
+    // mid-drag could move them under a still finger.
+    it('keep the step the drag began with when the frame changes', () => {
       const dragState = startedPartialDrag();
-      dragState.activeDragCurrentX.value = dragState.activeDragStartX.value + 10;
-      // Wide enough that a drag starting here would now take the right side.
+      const heldStep = dragState.activeScaleStep.value;
       const resizedFrame = createNativeChartFrameFromPanes({
         dimensions: { width: 900, height: 420, margins: { bottom: 32, left: 62, right: 90, top: 24 } },
         panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 63000, yMax: 64000 }],
       });
-      const { chips } = partialChipXs(resizedFrame, dragState)();
+      dragState.activeDragCurrentX.value = dragState.activeDragStartX.value - heldStep;
+      const { chips } = renderChips(resizedFrame, dragState)();
 
-      expect(resolveNativePartialBracketLadderDirection(resizedFrame, dragState.activeDragStartX.value)).toBe(1);
-      for (let index = 1; index < chips.length; index += 1) {
-        expect(chips[index]).toBeLessThan(chips[index - 1]);
-      }
+      expect(dragState.activeScaleStep.value).toBe(heldStep);
+      expect(chips.map((chip) => chip.scale)).toEqual([1, 1, 1, NATIVE_PARTIAL_ACTIVE_MARKER_SCALE, 1]);
     });
   });
 

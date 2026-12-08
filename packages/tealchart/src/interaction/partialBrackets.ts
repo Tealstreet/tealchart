@@ -54,40 +54,8 @@ export function calculatePartialBracketPercent(
 export const PARTIAL_BRACKET_MARKER_INTERVAL = 55;
 export const PARTIAL_BRACKET_ZONE_HALF_WIDTH = 220;
 
-/** Ordered outward from the drag origin; the offsets are the band midpoints
- *  `calculatePartialBracketPercentFromDelta` splits on. */
-export const PARTIAL_BRACKET_PERCENTS = [...DEFAULT_PARTIAL_BRACKET_PERCENTS];
-
 /** Enough to read as present without competing with the active marker. */
 export const PARTIAL_BRACKET_DIMMED_OPACITY = 0.35;
-
-/**
- * Which side of the drag origin the marker ladder is drawn on: 1 right, -1 left.
- *
- * Decided from the room around the start, never from the finger, so a caller
- * can hold it for a whole drag. The side used to follow the sign of the
- * finger's offset, and a finger wobbling across the origin swapped every chip
- * to the other side mid-drag. Prefers the right, as the old tie did.
- */
-export function resolvePartialBracketLadderDirection({
-  dragStartX,
-  zoneLeft,
-  zoneRight,
-  bandCount,
-}: {
-  dragStartX: number;
-  zoneLeft: number;
-  zoneRight: number;
-  bandCount: number;
-}): 1 | -1 {
-  'worklet';
-  const span = (Math.max(1, bandCount) - 1) * PARTIAL_BRACKET_MARKER_INTERVAL;
-  const roomRight = zoneRight - dragStartX;
-  const roomLeft = dragStartX - zoneLeft;
-  if (roomRight >= span) return 1;
-  if (roomLeft >= span) return -1;
-  return roomRight >= roomLeft ? 1 : -1;
-}
 
 export interface PartialBracketMarker {
   percent: number;
@@ -99,24 +67,18 @@ export interface PartialBracketMarker {
 }
 
 /**
- * The ladder of percent markers drawn under a bracket drag.
- *
- * Shared because both runtimes drew it and both drew it wrong, in the same two
- * ways and one different one:
+ * Web's ladder of percent markers under a bracket drag, drawn on the side the
+ * drag went. Native draws the one-directional scale further down instead.
  *
  * - It was mirrored around the drag origin, so every percent except 100
  *   appeared twice with nothing saying which side was yours. Only the arm you
  *   are actually dragging toward is drawn now.
- * - Native deleted any marker sitting too close to the active one, so markers
- *   blinked out and back as the finger moved. They dim instead. Web never
- *   collapsed them at all, so its labels could overlap outright.
+ * - Crowded markers dim instead of vanishing or overlapping.
  * - Markers were clipped individually at the pane edge, leaving a lopsided run.
  *   The whole ladder shifts to stay inside the zone instead.
  *
- * Takes a character width rather than a measuring callback: this runs inside
- * Reanimated worklets on native, which cannot call into a Skia font or a canvas
- * context. Native already approximates from one monospace character measured
- * once on the JS thread, and web can pass the same.
+ * Takes a character width rather than a measuring callback, like the native
+ * scale, which runs inside Reanimated worklets.
  */
 export function resolvePartialBracketMarkers({
   dragStartX,
@@ -127,7 +89,6 @@ export function resolvePartialBracketMarkers({
   paddingX,
   minGap,
   partialPercents,
-  ladderDirection,
 }: {
   dragStartX: number;
   currentX: number;
@@ -137,9 +98,6 @@ export function resolvePartialBracketMarkers({
   paddingX: number;
   minGap: number;
   partialPercents?: readonly number[] | null;
-  /** Pins the drawn side (see `resolvePartialBracketLadderDirection`); without
-   *  it the side follows the sign of the drag. */
-  ladderDirection?: number;
 }): PartialBracketMarker[] {
   'worklet';
   const deltaX = currentX - dragStartX;
@@ -150,7 +108,7 @@ export function resolvePartialBracketMarkers({
   // active marker by band index instead of percent so a user-configured
   // duplicate (e.g. `[100, 25, 25, 25, 10]`) still highlights exactly one slot.
   const activeIndex = calculatePartialBracketIndexFromDelta(deltaX, percents.length);
-  const direction = ladderDirection === undefined ? (deltaX < 0 ? -1 : 1) : ladderDirection < 0 ? -1 : 1;
+  const direction = deltaX < 0 ? -1 : 1;
 
   const markers: PartialBracketMarker[] = [];
   for (let index = 0; index < percents.length; index += 1) {
@@ -195,6 +153,138 @@ export function resolvePartialBracketMarkers({
       marker.opacity = PARTIAL_BRACKET_DIMMED_OPACITY;
     }
   }
+
+  return markers;
+}
+
+/**
+ * Native's partial scale: one left-to-right row, smallest percent on the left
+ * and the largest (100% by default) under the drag origin, so a drag with no
+ * sideways movement stays full size. Moving left steps down, moving back right
+ * steps up, and anything right of the origin holds the largest. It replaced a
+ * ladder that took either direction by distance and drew itself on whichever
+ * side had room, which read as two opposite controls.
+ */
+export const PARTIAL_BRACKET_MIN_SCALE_STEP = 16;
+
+/** The configured percents smallest first, the order the scale draws them. */
+export function partialBracketScalePercents(percents?: readonly number[] | null): number[] {
+  'worklet';
+  return normalizePartialBracketPercents(percents).reverse();
+}
+
+/**
+ * Finger travel per band. A full 55px marker interval wherever the start leaves
+ * that much room to its left; otherwise the bands compress so the smallest is
+ * still reachable before `travelLeft`. Fixed when the drag begins.
+ */
+export function resolvePartialBracketScaleStep({
+  dragStartX,
+  travelLeft,
+  bandCount,
+}: {
+  dragStartX: number;
+  travelLeft: number;
+  bandCount: number;
+}): number {
+  'worklet';
+  const room = (dragStartX - travelLeft) / Math.max(1, bandCount - 1);
+  if (!Number.isFinite(room)) return PARTIAL_BRACKET_MARKER_INTERVAL;
+  return Math.min(PARTIAL_BRACKET_MARKER_INTERVAL, Math.max(PARTIAL_BRACKET_MIN_SCALE_STEP, room));
+}
+
+/** Scale index (0 = leftmost, smallest) for a horizontal travel of `deltaX`. */
+export function calculatePartialBracketScaleIndex(
+  deltaX: number,
+  bandCount: number,
+  scaleStep: number = PARTIAL_BRACKET_MARKER_INTERVAL,
+): number {
+  'worklet';
+  const last = Math.max(1, bandCount) - 1;
+  const step = Number.isFinite(scaleStep) && scaleStep > 0 ? scaleStep : PARTIAL_BRACKET_MARKER_INTERVAL;
+  const stepsLeft = Number.isFinite(deltaX) ? Math.floor(-deltaX / step + 0.5) : 0;
+  return last - Math.min(last, Math.max(0, stepsLeft));
+}
+
+export function calculatePartialBracketScalePercent(
+  deltaX: number,
+  scaleStep?: number,
+  percents?: readonly number[] | null,
+): number {
+  'worklet';
+  const scale = partialBracketScalePercents(percents);
+  return scale[calculatePartialBracketScaleIndex(deltaX, scale.length, scaleStep)];
+}
+
+export interface PartialBracketScaleMarker {
+  percent: number;
+  text: string;
+  centerX: number;
+  width: number;
+  isActive: boolean;
+}
+
+/**
+ * The scale's markers, left to right. Drawn 55px apart (closer only when the
+ * zone is narrower than the row) with the largest at the origin, then shifted
+ * as one piece to stay inside the zone; when the start is close to the left
+ * edge the row therefore sits right of the finger, and the compressed travel
+ * step (above) still walks the highlight across all of it.
+ */
+export function resolvePartialBracketScaleMarkers({
+  dragStartX,
+  currentX,
+  zoneLeft,
+  zoneRight,
+  characterWidth,
+  paddingX,
+  scaleStep,
+  partialPercents,
+}: {
+  dragStartX: number;
+  currentX: number;
+  zoneLeft: number;
+  zoneRight: number;
+  characterWidth: number;
+  paddingX: number;
+  scaleStep?: number;
+  partialPercents?: readonly number[] | null;
+}): PartialBracketScaleMarker[] {
+  'worklet';
+  const percents = partialBracketScalePercents(partialPercents);
+  const last = percents.length - 1;
+  // Keyed by index so a duplicate percent still highlights exactly one slot.
+  const activeIndex = calculatePartialBracketScaleIndex(currentX - dragStartX, percents.length, scaleStep);
+
+  let widest = 0;
+  for (const percent of percents)
+    widest = Math.max(widest, Math.ceil(`${percent}%`.length * characterWidth) + paddingX * 2);
+  // A pane narrower than the full row draws the chips closer rather than
+  // pushing the outer ones off it.
+  const interval =
+    last > 0
+      ? Math.min(PARTIAL_BRACKET_MARKER_INTERVAL, Math.max(0, (zoneRight - zoneLeft - widest) / last))
+      : PARTIAL_BRACKET_MARKER_INTERVAL;
+
+  const markers: PartialBracketScaleMarker[] = [];
+  for (let index = 0; index <= last; index += 1) {
+    const percent = percents[index];
+    const text = `${percent}%`;
+    markers.push({
+      percent,
+      text,
+      centerX: dragStartX - (last - index) * interval,
+      width: Math.ceil(text.length * characterWidth) + paddingX * 2,
+      isActive: index === activeIndex,
+    });
+  }
+
+  const minLeft = markers[0].centerX - markers[0].width / 2;
+  const maxRight = markers[last].centerX + markers[last].width / 2;
+  let shift = 0;
+  if (minLeft < zoneLeft) shift = zoneLeft - minLeft;
+  else if (maxRight > zoneRight) shift = zoneRight - maxRight;
+  for (const marker of markers) marker.centerX += shift;
 
   return markers;
 }
