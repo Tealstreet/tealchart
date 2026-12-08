@@ -210,6 +210,11 @@ export interface NativeOemsLineRuntime {
     actionType: NativeTradeLineActionType,
   ) => void;
   lineSnapshot: NativeOemsLineSnapshot;
+  /**
+   * The lines as the next render would read them, or null while an action or drag hand-off
+   * is in flight, when only a render may decide what the lines show (TEAL-402).
+   */
+  readSettledLineSnapshot: () => NativeOemsLineSnapshot | null;
   syncNativeOemsDragStateForSnapshot: () => void;
 }
 
@@ -699,6 +704,18 @@ export function useNativeOemsLineRuntime({
     oemsActions,
   ]);
 
+  const readSettledLineSnapshot = useCallback((): NativeOemsLineSnapshot | null => {
+    if (oemsActions.getActions().length > 0 || orderHandoffRef.current || bracketHandoffRef.current) return null;
+    const raw = getTealchartApiLineRenderSnapshot(chartApi);
+    latestOrderLinesRef.current = raw.orderLines;
+    latestPositionLinesRef.current = raw.positionLines;
+    return {
+      orderLines: raw.orderLines.map((line) => applyNativeOrderActionState(line, oemsActions)),
+      positionLines: raw.positionLines.map((line) => applyNativePositionActionState(line, oemsActions)),
+      executionLines: raw.executionLines,
+    };
+  }, [chartApi, oemsActions]);
+
   const syncNativeOemsDragStateForSnapshot = useCallback(() => {
     syncNativeOrderDragStateForSnapshot();
     syncNativeBracketDragStateForSnapshot();
@@ -713,6 +730,7 @@ export function useNativeOemsLineRuntime({
     commitOrderMove,
     commitTradeLineAction,
     lineSnapshot,
+    readSettledLineSnapshot,
     syncNativeOemsDragStateForSnapshot,
   };
 }

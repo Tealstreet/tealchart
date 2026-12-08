@@ -45,9 +45,14 @@ import type { NativeIndicatorTailCommit } from './mobile/render/nativeIndicatorT
 import type { NativePriceAxisTagSource } from './mobile/utils/priceAxisTagSources';
 import type { NativeLiveTailCommit } from './mobile/render/nativeLiveTail';
 import type { NativePaneSnapshot } from './mobile/render/NativePaneDividerResizeLayer';
+import type { NativeTradeLineDirectCommit } from './mobile/render/nativeTradeLineDirectScene';
 import type { NativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
 import type { NativeReleaseHold } from './mobile/interaction/nativeReleaseHold';
-import type { NativeSelectedTradeLine, NativeTradeLineObjectType } from './mobile/utils/tradeLineLayout';
+import type {
+  NativeSelectedTradeLine,
+  NativeTradeLineGeometry,
+  NativeTradeLineObjectType,
+} from './mobile/utils/tradeLineLayout';
 import type { NativeLayoutApplyContext } from './mobile/useNativeLayoutPersistence';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
 import type { ChartSettings, CurrentLayoutState, PlotStyleOverride, SaveStatus } from './state/chartState';
@@ -61,6 +66,8 @@ import type {
   ContextMenuRenderContext,
   IBasicDataFeed,
   NativeContextMenuRenderResult,
+  OrderLineRenderData,
+  PositionLineRenderData,
   PriceLine,
   RenderOptions,
   ResolutionString,
@@ -170,6 +177,7 @@ import {
 import { NativeResetViewButtonOverlay } from './mobile/render/NativeResetViewButtonOverlay';
 import { measureNativeSkiaAxisCharacterWidth } from './mobile/render/nativeSkiaText';
 import { NativeTopBarOverlay } from './mobile/render/NativeTopBarOverlay';
+import { resolveNativeTradeLineDirectScene } from './mobile/render/nativeTradeLineDirectScene';
 import { buildNativeTradeLineScene, shareNativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
 import { NativeUserDrawingObjectTreePanel } from './mobile/render/NativeUserDrawingObjectTreePanel';
 import {
@@ -532,6 +540,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       }),
     [publishNativeLatestBar],
   );
+  // Set by the commit: a label-only line change publishes straight to the canvas (TEAL-402).
+  const nativeDirectLinesRef = useRef<(() => boolean) | null>(null);
+  const handleNativeLinesChanged = useCallback(() => nativeDirectLinesRef.current?.() === true, []);
   const {
     bars,
     barsContext,
@@ -551,6 +562,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   } = useNativeTealchartCoreRuntime({
     datafeed,
     onLatestBar: handleNativeLatestBar,
+    onLinesChanged: handleNativeLinesChanged,
     onIntervalChange: handleNativeIntervalChangeForLayout,
     onLayoutDirty: markNativeLayoutDirtyIfReady,
     onSymbolChange: handleNativeSymbolChangeForLayout,
@@ -1955,6 +1967,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     commitOrderMove,
     commitTradeLineAction,
     lineSnapshot,
+    readSettledLineSnapshot,
     syncNativeOemsDragStateForSnapshot,
   } = useNativeOemsLineRuntime({
     bracketDragInteractionState,
@@ -2010,6 +2023,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const {
     axisFont,
     backgroundColor,
+    buildTradeLineGeometry,
     chromeTheme,
     gridColor,
     growTradeLineDragPriceLabelWidth,
@@ -2144,25 +2158,39 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     tradeLineGeometries,
     tradeLineRows,
   });
-  const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision } =
-    nativeSkiaBridge;
+  const {
+    resolvedPriceAxisTags,
+    tradeLabelLayout,
+    staticTradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
+    syncInteractionGeometry,
+  } = nativeSkiaBridge;
   const previousTradeLineSceneRef = useRef<NativeTradeLineScene | null>(null);
-  const tradeLineScene = useMemo(() => {
-    const scene = shareNativeTradeLineScene(
-      previousTradeLineSceneRef.current,
+  const buildTradeLineScene = useCallback(
+    (
+      geometries: readonly NativeTradeLineGeometry[],
+      orderLines: readonly OrderLineRenderData[],
+      positionLines: readonly PositionLineRenderData[],
+    ) =>
       buildNativeTradeLineScene({
-        geometries: tradeLineGeometries,
+        geometries,
         getOrderObjectId,
         getPositionObjectId,
-        orderLines: lineSnapshot.orderLines,
-        positionLines: lineSnapshot.positionLines,
+        orderLines,
+        positionLines,
         priceCharacterWidth: measureNativeSkiaAxisCharacterWidth(tradeAxisFont),
         tradeLabelHeight: TRADE_LABEL_HEIGHT,
       }),
+    [tradeAxisFont],
+  );
+  const tradeLineScene = useMemo(() => {
+    const scene = shareNativeTradeLineScene(
+      previousTradeLineSceneRef.current,
+      buildTradeLineScene(tradeLineGeometries, lineSnapshot.orderLines, lineSnapshot.positionLines),
     );
     previousTradeLineSceneRef.current = scene;
     return scene;
-  }, [lineSnapshot.orderLines, lineSnapshot.positionLines, tradeAxisFont, tradeLineGeometries]);
+  }, [buildTradeLineScene, lineSnapshot.orderLines, lineSnapshot.positionLines, tradeLineGeometries]);
   // The "+N" axis tag's picker (TEAL-272): the only way to an order whose tag the axis cannot
   // hold. Picking one selects it, which draws its label on top for its own ✕ and drag.
   const latestTradeLineSceneRef = useRef(tradeLineScene);
@@ -2210,6 +2238,47 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   useLayoutEffect(() => {
     tradeLineSceneShared.value = tradeLineScene;
   }, [tradeLineScene, tradeLineSceneShared]);
+  // A position's PnL and notional move on every price frame. When a line change only rewrites
+  // label text (and what a TP/SL drag prices from) and lays out exactly as committed, the scene
+  // and zones are written to the same shared values here, without rendering the chart
+  // (TEAL-402). A held projection draws the scene from a prop, so it always renders.
+  const nativeTradeLineCommitRef = useRef<NativeTradeLineDirectCommit | null>(null);
+  const nativeTradeLinesDirectEligible =
+    nativeRenderHasDataViewport && !staticNativeRenderProjection && !staticTradeLabelLayout;
+  useLayoutEffect(() => {
+    nativeTradeLineCommitRef.current = nativeTradeLinesDirectEligible
+      ? { ...lineSnapshot, geometries: tradeLineGeometries, scene: tradeLineScene }
+      : null;
+    nativeDirectLinesRef.current = () => {
+      const committed = nativeTradeLineCommitRef.current;
+      const next = committed && readSettledLineSnapshot();
+      const resolved =
+        next &&
+        resolveNativeTradeLineDirectScene({
+          committed,
+          next,
+          buildGeometry: buildTradeLineGeometry,
+          buildScene: buildTradeLineScene,
+          getOrderObjectId,
+          getPositionObjectId,
+        });
+      if (!resolved) return false;
+      if (resolved === committed) return true;
+      const scene = shareNativeTradeLineScene(previousTradeLineSceneRef.current, resolved.scene);
+      previousTradeLineSceneRef.current = scene;
+      latestTradeLineSceneRef.current = scene;
+      nativeTradeLineCommitRef.current = { ...resolved, scene };
+      if (scene !== committed.scene) tradeLineSceneShared.value = scene;
+      syncInteractionGeometry(resolved.geometries);
+      return true;
+    };
+  });
+  useLayoutEffect(
+    () => () => {
+      nativeDirectLinesRef.current = null;
+    },
+    [],
+  );
   // A memoised element, so the memoised canvas is not handed a new child each render.
   const paneDividerTarget = chartPanGestureState.paneDividerTarget;
   const nativePaneDividerOverlay = useMemo(

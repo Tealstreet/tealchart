@@ -14,6 +14,7 @@ vi.mock('react', async (importOriginal) => {
   return {
     ...actual,
     useMemo: <T>(factory: () => T) => factory(),
+    useCallback: <T>(callback: T) => callback,
     useRef: <T>(initialValue: T) => ({ current: initialValue }),
     useLayoutEffect: (effect: () => void) => {
       effect();
