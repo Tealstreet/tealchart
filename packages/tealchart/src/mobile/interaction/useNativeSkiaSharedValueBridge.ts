@@ -57,6 +57,8 @@ export interface NativeSkiaSharedValueBridge {
   staticTradeLabelLayout: NativeTradeLabelLayout | null;
   /** The layout revision the canvas draws, written in a layout effect; see isNativeTradeLabelLayoutSettling. */
   drawnTradeLabelLayoutRevision: SharedValue<number>;
+  /** Publishes drag zones, action zones and hit rows for these geometries, writing only what changed. */
+  syncInteractionGeometry: (geometries: readonly NativeTradeLineGeometry[]) => void;
 }
 
 let nextNativeTradeLabelLayoutRevision = 0;
@@ -156,5 +158,11 @@ export function useNativeSkiaSharedValueBridge({
     syncNativePriceAxisTagSources({ target: sharedPriceAxisTagSources, sources: priceAxisTagSources });
   }, [hasDataViewport, priceAxisTagSources, sharedPriceAxisTagSources]);
 
-  return { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision };
+  return {
+    resolvedPriceAxisTags,
+    tradeLabelLayout,
+    staticTradeLabelLayout,
+    drawnTradeLabelLayoutRevision,
+    syncInteractionGeometry: interactionPublisher.syncGeometry,
+  };
 }

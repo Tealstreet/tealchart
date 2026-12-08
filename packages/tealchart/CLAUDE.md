@@ -1934,6 +1934,23 @@ canvas props did not change records nothing. Keep it that way:
   re-mounts the picture (`key`), so its first picture is computed
   in the render that switches branch and lands on that commit.
 
+**A label-only line change does not render the chart either (TEAL-402).** NX re-applies a
+position's PnL and notional on every price frame, and each one used to render the whole
+`SkiaTealchart` owner to rebuild the scene. The core runtime's `onLinesChanged` now asks
+`resolveNativeTradeLineDirectScene` first (`mobile/render/nativeTradeLineDirectScene.ts`):
+when every changed field is in `DIRECT_LINE_KEYS` (label text, PnL, profit state,
+`positionData`) and each changed line's re-measured geometry lays out exactly as committed
+(only segment text and colours and the zones' pricing fields may differ), it writes the
+scene shared value and republishes the zones through the bridge's
+`syncInteractionGeometry`, and nothing renders. Any other change, a label that grew or shrank,
+a pending OEMS action or drag hand-off (`readSettledLineSnapshot` returns null), or a held
+projection renders as before. A render reads the lines afresh, but its memo can hand back
+the scene from before a direct write (the PnL went back to the committed value), so the
+commit compares its scene with the last one written, never its memo dependencies, and
+republishes its zones after any direct write. A field that moves a box, a zone or a
+tag must never join `DIRECT_LINE_KEYS`. `nativeTradeLineDirectScene.test.tsx` pins it, and
+`TEAL_402_BENCH=1` on `nativeFeedBurst.bench.test.tsx` prints the 60 ms burst numbers.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a

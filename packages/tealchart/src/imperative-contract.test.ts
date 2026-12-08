@@ -658,8 +658,9 @@ describe('imperative chart API contract', () => {
     // The canvas draws the snapshot through one shared-value scene (TEAL-279):
     // each geometry is matched to its adapter line by OEMS object id.
     expect(chartSource).toContain('buildNativeTradeLineScene({');
-    expect(chartSource).toContain('orderLines: lineSnapshot.orderLines,');
-    expect(chartSource).toContain('positionLines: lineSnapshot.positionLines,');
+    expect(chartSource).toContain(
+      'buildTradeLineScene(tradeLineGeometries, lineSnapshot.orderLines, lineSnapshot.positionLines)',
+    );
     expect(sceneSource).toContain('const orders = firstById(orderLines, getOrderObjectId);');
     expect(sceneSource).toContain('const positions = firstById(positionLines, getPositionObjectId);');
     expect(sceneSource).toContain(

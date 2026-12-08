@@ -23,7 +23,7 @@ import type { NativePrimitiveClip } from './nativePrimitiveClip';
 import type { NativeChartProjection } from './nativeProjection';
 import type { NativeVisibleBar } from './nativeVisibleBars';
 
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useDerivedValue } from 'react-native-reanimated';
 
@@ -48,7 +48,7 @@ import {
 import { getNativeCountdownLayoutText, getNativePriceLineMeasurementText } from '../utils/priceAxisTagLayout';
 import { createNativeTopBarLayout, createNativeTopBarTimeframes } from '../utils/topBarLayout';
 import {
-  buildNativeTradeLineGeometries,
+  buildNativeTradeLineGeometry,
   getNativeOrderObjectId,
   getNativePositionObjectId,
   promoteNativeSelectedTradeLineGeometry,
@@ -169,6 +169,8 @@ export interface NativeSkiaRenderModel {
   topBarLayout: NativeTopBarLayout | null;
   tradeAxisFont: ReturnType<typeof Skia.Font>;
   tradeLineGeometries: readonly NativeTradeLineGeometry[];
+  /** One line's geometry against the committed projection; null without one. */
+  buildTradeLineGeometry: (line: OrderLineRenderData | PositionLineRenderData) => NativeTradeLineGeometry | null;
   visibleBars: readonly NativeVisibleBar[];
   volumeHeight: number;
 }
@@ -295,10 +297,12 @@ export function useNativeSkiaRenderModel({
       userDrawingRecentToolsByCategory,
     ],
   );
-  const tradeLineGeometries = useMemo(
-    () => {
-      const geometries = projection
-        ? buildNativeTradeLineGeometries(lineSnapshot.orderLines, lineSnapshot.positionLines, {
+  // Also handed out, so a label-only line change can lay itself out without a render (TEAL-402).
+  const buildTradeLineGeometry = useCallback(
+    (line: OrderLineRenderData | PositionLineRenderData): NativeTradeLineGeometry | null =>
+      projection
+        ? buildNativeTradeLineGeometry({
+            line,
             dimensions: projection.frame.dimensions,
             priceLabelLane: createNativePriceAxisLane(projection.frame),
             pricePrecision,
@@ -310,23 +314,28 @@ export function useNativeSkiaRenderModel({
             positiveColor: options.upColor,
             negativeColor: options.downColor,
           })
-        : [];
-      return promoteNativeSelectedTradeLineGeometry(geometries, selectedTradeLine);
-    },
+        : null,
     [
-      lineSnapshot.orderLines,
-      lineSnapshot.positionLines,
       options.downColor,
       options.chartLabelMinX,
       options.upColor,
       pricePrecision,
       projection,
-      selectedTradeLine,
       smallFont,
       textFont,
       tradeAxisFont,
       tradeLineAxisTagWidthCache,
     ],
+  );
+  const tradeLineGeometries = useMemo(
+    () =>
+      promoteNativeSelectedTradeLineGeometry(
+        projection
+          ? [...lineSnapshot.orderLines, ...lineSnapshot.positionLines].map((line) => buildTradeLineGeometry(line)!)
+          : [],
+        selectedTradeLine,
+      ),
+    [buildTradeLineGeometry, lineSnapshot.orderLines, lineSnapshot.positionLines, projection, selectedTradeLine],
   );
   const visibleBars = useMemo(() => (projection ? getNativeVisibleBars(bars, projection) : []), [bars, projection]);
   // User drawings are drawn entirely from derived values, so their clip has to
@@ -505,6 +514,7 @@ export function useNativeSkiaRenderModel({
     textFont,
     topBarLayout,
     tradeAxisFont,
+    buildTradeLineGeometry,
     tradeLineGeometries,
     visibleBars,
     volumeHeight,

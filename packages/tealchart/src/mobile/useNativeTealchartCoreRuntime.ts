@@ -9,7 +9,7 @@ import type { ChartWidgetBarsChangedContext, IIndicatorManager } from '../core/C
 import type { ChartThemeInput } from '../theme';
 import type { Bar, IBasicDataFeed } from '../types';
 
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 
 import { useTealchartCore } from '../core/useTealchartCore';
 import { getIndicatorById } from '../indicators/builtinIndicators';
@@ -19,6 +19,8 @@ import { MobileIndicatorManager } from './MobileIndicatorManager';
 export interface NativeTealchartCoreRuntimeInput {
   datafeed?: IBasicDataFeed;
   onLayoutDirty?: () => void;
+  /** Returning true says the line change reached the canvas without React, so no render is needed. */
+  onLinesChanged?: () => boolean;
   /** Returning true says the bar was painted live, which lets React skip a same-bar tick. */
   onLatestBar?: (bar: Bar | null, context: ChartWidgetBarsChangedContext) => boolean | void;
   onIntervalChange?: (interval: string) => void;
@@ -37,6 +39,7 @@ export interface NativeTealchartCoreRuntimeInput {
 export function useNativeTealchartCoreRuntime({
   datafeed,
   onLayoutDirty,
+  onLinesChanged,
   onLatestBar,
   onIntervalChange,
   onSymbolChange,
@@ -51,10 +54,15 @@ export function useNativeTealchartCoreRuntime({
   theme,
 }: NativeTealchartCoreRuntimeInput) {
   const [, forceUpdate] = useReducer((value: number) => value + 1, 0);
+  const onLinesChangedRef = useRef(onLinesChanged);
+  onLinesChangedRef.current = onLinesChanged;
+  const handleLinesChanged = useCallback(() => {
+    if (onLinesChangedRef.current?.() !== true) forceUpdate();
+  }, []);
   const chartApiRef = useRef<TealchartApi | null>(null);
   if (!chartApiRef.current) {
     chartApiRef.current = new TealchartApi(propSymbol, propInterval);
-    chartApiRef.current.setOnLinesChanged(forceUpdate);
+    chartApiRef.current.setOnLinesChanged(handleLinesChanged);
   }
   const chartApi = chartApiRef.current;
   const [imperativeTheme, setImperativeTheme] = useState<ChartThemeInput | null>(null);
@@ -96,7 +104,7 @@ export function useNativeTealchartCoreRuntime({
   useLayoutEffect(() => {
     // Price setters already publish through this frame-coalesced notification.
     // A second per-price subscription enqueues one React update for every order.
-    chartApi.setOnLinesChanged(forceUpdate);
+    chartApi.setOnLinesChanged(handleLinesChanged);
     chartApi.setOnSymbolChange((nextSymbol) => coreResult.setSymbol(nextSymbol));
     chartApi.setOnIntervalChange((nextInterval) => coreResult.setInterval(nextInterval));
     chartApi.setOnStudyCreate(async (request) => {
@@ -123,7 +131,7 @@ export function useNativeTealchartCoreRuntime({
       indicatorManagerRef.current?.setIndicatorVisibility(studyId, isVisible);
       onLayoutDirty?.();
     });
-  }, [chartApi, coreResult.setInterval, coreResult.setSymbol, forceUpdate, onLayoutDirty]);
+  }, [chartApi, coreResult.setInterval, coreResult.setSymbol, forceUpdate, handleLinesChanged, onLayoutDirty]);
 
   useEffect(() => {
     const manager = indicatorManagerRef.current;
