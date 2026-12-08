@@ -45,6 +45,15 @@ function onUI(value: unknown, cache = new Map<unknown, unknown>()): unknown {
     }
     return callable;
   }
+  // On device a captured plain function becomes a remote function, and calling
+  // it from the UI runtime throws; mirror that so a missing directive fails here.
+  if (typeof value === 'function') {
+    const name = (value as { name?: string }).name;
+    return () => {
+      throw new Error(`UI thread called non-worklet function ${name}`);
+    };
+  }
+  if (value === Skia) return value;
   if (Array.isArray(value)) {
     const result: unknown[] = [];
     cache.set(value, result);
@@ -350,47 +359,71 @@ describe('all drawing families in the serialized native painter', () => {
       true,
     );
   });
-  it('projects and paints user fib levels with the shared web math in the UI function body', () => {
-    const fib = loadWorklets(resolve('src/mobile/render/nativeUserDrawingFibLevels.ts'));
-    const drawPath = vi.fn();
-    const drawText = vi.fn();
-    const canvas = { drawPath, drawText } as unknown as SkCanvas;
-    const paint = onUI(fib.paintNativeFibLevelDrawing) as (...args: unknown[]) => void;
-    paint(
-      canvas,
-      {
-        kind: 'fibRetracement',
-        points: [
-          { time: 0, price: 0 },
-          { time: 100, price: 100 },
-        ],
-        style: { lineColor: '#ff0000', lineWidth: 1, lineStyle: 'solid' },
-      },
-      { contentLeft: 0, contentWidth: 200, mainPane: { id: 'main', top: 0, bottom: 100, height: 100 } },
-      { startTime: { value: 0 }, endTime: { value: 100 }, priceMin: { value: 0 }, priceMax: { value: 100 } },
-      { '12px sans-serif': Skia.Font(null, 12) },
-      '12px sans-serif',
-    );
-    const ratios = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618];
-    expect(drawPath).toHaveBeenCalledTimes(ratios.length);
-    ratios.forEach((ratio, index) => {
-      const path = drawPath.mock.calls[index]![0];
-      expect(path.moveTo.mock.calls[0][0]).toBe(0);
-      expect(path.moveTo.mock.calls[0][1]).toBeCloseTo(100 - ratio * 100, 9);
-      expect(path.lineTo.mock.calls[0][0]).toBe(200);
-    });
-    expect(drawText.mock.calls.map((call) => call[0])).toEqual([
-      '0 0.00',
-      '0.236 23.60',
-      '0.382 38.20',
-      '0.5 50.00',
-      '0.618 61.80',
-      '0.786 78.60',
-      '1 100.00',
-      '1.618 161.80',
-      '2.618 261.80',
-    ]);
-  });
+  it.each([
+    {
+      kind: 'fibRetracement',
+      ratios: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618],
+      labels: [
+        '0 0.00',
+        '0.236 23.60',
+        '0.382 38.20',
+        '0.5 50.00',
+        '0.618 61.80',
+        '0.786 78.60',
+        '1 100.00',
+        '1.618 161.80',
+        '2.618 261.80',
+      ],
+    },
+    {
+      kind: 'fibExtension',
+      ratios: [0, 0.382, 0.618, 1, 1.272, 1.414, 1.618, 2, 2.618],
+      labels: [
+        '0 0.00',
+        '0.382 38.20',
+        '0.618 61.80',
+        '1 100.00',
+        '1.272 127.20',
+        '1.414 141.40',
+        '1.618 161.80',
+        '2.000 200.00',
+        '2.618 261.80',
+      ],
+    },
+  ])(
+    'projects and paints user $kind levels with the shared web math in the UI function body',
+    ({ kind, ratios, labels }) => {
+      const fib = loadWorklets(resolve('src/mobile/render/nativeUserDrawingFibLevels.ts'));
+      const drawPath = vi.fn();
+      const drawText = vi.fn();
+      const canvas = { drawPath, drawText } as unknown as SkCanvas;
+      const paint = onUI(fib.paintNativeFibLevelDrawing) as (...args: unknown[]) => void;
+      paint(
+        canvas,
+        {
+          kind,
+          visible: true,
+          points: [
+            { time: 0, price: 0 },
+            { time: 100, price: 100 },
+          ],
+          style: { lineColor: '#ff0000', lineWidth: 1, lineStyle: 'solid' },
+        },
+        { contentLeft: 0, contentWidth: 200, mainPane: { id: 'main', top: 0, bottom: 100, height: 100 } },
+        { startTime: { value: 0 }, endTime: { value: 100 }, priceMin: { value: 0 }, priceMax: { value: 100 } },
+        { '12px sans-serif': Skia.Font(null, 12) },
+        '12px sans-serif',
+      );
+      expect(drawPath).toHaveBeenCalledTimes(ratios.length);
+      ratios.forEach((ratio, index) => {
+        const path = drawPath.mock.calls[index]![0];
+        expect(path.moveTo.mock.calls[0][0]).toBe(0);
+        expect(path.moveTo.mock.calls[0][1]).toBeCloseTo(100 - ratio * 100, 9);
+        expect(path.lineTo.mock.calls[0][0]).toBe(200);
+      });
+      expect(drawText.mock.calls.map((call) => call[0])).toEqual(labels);
+    },
+  );
   it('projects and paints a trend-based fib extension from its retrace in the UI function body', () => {
     const fib = loadWorklets(resolve('src/mobile/render/nativeUserDrawingFibLevels.ts'));
     const drawPath = vi.fn();
@@ -401,6 +434,7 @@ describe('all drawing families in the serialized native painter', () => {
       canvas,
       {
         kind: 'trendBasedFibExtension',
+        visible: true,
         points: [
           { time: 0, price: 0 },
           { time: 50, price: 40 },

@@ -86,6 +86,16 @@ crosshair over the narrower plot drifted it left of the candles towards the
 right edge. `ChartCore.test.ts` and `nativeCrosshairCandleCentre.test.ts` pin
 both across bar spacings, devicePixelRatios and fractional scroll.
 
+**Web user drawings project through the candles' pane geometry (TEAL-413).**
+Anchors are stored as time + price. `ChartCore` builds drawing spaces and
+resolves drawing input with `RENDERED_PANE_TOP_OFFSET` (0), the origin of the
+renderer's `computePanesLayout`, never `margins.top`. The top bar's margin had
+squeezed drawings into a shorter pane, so they slid off their candles whenever
+zoom, pan, axis drag, auto scale or resize changed the price range.
+`ChartCore.drawingAnchors.test.ts` pins painted drawings to painted candles.
+Tealchart has no log or percent price scale. Native drawings already share
+`sharedPriceToNativeY` and the frame with the candles.
+
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native
 formatter uses supplied chart `pricePrecision` for this format before pane-range
@@ -161,6 +171,7 @@ whole slot. Clipped indicator readouts do not paint. Direct canvas-only
 `render` / `renderWithLayout` calls retain the non-collapsing stack and each
 price label: without the DOM picker, a `+N` tag cannot expose its prices.
 Dense canvas-only stacks retain the existing overflow behavior.
+
 
 **Hybrid rendering model:**
 
@@ -416,9 +427,15 @@ Native fib retracement, extension (TEAL-414) and trend-based extension
 (TEAL-418) do not have their own geometry. Each one is a UI-thread picture
 built by the web painter (`drawings/fibLevelPaint.ts`), using the web level
 math in `coordinates.ts` through `nativeDrawingContext`. Its drawing space is the live shared viewport
-over the main pane, so its levels, labels, colours and dashes match web. Those
-shared helpers carry `'worklet'`; `nativeDrawingWorklet.test.ts` runs them
-serialized.
+over the main pane, so its levels, labels, colours and dashes match web, and a
+hidden fib paints nothing, as on web. `style.opacity` is not applied on native
+yet, so a fib below full opacity paints opaque on mobile. Those shared helpers
+carry `'worklet'`; `nativeDrawingWorklet.test.ts` runs them serialized, for
+all three kinds.
+Serialized-worklet test `onUI` turns any plain function reached from a worklet
+into a stub that throws when called, as the UI runtime does on device, so a
+missing `'worklet'` directive on the UI path fails the test instead of quietly
+running on the JS thread. Skia's namespace is passed through intact.
 Serialized-worklet test loaders must preserve the plugin's `__closure` container
 shape (named object or indexed array) while recursively materializing imports.
 Turning an array closure into an object fails before the UI body can paint.

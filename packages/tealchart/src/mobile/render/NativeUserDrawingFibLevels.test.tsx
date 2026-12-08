@@ -249,6 +249,12 @@ describe('native fib level drawings', () => {
     expect(hiddenLabels.texts).toHaveLength(0);
   });
 
+  it.each(FIB_CASES)('paints nothing for a hidden $kind, as web does', ({ kind }) => {
+    const hidden = { ...createFibDrawing(kind), visible: false };
+    const { lines, texts } = mountFibDrawing(hidden, createSharedViewport())();
+    expect({ lines: lines.length, texts: texts.length }).toEqual({ lines: 0, texts: 0 });
+  });
+
   it('routes every fib level kind through the fib painter in the drawing layer', () => {
     const drawings = FIB_CASES.map(({ kind }) => createFibDrawing(kind));
     const layer = NativeUserDrawingLayerImpl({

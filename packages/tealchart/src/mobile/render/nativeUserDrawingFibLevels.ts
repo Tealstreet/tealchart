@@ -77,6 +77,7 @@ export function paintNativeFibLevelDrawing(
   font: string,
 ): void {
   'worklet';
+  if (!drawing.visible) return;
   paintUserDrawingFibLevels(
     createNativeDrawingContext(canvas, fonts),
     drawing,
