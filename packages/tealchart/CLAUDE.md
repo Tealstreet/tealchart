@@ -86,6 +86,16 @@ crosshair over the narrower plot drifted it left of the candles towards the
 right edge. `ChartCore.test.ts` and `nativeCrosshairCandleCentre.test.ts` pin
 both across bar spacings, devicePixelRatios and fractional scroll.
 
+**Web user drawings project through the candles' pane geometry (TEAL-413).**
+Anchors are stored as time + price. `ChartCore` builds drawing spaces and
+resolves drawing input with `RENDERED_PANE_TOP_OFFSET` (0), the origin of the
+renderer's `computePanesLayout`, never `margins.top`. The top bar's margin had
+squeezed drawings into a shorter pane, so they slid off their candles whenever
+zoom, pan, axis drag, auto scale or resize changed the price range.
+`ChartCore.drawingAnchors.test.ts` pins painted drawings to painted candles.
+Tealchart has no log or percent price scale. Native drawings already share
+`sharedPriceToNativeY` and the frame with the candles.
+
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native
 formatter uses supplied chart `pricePrecision` for this format before pane-range
