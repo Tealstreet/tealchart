@@ -32,6 +32,7 @@ import {
   findNativeTradeLineRow,
 } from '../interaction/nativeTradeLineHitTest';
 import { useNativeSkiaSharedValueBridge } from '../interaction/useNativeSkiaSharedValueBridge';
+import { indexNativeResolvedPriceAxisTags } from '../utils/priceAxisTagLayout';
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { createNativeChartProjection } from './nativeProjection';
@@ -200,7 +201,8 @@ function renderHeldChart(heldViewport: typeof liveViewport) {
       resolveHeldNativeTradeLinePlacement(line, {
         config: paintConfig,
         dragObjectId: '',
-        heldTradeLabelLayout: staticTradeLabelLayout!,
+        heldPriceScale: staticTradeLabelLayout!.staticPriceScale,
+        axisTagsById: indexNativeResolvedPriceAxisTags(staticTradeLabelLayout!.axisTags),
         sharedViewport,
       }).labelY +
       TRADE_LABEL_HEIGHT / 2,
@@ -260,7 +262,7 @@ describe('native trade labels drawn on a held static projection', () => {
       config: paintConfig,
       dragObjectId: '',
       dragPrice: 0,
-      resolvedPriceAxisTags: [],
+      axisTagsById: new Map(),
       sharedViewport,
     });
     const liveLineY = frame.mainPane.top + ((liveViewport.priceMax - lines[1].price) / 1000) * frame.mainPane.height;
@@ -324,7 +326,8 @@ describe('an order covered at the same price on a held static projection', () =>
       resolveHeldNativeTradeLinePlacement(sameScene.lines[index], {
         config: paintConfig,
         dragObjectId: '',
-        heldTradeLabelLayout: staticTradeLabelLayout!,
+        heldPriceScale: staticTradeLabelLayout!.staticPriceScale,
+        axisTagsById: indexNativeResolvedPriceAxisTags(staticTradeLabelLayout!.axisTags),
         sharedViewport,
       }).tagY +
       NATIVE_PRICE_AXIS_TAG_SIZING.trade.height / 2;
@@ -531,14 +534,15 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       ? resolveHeldNativeTradeLinePlacement(upper, {
           config: paintConfig,
           dragObjectId: '',
-          heldTradeLabelLayout: drawn.staticTradeLabelLayout,
+          heldPriceScale: drawn.staticTradeLabelLayout.staticPriceScale,
+          axisTagsById: indexNativeResolvedPriceAxisTags(drawn.staticTradeLabelLayout.axisTags),
           sharedViewport,
         })
       : resolveLiveNativeTradeLinePlacement(upper, {
           config: paintConfig,
           dragObjectId: '',
           dragPrice: 0,
-          resolvedPriceAxisTags: [],
+          axisTagsById: new Map(),
           sharedViewport,
         });
     const upperY = placement.labelY + TRADE_LABEL_HEIGHT / 2;

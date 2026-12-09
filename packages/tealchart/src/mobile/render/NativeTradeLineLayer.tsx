@@ -9,6 +9,7 @@ import type { NativeTradeLineScene } from './nativeTradeLineScene';
 import { Picture, Skia } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
+import { indexNativeResolvedPriceAxisTags } from '../utils/priceAxisTagLayout';
 import {
   findNativeTradeLineDragTarget,
   paintNativeTradeLines,
@@ -59,19 +60,22 @@ export function NativeTradeLinesPicture({
     const recorded = assets.value;
     const dragObjectId = orderDragState.activeObjectId.value;
     const dragPrice = orderDragState.activePrice.value;
+    const axisTags = held ? held.layout.axisTags : resolvedPriceAxisTags.value;
+    const axisTagsById = indexNativeResolvedPriceAxisTags(axisTags);
     const placements = recorded.scene.lines.map((line) =>
       held
         ? resolveHeldNativeTradeLinePlacement(line, {
             config,
             dragObjectId,
-            heldTradeLabelLayout: held.layout,
+            heldPriceScale: held.layout.staticPriceScale,
+            axisTagsById,
             sharedViewport,
           })
         : resolveLiveNativeTradeLinePlacement(line, {
             config,
             dragObjectId,
             dragPrice,
-            resolvedPriceAxisTags: resolvedPriceAxisTags.value,
+            axisTagsById,
             sharedViewport,
           }),
     );
@@ -87,12 +91,7 @@ export function NativeTradeLinesPicture({
           }),
         }
       : null;
-    const overflows = resolveNativeTradeAxisTagOverflows(
-      recorded.scene,
-      held ? held.layout.axisTags : resolvedPriceAxisTags.value,
-      config,
-      held !== null,
-    );
+    const overflows = resolveNativeTradeAxisTagOverflows(recorded.scene, axisTags, config, held !== null);
     const recorder = Skia.PictureRecorder();
     try {
       paintNativeTradeLines(recorder.beginRecording(), recorded, placements, dragTag, fonts, config, overflows);

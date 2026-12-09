@@ -200,7 +200,7 @@ describe('the native trade-line painter as serialized worklets', () => {
       config,
       dragObjectId: 'o',
       dragPrice: 63600,
-      resolvedPriceAxisTags: [],
+      axisTagsById: new Map(),
       sharedViewport,
     });
     const dragged = findDragged(scene, 'o');

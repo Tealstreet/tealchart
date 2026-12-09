@@ -1,6 +1,7 @@
 import type { SkCanvas } from '@shopify/react-native-skia';
 import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
+import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeTradeLinePaintConfig } from './nativeTradeLinePainter';
 
@@ -9,7 +10,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { resolveHeldNativePriceAxisTagCenters } from '../interaction/nativeTradeLineHitTest';
-import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
+import {
+  getNativePriceAxisSingleLineTextBaselineOffset,
+  indexNativeResolvedPriceAxisTags,
+} from '../utils/priceAxisTagLayout';
 import { createNativePriceAxisTagSources, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 
@@ -295,13 +299,18 @@ function sceneOf(
 
 function live(
   line: ReturnType<typeof sceneOf>['lines'][number],
-  overrides: Partial<Parameters<typeof resolveLiveNativeTradeLinePlacement>[1]> = {},
+  {
+    axisTags = [],
+    ...overrides
+  }: Partial<Parameters<typeof resolveLiveNativeTradeLinePlacement>[1]> & {
+    axisTags?: readonly NativeResolvedPriceAxisTag[];
+  } = {},
 ) {
   return resolveLiveNativeTradeLinePlacement(line, {
     config,
     dragObjectId: '',
     dragPrice: 0,
-    resolvedPriceAxisTags: [],
+    axisTagsById: indexNativeResolvedPriceAxisTags(axisTags),
     sharedViewport,
     ...overrides,
   });
@@ -433,7 +442,7 @@ describe('where a live trade line draws', () => {
     const stacked = [
       { id: getNativeTradeLineTagId('position', 'position-btc'), originalY: 105, centerY: 140, height: 18 },
     ];
-    const placement = live(position, { resolvedPriceAxisTags: stacked });
+    const placement = live(position, { axisTags: stacked });
 
     expect(placement.lineY).toBeCloseTo(projectedY(63777));
     expect(placement.labelY).toBeCloseTo(projectedY(63777) - LABEL_HEIGHT / 2, 5);
@@ -444,7 +453,7 @@ describe('where a live trade line draws', () => {
   it('keeps the label on its price when only the axis tag stacks', () => {
     const tagId = getNativeTradeLineTagId('position', 'position-btc');
     const placement = live(position, {
-      resolvedPriceAxisTags: [{ id: tagId, originalY: projectedY(63777), centerY: projectedY(63777) + 26, height: 18 }],
+      axisTags: [{ id: tagId, originalY: projectedY(63777), centerY: projectedY(63777) + 26, height: 18 }],
     });
 
     expect(placement.labelY).toBeCloseTo(projectedY(63777) - LABEL_HEIGHT / 2, 5);
@@ -519,7 +528,8 @@ describe('where a held trade line draws', () => {
     const placement = resolveHeldNativeTradeLinePlacement(position, {
       config,
       dragObjectId: '',
-      heldTradeLabelLayout,
+      heldPriceScale: heldTradeLabelLayout.staticPriceScale,
+      axisTagsById: indexNativeResolvedPriceAxisTags(heldTradeLabelLayout.axisTags),
       sharedViewport,
     });
 
@@ -558,12 +568,13 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     };
     for (const line of scene.lines) {
       const collapsed = line.objectId !== 'kept';
-      expect(live(line, { resolvedPriceAxisTags: axisTags })).toMatchObject({ visible: true, tagVisible: !collapsed });
+      expect(live(line, { axisTags })).toMatchObject({ visible: true, tagVisible: !collapsed });
       expect(
         resolveHeldNativeTradeLinePlacement(line, {
           config,
           dragObjectId: '',
-          heldTradeLabelLayout: held,
+          heldPriceScale: held.staticPriceScale,
+          axisTagsById: indexNativeResolvedPriceAxisTags(held.axisTags),
           sharedViewport,
         }).tagVisible,
       ).toBe(!collapsed);
@@ -581,7 +592,7 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     });
 
     const assets = recordNativeTradeLineAssets(scene, fonts as never, config, false);
-    const placements = scene.lines.map((line) => live(line, { resolvedPriceAxisTags: axisTags }));
+    const placements = scene.lines.map((line) => live(line, { axisTags }));
     const { canvas, ops } = createRecordingCanvas();
     paintNativeTradeLines(canvas as unknown as SkCanvas, assets, placements, null, fonts as never, config, overflows);
     const drawn = texts(ops);

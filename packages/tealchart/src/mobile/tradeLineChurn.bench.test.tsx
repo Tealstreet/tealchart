@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import type { NativeChartCanvasProps } from './render/NativeChartCanvasLayers';
 
+import { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector/promises';
 
 import React, { memo } from 'react';
@@ -18,6 +19,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
 import { clearChartStoreCache } from '../state/chartState';
+import { indexNativeResolvedPriceAxisTags } from '../utils/priceAxisTagLayout';
+import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
+import {
+  resolveLiveNativeTradeLinePlacement,
+  resolveNativeTradeAxisTagOverflows,
+} from './render/nativeTradeLinePainter';
 
 // TEAL-453: allocation churn on the trade-line path under the crash replay's account load.
 // 200 resting orders and 25 positions; every 60 ms frame the host re-applies every line's
@@ -25,6 +32,11 @@ import { clearChartStoreCache } from '../state/chartState';
 // position's PnL moves, and every tenth frame one order is cancelled and another placed.
 // `TEAL_453_BENCH=1` prints JS ms per frame, the objects a frame hands to Worklets that it
 // has not serialized before, and V8's sampled allocation per frame with its top sites.
+// TEAL-388: each frame then runs what the UI runtime's per-frame mappers compute from it - the
+// axis-tag stack, every line's placement and the "+N" tags - timed as `uiMsPerFrame`;
+// `TEAL_453_BENCH=ui-alloc` samples allocation inside that work alone, and `TEAL_388_DUMP=<file>`
+// writes every frame's result. `--pool=forks --execArgv=--jitless` runs it interpreted, as the
+// UI runtime's Hermes does.
 
 const canvas = vi.hoisted(() => ({ props: null as null | NativeChartCanvasProps }));
 // Worklets caches a serialized object by identity: an object it has seen costs nothing, its
@@ -162,6 +174,53 @@ interface HeapNode {
   children: HeapNode[];
 }
 
+// The live branch of NativeTradeLinesPicture's per-frame mapper, minus the Skia recording.
+function runUiFrame(props: NativeChartCanvasProps): unknown {
+  const axisTags = props.resolvedPriceAxisTags.value;
+  const scene = props.tradeLineScene.value;
+  const tradeAxisTagHeight = props.tradeAxisTagHeight ?? NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
+  const config = {
+    frame: props.frame,
+    pricePrecision: props.pricePrecision,
+    priceCharacterWidth: 7,
+    tradeAxisTagHeight,
+    tradeAxisTagTextBaselineOffset: 0,
+    tradeLabelHeight: props.tradeLabelHeight,
+  };
+  const axisTagsById = indexNativeResolvedPriceAxisTags(axisTags);
+  const placements = scene.lines.map((line) =>
+    resolveLiveNativeTradeLinePlacement(line, {
+      config,
+      dragObjectId: props.orderDragState.activeObjectId.value,
+      dragPrice: props.orderDragState.activePrice.value,
+      axisTagsById,
+      sharedViewport: props.sharedViewport,
+    }),
+  );
+  const overflows = resolveNativeTradeAxisTagOverflows(scene, axisTags, config, false);
+  return { axisTags, placements, overflows };
+}
+
+// V8 scales each node's selfSize to an unbiased estimate of the bytes allocated there.
+function collectAllocationSites(head: HeapNode, bySite: Map<string, number>): number {
+  let total = 0;
+  const walk = (node: HeapNode) => {
+    total += node.selfSize;
+    const site = `${node.callFrame.functionName || '(anonymous)'} ${node.callFrame.url.split('/src/').pop()}:${node.callFrame.lineNumber + 1}`;
+    bySite.set(site, (bySite.get(site) ?? 0) + node.selfSize);
+    node.children.forEach(walk);
+  };
+  walk(head);
+  return total;
+}
+
+function topAllocationSites(bySite: Map<string, number>, frames: number): string[] {
+  return [...bySite]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15)
+    .map(([site, bytes]) => `${(bytes / 1024 / frames).toFixed(1)} KB ${site}`);
+}
+
 async function runChurn(): Promise<Record<string, unknown>> {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'requestAnimationFrame'],
@@ -218,6 +277,14 @@ async function runChurn(): Promise<Record<string, unknown>> {
   });
 
   const profiling = process.env.TEAL_453_BENCH === 'alloc';
+  const uiProfiling = process.env.TEAL_453_BENCH === 'ui-alloc';
+  // The host allocation sample covers only the account updates, as it did before the UI work.
+  const runsUi = !profiling;
+  const uiSession = uiProfiling ? new Session() : null;
+  uiSession?.connect();
+  const uiBySite = new Map<string, number>();
+  let uiAllocated = 0;
+  const uiFrames: unknown[] = [];
   const session = profiling ? new Session() : null;
   if (session) {
     session.connect();
@@ -231,6 +298,7 @@ async function runChurn(): Promise<Record<string, unknown>> {
   serialized.leaves = 0;
   let placed = ORDERS;
   let jsMs = 0;
+  let uiMs = 0;
   for (let frame = 0; frame < FRAMES; frame++) {
     const close = 60_000 + Math.sin(frame / 7) * 150;
     if (frame % 10 === 5) {
@@ -255,7 +323,28 @@ async function runChurn(): Promise<Record<string, unknown>> {
       vi.advanceTimersByTime(FRAME_MS);
     });
     jsMs += performance.now() - began;
+
+    if (runsUi) {
+      if (uiSession) {
+        await uiSession.post('HeapProfiler.startSampling', {
+          samplingInterval: 256,
+          includeObjectsCollectedByMajorGC: true,
+          includeObjectsCollectedByMinorGC: true,
+        });
+      }
+      const uiBegan = performance.now();
+      const uiFrame = runUiFrame(canvas.props!);
+      uiMs += performance.now() - uiBegan;
+      if (uiSession) {
+        const { profile } = (await uiSession.post('HeapProfiler.stopSampling')) as unknown as {
+          profile: { head: HeapNode };
+        };
+        uiAllocated += collectAllocationSites(profile.head, uiBySite);
+      }
+      if (process.env.TEAL_388_DUMP) uiFrames.push(uiFrame);
+    }
   }
+  uiSession?.disconnect();
 
   const result: Record<string, unknown> = {
     frames: FRAMES,
@@ -263,26 +352,24 @@ async function runChurn(): Promise<Record<string, unknown>> {
     serializedObjectsPerFrame: Math.round(serialized.objects / FRAMES),
     serializedLeavesPerFrame: Math.round(serialized.leaves / FRAMES),
   };
+  if (runsUi) {
+    result.uiMsPerFrame = +(uiMs / FRAMES).toFixed(3);
+    result.axisTagsPerFrame = (runUiFrame(canvas.props!) as { axisTags: unknown[] }).axisTags.length;
+  }
+  if (uiSession) {
+    result.uiAllocatedKbPerFrame = +(uiAllocated / 1024 / FRAMES).toFixed(1);
+    result.uiTopSites = topAllocationSites(uiBySite, FRAMES);
+  }
+  if (runsUi && process.env.TEAL_388_DUMP) writeFileSync(process.env.TEAL_388_DUMP, JSON.stringify(uiFrames));
   if (session) {
     const { profile } = (await session.post('HeapProfiler.stopSampling')) as unknown as {
       profile: { head: HeapNode };
     };
     session.disconnect();
-    // V8 scales each node's selfSize to an unbiased estimate of the bytes allocated there.
     const bySite = new Map<string, number>();
-    let total = 0;
-    const walk = (node: HeapNode) => {
-      total += node.selfSize;
-      const site = `${node.callFrame.functionName || '(anonymous)'} ${node.callFrame.url.split('/src/').pop()}:${node.callFrame.lineNumber + 1}`;
-      bySite.set(site, (bySite.get(site) ?? 0) + node.selfSize);
-      node.children.forEach(walk);
-    };
-    walk(profile.head);
+    const total = collectAllocationSites(profile.head, bySite);
     result.allocatedKbPerFrame = +(total / 1024 / FRAMES).toFixed(1);
-    result.topSites = [...bySite]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 15)
-      .map(([site, bytes]) => `${(bytes / 1024 / FRAMES).toFixed(1)} KB ${site}`);
+    result.topSites = topAllocationSites(bySite, FRAMES);
   }
   return result;
 }
