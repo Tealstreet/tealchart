@@ -85,7 +85,13 @@ export function applyOemsOrderActionState(
   line: OrderLineRenderData,
   manager: OemsActionManager<OemsTradingLineState>,
 ): OrderLineRenderData {
-  const status = manager.getObjectStatus('order', getOemsOrderObjectId(line), getOemsOrderLineState(line));
+  const objectId = getOemsOrderObjectId(line);
+  // Most lines have no action: hand them back as they are, so an unchanged line keeps
+  // its identity and its geometry and scene memos (TEAL-453).
+  if (!manager.getAction('order', objectId)) {
+    return line.actionState === undefined ? line : { ...line, actionState: undefined };
+  }
+  const status = manager.getObjectStatus('order', objectId, getOemsOrderLineState(line));
   if (!status.action) return { ...line, actionState: undefined };
 
   return {
@@ -105,7 +111,13 @@ export function applyOemsPositionActionState(
   line: PositionLineRenderData,
   manager: OemsActionManager<OemsTradingLineState>,
 ): PositionLineRenderData {
-  const status = manager.getObjectStatus('position', getOemsPositionObjectId(line), getOemsPositionLineState(line));
+  const objectId = getOemsPositionObjectId(line);
+  // Most lines have no action: hand them back as they are, so an unchanged line keeps
+  // its identity and its geometry and scene memos (TEAL-453).
+  if (!manager.getAction('position', objectId)) {
+    return line.actionState === undefined ? line : { ...line, actionState: undefined };
+  }
+  const status = manager.getObjectStatus('position', objectId, getOemsPositionLineState(line));
   if (!status.action) return { ...line, actionState: undefined };
 
   return {
@@ -127,7 +139,8 @@ export function confirmOemsOrderLineSnapshots(
 ): void {
   const seen = new Set(lines.map((line) => getOemsOrderObjectId(line)));
   for (const line of lines) {
-    manager.confirmState('order', getOemsOrderObjectId(line), getOemsOrderLineState(line));
+    const objectId = getOemsOrderObjectId(line);
+    if (manager.getAction('order', objectId)) manager.confirmState('order', objectId, getOemsOrderLineState(line));
   }
 
   // An object that left the snapshot can never be confirmed against it. A
@@ -150,7 +163,9 @@ export function confirmOemsPositionLineSnapshots(
 ): void {
   const seen = new Set(lines.map((line) => getOemsPositionObjectId(line)));
   for (const line of lines) {
-    manager.confirmState('position', getOemsPositionObjectId(line), getOemsPositionLineState(line));
+    const objectId = getOemsPositionObjectId(line);
+    if (manager.getAction('position', objectId))
+      manager.confirmState('position', objectId, getOemsPositionLineState(line));
   }
 
   // An object that left the snapshot can never be confirmed against it. A

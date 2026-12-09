@@ -164,6 +164,41 @@ function toSceneLine(
   };
 }
 
+/**
+ * The scene line last built for a geometry. Geometry and render data keep their identity until
+ * their line changes, so an unchanged line reuses its scene line, which Worklets has already
+ * serialized and `shareEqualStructure` passes over at the identity check (TEAL-453).
+ */
+const sceneLineByGeometry = new WeakMap<
+  NativeTradeLineGeometry,
+  {
+    line: OrderLineRenderData | PositionLineRenderData;
+    priceCharacterWidth: number;
+    tradeLabelHeight: number;
+    sceneLine: NativeTradeLineSceneLine;
+  }
+>();
+
+function sceneLineFor(
+  geometry: NativeTradeLineGeometry,
+  line: OrderLineRenderData | PositionLineRenderData,
+  priceCharacterWidth: number,
+  tradeLabelHeight: number,
+): NativeTradeLineSceneLine {
+  const cached = sceneLineByGeometry.get(geometry);
+  if (
+    cached &&
+    cached.line === line &&
+    cached.priceCharacterWidth === priceCharacterWidth &&
+    cached.tradeLabelHeight === tradeLabelHeight
+  ) {
+    return cached.sceneLine;
+  }
+  const sceneLine = toSceneLine(geometry, line, priceCharacterWidth, tradeLabelHeight);
+  sceneLineByGeometry.set(geometry, { line, priceCharacterWidth, tradeLabelHeight, sceneLine });
+  return sceneLine;
+}
+
 function firstById<T>(lines: readonly T[], getId: (line: T) => string): Map<string, T> {
   const byId = new Map<string, T>();
   for (const line of lines) {
@@ -196,7 +231,7 @@ export function buildNativeTradeLineScene({
   const lines: NativeTradeLineSceneLine[] = [];
   for (const geometry of geometries) {
     const line = geometry.objectType === 'order' ? orders.get(geometry.objectId) : positions.get(geometry.objectId);
-    if (line) lines.push(toSceneLine(geometry, line, priceCharacterWidth, tradeLabelHeight));
+    if (line) lines.push(sceneLineFor(geometry, line, priceCharacterWidth, tradeLabelHeight));
   }
   return { lines };
 }
@@ -207,30 +242,54 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 /**
  * `next`, with every subtree equal to the one at the same place in `previous` replaced by
  * `previous`'s own object. Worklets caches a serialized value by object identity, so an
- * unchanged subtree costs nothing when the scene is written again (TEAL-388).
+ * unchanged subtree costs nothing when the scene is written again (TEAL-388). A copy is made
+ * only once a difference is found, so an equal subtree allocates nothing (TEAL-453).
  */
 export function shareEqualStructure<T>(previous: T, next: T): T {
   if (Object.is(previous, next)) return previous;
   if (Array.isArray(previous) && Array.isArray(next)) {
-    if (previous.length !== next.length) return next.map((value, i) => shareEqualStructure(previous[i], value)) as T;
-    let same = true;
-    const shared = next.map((value, i) => {
-      const result = shareEqualStructure(previous[i], value);
-      if (result !== previous[i]) same = false;
-      return result;
-    });
-    return (same ? previous : shared) as T;
+    let shared: unknown[] | null = previous.length === next.length ? null : new Array(next.length);
+    for (let i = 0; i < next.length; i++) {
+      const before = previous[i];
+      const value = next[i];
+      // Leaves are compared here rather than in a call per field: a scene line has hundreds.
+      const result =
+        typeof value === 'object' && value !== null
+          ? shareEqualStructure(before, value)
+          : Object.is(before, value)
+            ? before
+            : value;
+      if (!shared && result !== before) {
+        shared = new Array(next.length);
+        for (let j = 0; j < i; j++) shared[j] = previous[j];
+      }
+      if (shared) shared[i] = result;
+    }
+    return (shared ?? previous) as T;
   }
   if (isPlainObject(previous) && isPlainObject(next)) {
     const keys = Object.keys(next);
-    let same = keys.length === Object.keys(previous).length;
-    const shared: Record<string, unknown> = {};
-    for (const key of keys) {
-      const result = shareEqualStructure(previous[key], next[key]);
-      if (result !== previous[key] || !(key in previous)) same = false;
-      shared[key] = result;
+    let previousKeyCount = 0;
+    // Counted without Object.keys: no array per node.
+    for (const _key in previous) previousKeyCount++;
+    let shared: Record<string, unknown> | null = keys.length === previousKeyCount ? null : {};
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      const before = previous[key];
+      const value = next[key];
+      const result =
+        typeof value === 'object' && value !== null
+          ? shareEqualStructure(before, value)
+          : Object.is(before, value)
+            ? before
+            : value;
+      if (!shared && (result !== before || !(key in previous))) {
+        shared = {};
+        for (let j = 0; j < i; j++) shared[keys[j]!] = previous[keys[j]!];
+      }
+      if (shared) shared[key] = result;
     }
-    return (same ? previous : shared) as T;
+    return (shared ?? previous) as T;
   }
   return next;
 }
@@ -241,6 +300,9 @@ export function shareNativeTradeLineScene(
   next: NativeTradeLineScene,
 ): NativeTradeLineScene {
   if (!previous) return next;
+  if (previous.lines.length === next.lines.length && next.lines.every((line, i) => line === previous.lines[i])) {
+    return previous;
+  }
   const before = new Map(previous.lines.map((line) => [line.tagId, line]));
   let same = previous.lines.length === next.lines.length;
   const lines = next.lines.map((line, i) => {

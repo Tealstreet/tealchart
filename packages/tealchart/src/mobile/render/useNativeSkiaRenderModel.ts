@@ -1,9 +1,9 @@
-import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Skia } from '@shopify/react-native-skia';
+import type { PlotOutput } from '@tealstreet/tealscript';
 import type { SharedValue } from 'react-native-reanimated';
-import type { IndicatorOutputPaneInfo } from '../../rendering/indicatorOutputAxisLabels';
-import type { UserDrawingCommandAvailability, UserDrawingRecentToolByCategory, UserDrawingTool } from '../../drawings';
 import type { ChartChromeTheme } from '../../chromeTheme';
+import type { UserDrawingCommandAvailability, UserDrawingRecentToolByCategory, UserDrawingTool } from '../../drawings';
+import type { IndicatorOutputPaneInfo } from '../../rendering/indicatorOutputAxisLabels';
 import type {
   Bar,
   OrderLineRenderData,
@@ -23,7 +23,7 @@ import type { NativePrimitiveClip } from './nativePrimitiveClip';
 import type { NativeChartProjection } from './nativeProjection';
 import type { NativeVisibleBar } from './nativeVisibleBars';
 
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useDerivedValue } from 'react-native-reanimated';
 
@@ -36,16 +36,16 @@ import { createNativeBracketPriceLines } from '../utils/nativeBracketPriceLines'
 import { reuseNativeRenderList } from '../utils/nativeLineSnapshotReuse';
 import {
   createNativePriceAxisLane,
-  NATIVE_PRICE_AXIS_TAG_PADDING_X,
   createNativePriceAxisLaneWidth,
   measureNativePriceAxisTagWidth,
+  NATIVE_PRICE_AXIS_TAG_PADDING_X,
 } from '../utils/nativePriceAxisLane';
+import { getNativeCountdownLayoutText, getNativePriceLineMeasurementText } from '../utils/priceAxisTagLayout';
 import {
   createNativeIndicatorOutputTagSources,
   createNativePriceAxisTagSources,
   getNativePriceLineTagId,
 } from '../utils/priceAxisTagSources';
-import { getNativeCountdownLayoutText, getNativePriceLineMeasurementText } from '../utils/priceAxisTagLayout';
 import { createNativeTopBarLayout, createNativeTopBarTimeframes } from '../utils/topBarLayout';
 import {
   buildNativeTradeLineGeometry,
@@ -298,35 +298,46 @@ export function useNativeSkiaRenderModel({
     ],
   );
   // Also handed out, so a label-only line change can lay itself out without a render (TEAL-402).
-  const buildTradeLineGeometry = useCallback(
-    (line: OrderLineRenderData | PositionLineRenderData): NativeTradeLineGeometry | null =>
-      projection
-        ? buildNativeTradeLineGeometry({
-            line,
-            dimensions: projection.frame.dimensions,
-            priceLabelLane: createNativePriceAxisLane(projection.frame),
-            pricePrecision,
-            chartLabelMinX: options.chartLabelMinX,
-            textWidth: (text) => measureNativeSkiaTextWidth(textFont, text),
-            smallTextWidth: (text) => measureNativeSkiaTextWidth(smallFont, text),
-            priceTextWidth: (text) => measureNativeSkiaTextWidth(tradeAxisFont, text),
-            priceAxisTagWidthCache: tradeLineAxisTagWidthCache,
-            positiveColor: options.upColor,
-            negativeColor: options.downColor,
-          })
-        : null,
-    [
-      options.downColor,
-      options.chartLabelMinX,
-      options.upColor,
-      pricePrecision,
-      projection,
-      smallFont,
-      textFont,
-      tradeAxisFont,
-      tradeLineAxisTagWidthCache,
-    ],
-  );
+  // Render data keeps its identity until the line changes, so each line is laid out once per
+  // change and these inputs, not once per line change anywhere on the chart (TEAL-453). The
+  // grow-only tag width is the one input outside the line, so a cached layout is checked against it.
+  const buildTradeLineGeometry = useMemo(() => {
+    const laidOut = new WeakMap<
+      OrderLineRenderData | PositionLineRenderData,
+      { geometry: NativeTradeLineGeometry; tagKey: string; tagWidth: number | undefined }
+    >();
+    return (line: OrderLineRenderData | PositionLineRenderData): NativeTradeLineGeometry | null => {
+      if (!projection) return null;
+      const cached = laidOut.get(line);
+      if (cached && tradeLineAxisTagWidthCache.get(cached.tagKey) === cached.tagWidth) return cached.geometry;
+      const geometry = buildNativeTradeLineGeometry({
+        line,
+        dimensions: projection.frame.dimensions,
+        priceLabelLane: createNativePriceAxisLane(projection.frame),
+        pricePrecision,
+        chartLabelMinX: options.chartLabelMinX,
+        textWidth: (text) => measureNativeSkiaTextWidth(textFont, text),
+        smallTextWidth: (text) => measureNativeSkiaTextWidth(smallFont, text),
+        priceTextWidth: (text) => measureNativeSkiaTextWidth(tradeAxisFont, text),
+        priceAxisTagWidthCache: tradeLineAxisTagWidthCache,
+        positiveColor: options.upColor,
+        negativeColor: options.downColor,
+      });
+      const tagKey = `${geometry.objectType}:${geometry.objectId}`;
+      laidOut.set(line, { geometry, tagKey, tagWidth: tradeLineAxisTagWidthCache.get(tagKey) });
+      return geometry;
+    };
+  }, [
+    options.downColor,
+    options.chartLabelMinX,
+    options.upColor,
+    pricePrecision,
+    projection,
+    smallFont,
+    textFont,
+    tradeAxisFont,
+    tradeLineAxisTagWidthCache,
+  ]);
   const tradeLineGeometries = useMemo(
     () =>
       promoteNativeSelectedTradeLineGeometry(
