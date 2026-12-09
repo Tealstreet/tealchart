@@ -1012,7 +1012,10 @@ export class TealchartApi {
     const onOrderPriceChanged = () => this._onOrderPriceChanged;
     // Account risk refreshes reapply all setters; unchanged visuals need no frame.
     // Same-price callbacks still acknowledge external snapshots below.
+    // Every render-data write goes through here, so it also retires the cached snapshot.
+    let renderData: OrderLineRenderData | null = null;
     const notifyChange = () => {
+      renderData = null;
       this._notifyLinesChanged();
     };
     const deferRemoval = (key: string, drop: () => void, replacementArrived?: () => boolean) => {
@@ -1449,9 +1452,12 @@ export class TealchartApi {
         return createdSeq;
       },
 
+      // One frozen object per change, not per read: the snapshot is read for every line on
+      // every line change, and an unchanged line keeps its identity downstream (TEAL-453).
       _getRenderData(): OrderLineRenderData {
+        if (renderData) return renderData;
         // editable should only be true if there's an onMove callback to handle the drag
-        return {
+        renderData = Object.freeze({
           ...data,
           editable: data.editable && !!_onMoveCallback,
           callbacks: {
@@ -1467,7 +1473,8 @@ export class TealchartApi {
             onCancel: _onCancelCallback ?? undefined,
             onContextMenuItemClick: _onContextMenuItemClick ?? undefined,
           },
-        };
+        });
+        return renderData;
       },
 
       // @internal: Get callbacks for interaction handling
@@ -1562,7 +1569,10 @@ export class TealchartApi {
     // Stable references for snapshot callbacks.
     const positionLines = this._positionLines;
     // Debounce notifyChange to batch multiple setter calls (e.g., during initial line setup)
+    // Every render-data write goes through here, so it also retires the cached snapshot.
+    let renderData: PositionLineRenderData | null = null;
     const notifyChange = () => {
+      renderData = null;
       this._notifyLinesChanged();
     };
 
@@ -1938,8 +1948,10 @@ export class TealchartApi {
       },
 
       // @internal: Get render data for canvas drawing
+      // Cached until the next change, as for order lines.
       _getRenderData(): PositionLineRenderData {
-        return {
+        if (renderData) return renderData;
+        renderData = Object.freeze({
           ...data,
           callbacks: {
             onTPClick: _onTPClick ?? undefined,
@@ -1952,7 +1964,8 @@ export class TealchartApi {
             onReverse: _onReverseCallback ?? undefined,
             onContextMenuItemClick: _onContextMenuItemClick ?? undefined,
           },
-        };
+        });
+        return renderData;
       },
 
       // @internal: Get callbacks for interaction handling

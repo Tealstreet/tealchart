@@ -9,72 +9,73 @@ import type {
 
 import { createNativeOrderDragZones, createNativeTradeLineRows } from '../utils/tradeLineLayout';
 
-function areNativeOrderDragZonesEqual(
-  left: readonly NativeOrderDragZone[],
-  right: readonly NativeOrderDragZone[],
-): boolean {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  return left.every((zone, index) => {
-    const other = right[index];
-    return (
-      other &&
-      zone.objectId === other.objectId &&
-      zone.price === other.price &&
-      zone.x1 === other.x1 &&
-      zone.x2 === other.x2
-    );
-  });
+function isNativeOrderDragZoneEqual(zone: NativeOrderDragZone, other: NativeOrderDragZone): boolean {
+  return zone.objectId === other.objectId && zone.price === other.price && zone.x1 === other.x1 && zone.x2 === other.x2;
 }
 
-function areNativeTradeLineActionZonesEqual(
-  left: readonly NativeTradeLineActionZone[],
-  right: readonly NativeTradeLineActionZone[],
-): boolean {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  return left.every((zone, index) => {
-    const other = right[index];
-    return (
-      other &&
-      zone.objectType === other.objectType &&
-      zone.objectId === other.objectId &&
-      zone.actionType === other.actionType &&
-      zone.price === other.price &&
-      zone.entryPrice === other.entryPrice &&
-      zone.dragPrice === other.dragPrice &&
-      zone.partialEnabled === other.partialEnabled &&
-      zone.positionNotional === other.positionNotional &&
-      zone.positionIsLong === other.positionIsLong &&
-      zone.color === other.color &&
-      zone.lineColor === other.lineColor &&
-      zone.x1 === other.x1 &&
-      zone.x2 === other.x2 &&
-      zone.lineDrag === other.lineDrag
-    );
-  });
+function isNativeTradeLineActionZoneEqual(zone: NativeTradeLineActionZone, other: NativeTradeLineActionZone): boolean {
+  return (
+    zone.objectType === other.objectType &&
+    zone.objectId === other.objectId &&
+    zone.actionType === other.actionType &&
+    zone.price === other.price &&
+    zone.entryPrice === other.entryPrice &&
+    zone.dragPrice === other.dragPrice &&
+    zone.partialEnabled === other.partialEnabled &&
+    zone.positionNotional === other.positionNotional &&
+    zone.positionIsLong === other.positionIsLong &&
+    zone.color === other.color &&
+    zone.lineColor === other.lineColor &&
+    zone.x1 === other.x1 &&
+    zone.x2 === other.x2 &&
+    zone.lineDrag === other.lineDrag
+  );
 }
 
-function areNativeTradeLineRowsEqual(
-  left: readonly NativeTradeLineRow[],
-  right: readonly NativeTradeLineRow[],
-): boolean {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  return left.every((row, index) => {
-    const other = right[index];
-    return (
-      other &&
-      row.objectType === other.objectType &&
-      row.objectId === other.objectId &&
-      row.price === other.price &&
-      row.x1 === other.x1 &&
-      row.x2 === other.x2 &&
-      row.contextMenu === other.contextMenu &&
-      row.contextMenuX1 === other.contextMenuX1 &&
-      row.contextMenuX2 === other.contextMenuX2
-    );
+function isNativeTradeLineRowEqual(row: NativeTradeLineRow, other: NativeTradeLineRow): boolean {
+  return (
+    row.objectType === other.objectType &&
+    row.objectId === other.objectId &&
+    row.price === other.price &&
+    row.x1 === other.x1 &&
+    row.x2 === other.x2 &&
+    row.axisTag === other.axisTag &&
+    row.contextMenu === other.contextMenu &&
+    row.contextMenuX1 === other.contextMenuX1 &&
+    row.contextMenuX2 === other.contextMenuX2
+  );
+}
+
+/**
+ * `previous` when every entry is equal, otherwise `next` with each entry equal to the
+ * previous one at its index, or failing that the previous one of the same key, replaced by
+ * that previous object. Worklets serializes by identity, so only entries that moved are
+ * serialized again (TEAL-453). `copy` makes the published copy of a changed entry.
+ */
+export function reuseNativeInteractionEntries<T>(
+  previous: readonly T[] | undefined,
+  next: readonly T[],
+  isEqual: (entry: T, other: T) => boolean,
+  keyOf: (entry: T) => string,
+  copy: (entry: T) => T = (entry) => entry,
+): T[] {
+  if (!previous) return next.map(copy);
+  let byKey: Map<string, T> | null = null;
+  let changed = previous.length !== next.length;
+  const reused = next.map((entry, index) => {
+    const atIndex = previous[index];
+    if (atIndex !== undefined && isEqual(atIndex, entry)) return atIndex;
+    changed = true;
+    // Same key at the same index: the entry changed rather than moved, so skip the lookup.
+    if (atIndex !== undefined && keyOf(atIndex) === keyOf(entry)) return copy(entry);
+    if (!byKey) {
+      byKey = new Map();
+      for (const earlier of previous) byKey.set(keyOf(earlier), earlier);
+    }
+    const sameKey = byKey.get(keyOf(entry));
+    return sameKey !== undefined && isEqual(sameKey, entry) ? sameKey : copy(entry);
   });
+  return changed ? reused : (previous as T[]);
 }
 
 function areNativePriceAxisTagSourcesEqual(
@@ -119,19 +120,34 @@ export function createNativeInteractionGeometryPublisher({
 
   return {
     syncGeometry(geometries: readonly NativeTradeLineGeometry[]): void {
-      const nextOrderDragZones = createNativeOrderDragZones(geometries);
-      const nextActionZones = geometries.flatMap((geometry) => geometry.actionZones);
-      const nextRows = createNativeTradeLineRows(geometries);
-      if (!previousOrderDragZones || !areNativeOrderDragZonesEqual(previousOrderDragZones, nextOrderDragZones)) {
+      const nextOrderDragZones = reuseNativeInteractionEntries(
+        previousOrderDragZones,
+        createNativeOrderDragZones(geometries),
+        isNativeOrderDragZoneEqual,
+        (zone) => zone.objectId,
+      );
+      const nextActionZones = reuseNativeInteractionEntries(
+        previousActionZones,
+        geometries.flatMap((geometry) => geometry.actionZones),
+        isNativeTradeLineActionZoneEqual,
+        (zone) => `${zone.objectType}:${zone.objectId}:${zone.actionType}:${zone.lineDrag === true}`,
+        (zone) => ({ ...zone }),
+      );
+      const nextRows = reuseNativeInteractionEntries(
+        previousRows,
+        createNativeTradeLineRows(geometries),
+        isNativeTradeLineRowEqual,
+        (row) => `${row.objectType}:${row.objectId}:${row.x1}`,
+      );
+      if (nextOrderDragZones !== previousOrderDragZones) {
         orderDragZones.value = nextOrderDragZones;
         previousOrderDragZones = nextOrderDragZones;
       }
-      if (!previousActionZones || !areNativeTradeLineActionZonesEqual(previousActionZones, nextActionZones)) {
-        const snapshot = nextActionZones.map((zone) => ({ ...zone }));
-        actionZones.value = snapshot;
-        previousActionZones = snapshot;
+      if (nextActionZones !== previousActionZones) {
+        actionZones.value = nextActionZones;
+        previousActionZones = nextActionZones;
       }
-      if (!previousRows || !areNativeTradeLineRowsEqual(previousRows, nextRows)) {
+      if (nextRows !== previousRows) {
         rows.value = nextRows;
         previousRows = nextRows;
       }

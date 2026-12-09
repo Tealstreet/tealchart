@@ -282,6 +282,8 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   }
 
   getAction(objectType: OemsActionObjectType, objectId: string): OemsAction<TState> | null {
+    // Asked once per line per snapshot; with no actions, skip building the key.
+    if (this.actionsByObject.size === 0) return null;
     return this.actionsByObject.get(getObjectKey(objectType, objectId)) ?? null;
   }
 
