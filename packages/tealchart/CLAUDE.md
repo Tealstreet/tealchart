@@ -105,6 +105,12 @@ candles outran the pointer on a vertical pan, and a click on a drawing under the
 top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
 the real `EventManager` for both, with and without the top bar and with an
 indicator pane.
+The analysis selection frame ends at the painted main-pane bottom and the
+price-line visibility gate uses the same origin (TEAL-419); with `margins.top`
+the highlight overshot the divider and a chart under 62 px tall hid its price
+lines. The frame TOP stays at `max(margins.top, pane top)`: the selection
+surface stacks above the opaque web top bar, so starting it at 0 made every
+top-bar press begin a pattern drag instead of reaching the control.
 
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native
@@ -1993,6 +1999,33 @@ re-serializes that line alone. A new render-data field must be written through a
 calls `notifyChange`, or the snapshot keeps the old value. Never mutate a line, geometry or
 scene object after it is built. `TEAL_453_BENCH=1` (or `=alloc` for V8 allocation sites) on
 `mobile/tradeLineChurn.bench.test.tsx` prints the 200-order numbers.
+
+## No UI-runtime reads on the render path (TEAL-447)
+
+Every `.value` read on the JS thread is a synchronous `executeOnUIRuntimeSync`: the
+JS thread waits for the UI runtime to be free, then copies the value back. Under the
+1x crash replay on an iPhone 13 Pro those reads were 19.5% of the JS thread, nearly
+all from a chart render and the line-snapshot sync. Removing only the hottest ones
+once moved the wait to the next read, so the rule is none at all:
+
+- **Analysis.** `getAnalysisContextIdentity` reads no visible range: readers get
+  `{ includeVisibleRange }`, true only for a snapshot without a range. The native
+  selector frame carries no viewport ranges. `NativeAnalysisSelectorOverlay` reads
+  them when a selection starts or a request is sent, and the passive highlight
+  projects through the live viewport in a worklet.
+- **Drag hand-off.** `resolveNativeDragBusyMask` runs in a UI reaction that reports
+  idle/busy changes to JS. The snapshot sync skips an idle drag with no hand-off
+  without reading, and a busy report re-runs it, deciding any snapshot that landed
+  while the mirror lagged.
+- **Tag sources.** Only JS writes them, so `syncNativePriceAxisTagSources` compares
+  against the last list written (`publishNativePriceAxisTagSources`), never the UI copy.
+
+`nativeUiRuntimeReads.test.tsx` mounts the chart with counted shared values
+(`src/test/uiRuntimeReadCounter.ts`). A steady market with 200 orders must make
+zero reads. In a crash the only reads left are the viewport follow/auto-scale sync
+on renders that move the viewport (about 27 per move). That path decides gesture
+ownership, so it still reads the gesture flags and viewport. `TEAL_447_BENCH=1`
+prints the counts, `TEAL_447_TRACE=1` the call sites.
 
 ## Gesture rebuilds on native
 

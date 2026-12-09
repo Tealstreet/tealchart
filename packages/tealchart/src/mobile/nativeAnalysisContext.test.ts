@@ -21,7 +21,7 @@ function fixture() {
     requestedInterval: '1',
     pendingProps: false,
     renderBlocked: false,
-    visibleRange: { from: 1000, to: 5000 },
+    readVisibleRange: vi.fn(() => ({ from: 1000, to: 5000 })),
   };
 }
 
@@ -33,7 +33,17 @@ describe('native authoritative analysis reader', () => {
     expect(state.core.getAnalysisContext).not.toHaveBeenCalled();
     state.renderBlocked = false;
     expect(readNativeAnalysisContext(state).status).toBe('ready');
-    expect(state.core.getAnalysisContext).toHaveBeenCalledWith(state.visibleRange);
+    expect(state.core.getAnalysisContext).toHaveBeenCalledWith({ from: 1000, to: 5000 });
+  });
+
+  it('reads the visible range only when the caller asks for it (TEAL-447)', () => {
+    const state = fixture();
+    expect(readNativeAnalysisContext({ ...state, readVisibleRange: undefined }).status).toBe('ready');
+    expect(state.readVisibleRange).not.toHaveBeenCalled();
+    expect(state.core.getAnalysisContext).toHaveBeenCalledWith(undefined);
+    state.renderBlocked = true;
+    readNativeAnalysisContext(state);
+    expect(state.readVisibleRange).not.toHaveBeenCalled();
   });
 
   it.each([

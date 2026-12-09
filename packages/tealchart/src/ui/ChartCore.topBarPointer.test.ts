@@ -103,6 +103,7 @@ describe('ChartCore pointer input under the top bar', () => {
       typeof import('./ChartCore').ChartCore
     >[0]['onUserDrawingSelection'],
     pricePrecision?: number,
+    chartHeight = height,
   ) {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -110,7 +111,7 @@ describe('ChartCore pointer input under the top bar', () => {
     const core = new ChartCore({
       container,
       width,
-      height,
+      height: chartHeight,
       margins,
       interval: '1',
       renderOptions: { showVolume: false, pricePrecision },
@@ -296,5 +297,104 @@ describe('ChartCore pointer input under the top bar', () => {
     expect(selections[0]!.state.selection?.drawingId).toBe('under-top-bar');
 
     core.dispose();
+  });
+
+  describe('analysis highlight and price-line visibility (TEAL-419)', () => {
+    function unifiedLayout(core: Core): UnifiedPaneLayout {
+      return (core as unknown as { getUnifiedLayout(): UnifiedPaneLayout }).getUnifiedLayout();
+    }
+
+    it.each([
+      ['without a top bar', { top: 0 }, undefined],
+      ['under the web top bar', { top: 36 }, undefined],
+      ['without a top bar, with an indicator pane', { top: 0 }, withIndicatorPane],
+      ['under the web top bar, with an indicator pane', { top: 36 }, withIndicatorPane],
+    ] as const)('the selection highlight spans the visible main pane %s', async (_name, margins, layout) => {
+      const { core } = await createCore(margins, layout);
+      const main = core
+        .getRenderer()
+        .computePanesLayout(unifiedLayout(core), height)
+        .find((pane) => pane.type === 'main')!;
+
+      const frame = core.getAnalysisSelectionFrame('selection')!;
+      expect(frame).not.toBeNull();
+      // Below the opaque top bar, never over its controls; down to the painted divider, never past it.
+      expect(main.top).toBe(0);
+      expect(frame.plot.top).toBe(margins.top);
+      expect(frame.plot.top + frame.plot.height).toBeCloseTo(main.bottom, 6);
+
+      core.dispose();
+    });
+
+    it('a press in the top-bar band reaches the top bar during pattern selection', async () => {
+      const { core } = await createCore({ top: 36 });
+      const root = document.createElement('div');
+      document.body.append(root);
+      Object.defineProperties(root, { clientWidth: { value: width }, clientHeight: { value: height } });
+      root.getBoundingClientRect = () => ({ left: 0, top: 0, width, height }) as DOMRect;
+      const topBarControl = document.createElement('button');
+      document.body.append(topBarControl);
+      const { AnalysisSelector } = await import('./AnalysisSelector');
+      const selector = new AnalysisSelector({
+        container: root,
+        getFrame: () => core.getAnalysisSelectionFrame('selection'),
+        canStart: () => true,
+        onAnalysisRequest: () => {},
+      });
+      const press = (target: EventTarget, type: string, x: number, y: number) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        target.dispatchEvent(event);
+      };
+      const surface = root.querySelector<HTMLElement>('[aria-label="Select chart pattern"]')!;
+      // AnalysisSelector appends the highlight right after the surface.
+      const highlight = () => surface.nextElementSibling as HTMLElement;
+
+      expect(selector.start()).toBe(true);
+      // The surface stacks above the top bar, so the top bar is only hit if the surface starts below it.
+      expect(parseFloat(surface.style.top)).toBe(36);
+
+      // Even a press delivered to the surface inside the band starts no pattern drag.
+      press(surface, 'pointerdown', 200, 10);
+      press(window, 'pointermove', 500, 10);
+      press(window, 'pointerup', 500, 10);
+      expect(selector.isActive()).toBe(true);
+      expect(highlight().style.display).toBe('none');
+
+      // The press lands on the top bar instead, which cancels the selection.
+      press(topBarControl, 'pointerdown', 200, 10);
+      expect(selector.isActive()).toBe(false);
+
+      // Control: a press inside the visible pane still selects a range.
+      expect(selector.start()).toBe(true);
+      press(surface, 'pointerdown', 200, 200);
+      press(window, 'pointermove', 500, 200);
+      press(window, 'pointerup', 500, 200);
+      expect(highlight().style.display).toBe('block');
+
+      selector.dispose();
+      core.dispose();
+    });
+
+    // 36 + TIME_AXIS_HEIGHT is 62: a chart shorter than that still paints its candles under the
+    // top bar, so its price lines stay; one shorter than the time axis paints no main pane at all.
+    it.each([
+      [40, 'under the web top bar', { top: 36 }],
+      [55, 'under the web top bar', { top: 36 }],
+      [40, 'without a top bar', { top: 0 }],
+      [20, 'under the web top bar', { top: 36 }],
+      [20, 'without a top bar', { top: 0 }],
+    ] as const)('a %ipx-tall chart shows price lines exactly when its main pane is painted %s', async (chartHeight, _name, margins) => {
+      const { core } = await createCore(margins, undefined, undefined, undefined, chartHeight);
+      const painted = core
+        .getRenderer()
+        .computePanesLayout(unifiedLayout(core), chartHeight)
+        .find((pane) => pane.type === 'main')!;
+      const visible = (core as unknown as { isMainPaneVisible(): boolean }).isMainPaneVisible();
+
+      expect(visible).toBe(painted.height > 0);
+
+      core.dispose();
+    });
   });
 });

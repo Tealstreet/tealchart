@@ -239,7 +239,8 @@ export interface ChartCoreOptions {
 // legends, user drawings and their input, pane hit-testing and pan - must use that
 // origin. Offsetting by margins.top squeezed drawings into a shorter pane, so they slid
 // off their candles whenever the price range changed (TEAL-413), and made a vertical pan
-// outrun the pointer (TEAL-415). TealchartRenderer.test.ts,
+// outrun the pointer (TEAL-415). The analysis highlight and price-line visibility follow it
+// too (TEAL-419). TealchartRenderer.test.ts,
 // ChartCore.drawingAnchors.test.ts and ChartCore.topBarPointer.test.ts lock the origins together.
 const RENDERED_PANE_TOP_OFFSET = 0;
 
@@ -2027,9 +2028,14 @@ export class ChartCore {
     const mainPane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
-    if (!mainPane || mainPane.height <= 0) return null;
+    if (!mainPane) return null;
+    // The selection surface stacks above the opaque web top bar, so it starts below the bar:
+    // a press there must reach the top-bar controls. Its bottom stays at the painted divider.
+    const top = Math.max(mainPane.top, this.margins.top);
+    const plotHeight = mainPane.bottom - top;
+    if (plotHeight <= 0) return null;
     return {
       identity,
       scaleIdentity: JSON.stringify(this.options.renderOptions),
@@ -2039,9 +2045,9 @@ export class ChartCore {
       projectionRight: this.options.width,
       plot: {
         left: this.margins.left,
-        top: mainPane.top,
+        top,
         width: this.options.width - this.margins.left - this.margins.right,
-        height: mainPane.height,
+        height: plotHeight,
       },
     };
   }
@@ -2058,7 +2064,7 @@ export class ChartCore {
     const mainPane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
     return (mainPane?.height ?? 0) > 0;
   }

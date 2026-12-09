@@ -89,6 +89,25 @@ export function hasNativeBracketTouchState(
 
 export const NATIVE_BRACKET_DRAG_THRESHOLD = 5;
 
+export const NATIVE_ORDER_DRAG_BUSY = 1;
+export const NATIVE_BRACKET_DRAG_BUSY = 2;
+
+/**
+ * Which drags hold any state: a live gesture or a preview waiting for its hand-off.
+ * The UI thread mirrors this to JS, so the snapshot sync can skip an idle drag without
+ * a synchronous UI-runtime read on every line update (TEAL-447).
+ */
+export function resolveNativeDragBusyMask(
+  order: NativeOrderDragInteractionState,
+  bracket: NativeBracketDragInteractionState,
+): number {
+  'worklet';
+  return (
+    (order.active.value || order.activeObjectId.value ? NATIVE_ORDER_DRAG_BUSY : 0) |
+    (bracket.active.value || bracket.activeObjectId.value ? NATIVE_BRACKET_DRAG_BUSY : 0)
+  );
+}
+
 /** A touch armed on a drag zone that has not activated yet will not claim it when it does. */
 export function disarmNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
   'worklet';
