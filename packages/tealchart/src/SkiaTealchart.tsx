@@ -11,7 +11,7 @@ import type {
 import type { ReactNode } from 'react';
 import type { LayoutRectangle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
-import type { AnalysisRequestIntent, AnalysisSelectionFrame } from './analysis/analysisSelection';
+import type { AnalysisRequestIntent } from './analysis/analysisSelection';
 import type {
   UserDrawingCommandEventListener,
   UserDrawingSelectedActionSurfaceCommand,
@@ -25,7 +25,10 @@ import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
-import type { NativeAnalysisSelectorHandle } from './mobile/render/NativeAnalysisSelectorOverlay';
+import type {
+  NativeAnalysisSelectionLayout,
+  NativeAnalysisSelectorHandle,
+} from './mobile/render/NativeAnalysisSelectorOverlay';
 import type { NativeChartFrame } from './mobile/render/nativeChartFrame';
 import type {
   NativeLegendActionCommand,
@@ -109,6 +112,7 @@ import {
   POSITION_LINE_CONTEXT_MENU_LABEL,
 } from './interaction/orderLineContextMenu';
 import { isNativeGestureControlPoint } from './mobile/interaction/nativeGestureControlZones';
+import { publishNativePriceAxisTagSources } from './mobile/interaction/nativeInteractionSharedValues';
 import {
   createNativePaneGeometrySignature,
   createNativeReleaseHold,
@@ -785,7 +789,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         nativeIndicatorTail.value = nativeIndicatorTailRef.current;
         nativeIndicatorOutputLabels.value = update.labels;
         if (update.tagSources && nativeSharedPriceAxisTagSourcesRef.current) {
-          nativeSharedPriceAxisTagSourcesRef.current.value = update.tagSources;
+          publishNativePriceAxisTagSources(nativeSharedPriceAxisTagSourcesRef.current, update.tagSources);
         }
       } else if (!diff) {
         // A result that renders anyway replaces what was published outright, so nothing
@@ -1405,7 +1409,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const analysisStateRef = useRef({ analysisCore, interval, symbol, renderBlocked: analysisRenderBlocked });
   analysisStateRef.current = { analysisCore, interval, symbol, renderBlocked: analysisRenderBlocked };
   useLayoutEffect(() => {
-    chartApi.setAnalysisContextReader(() => {
+    chartApi.setAnalysisContextReader(({ includeVisibleRange }) => {
       const state = analysisStateRef.current;
       return readNativeAnalysisContext({
         core: state.analysisCore,
@@ -1416,10 +1420,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         requestedInterval: chartApi.resolution(),
         pendingProps: analysisPropsRef.current.pending,
         renderBlocked: state.renderBlocked,
-        visibleRange: {
-          from: sharedViewport.startTime.value,
-          to: sharedViewport.endTime.value,
-        },
+        readVisibleRange: includeVisibleRange
+          ? () => ({ from: sharedViewport.startTime.value, to: sharedViewport.endTime.value })
+          : undefined,
       });
     });
     return () => chartApi.setAnalysisContextReader(undefined);
@@ -2681,23 +2684,44 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const nativeUserDrawingDraftAnchorColor = nativeUserDrawingDraft?.style.lineColor;
   const nativeCanvasLoading = nativeRenderTransitionPending && nativeRenderBars.length > 0;
   const nativeAnalysisIdentity = analysisRenderBlocked ? null : chartApi.getAnalysisContextIdentity();
-  const nativeAnalysisFrame: AnalysisSelectionFrame | null =
-    frame && nativeAnalysisIdentity && frame.mainPane.height > 0
-      ? {
-          identity: nativeAnalysisIdentity,
-          scaleIdentity: JSON.stringify(options),
-          timeRange: { from: sharedViewport.startTime.value, to: sharedViewport.endTime.value },
-          priceRange: { from: sharedViewport.priceMin.value, to: sharedViewport.priceMax.value },
-          projectionLeft: frame.contentLeft,
-          projectionRight: frame.contentRight,
-          plot: {
-            left: frame.contentLeft,
-            top: frame.mainPane.top,
-            width: frame.priceAxisLeft - frame.contentLeft,
-            height: frame.mainPane.height,
-          },
-        }
-      : null;
+  const nativeAnalysisScaleIdentity = JSON.stringify(options);
+  const nativeAnalysisContentLeft = frame?.contentLeft;
+  const nativeAnalysisContentRight = frame?.contentRight;
+  const nativeAnalysisPriceAxisLeft = frame?.priceAxisLeft;
+  const nativeAnalysisPlotTop = frame?.mainPane.top;
+  const nativeAnalysisPlotHeight = frame?.mainPane.height ?? 0;
+  // No viewport ranges here: the overlay reads them when a selection starts (TEAL-447).
+  const nativeAnalysisFrame = useMemo<NativeAnalysisSelectionLayout | null>(
+    () =>
+      nativeAnalysisIdentity &&
+      nativeAnalysisContentLeft !== undefined &&
+      nativeAnalysisContentRight !== undefined &&
+      nativeAnalysisPriceAxisLeft !== undefined &&
+      nativeAnalysisPlotTop !== undefined &&
+      nativeAnalysisPlotHeight > 0
+        ? {
+            identity: nativeAnalysisIdentity,
+            scaleIdentity: nativeAnalysisScaleIdentity,
+            projectionLeft: nativeAnalysisContentLeft,
+            projectionRight: nativeAnalysisContentRight,
+            plot: {
+              left: nativeAnalysisContentLeft,
+              top: nativeAnalysisPlotTop,
+              width: nativeAnalysisPriceAxisLeft - nativeAnalysisContentLeft,
+              height: nativeAnalysisPlotHeight,
+            },
+          }
+        : null,
+    [
+      nativeAnalysisContentLeft,
+      nativeAnalysisContentRight,
+      nativeAnalysisIdentity,
+      nativeAnalysisPlotHeight,
+      nativeAnalysisPlotTop,
+      nativeAnalysisPriceAxisLeft,
+      nativeAnalysisScaleIdentity,
+    ],
+  );
   const nativeLegendLoading = nativeRenderTransitionPending || isLoadingMoreBars;
   // A held snapshot keeps its bars through a same-market reload, so the loader
   // only covers a chart with nothing to draw: first load, or another market's

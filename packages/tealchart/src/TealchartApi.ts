@@ -3,6 +3,8 @@
  * Provides access to chart-specific functionality like subscriptions, trading lines, etc.
  */
 import type {
+  AnalysisContextReader,
+  AnalysisContextReadOptions,
   AnalysisContextReadResult,
   AnalysisSnapshotRequest,
   AnalysisSnapshotResult,
@@ -446,7 +448,7 @@ export interface CreateMultipointShapeOptions<TOverrides extends object> {
 export type EntityId = string & { __entityId?: never };
 
 export class TealchartApi {
-  private _analysisContextReader?: () => AnalysisContextReadResult;
+  private _analysisContextReader?: AnalysisContextReader;
   private _analysisContextRevision = 0;
   private _analysisOwnerRevision?: number;
   private _analysisDisposed = false;
@@ -746,33 +748,33 @@ export class TealchartApi {
   }
 
   getAnalysisSnapshot(request: AnalysisSnapshotRequest = {}): AnalysisSnapshotResult {
-    const result = this._readAnalysisContext();
+    const result = this._readAnalysisContext({ includeVisibleRange: request.range === undefined });
     return result.status === 'unavailable' ? result : getLoadedAnalysisSnapshot(result.context, request);
   }
 
   /** @internal Reads owner readiness and identity without traversing loaded bars. */
   getAnalysisContextIdentity(): string | null {
-    const result = this._readAnalysisContext();
+    const result = this._readAnalysisContext({ includeVisibleRange: false });
     return result.status === 'ready'
       ? `${result.context.symbol}\n${result.context.interval}\n${result.context.contextRevision}`
       : null;
   }
 
   findSimilarPatterns(request: SimilarPatternsRequest): SimilarPatternsResult {
-    const result = this._readAnalysisContext();
+    const result = this._readAnalysisContext({ includeVisibleRange: false });
     return result.status === 'unavailable' ? result : findLoadedSimilarPatterns(result.context, request);
   }
 
   /** @internal Owners supply loaded data; this reader must never request history. */
-  setAnalysisContextReader(reader: (() => AnalysisContextReadResult) | undefined): void {
+  setAnalysisContextReader(reader: AnalysisContextReader | undefined): void {
     if (this._analysisContextReader !== reader) this._analysisContextRevision++;
     this._analysisContextReader = reader;
     this._analysisOwnerRevision = undefined;
   }
 
-  private _readAnalysisContext(): AnalysisContextReadResult {
+  private _readAnalysisContext(options: AnalysisContextReadOptions): AnalysisContextReadResult {
     if (this._analysisDisposed) return { status: 'unavailable', reason: 'disposed' };
-    const result = this._analysisContextReader?.() ?? { status: 'unavailable', reason: 'unsupported' };
+    const result = this._analysisContextReader?.(options) ?? { status: 'unavailable', reason: 'unsupported' };
     if (result.status === 'unavailable') return result;
     if (result.context.contextRevision !== this._analysisOwnerRevision) {
       this._analysisOwnerRevision = result.context.contextRevision;

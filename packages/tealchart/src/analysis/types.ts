@@ -44,6 +44,13 @@ export interface LoadedAnalysisContext {
 
 export type AnalysisContextReadResult = { status: 'ready'; context: LoadedAnalysisContext } | AnalysisUnavailableResult;
 
+/** What a read needs. Native reads the visible range from UI-thread state, so callers that do not use it skip it. */
+export interface AnalysisContextReadOptions {
+  includeVisibleRange: boolean;
+}
+
+export type AnalysisContextReader = (options: AnalysisContextReadOptions) => AnalysisContextReadResult;
+
 export interface AnalysisSnapshotRequest {
   range?: AnalysisTimeRange;
   maxBars?: number;

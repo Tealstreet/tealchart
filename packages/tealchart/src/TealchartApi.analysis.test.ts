@@ -1,4 +1,4 @@
-import type { LoadedAnalysisContext } from './analysis';
+import type { AnalysisContextReadOptions, LoadedAnalysisContext } from './analysis';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -52,6 +52,23 @@ describe('Tealchart analysis API', () => {
     });
     api.dispose();
     expect(api.getAnalysisSnapshot()).toEqual({ status: 'unavailable', reason: 'disposed' });
+  });
+
+  it('asks the reader for the visible range only when the read uses it (TEAL-447)', () => {
+    const { api, context } = fixture();
+    const reader = vi.fn((_options: AnalysisContextReadOptions) => ({ status: 'ready' as const, context }));
+    api.setAnalysisContextReader(reader);
+    api.getAnalysisContextIdentity();
+    api.findSimilarPatterns({ range: { from: 1000, to: 5000 } });
+    api.getAnalysisSnapshot({ range: { from: 1000, to: 5000 } });
+    expect(reader.mock.calls.map(([options]) => options)).toEqual([
+      { includeVisibleRange: false },
+      { includeVisibleRange: false },
+      { includeVisibleRange: false },
+    ]);
+    reader.mockClear();
+    api.getAnalysisSnapshot();
+    expect(reader).toHaveBeenCalledWith({ includeVisibleRange: true });
   });
 
   it('pins revisions through A→B→A, interval/account/reset transitions while ticks/pans stay stable', () => {

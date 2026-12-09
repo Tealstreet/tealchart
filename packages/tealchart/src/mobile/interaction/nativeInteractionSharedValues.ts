@@ -139,6 +139,19 @@ export function createNativeInteractionGeometryPublisher({
   };
 }
 
+// Only the JS thread writes tag sources: the committed list and the live indicator tail.
+// Equality runs against the last list written, because reading the shared value back is
+// a synchronous UI-runtime call on every render (TEAL-447).
+const publishedNativePriceAxisTagSources = new WeakMap<object, readonly NativePriceAxisTagSource[]>();
+
+export function publishNativePriceAxisTagSources(
+  target: SharedValue<NativePriceAxisTagSource[]>,
+  sources: NativePriceAxisTagSource[],
+): void {
+  target.value = sources;
+  publishedNativePriceAxisTagSources.set(target, sources);
+}
+
 export function syncNativePriceAxisTagSources({
   target,
   sources,
@@ -146,8 +159,8 @@ export function syncNativePriceAxisTagSources({
   target: SharedValue<NativePriceAxisTagSource[]>;
   sources: NativePriceAxisTagSource[];
 }): void {
-  // Live indicator tails also publish here, so equality must use the current UI value.
-  if (!areNativePriceAxisTagSourcesEqual(target.value, sources)) {
-    target.value = [...sources];
+  const published = publishedNativePriceAxisTagSources.get(target);
+  if (!published || !areNativePriceAxisTagSourcesEqual(published, sources)) {
+    publishNativePriceAxisTagSources(target, [...sources]);
   }
 }
