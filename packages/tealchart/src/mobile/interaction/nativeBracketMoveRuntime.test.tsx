@@ -54,7 +54,10 @@ function fixture() {
     chartApi: {} as TealchartApi,
     forceUpdate: vi.fn(),
     pricePrecision: 0.1,
-    orderDragState: {} as NativeOemsLineRuntimeInput['orderDragState'],
+    orderDragState: {
+      active: { value: false },
+      activeObjectId: { value: '' },
+    } as unknown as NativeOemsLineRuntimeInput['orderDragState'],
     bracketDragInteractionState: state as unknown as NativeOemsLineRuntimeInput['bracketDragInteractionState'],
   };
   const hook = renderHook((props: NativeOemsLineRuntimeInput) => useNativeOemsLineRuntime(props), {

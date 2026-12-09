@@ -1990,6 +1990,33 @@ republishes its zones after any direct write. A field that moves a box, a zone o
 tag must never join `DIRECT_LINE_KEYS`. `nativeTradeLineDirectScene.test.tsx` pins it, and
 `TEAL_402_BENCH=1` on `nativeFeedBurst.bench.test.tsx` prints the 60 ms burst numbers.
 
+## No UI-runtime reads on the render path (TEAL-447)
+
+Every `.value` read on the JS thread is a synchronous `executeOnUIRuntimeSync`: the
+JS thread waits for the UI runtime to be free, then copies the value back. Under the
+1x crash replay on an iPhone 13 Pro those reads were 19.5% of the JS thread, nearly
+all from a chart render and the line-snapshot sync. Removing only the hottest ones
+once moved the wait to the next read, so the rule is none at all:
+
+- **Analysis.** `getAnalysisContextIdentity` reads no visible range: readers get
+  `{ includeVisibleRange }`, true only for a snapshot without a range. The native
+  selector frame carries no viewport ranges. `NativeAnalysisSelectorOverlay` reads
+  them when a selection starts or a request is sent, and the passive highlight
+  projects through the live viewport in a worklet.
+- **Drag hand-off.** `resolveNativeDragBusyMask` runs in a UI reaction that reports
+  idle/busy changes to JS. The snapshot sync skips an idle drag with no hand-off
+  without reading, and a busy report re-runs it, deciding any snapshot that landed
+  while the mirror lagged.
+- **Tag sources.** Only JS writes them, so `syncNativePriceAxisTagSources` compares
+  against the last list written (`publishNativePriceAxisTagSources`), never the UI copy.
+
+`nativeUiRuntimeReads.test.tsx` mounts the chart with counted shared values
+(`src/test/uiRuntimeReadCounter.ts`). A steady market with 200 orders must make
+zero reads. In a crash the only reads left are the viewport follow/auto-scale sync
+on renders that move the viewport (about 27 per move). That path decides gesture
+ownership, so it still reads the gesture flags and viewport. `TEAL_447_BENCH=1`
+prints the counts, `TEAL_447_TRACE=1` the call sites.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a

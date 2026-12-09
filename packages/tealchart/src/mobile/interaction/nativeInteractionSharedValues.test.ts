@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createNativeInteractionGeometryPublisher,
+  publishNativePriceAxisTagSources,
   syncNativePriceAxisTagSources,
 } from './nativeInteractionSharedValues';
 
@@ -367,8 +368,21 @@ describe('native interaction shared values', () => {
       },
     ] satisfies NativePriceAxisTagSource[];
     syncNativePriceAxisTagSources({ target, sources });
-    target.value = [{ ...sources[0], price: 101 }];
+    publishNativePriceAxisTagSources(target, [{ ...sources[0], price: 101 }]);
     syncNativePriceAxisTagSources({ target, sources });
     expect(target.value[0].price).toBe(100);
+  });
+
+  it('syncs tag sources without reading the UI value back (TEAL-447)', () => {
+    const { target, writes } = writeOnlyShared<NativePriceAxisTagSource[]>();
+    const sources = [
+      { sourceType: 'order', tagId: 'order:1', objectId: '1', price: 100, height: 22 },
+    ] satisfies NativePriceAxisTagSource[];
+    syncNativePriceAxisTagSources({ target, sources });
+    syncNativePriceAxisTagSources({ target, sources: [...sources] });
+    expect(writes).toEqual([sources]);
+    publishNativePriceAxisTagSources(target, [{ ...sources[0], price: 101 }]);
+    syncNativePriceAxisTagSources({ target, sources });
+    expect(writes.map((write) => write[0]!.price)).toEqual([100, 101, 100]);
   });
 });
