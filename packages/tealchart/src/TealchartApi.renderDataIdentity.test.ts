@@ -44,6 +44,32 @@ describe('trade-line render data identity', () => {
     }
   });
 
+  it('says when a line was added or dropped, and only then', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+    const api = new TealchartApi('BTCUSDT', '60');
+    try {
+      const changed = vi.fn();
+      api.setOnLinesChanged(changed);
+      const line = await api.createOrderLine({ price: 100 });
+      await api.createPositionLine();
+      expect(changed.mock.calls).toEqual([[true], [true]]);
+
+      changed.mockClear();
+      frames.splice(0);
+      line.setPrice(101);
+      frames.splice(0).forEach((callback) => callback(0));
+      expect(changed.mock.calls).toEqual([[]]);
+
+      changed.mockClear();
+      api.clearAllOrderLines();
+      expect(changed.mock.calls).toEqual([[true]]);
+    } finally {
+      api.dispose();
+      frame.mockRestore();
+    }
+  });
+
   it('reads a newly registered callback, and editable follows onMove', async () => {
     const { order, position, read, cleanup } = await fixture();
     try {

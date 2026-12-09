@@ -474,7 +474,8 @@ export class TealchartApi {
   private _positionLines: Map<string, InternalPositionLineAdapter> = new Map();
   private _executionLines: Map<string, InternalExecutionLineAdapter> = new Map();
   private _lineIdCounter = 0;
-  private _onLinesChanged?: () => void;
+  // Called with true when a line was added or dropped, which no label-only update can carry.
+  private _onLinesChanged?: (membershipChanged?: boolean) => void;
   private _lineChangeFrame: ReturnType<typeof requestAnimationFrame> | null = null;
   private _lineRemovalTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly _pendingLineRemovals = new Map<string, () => void>();
@@ -846,7 +847,7 @@ export class TealchartApi {
     this._flushPendingLineRemovals();
     const adapter = this._createOrderLineAdapter(id, options);
     this._orderLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     // Return a sync promise - .then() executes immediately to match TradingView behavior
     return createSyncPromise(adapter);
   }
@@ -863,7 +864,7 @@ export class TealchartApi {
     const id = `position_${++this._lineIdCounter}`;
     const adapter = this._createPositionLineAdapter(id, options);
     this._positionLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     // Return a sync promise - .then() executes immediately to match TradingView behavior
     return createSyncPromise(adapter);
   }
@@ -876,7 +877,7 @@ export class TealchartApi {
     const id = `execution_${++this._lineIdCounter}`;
     const adapter = this._createExecutionLineAdapter(id);
     this._executionLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     return createSyncPromise(adapter);
   }
 
@@ -927,7 +928,7 @@ export class TealchartApi {
       .setArrowSpacing(0);
 
     this._executionLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     return createSyncPromise(id as EntityId);
   }
 
@@ -938,7 +939,7 @@ export class TealchartApi {
   removeEntity(entityId: EntityId): void {
     const id = String(entityId);
     if (this._executionLines.delete(id)) {
-      this._onLinesChanged?.();
+      this._onLinesChanged?.(true);
     }
   }
 
@@ -2347,7 +2348,7 @@ export class TealchartApi {
    */
   clearAllOrderLines(): void {
     this._orderLines.clear();
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
   }
 
   /**
@@ -2356,7 +2357,7 @@ export class TealchartApi {
    */
   clearAllPositionLines(): void {
     this._positionLines.clear();
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
   }
 
   /**
@@ -2364,7 +2365,7 @@ export class TealchartApi {
    */
   clearAllExecutionLines(): void {
     this._executionLines.clear();
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
   }
 
   /**
@@ -2447,13 +2448,12 @@ export class TealchartApi {
   }
 
   private _getOrderLinesRenderData(): OrderLineRenderData[] {
-    const allLines = Array.from(this._orderLines.values()).map((adapter) => adapter._getRenderData());
-
     // Deduplicate by orderId - keep last occurrence (Map overwrites earlier entries)
     const seenOrderIds = new Map<string, OrderLineRenderData>();
     const result: OrderLineRenderData[] = [];
 
-    for (const line of allLines) {
+    for (const adapter of this._orderLines.values()) {
+      const line = adapter._getRenderData();
       if (line.orderId) {
         // Has external orderId - dedupe by it
         seenOrderIds.set(line.orderId, line);
@@ -2464,18 +2464,17 @@ export class TealchartApi {
     }
 
     // Add deduplicated lines (last occurrence of each orderId)
-    result.push(...seenOrderIds.values());
+    for (const line of seenOrderIds.values()) result.push(line);
     return result;
   }
 
   private _getPositionLinesRenderData(): PositionLineRenderData[] {
-    const allLines = Array.from(this._positionLines.values()).map((adapter) => adapter._getRenderData());
-
     // Deduplicate by positionId - keep last occurrence (Map overwrites earlier entries)
     const seenPositionIds = new Map<string, PositionLineRenderData>();
     const result: PositionLineRenderData[] = [];
 
-    for (const line of allLines) {
+    for (const adapter of this._positionLines.values()) {
+      const line = adapter._getRenderData();
       if (line.positionId) {
         // Has external positionId - dedupe by it
         seenPositionIds.set(line.positionId, line);
@@ -2486,7 +2485,7 @@ export class TealchartApi {
     }
 
     // Add deduplicated lines (last occurrence of each positionId)
-    result.push(...seenPositionIds.values());
+    for (const line of seenPositionIds.values()) result.push(line);
     return result;
   }
 
@@ -2607,7 +2606,7 @@ export class TealchartApi {
   /**
    * @internal Set callback for when lines are changed (triggers re-render)
    */
-  setOnLinesChanged(callback: () => void): void {
+  setOnLinesChanged(callback: (membershipChanged?: boolean) => void): void {
     this._onLinesChanged = callback;
   }
 
