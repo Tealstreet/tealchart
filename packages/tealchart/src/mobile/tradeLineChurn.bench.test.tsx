@@ -278,6 +278,8 @@ async function runChurn(): Promise<Record<string, unknown>> {
 
   const profiling = process.env.TEAL_453_BENCH === 'alloc';
   const uiProfiling = process.env.TEAL_453_BENCH === 'ui-alloc';
+  // The host allocation sample covers only the account updates, as it did before the UI work.
+  const runsUi = !profiling;
   const uiSession = uiProfiling ? new Session() : null;
   uiSession?.connect();
   const uiBySite = new Map<string, number>();
@@ -322,23 +324,25 @@ async function runChurn(): Promise<Record<string, unknown>> {
     });
     jsMs += performance.now() - began;
 
-    if (uiSession) {
-      await uiSession.post('HeapProfiler.startSampling', {
-        samplingInterval: 256,
-        includeObjectsCollectedByMajorGC: true,
-        includeObjectsCollectedByMinorGC: true,
-      });
+    if (runsUi) {
+      if (uiSession) {
+        await uiSession.post('HeapProfiler.startSampling', {
+          samplingInterval: 256,
+          includeObjectsCollectedByMajorGC: true,
+          includeObjectsCollectedByMinorGC: true,
+        });
+      }
+      const uiBegan = performance.now();
+      const uiFrame = runUiFrame(canvas.props!);
+      uiMs += performance.now() - uiBegan;
+      if (uiSession) {
+        const { profile } = (await uiSession.post('HeapProfiler.stopSampling')) as unknown as {
+          profile: { head: HeapNode };
+        };
+        uiAllocated += collectAllocationSites(profile.head, uiBySite);
+      }
+      if (process.env.TEAL_388_DUMP) uiFrames.push(uiFrame);
     }
-    const uiBegan = performance.now();
-    const uiFrame = runUiFrame(canvas.props!);
-    uiMs += performance.now() - uiBegan;
-    if (uiSession) {
-      const { profile } = (await uiSession.post('HeapProfiler.stopSampling')) as unknown as {
-        profile: { head: HeapNode };
-      };
-      uiAllocated += collectAllocationSites(profile.head, uiBySite);
-    }
-    if (process.env.TEAL_388_DUMP) uiFrames.push(uiFrame);
   }
   uiSession?.disconnect();
 
@@ -347,14 +351,16 @@ async function runChurn(): Promise<Record<string, unknown>> {
     jsMsPerFrame: +(jsMs / FRAMES).toFixed(2),
     serializedObjectsPerFrame: Math.round(serialized.objects / FRAMES),
     serializedLeavesPerFrame: Math.round(serialized.leaves / FRAMES),
-    uiMsPerFrame: +(uiMs / FRAMES).toFixed(3),
-    axisTagsPerFrame: (runUiFrame(canvas.props!) as { axisTags: unknown[] }).axisTags.length,
   };
+  if (runsUi) {
+    result.uiMsPerFrame = +(uiMs / FRAMES).toFixed(3);
+    result.axisTagsPerFrame = (runUiFrame(canvas.props!) as { axisTags: unknown[] }).axisTags.length;
+  }
   if (uiSession) {
     result.uiAllocatedKbPerFrame = +(uiAllocated / 1024 / FRAMES).toFixed(1);
     result.uiTopSites = topAllocationSites(uiBySite, FRAMES);
   }
-  if (process.env.TEAL_388_DUMP) writeFileSync(process.env.TEAL_388_DUMP, JSON.stringify(uiFrames));
+  if (runsUi && process.env.TEAL_388_DUMP) writeFileSync(process.env.TEAL_388_DUMP, JSON.stringify(uiFrames));
   if (session) {
     const { profile } = (await session.post('HeapProfiler.stopSampling')) as unknown as {
       profile: { head: HeapNode };
