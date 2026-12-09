@@ -1984,6 +1984,16 @@ republishes its zones after any direct write. A field that moves a box, a zone o
 tag must never join `DIRECT_LINE_KEYS`. `nativeTradeLineDirectScene.test.tsx` pins it, and
 `TEAL_402_BENCH=1` on `nativeFeedBurst.bench.test.tsx` prints the 60 ms burst numbers.
 
+**An unchanged line keeps its identity end to end (TEAL-453).** An order or position adapter's
+`_getRenderData()` returns one frozen object until a setter changes the line (every setter goes
+through `notifyChange`, which drops it), and the OEMS overlay returns a line with no action as
+it is. Geometry is memoized per render-data object, scene lines per geometry, and the zone
+publisher keeps each equal zone and row object, so a change to one line re-measures and
+re-serializes that line alone. A new render-data field must be written through a setter that
+calls `notifyChange`, or the snapshot keeps the old value. Never mutate a line, geometry or
+scene object after it is built. `TEAL_453_BENCH=1` (or `=alloc` for V8 allocation sites) on
+`mobile/tradeLineChurn.bench.test.tsx` prints the 200-order numbers.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a
@@ -2131,7 +2141,8 @@ exist here.
 Only `icon` is implemented; any other shape REJECTS by name rather than
 returning a handle to a drawing that was never made.
 
-**`_getRenderData()` returns a COPY (`{ ...data }`).** Assigning to its result is
+**An execution adapter's `_getRenderData()` returns a COPY (`{ ...data }`)** (order and
+position adapters return a cached frozen object, TEAL-453). Assigning to its result is
 silently discarded, so per-drawing render state — `markerShape` is the first —
 must be passed into `_createExecutionLineAdapter`, not set afterwards.
 
