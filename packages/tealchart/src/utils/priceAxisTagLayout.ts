@@ -78,6 +78,20 @@ function isNativePriceAxisTagPackedAgainst(
   return current.centerY - current.height / 2 <= previous.centerY + previous.height / 2 + gap + 0.001;
 }
 
+interface NativeStackedPriceAxisTag {
+  id: string;
+  originalY: number;
+  centerY: number;
+  height: number;
+  priority: number;
+  fixed: boolean;
+}
+
+function compareNativeStackedPriceAxisTags(a: NativeStackedPriceAxisTag, b: NativeStackedPriceAxisTag): number {
+  'worklet';
+  return a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 export function resolveNativePriceAxisTagStack(
   sources: readonly NativePriceAxisTagCollisionSource[],
   minY: number,
@@ -88,7 +102,7 @@ export function resolveNativePriceAxisTagStack(
   'worklet';
   if (sources.length === 0) return [];
 
-  const sorted = sources
+  const sorted: NativeStackedPriceAxisTag[] = sources
     .filter(
       (source) => source.originalY >= (sourceRange?.minY ?? minY) && source.originalY <= (sourceRange?.maxY ?? maxY),
     )
@@ -112,8 +126,10 @@ export function resolveNativePriceAxisTagStack(
     });
   if (sorted.length === 0) return [];
 
-  const resolved: typeof sorted = [];
-  let cluster: typeof sorted = [];
+  const resolved: NativeStackedPriceAxisTag[] = [];
+  let cluster: NativeStackedPriceAxisTag[] = [];
+  // The lowest bottom edge of the tags gathered so far, kept as they join.
+  let clusterBottom = 0;
 
   const flushCluster = () => {
     if (cluster.length === 0) return;
@@ -161,28 +177,26 @@ export function resolveNativePriceAxisTagStack(
 
   for (let index = 0; index < sorted.length; index += 1) {
     const tag = sorted[index];
+    const tagBottom = tag.originalY + tag.height / 2;
     if (cluster.length === 0) {
       cluster.push(tag);
+      clusterBottom = tagBottom;
       continue;
     }
 
-    let clusterBottom = cluster[0].originalY + cluster[0].height / 2;
-    for (let clusterIndex = 1; clusterIndex < cluster.length; clusterIndex += 1) {
-      clusterBottom = Math.max(clusterBottom, cluster[clusterIndex].originalY + cluster[clusterIndex].height / 2);
-    }
     const tagTop = tag.originalY - tag.height / 2;
     if (tagTop <= clusterBottom + gap) {
       cluster.push(tag);
+      clusterBottom = Math.max(clusterBottom, tagBottom);
     } else {
       flushCluster();
       cluster.push(tag);
+      clusterBottom = tagBottom;
     }
   }
   flushCluster();
 
-  resolved.sort(
-    (a, b) => a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+  resolved.sort(compareNativeStackedPriceAxisTags);
 
   for (let index = 1; index < resolved.length; index += 1) {
     const previous = resolved[index - 1];
@@ -191,23 +205,24 @@ export function resolveNativePriceAxisTagStack(
     if (current.centerY < minCenter && !current.fixed) current.centerY = minCenter;
   }
 
+  // Each movable tag stays between the fixed tags either side of it. This pass moves only
+  // movable tags, so one walk can carry the fixed tag above and look ahead to the one below.
+  let segmentTop = minY;
+  let nextFixedIndex = -1;
   for (let index = 0; index < resolved.length; index += 1) {
-    if (resolved[index].fixed) continue;
+    if (resolved[index].fixed) {
+      segmentTop = resolved[index].centerY + resolved[index].height / 2 + gap;
+      continue;
+    }
 
-    let segmentTop = minY;
-    let segmentBottom = maxY;
-    for (let fixedIndex = index - 1; fixedIndex >= 0; fixedIndex -= 1) {
-      if (resolved[fixedIndex].fixed) {
-        segmentTop = resolved[fixedIndex].centerY + resolved[fixedIndex].height / 2 + gap;
-        break;
-      }
+    if (nextFixedIndex < index) {
+      nextFixedIndex = index + 1;
+      while (nextFixedIndex < resolved.length && !resolved[nextFixedIndex].fixed) nextFixedIndex += 1;
     }
-    for (let fixedIndex = index + 1; fixedIndex < resolved.length; fixedIndex += 1) {
-      if (resolved[fixedIndex].fixed) {
-        segmentBottom = resolved[fixedIndex].centerY - resolved[fixedIndex].height / 2 - gap;
-        break;
-      }
-    }
+    const segmentBottom =
+      nextFixedIndex < resolved.length
+        ? resolved[nextFixedIndex].centerY - resolved[nextFixedIndex].height / 2 - gap
+        : maxY;
 
     const minCenter = segmentTop + resolved[index].height / 2;
     const maxCenter = segmentBottom - resolved[index].height / 2;
@@ -252,12 +267,19 @@ export function resolveNativePriceAxisTagStack(
     }
   }
 
+  // A pass reads nothing but the tags' order and centres. An overflowing stack can move
+  // tags and move them back, reporting a change while landing where it began; every pass
+  // after that would repeat it, so the loop stops there (TEAL-388).
+  const passStartTags: NativeStackedPriceAxisTag[] = [];
+  const passStartCenters: number[] = [];
   for (let pass = 0; pass < resolved.length; pass += 1) {
     let changed = false;
+    for (let index = 0; index < resolved.length; index += 1) {
+      passStartTags[index] = resolved[index];
+      passStartCenters[index] = resolved[index].centerY;
+    }
 
-    resolved.sort(
-      (a, b) => a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    );
+    resolved.sort(compareNativeStackedPriceAxisTags);
 
     for (let index = 1; index < resolved.length; index += 1) {
       const previous = resolved[index - 1];
@@ -274,9 +296,7 @@ export function resolveNativePriceAxisTagStack(
       }
     }
 
-    resolved.sort(
-      (a, b) => a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    );
+    resolved.sort(compareNativeStackedPriceAxisTags);
 
     for (let index = resolved.length - 2; index >= 0; index -= 1) {
       const current = resolved[index];
@@ -294,6 +314,16 @@ export function resolveNativePriceAxisTagStack(
     }
 
     if (!changed) break;
+    let repeated = true;
+    for (let index = 0; index < resolved.length && repeated; index += 1) {
+      const centerY = resolved[index].centerY;
+      const startCenterY = passStartCenters[index];
+      repeated =
+        resolved[index] === passStartTags[index] &&
+        centerY === startCenterY &&
+        (centerY !== 0 || 1 / centerY === 1 / startCenterY);
+    }
+    if (repeated) break;
   }
 
   // Deliberately not floor-clamped here. A movable tag stacked under a fixed
@@ -317,14 +347,14 @@ function isNativeTradeAxisTagOnCanvas(tag: NativeResolvedPriceAxisTag, minY: num
 
 function areNativeTradeAxisTagsOnCanvas(
   resolved: readonly NativeResolvedPriceAxisTag[],
-  tradeIds: readonly string[],
+  tradeIds: ReadonlySet<string>,
   minY: number,
   maxY: number,
 ): boolean {
   'worklet';
   for (let index = 0; index < resolved.length; index += 1) {
     const tag = resolved[index];
-    if (tradeIds.indexOf(tag.id) >= 0 && !isNativeTradeAxisTagOnCanvas(tag, minY, maxY)) return false;
+    if (tradeIds.has(tag.id) && !isNativeTradeAxisTagOnCanvas(tag, minY, maxY)) return false;
   }
   return true;
 }
@@ -441,25 +471,28 @@ function resolveNativeAxisTagsKeepingTradeTags(
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
   const stacked = resolveNativePriceAxisTagStack(sources, minY, maxY, gap, sourceRange);
-  const tradeIds: string[] = [];
+  const tradeIds = new Set<string>();
   for (let index = 0; index < sources.length; index += 1) {
-    if (sources[index].role === 'trade') tradeIds.push(sources[index].id);
+    if (sources[index].role === 'trade') tradeIds.add(sources[index].id);
   }
-  if (tradeIds.length === 0 || areNativeTradeAxisTagsOnCanvas(stacked, tradeIds, minY, maxY)) return stacked;
+  if (tradeIds.size === 0 || areNativeTradeAxisTagsOnCanvas(stacked, tradeIds, minY, maxY)) return stacked;
 
   const inPane = sources.filter(
     (source) => source.originalY >= (sourceRange?.minY ?? minY) && source.originalY <= (sourceRange?.maxY ?? maxY),
   );
   const readouts = inPane.filter((source) => source.role === 'readout');
-  const withoutReadouts = resolveNativePriceAxisTagStack(
-    inPane.filter((source) => source.role !== 'readout'),
-    minY,
-    maxY,
-    gap,
-    sourceRange,
-  );
-  if (areNativeTradeAxisTagsOnCanvas(withoutReadouts, tradeIds, minY, maxY)) {
-    return [...withoutReadouts, ...hideNativePriceAxisTagSources(readouts, minY, maxY)];
+  // With no readouts to drop, this stack would be the one above, which already overflowed.
+  if (readouts.length > 0) {
+    const withoutReadouts = resolveNativePriceAxisTagStack(
+      inPane.filter((source) => source.role !== 'readout'),
+      minY,
+      maxY,
+      gap,
+      sourceRange,
+    );
+    if (areNativeTradeAxisTagsOnCanvas(withoutReadouts, tradeIds, minY, maxY)) {
+      return [...withoutReadouts, ...hideNativePriceAxisTagSources(readouts, minY, maxY)];
+    }
   }
 
   const fixed = inPane
@@ -578,24 +611,25 @@ export function resolveNativePriceAxisTagStackKeepingTradeTags(
 ): NativeResolvedPriceAxisTag[] {
   'worklet';
   const resolved = resolveNativeAxisTagsKeepingTradeTags(sources, minY, maxY, gap, sourceRange);
+  // A tag answers to the first source with its id; any source with its id can make it a readout.
+  const firstSourceById = new Map<string, NativePriceAxisTagCollisionSource>();
+  const readoutIds = new Set<string>();
+  for (let index = 0; index < sources.length; index += 1) {
+    const source = sources[index];
+    if (!firstSourceById.has(source.id)) firstSourceById.set(source.id, source);
+    if (source.role === 'readout') readoutIds.add(source.id);
+  }
   for (const tag of resolved) {
-    if (
-      sources.some((source) => source.id === tag.id && source.role === 'readout') &&
-      (tag.centerY - tag.height / 2 < minY || tag.centerY + tag.height / 2 > maxY)
-    )
+    if (readoutIds.has(tag.id) && (tag.centerY - tag.height / 2 < minY || tag.centerY + tag.height / 2 > maxY))
       tag.hidden = true;
   }
   // Mark each trade tag, and a TP/SL tag's order, so a tap on a drawn one selects that order.
   for (let index = 0; index < resolved.length; index += 1) {
     const tag = resolved[index];
-    for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
-      const source = sources[sourceIndex];
-      if (source.id !== tag.id) continue;
-      if (source.role === 'trade') {
-        tag.trade = true;
-        if (source.ownerTagId !== undefined) tag.ownerTagId = source.ownerTagId;
-      }
-      break;
+    const source = firstSourceById.get(tag.id);
+    if (source?.role === 'trade') {
+      tag.trade = true;
+      if (source.ownerTagId !== undefined) tag.ownerTagId = source.ownerTagId;
     }
   }
   return resolved;
@@ -635,4 +669,19 @@ export function findNativeResolvedPriceAxisTagCenterY(
     if (resolved[index].id === id) return resolved[index].centerY;
   }
   return fallbackCenterY;
+}
+
+/**
+ * Each id's first resolved tag, the one the lookups above answer with, so a pass over every
+ * line reads its tag in one step rather than a scan of the stack (TEAL-388).
+ */
+export function indexNativeResolvedPriceAxisTags(
+  resolved: readonly NativeResolvedPriceAxisTag[],
+): Map<string, NativeResolvedPriceAxisTag> {
+  'worklet';
+  const byId = new Map<string, NativeResolvedPriceAxisTag>();
+  for (let index = 0; index < resolved.length; index += 1) {
+    if (!byId.has(resolved[index].id)) byId.set(resolved[index].id, resolved[index]);
+  }
+  return byId;
 }

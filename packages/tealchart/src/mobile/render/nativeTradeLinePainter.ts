@@ -16,11 +16,7 @@ import {
 } from '../../constants';
 import { nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
 import { NATIVE_PRICE_AXIS_LANE_LEFT_INSET, NATIVE_PRICE_AXIS_LANE_RIGHT_INSET } from '../utils/nativePriceAxisLane';
-import {
-  clampNativePriceAxisTagCenterY,
-  findNativeResolvedPriceAxisTagCenterY,
-  isNativeResolvedPriceAxisTagHidden,
-} from '../utils/priceAxisTagLayout';
+import { clampNativePriceAxisTagCenterY } from '../utils/priceAxisTagLayout';
 import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { getNativePriceAxisTagFloor, isNativeYInMainPane, sharedPriceToNativeY } from './nativeSharedViewport';
@@ -112,7 +108,8 @@ export function resolveLiveNativeTradeLinePlacement(
     config: NativeTradeLinePaintConfig;
     dragObjectId: string;
     dragPrice: number;
-    resolvedPriceAxisTags: readonly NativeResolvedPriceAxisTag[];
+    /** The live tag stack, by tag id (`indexNativeResolvedPriceAxisTags`). */
+    axisTagsById: ReadonlyMap<string, NativeResolvedPriceAxisTag>;
     sharedViewport: NativeViewportSharedValues;
   },
 ): NativeTradeLinePlacement {
@@ -121,7 +118,8 @@ export function resolveLiveNativeTradeLinePlacement(
   const dragged = isNativeTradeLineDragged(line, input.dragObjectId);
   const rawY = sharedPriceToNativeY(dragged ? input.dragPrice : line.price, input.sharedViewport, config.frame);
   const lineY = clampNativeTradeLineY(rawY, config.frame);
-  const tagCenterY = findNativeResolvedPriceAxisTagCenterY(input.resolvedPriceAxisTags, line.tagId, lineY);
+  const axisTag = input.axisTagsById.get(line.tagId);
+  const tagCenterY = axisTag ? axisTag.centerY : lineY;
   const tagX = dragged
     ? line.priceLabelX +
       line.priceLabelWidth -
@@ -139,7 +137,7 @@ export function resolveLiveNativeTradeLinePlacement(
     // The label sits on its own line, however close another is (TEAL-272): only the tag de-overlaps.
     labelY: lineY - config.tradeLabelHeight / 2,
     tagY: tagCenterY - config.tradeAxisTagHeight / 2,
-    tagVisible: !dragged && !isNativeResolvedPriceAxisTagHidden(input.resolvedPriceAxisTags, line.tagId),
+    tagVisible: !dragged && axisTag?.hidden !== true,
     rightLineEndX: Math.min(line.rightLineEndX, tagX - 2),
   };
 }
@@ -153,24 +151,24 @@ export function resolveHeldNativeTradeLinePlacement(
   input: {
     config: NativeTradeLinePaintConfig;
     dragObjectId: string;
-    heldTradeLabelLayout: NativeTradeLabelLayout;
+    /** The held layout's scale; its tag stack comes by tag id, as `axisTagsById`. */
+    heldPriceScale: NativeTradeLabelLayout['staticPriceScale'];
+    axisTagsById: ReadonlyMap<string, NativeResolvedPriceAxisTag>;
     sharedViewport: NativeViewportSharedValues;
   },
 ): NativeTradeLinePlacement {
   'worklet';
   const { config } = input;
-  const layout = input.heldTradeLabelLayout;
-  const rawY = nativeTradeLinePriceToY(line.price, layout.staticPriceScale, input.sharedViewport, config.frame);
+  const rawY = nativeTradeLinePriceToY(line.price, input.heldPriceScale, input.sharedViewport, config.frame);
   const lineY = clampNativeTradeLineY(rawY, config.frame);
+  const axisTag = input.axisTagsById.get(line.tagId);
   return {
     visible: isNativeYInMainPane(rawY, config.frame),
     lineY,
     labelY: lineY - config.tradeLabelHeight / 2,
-    tagY: findNativeResolvedPriceAxisTagCenterY(layout.axisTags, line.tagId, lineY) - config.tradeAxisTagHeight / 2,
+    tagY: (axisTag ? axisTag.centerY : lineY) - config.tradeAxisTagHeight / 2,
     // A drag can be in flight while a data load holds the canvas.
-    tagVisible:
-      !isNativeTradeLineDragged(line, input.dragObjectId) &&
-      !isNativeResolvedPriceAxisTagHidden(layout.axisTags, line.tagId),
+    tagVisible: !isNativeTradeLineDragged(line, input.dragObjectId) && axisTag?.hidden !== true,
     rightLineEndX: line.rightLineEndX,
   };
 }
@@ -193,27 +191,52 @@ export function resolveNativeTradeAxisTagOverflows(
 ): NativeTradeAxisTagOverflow[] {
   'worklet';
   const overflows: NativeTradeAxisTagOverflow[] = [];
+  // Built on the first "+N" tag: the tags each one collapses, in stack order, and each tag id's
+  // first scene line with the widest tag among its lines.
+  let collapsedByOverflowId: Map<string, NativeResolvedPriceAxisTag[]> | null = null;
+  let tagLinesByTagId: Map<string, { line: NativeTradeLineSceneLine; right: number; width: number }> | null = null;
   for (let index = 0; index < axisTags.length; index += 1) {
     const overflow = axisTags[index];
     if (overflow.overflowCount === undefined) continue;
+    if (collapsedByOverflowId === null || tagLinesByTagId === null) {
+      collapsedByOverflowId = new Map();
+      for (let tagIndex = 0; tagIndex < axisTags.length; tagIndex += 1) {
+        const collapsedInto = axisTags[tagIndex].collapsedInto;
+        if (collapsedInto === undefined) continue;
+        const collapsed = collapsedByOverflowId.get(collapsedInto);
+        if (collapsed) collapsed.push(axisTags[tagIndex]);
+        else collapsedByOverflowId.set(collapsedInto, [axisTags[tagIndex]]);
+      }
+      tagLinesByTagId = new Map();
+      for (const candidate of scene.lines) {
+        const tagWidth = held ? candidate.priceLabelWidth : candidate.liveTagWidth;
+        const entry = tagLinesByTagId.get(candidate.tagId);
+        if (entry) {
+          entry.width = Math.max(entry.width, tagWidth);
+        } else {
+          tagLinesByTagId.set(candidate.tagId, {
+            line: candidate,
+            right: held
+              ? candidate.priceLabelX + candidate.priceLabelWidth
+              : candidate.liveTagX + candidate.liveTagWidth,
+            width: tagWidth,
+          });
+        }
+      }
+    }
     let line: NativeTradeLineSceneLine | null = null;
     let right = 0;
     let width = 0;
-    for (let tagIndex = 0; tagIndex < axisTags.length; tagIndex += 1) {
-      if (axisTags[tagIndex].collapsedInto !== overflow.id) continue;
+    const collapsed = collapsedByOverflowId.get(overflow.id) ?? [];
+    for (let collapsedIndex = 0; collapsedIndex < collapsed.length; collapsedIndex += 1) {
       // A collapsed TP/SL tag is sized and coloured from its order's tag.
-      const lineTagId = axisTags[tagIndex].ownerTagId ?? axisTags[tagIndex].id;
-      for (const candidate of scene.lines) {
-        if (candidate.tagId !== lineTagId) continue;
-        const tagWidth = held ? candidate.priceLabelWidth : candidate.liveTagWidth;
-        if (line === null) {
-          line = candidate;
-          right = held
-            ? candidate.priceLabelX + candidate.priceLabelWidth
-            : candidate.liveTagX + candidate.liveTagWidth;
-        }
-        width = Math.max(width, tagWidth);
+      const entry = tagLinesByTagId.get(collapsed[collapsedIndex].ownerTagId ?? collapsed[collapsedIndex].id);
+      if (!entry) continue;
+      if (line === null) {
+        line = entry.line;
+        right = entry.right;
       }
+      width = Math.max(width, entry.width);
     }
     // Only price-line trade tags (a liquidation) collapsed: borrow any trade line's tag geometry.
     if (line === null && scene.lines.length > 0) {

@@ -2027,6 +2027,25 @@ on renders that move the viewport (about 27 per move). That path decides gesture
 ownership, so it still reads the gesture flags and viewport. `TEAL_447_BENCH=1`
 prints the counts, `TEAL_447_TRACE=1` the call sites.
 
+## The axis-tag stack runs on every UI frame (TEAL-388)
+
+`resolvedPriceAxisTags` re-resolves the whole stack whenever the live last trade or the
+viewport moves, on the UI runtime, where Hermes interprets it. With 200 order tags crowded
+onto one axis it was most of the UI thread. Keep it linear per pass:
+
+- **The settle loop stops on a repeat.** An overflowing stack moves tags and moves them back,
+  reporting a change every pass; it used to run all n passes, each with two comparator sorts.
+  A pass reads only the tags' order and centres, so one that ends where it began ends the loop.
+- **The readout-free stack is not resolved twice.** With no readouts to drop, the second stack
+  in `resolveNativeAxisTagsKeepingTradeTags` would be the first one again.
+- **Lookups by id use a `Map` or `Set`**, never a scan per tag. Per-frame consumers of the stack
+  index it once (`indexNativeResolvedPriceAxisTags`), as the trade-line picture does.
+
+The output must not change. `TEAL_453_BENCH=1` on `mobile/tradeLineChurn.bench.test.tsx` prints
+`uiMsPerFrame` for this work; run it with `--pool=forks --execArgv=--jitless` for an
+interpreter, and `TEAL_388_DUMP=<file>` writes every frame's stack, placements and "+N" tags
+to compare against a baseline.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a
