@@ -248,14 +248,17 @@ describe('ChartTopBar drawing toolbar', () => {
     Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent?.includes('Add custom interval...'))
       ?.click();
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Custom interval"]')!;
+    // Each request renders a fresh form, so look the input up every time.
+    const currentInput = () => document.querySelector<HTMLInputElement>('input[aria-label="Custom interval"]')!;
+    const input = currentInput();
     const submit = async (value: string) => {
-      input.value = value;
-      input.form!.requestSubmit();
+      const field = currentInput();
+      field.value = value;
+      field.form!.requestSubmit();
       await Promise.resolve();
     };
     const error = () => document.querySelector<HTMLElement>('[role="alert"]');
-    return { topBar, input, submit, error, onIntervalChange };
+    return { topBar, input, currentInput, submit, error, onIntervalChange };
   }
 
   it('selects supported custom intervals through the same interval path', async () => {
@@ -289,10 +292,10 @@ describe('ChartTopBar drawing toolbar', () => {
   });
 
   it('changes nothing when the custom interval dialog is cancelled or left empty', async () => {
-    const { topBar, input, submit, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-cancel', [
-      '1',
-      '60',
-    ]);
+    const { topBar, input, currentInput, submit, onIntervalChange } = openCustomIntervalDialog(
+      'topbar-custom-timeframe-cancel',
+      ['1', '60'],
+    );
     const before = topBar.getElement().textContent;
 
     Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
@@ -301,10 +304,14 @@ describe('ChartTopBar drawing toolbar', () => {
     await Promise.resolve();
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('none');
 
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')!.click();
     Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.includes('Add custom interval...'))
-      ?.click();
+      .find((button) => button.textContent?.includes('Add custom interval...'))!
+      .click();
+    const dialog = currentInput().closest<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.style.display).toBe('flex');
     await submit('   ');
+    expect(dialog.style.display).toBe('none');
 
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(topBar.getElement().textContent).toBe(before);
@@ -321,6 +328,8 @@ describe('ChartTopBar drawing toolbar', () => {
 
     expect(error()?.hidden).toBe(false);
     expect(error()?.textContent).toContain('Enter a number');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe(error()?.id);
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
     expect(onIntervalChange).not.toHaveBeenCalled();
 

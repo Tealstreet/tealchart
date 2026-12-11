@@ -10,6 +10,8 @@
 
 import { Modal } from './Modal';
 
+let nextErrorId = 0;
+
 export interface TextInputRequest {
   title: string;
   defaultValue?: string;
@@ -34,6 +36,15 @@ const dialogStyles = {
     border: '1px solid var(--tc-border, #363a45)',
     borderRadius: '4px',
     outline: 'none',
+  } as Partial<CSSStyleDeclaration>,
+  // Inline styles cannot target :focus, so focus swaps these in.
+  inputFocused: {
+    borderColor: 'var(--tc-accent, #2962ff)',
+    boxShadow: '0 0 0 1px var(--tc-accent, #2962ff)',
+  } as Partial<CSSStyleDeclaration>,
+  inputBlurred: {
+    borderColor: 'var(--tc-border, #363a45)',
+    boxShadow: 'none',
   } as Partial<CSSStyleDeclaration>,
   error: {
     fontSize: '12px',
@@ -103,16 +114,23 @@ export class TextInputDialog extends Modal {
     input.placeholder = request.placeholder ?? '';
     input.setAttribute('aria-label', request.title);
     Object.assign(input.style, dialogStyles.input);
+    input.addEventListener('focus', () => Object.assign(input.style, dialogStyles.inputFocused));
+    input.addEventListener('blur', () => Object.assign(input.style, dialogStyles.inputBlurred));
     form.appendChild(input);
 
     const errorEl = document.createElement('div');
+    errorEl.id = `tc-text-input-error-${++nextErrorId}`;
     errorEl.setAttribute('role', 'alert');
     Object.assign(errorEl.style, dialogStyles.error);
-    errorEl.hidden = true;
     form.appendChild(errorEl);
-    input.addEventListener('input', () => {
-      errorEl.hidden = true;
-    });
+    input.setAttribute('aria-describedby', errorEl.id);
+    const showError = (error: string | null) => {
+      errorEl.textContent = error ?? '';
+      errorEl.hidden = !error;
+      input.setAttribute('aria-invalid', String(Boolean(error)));
+    };
+    showError(null);
+    input.addEventListener('input', () => showError(null));
 
     const buttons = document.createElement('div');
     Object.assign(buttons.style, dialogStyles.buttons);
@@ -133,8 +151,7 @@ export class TextInputDialog extends Modal {
       const value = input.value.trim();
       const error = value ? (request.validate?.(value) ?? null) : null;
       if (error) {
-        errorEl.textContent = error;
-        errorEl.hidden = false;
+        showError(error);
         return;
       }
       this.settle(value || null);
