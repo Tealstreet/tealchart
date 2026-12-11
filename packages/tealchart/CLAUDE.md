@@ -207,7 +207,12 @@ making repeated Hosted axis-tag paints fall back to the default 10px font.
 `ui/LayoutSelector` is the shared saved-layout list and action modal. Hosts can
 open/close it through a native header without adding a second menu. Optional
 `requestName`, `confirmDelete` and `onClose` callbacks connect Electron's
-existing app-origin dialogs; omitted callbacks keep browser prompt/confirm.
+existing app-origin dialogs; without `requestName` names are typed in the chart's
+own `ui/TextInputDialog`, and without `confirmDelete` browser `confirm()` remains.
+**Never call `prompt()`**: Electron throws "prompt() is not supported." (it shipped
+in the custom-interval and layout-naming paths), so every text request goes through
+`TextInputDialog`, which resolves null on cancel or empty input as a dismissed prompt
+did. `src/noBrowserPrompt.test.ts` scans the source and fails on any call.
 Hosted calls mount the original modal in the chart root and use its existing
 Escape, overlay and close-button behavior. Pending hosted naming results are
 retired when that selector is unmounted.

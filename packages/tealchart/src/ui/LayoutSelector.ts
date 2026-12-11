@@ -13,6 +13,7 @@ import type { WebOverlayHostFactory } from './OverlayHost';
 
 import { DEFAULT_LAYOUT_NAME } from '../layoutDefaults';
 import { Modal } from './Modal';
+import { TextInputDialog } from './TextInputDialog';
 
 // ============================================================================
 // Types
@@ -31,7 +32,7 @@ export interface LayoutSelectorCallbacks {
   onDelete: (id: string | number) => void;
   /** Rename a layout */
   onRename: (id: string | number, newName: string) => void;
-  /** Hosts such as Electron provide their existing naming dialog. Browser callers retain prompt. */
+  /** Hosts may provide their own naming dialog; otherwise the chart-contained one is used. */
   requestName?: (kind: 'save' | 'rename', layout?: LayoutMetadata) => Promise<string | null>;
   /** Hosts provide their existing confirmation dialog. Browser callers retain confirm. */
   confirmDelete?: (layout: LayoutMetadata) => Promise<boolean>;
@@ -160,12 +161,14 @@ export { selectorStyles as layoutSelectorStyles };
 // LayoutModal - extends Modal base class
 // ============================================================================
 
+type LayoutModalCallbacks = LayoutSelectorCallbacks & Required<Pick<LayoutSelectorCallbacks, 'requestName'>>;
+
 class LayoutModal extends Modal {
-  private callbacks: LayoutSelectorCallbacks;
+  private callbacks: LayoutModalCallbacks;
   private currentLayoutId: string | number | null = null;
   private layouts: LayoutMetadata[] = [];
 
-  constructor(callbacks: LayoutSelectorCallbacks) {
+  constructor(callbacks: LayoutModalCallbacks) {
     super({
       title: 'Layouts',
       width: 320,
@@ -236,16 +239,9 @@ class LayoutModal extends Modal {
     actionsContainer.appendChild(
       this.createActionItem('Save As...', () => {
         this.close();
-        if (this.callbacks.requestName) {
-          void this.callbacks.requestName('save').then((name) => {
-            if (this.isMounted() && name?.trim()) this.callbacks.onSaveAs(name.trim());
-          });
-          return;
-        }
-        const name = prompt('Layout name:');
-        if (name && name.trim()) {
-          this.callbacks.onSaveAs(name.trim());
-        }
+        void this.callbacks.requestName('save').then((name) => {
+          if (this.isMounted() && name?.trim()) this.callbacks.onSaveAs(name.trim());
+        });
       }),
     );
 
@@ -277,19 +273,11 @@ class LayoutModal extends Modal {
     renameBtn.textContent = '\u270E';
     renameBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (this.callbacks.requestName) {
-        this.close();
-        void this.callbacks.requestName('rename', layout).then((name) => {
-          if (this.isMounted() && name?.trim() && name.trim() !== layout.name)
-            this.callbacks.onRename(layout.id, name.trim());
-        });
-        return;
-      }
-      const newName = prompt('Rename layout:', layout.name);
-      if (newName && newName.trim() && newName.trim() !== layout.name) {
-        this.callbacks.onRename(layout.id, newName.trim());
-        this.close();
-      }
+      this.close();
+      void this.callbacks.requestName('rename', layout).then((name) => {
+        if (this.isMounted() && name?.trim() && name.trim() !== layout.name)
+          this.callbacks.onRename(layout.id, name.trim());
+      });
     });
     renameBtn.addEventListener('mouseenter', () => {
       renameBtn.style.color = 'var(--tc-text, #d1d4dc)';
@@ -378,6 +366,7 @@ export class LayoutSelector {
   private buttonEl: HTMLButtonElement;
   private buttonLabelEl: HTMLSpanElement;
   private modal: LayoutModal;
+  private nameDialog = new TextInputDialog();
   private currentLayoutId: string | number | null = null;
 
   constructor(callbacks: LayoutSelectorCallbacks) {
@@ -406,7 +395,17 @@ export class LayoutSelector {
     });
 
     // Create modal
-    this.modal = new LayoutModal(callbacks);
+    this.modal = new LayoutModal({
+      ...callbacks,
+      requestName:
+        callbacks.requestName ??
+        ((kind, layout) =>
+          this.nameDialog.request(
+            kind === 'rename'
+              ? { title: 'Rename layout', defaultValue: layout?.name, submitLabel: 'Rename' }
+              : { title: 'Save layout as', placeholder: 'Layout name', submitLabel: 'Save' },
+          )),
+    });
 
     // Button opens modal
     this.buttonEl.addEventListener('click', (e) => {
@@ -421,10 +420,12 @@ export class LayoutSelector {
    */
   mount(container: HTMLElement): void {
     this.modal.mount(container);
+    this.nameDialog.mount(container);
   }
 
   setOverlayHost(factory?: WebOverlayHostFactory): void {
     this.modal.setOverlayHost(factory);
+    this.nameDialog.setOverlayHost(factory);
   }
 
   getElement(): HTMLButtonElement {
@@ -451,5 +452,6 @@ export class LayoutSelector {
     this.modal.close();
     this.buttonEl.remove();
     this.modal.unmount();
+    this.nameDialog.unmount();
   }
 }
