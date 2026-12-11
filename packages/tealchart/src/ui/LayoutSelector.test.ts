@@ -151,6 +151,9 @@ describe('LayoutSelector', () => {
     await open();
     host.querySelector<HTMLButtonElement>('button[title="Rename"]')!.click();
     expect(host.querySelector<HTMLInputElement>('form input')!.value).toBe('Zero Layout');
+    expect(
+      host.querySelector<HTMLInputElement>('form input')!.closest('[role="dialog"]')!.querySelector('h2')?.textContent,
+    ).toBe('Rename layout');
     await submitName('Renamed');
     expect(callbacks.onRename).toHaveBeenCalledWith(0, 'Renamed');
 

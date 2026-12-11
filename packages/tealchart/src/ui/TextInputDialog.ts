@@ -65,7 +65,8 @@ export class TextInputDialog extends Modal {
   private resolveRequest: ((value: string | null) => void) | null = null;
 
   constructor() {
-    super({ width: 300, maxHeight: 'min(80vh, calc(100% - 40px))', position: 'absolute' });
+    // Modal builds its heading only when given a title; each request replaces this one.
+    super({ title: 'Enter text', width: 300, maxHeight: 'min(80vh, calc(100% - 40px))', position: 'absolute' });
     this.contentEl.style.padding = '0';
   }
 

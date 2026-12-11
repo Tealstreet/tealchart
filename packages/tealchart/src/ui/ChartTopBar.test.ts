@@ -267,6 +267,7 @@ describe('ChartTopBar drawing toolbar', () => {
     ]);
 
     expect(input.value).toBe('60');
+    expect(input.closest('[role="dialog"]')!.querySelector('h2')?.textContent).toBe('Custom interval');
     expect(document.querySelector<HTMLElement>('[role="menu"]')).toBeNull();
     await submit('4h');
 
