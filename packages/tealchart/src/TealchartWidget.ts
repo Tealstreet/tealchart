@@ -4782,105 +4782,6 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   /**
-   * Handle save layout request from LayoutSelector
-   */
-  private _handleSaveLayout(): void {
-    if (!this._chartStore) return;
-
-    // Cancel any pending auto-save
-    if (this._autoSaveTimer) {
-      clearTimeout(this._autoSaveTimer);
-      this._autoSaveTimer = null;
-    }
-
-    // Get current settings
-    const settings = this._getCurrentSettings();
-    const currentLayout = this._chartStore.currentLayout.get();
-
-    // Pre-fill with current layout name if one is loaded
-    const defaultName = currentLayout.layoutName || '';
-    const layoutName = prompt('Enter layout name:', defaultName);
-    if (!layoutName) return;
-
-    // Save via adapter if available
-    if (this._options.save_load_adapter) {
-      // Set saving status
-      this._chartStore.saveStatus.set('saving');
-      this._scheduler.markDirty(DIRTY.FULL);
-
-      // Determine if we should update existing or create new
-      // Update if: same name as current layout AND we have a layout ID
-      const shouldUpdate = currentLayout.layoutId && layoutName === currentLayout.layoutName;
-
-      if (shouldUpdate) {
-        // Update existing layout
-        import('./transformer').then(({ updateTealchartLayout }) => {
-          updateTealchartLayout(String(currentLayout.layoutId), settings, layoutName, this._options.save_load_adapter!)
-            .then((chartId) => {
-              if (!this._chartStore) return;
-              this._chartStore.currentLayout.set({
-                layoutId: chartId,
-                layoutName,
-              });
-              this._chartStore.isDirty.set(false);
-              this._chartStore.saveStatus.set('success');
-              this._scheduler.markDirty(DIRTY.FULL);
-
-              setTimeout(() => {
-                if (!this._chartStore) return;
-                this._chartStore.saveStatus.set('success-fading');
-                this._scheduler.markDirty(DIRTY.FULL);
-                setTimeout(() => {
-                  if (!this._chartStore) return;
-                  this._chartStore.saveStatus.set('idle');
-                  this._scheduler.markDirty(DIRTY.FULL);
-                }, 500);
-              }, 500);
-            })
-            .catch((error) => {
-              this._logger?.error(LogCategory.Layout, 'Failed to update layout', error);
-              if (!this._chartStore) return;
-              this._chartStore.saveStatus.set('error');
-              this._scheduler.markDirty(DIRTY.FULL);
-            });
-        });
-      } else {
-        // Create new layout
-        import('./transformer').then(({ saveTealchartLayout }) => {
-          saveTealchartLayout(settings, layoutName, this._options.save_load_adapter!)
-            .then((chartId) => {
-              if (!this._chartStore) return;
-              this._chartStore.currentLayout.set({
-                layoutId: chartId,
-                layoutName,
-              });
-              this._chartStore.isDirty.set(false);
-              this._chartStore.saveStatus.set('success');
-              this._scheduler.markDirty(DIRTY.FULL);
-
-              setTimeout(() => {
-                if (!this._chartStore) return;
-                this._chartStore.saveStatus.set('success-fading');
-                this._scheduler.markDirty(DIRTY.FULL);
-                setTimeout(() => {
-                  if (!this._chartStore) return;
-                  this._chartStore.saveStatus.set('idle');
-                  this._scheduler.markDirty(DIRTY.FULL);
-                }, 500);
-              }, 500);
-            })
-            .catch((error) => {
-              this._logger?.error(LogCategory.Layout, 'Failed to save layout', error);
-              if (!this._chartStore) return;
-              this._chartStore.saveStatus.set('error');
-              this._scheduler.markDirty(DIRTY.FULL);
-            });
-        });
-      }
-    }
-  }
-
-  /**
    * Save the current layout (update in place).
    * Called from the layout selector "Save" action.
    */
@@ -4890,10 +4791,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const currentLayout = this._chartStore.currentLayout.get();
     if (!currentLayout.layoutId || !currentLayout.layoutName) {
       // No layout loaded — treat as "Save As"
-      const name = prompt('Layout name:');
-      if (name && name.trim()) {
-        this._handleSaveAsLayout(name.trim());
-      }
+      void this._ui
+        ?.requestText({ title: 'Save layout as', placeholder: 'Layout name', submitLabel: 'Save' })
+        .then((name) => {
+          if (name && this._chartStore) this._handleSaveAsLayout(name);
+        });
       return;
     }
 

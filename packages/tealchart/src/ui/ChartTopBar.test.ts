@@ -240,74 +240,111 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
-  it('selects supported custom intervals through the same interval path', () => {
-    const onIntervalChange = vi.fn();
-    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('4h');
-    const topBar = new ChartTopBar({
-      chartKey: 'topbar-custom-timeframe',
-      symbol: 'BTCUSDT',
-      onIntervalChange,
-    });
+  function openCustomIntervalDialog(chartKey: string, supported: string[], onIntervalChange = vi.fn()) {
+    const topBar = new ChartTopBar({ chartKey, symbol: 'BTCUSDT', onIntervalChange });
     topBar.mount(document.body);
-    topBar.setSupportedResolutions(['1', '60', '240']);
-
+    topBar.setSupportedResolutions(supported);
     document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
-    const addCustom = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
-      button.textContent?.includes('Add custom interval...'),
-    );
-    addCustom?.click();
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Add custom interval...'))
+      ?.click();
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Custom interval"]')!;
+    const submit = async (value: string) => {
+      input.value = value;
+      input.form!.requestSubmit();
+      await Promise.resolve();
+    };
+    const error = () => document.querySelector<HTMLElement>('[role="alert"]');
+    return { topBar, input, submit, error, onIntervalChange };
+  }
 
-    expect(prompt).toHaveBeenCalledWith('Custom interval', '60');
+  it('selects supported custom intervals through the same interval path', async () => {
+    const prompt = vi.spyOn(window, 'prompt');
+    const { topBar, input, submit, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe', [
+      '1',
+      '60',
+      '240',
+    ]);
+
+    expect(input.value).toBe('60');
+    expect(document.querySelector<HTMLElement>('[role="menu"]')).toBeNull();
+    await submit('4h');
+
     expect(onIntervalChange).toHaveBeenLastCalledWith('240');
     expect(topBar.getElement().textContent).toContain('4h');
-    expect(document.querySelector<HTMLElement>('[role="menu"]')).toBeNull();
+    expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('none');
+    expect(prompt).not.toHaveBeenCalled();
 
     topBar.unmount();
   });
 
-  it('keeps uppercase custom month intervals distinct from minutes', () => {
-    const onIntervalChange = vi.fn();
-    vi.spyOn(window, 'prompt').mockReturnValue('1M');
-    const topBar = new ChartTopBar({
-      chartKey: 'topbar-custom-timeframe-month',
-      symbol: 'BTCUSDT',
-      onIntervalChange,
-    });
-    topBar.mount(document.body);
-    topBar.setSupportedResolutions(['1', '1M']);
-
-    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
-    const addCustom = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
-      button.textContent?.includes('Add custom interval...'),
-    );
-    addCustom?.click();
+  it('keeps uppercase custom month intervals distinct from minutes', async () => {
+    const { topBar, submit, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-month', ['1', '1M']);
+    await submit('1M');
 
     expect(onIntervalChange).toHaveBeenLastCalledWith('1M');
 
     topBar.unmount();
   });
 
-  it('rejects custom intervals unsupported by the active datafeed', () => {
-    const onIntervalChange = vi.fn();
-    vi.spyOn(window, 'prompt').mockReturnValue('4h');
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
-    const topBar = new ChartTopBar({
-      chartKey: 'topbar-custom-timeframe-unsupported',
-      symbol: 'BTCUSDT',
-      onIntervalChange,
-    });
-    topBar.mount(document.body);
-    topBar.setSupportedResolutions(['1', '60']);
+  it('changes nothing when the custom interval dialog is cancelled or left empty', async () => {
+    const { topBar, input, submit, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-cancel', [
+      '1',
+      '60',
+    ]);
+    const before = topBar.getElement().textContent;
 
-    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
-    const addCustom = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
-      button.textContent?.includes('Add custom interval...'),
-    );
-    addCustom?.click();
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Cancel')!
+      .click();
+    await Promise.resolve();
+    expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('none');
 
-    expect(alert).toHaveBeenCalledWith('4 hours is not supported for this market.');
+    Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('Add custom interval...'))
+      ?.click();
+    await submit('   ');
+
     expect(onIntervalChange).not.toHaveBeenCalled();
-    expect(document.querySelector<HTMLElement>('[role="menu"]')).not.toBeNull();
+    expect(topBar.getElement().textContent).toBe(before);
+
+    topBar.unmount();
+  });
+
+  it('keeps the dialog open with a message for an unreadable custom interval', async () => {
+    const { topBar, input, submit, error, onIntervalChange } = openCustomIntervalDialog(
+      'topbar-custom-timeframe-invalid',
+      ['1', '60'],
+    );
+    await submit('abc');
+
+    expect(error()?.hidden).toBe(false);
+    expect(error()?.textContent).toContain('Enter a number');
+    expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    await submit('0');
+    expect(error()?.hidden).toBe(false);
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    topBar.unmount();
+  });
+
+  it('rejects custom intervals unsupported by the active datafeed', async () => {
+    const alert = vi.spyOn(window, 'alert');
+    const { topBar, input, submit, error, onIntervalChange } = openCustomIntervalDialog(
+      'topbar-custom-timeframe-unsupported',
+      ['1', '60'],
+    );
+    await submit('4h');
+
+    expect(error()?.textContent).toBe('4 hours is not supported for this market.');
+    expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
+    expect(onIntervalChange).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+
+    await submit('1');
+    expect(onIntervalChange).toHaveBeenLastCalledWith('1');
 
     topBar.unmount();
   });

@@ -122,27 +122,51 @@ describe('LayoutSelector', () => {
     expect(callbacks.onSaveAs).not.toHaveBeenCalled();
   });
 
-  it('retains browser prompt and confirm for existing callers without hosted dialog callbacks', async () => {
-    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(' Browser name ');
+  it('names layouts in the chart-contained dialog and never calls window.prompt', async () => {
+    const prompt = vi.spyOn(window, 'prompt');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const selector = new LayoutSelector(callbacks);
     const host = document.createElement('div');
     document.body.appendChild(host);
     selector.mount(host);
-    selector.open();
-    await Promise.resolve();
-    await Promise.resolve();
+    const open = async () => {
+      selector.open();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const submitName = async (value: string) => {
+      const input = host.querySelector<HTMLInputElement>('form input')!;
+      input.value = value;
+      input.form!.requestSubmit();
+      await Promise.resolve();
+    };
+
+    await open();
     Array.from(host.querySelectorAll('button'))
       .find((button) => button.textContent === 'Save As...')!
       .click();
-    expect(prompt).toHaveBeenCalledWith('Layout name:');
+    await submitName(' Browser name ');
     expect(callbacks.onSaveAs).toHaveBeenCalledWith('Browser name');
-    selector.open();
+
+    await open();
+    host.querySelector<HTMLButtonElement>('button[title="Rename"]')!.click();
+    expect(host.querySelector<HTMLInputElement>('form input')!.value).toBe('Zero Layout');
+    await submitName('Renamed');
+    expect(callbacks.onRename).toHaveBeenCalledWith(0, 'Renamed');
+
+    await open();
+    host.querySelector<HTMLButtonElement>('button[title="Rename"]')!.click();
+    Array.from(host.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!
+      .click();
     await Promise.resolve();
-    await Promise.resolve();
+    expect(callbacks.onRename).toHaveBeenCalledOnce();
+
+    await open();
     host.querySelector<HTMLButtonElement>('button[title="Delete"]')!.click();
     expect(confirm).toHaveBeenCalledWith('Delete layout "Zero Layout"?');
     expect(callbacks.onDelete).toHaveBeenCalledWith(0);
+    expect(prompt).not.toHaveBeenCalled();
     selector.dispose();
   });
 });
