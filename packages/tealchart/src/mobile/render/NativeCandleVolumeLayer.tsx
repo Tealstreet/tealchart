@@ -4,7 +4,7 @@ import type { RenderOptions } from '../../types';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeLiveTailBar, NativeLiveTailSharedValue } from './nativeLiveTail';
 import type { NativeChartProjection } from './nativeProjection';
-import type { NativeViewportSharedValues } from './nativeSharedViewport';
+import type { NativeViewportSharedValues, NativeViewportValues } from './nativeSharedViewport';
 import type { NativeVisibleBar } from './nativeVisibleBars';
 
 import { memo } from 'react';
@@ -14,7 +14,12 @@ import { useDerivedValue } from 'react-native-reanimated';
 
 import { getNativeLiveTailVisibleBar, getNativeLiveViewportMaxVolume } from './nativeLiveTail';
 import { createNativeOhlcvPrimitiveClip } from './nativePrimitiveClip';
-import { isNativeMainPaneVisible, sharedPriceToNativeY, sharedTimeToNativeX } from './nativeSharedViewport';
+import {
+  isNativeMainPaneVisible,
+  sharedPriceToNativeY,
+  sharedTimeToNativeX,
+  snapshotNativeViewport,
+} from './nativeSharedViewport';
 import { getNativeCandleWidth, getNativeViewportMaxVolume, getNativeVisibleCandleGeometry } from './nativeVisibleBars';
 
 interface NativeLiveCandleGeometry {
@@ -125,7 +130,7 @@ export function getNativeLiveCandleGeometry({
 }: {
   bar: NativeVisibleBar;
   frame: NativeChartFrame;
-  sharedViewport: NativeViewportSharedValues;
+  sharedViewport: NativeViewportValues;
 }): NativeLiveCandleGeometry {
   'worklet';
   const x = sharedTimeToNativeX(bar.time, sharedViewport, frame);
@@ -182,7 +187,7 @@ export function getNativeLiveVolumeGeometry({
   bar: NativeVisibleBar;
   frame: NativeChartFrame;
   maxVolume: number;
-  sharedViewport: NativeViewportSharedValues;
+  sharedViewport: NativeViewportValues;
   volumeHeight: number;
 }): NativeLiveVolumeGeometry {
   'worklet';
@@ -333,10 +338,11 @@ export function getNativeLiveCandlesPath({
   const path = Skia.Path.Make();
   if (!isNativeMainPaneVisible(frame)) return path;
 
+  const viewport = snapshotNativeViewport(sharedViewport);
   for (let index = 0; index < bars.length; index += 1) {
     const bar = getNativeLiveTailVisibleBar(bars, index, liveTail, liveMarket);
     if (!isNativeBarOnPathSide(bar, side)) continue;
-    appendNativeCandlePath(path, getNativeLiveCandleGeometry({ bar, frame, sharedViewport }));
+    appendNativeCandlePath(path, getNativeLiveCandleGeometry({ bar, frame, sharedViewport: viewport }));
   }
 
   return path;
@@ -385,8 +391,9 @@ export function getNativeLiveVolumePath({
   const path = Skia.Path.Make();
   if (!isNativeMainPaneVisible(frame)) return path;
 
-  const startTime = sharedViewport.startTime.value;
-  const endTime = sharedViewport.endTime.value;
+  const viewport = snapshotNativeViewport(sharedViewport);
+  const startTime = viewport.startTime.value;
+  const endTime = viewport.endTime.value;
   const maxVolume = getNativeLiveViewportMaxVolume(bars, liveTail, liveMarket, startTime, endTime);
 
   for (let index = 0; index < bars.length; index += 1) {
@@ -397,7 +404,7 @@ export function getNativeLiveVolumePath({
       bar,
       frame,
       maxVolume,
-      sharedViewport,
+      sharedViewport: viewport,
       volumeHeight,
     });
 
@@ -527,12 +534,13 @@ function NativeLiveBarcolorCandlePath({
   const path = useDerivedValue(() => {
     const built = Skia.Path.Make();
     const tail = liveTail?.value ?? null;
+    const viewport = snapshotNativeViewport(sharedViewport);
     for (let index = 0; index < bars.length; index += 1) {
       const bar = getNativeLiveTailVisibleBar(bars, index, tail, liveMarket);
       if (!isNativeBarOnPathSide(bar, side)) continue;
       const color = resolveNativeBarColorOverride(barColorPlots, bar.sourceIndex, totalBarCount ?? bars.length);
       if (color !== barColor) continue;
-      appendNativeCandlePath(built, getNativeLiveCandleGeometry({ bar, frame, sharedViewport }));
+      appendNativeCandlePath(built, getNativeLiveCandleGeometry({ bar, frame, sharedViewport: viewport }));
     }
     return built;
   });
