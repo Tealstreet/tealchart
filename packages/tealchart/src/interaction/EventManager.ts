@@ -1768,14 +1768,13 @@ export class EventManager {
     const dims = this.callbacks.getDimensions();
     const tapHitState = this.resolveCrosshairHitState(x, y, dims);
 
+    if (tapHitState.shouldShowCrosshair) this.callbacks.onChartSurfaceClick?.(x, y);
+
     // Bottom zone tap - toggle reset button (handled by UI)
     if (y > dims.height - 150) {
       // This would toggle reset button visibility
       // Could emit an event for this
     } else {
-      if (tapHitState.shouldShowCrosshair) {
-        this.callbacks.onChartSurfaceClick?.(x, y);
-      }
       // Crosshair zone - toggle locked state
       if (this.touchCrosshairLocked) {
         this.touchCrosshairLocked = false;

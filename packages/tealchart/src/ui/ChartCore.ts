@@ -1086,7 +1086,7 @@ export class ChartCore {
   private isMainPlotPoint(x: number, y: number): boolean {
     return (
       this.bars.length > 0 &&
-      x >= this.getChartLabelMinX() &&
+      x >= this.margins.left &&
       !this.isOverPriceAxis(x) &&
       this.getPaneAtY(y)?.paneId === 'main'
     );
@@ -1126,14 +1126,15 @@ export class ChartCore {
       !press ||
       press.moved ||
       Date.now() - press.time >= 500 ||
-      Math.hypot(point.x - press.x, point.y - press.y) >= 5 ||
-      this.priceLineManager?.isDragging()
+      Math.hypot(point.x - press.x, point.y - press.y) >= 5
     )
       return;
     if (!this.priceLineManager?.isTradeLayerTargetAtPoint(point.x, point.y)) return;
     const wasInFront = this.tradeLinesInFront;
     this.setTradeLinesInFront(true);
     if (!wasInFront) {
+      // Konva arms label drags at pointer-down; retire that drag before consuming the tap release.
+      this.priceLineManager?.cancelDrag();
       event.preventDefault();
       event.stopPropagation();
     }
