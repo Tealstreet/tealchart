@@ -82,6 +82,10 @@ export interface NativeTradeLineRow {
    */
   contextMenuX1?: number;
   contextMenuX2?: number;
+  leftLineStartX?: number;
+  leftLineEndX?: number;
+  rightLineStartX?: number;
+  rightLineEndX?: number;
   /** The row is the line's price-axis tag, hit where the tag de-overlap draws it, not on the line. */
   axisTag?: true;
 }
@@ -829,7 +833,12 @@ export function createNativeTradeLineRows(geometries: readonly NativeTradeLineGe
         price: geometry.price,
         x1,
         x2,
-        ...(axisTag ? { axisTag } : {}),
+        ...(axisTag ? { axisTag } : {
+          leftLineStartX: geometry.leftLineStartX,
+          leftLineEndX: geometry.leftLineEndX,
+          rightLineStartX: geometry.rightLineStartX,
+          rightLineEndX: geometry.rightLineEndX,
+        }),
         ...(contextMenu
           ? {
               contextMenu,

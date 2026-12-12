@@ -651,6 +651,7 @@ export function NativeCandleVolumeLayerImpl({
   liveTail,
   options,
   sharedViewport,
+  showCandles = true,
   staticProjection,
   visibleBars,
   volumeHeight,
@@ -663,6 +664,7 @@ export function NativeCandleVolumeLayerImpl({
   liveTail?: NativeLiveTailSharedValue;
   options: RenderOptions;
   sharedViewport: NativeViewportSharedValues;
+  showCandles?: boolean;
   staticProjection?: NativeChartProjection | null;
   visibleBars: readonly NativeVisibleBar[];
   volumeHeight: number;
@@ -676,24 +678,28 @@ export function NativeCandleVolumeLayerImpl({
   if (staticProjection) {
     return (
       <Group clip={staticClip}>
-        <NativeProjectedCandlePath
-          totalBarCount={totalBarCount}
-          barColorPlots={barColorPlots}
-          bars={visibleBars}
-          frame={frame}
-          options={options}
-          projection={staticProjection}
-          side="up"
-        />
-        <NativeProjectedCandlePath
-          totalBarCount={totalBarCount}
-          barColorPlots={barColorPlots}
-          bars={visibleBars}
-          frame={frame}
-          options={options}
-          projection={staticProjection}
-          side="down"
-        />
+        {showCandles && (
+          <NativeProjectedCandlePath
+            totalBarCount={totalBarCount}
+            barColorPlots={barColorPlots}
+            bars={visibleBars}
+            frame={frame}
+            options={options}
+            projection={staticProjection}
+            side="up"
+          />
+        )}
+        {showCandles && (
+          <NativeProjectedCandlePath
+            totalBarCount={totalBarCount}
+            barColorPlots={barColorPlots}
+            bars={visibleBars}
+            frame={frame}
+            options={options}
+            projection={staticProjection}
+            side="down"
+          />
+        )}
         {volumeHeight > 0 && (
           <>
             <NativeProjectedVolumePath
@@ -720,28 +726,32 @@ export function NativeCandleVolumeLayerImpl({
 
   return (
     <Group clip={liveClip}>
-      <NativeLiveCandlePath
-        totalBarCount={totalBarCount}
-        barColorPlots={barColorPlots}
-        bars={visibleBars}
-        frame={frame}
-        liveMarket={liveMarket}
-        liveTail={liveTail}
-        options={options}
-        sharedViewport={sharedViewport}
-        side="up"
-      />
-      <NativeLiveCandlePath
-        totalBarCount={totalBarCount}
-        barColorPlots={barColorPlots}
-        bars={visibleBars}
-        frame={frame}
-        liveMarket={liveMarket}
-        liveTail={liveTail}
-        options={options}
-        sharedViewport={sharedViewport}
-        side="down"
-      />
+      {showCandles && (
+        <NativeLiveCandlePath
+          totalBarCount={totalBarCount}
+          barColorPlots={barColorPlots}
+          bars={visibleBars}
+          frame={frame}
+          liveMarket={liveMarket}
+          liveTail={liveTail}
+          options={options}
+          sharedViewport={sharedViewport}
+          side="up"
+        />
+      )}
+      {showCandles && (
+        <NativeLiveCandlePath
+          totalBarCount={totalBarCount}
+          barColorPlots={barColorPlots}
+          bars={visibleBars}
+          frame={frame}
+          liveMarket={liveMarket}
+          liveTail={liveTail}
+          options={options}
+          sharedViewport={sharedViewport}
+          side="down"
+        />
+      )}
       {volumeHeight > 0 && (
         <>
           <NativeLiveVolumePath

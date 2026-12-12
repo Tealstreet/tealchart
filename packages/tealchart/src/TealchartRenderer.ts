@@ -126,6 +126,7 @@ export type TealchartRenderPass =
   | 'time-axis';
 
 export interface TealchartRenderPassOptions {
+  suppressMainSeries?: boolean;
   paneIds?: readonly string[];
   timeAxisOverscanPx?: number;
   timeContentOverscanPx?: number;
@@ -528,6 +529,7 @@ export class TealchartRenderer {
     precomputedPriceLineBounds?: PriceLineLabelBounds[],
     executionLines?: ExecutionLineRenderData[],
     drawings?: DrawingOutput[],
+    passOptions?: TealchartRenderPassOptions,
   ): void {
     this.renderWithLayoutPasses({
       bars,
@@ -542,7 +544,39 @@ export class TealchartRenderer {
       executionLines,
       drawings,
       passes: TEALCHART_RENDER_PASSES,
+      passOptions,
     });
+  }
+
+  renderSeriesOnContext(
+    context: CanvasContext,
+    bars: Bar[],
+    viewport: Viewport,
+    layout: UnifiedPaneLayout,
+    plots?: PlotOutput[],
+  ): void {
+    if (this.jailbreakManager?.hasSettingEnabled('hideCandles')) return;
+    const pane = this.computePanesLayout(layout, this.options.height).find((candidate) => candidate.type === 'main');
+    if (!pane || pane.height <= 0 || bars.length === 0) return;
+    pane.yMin = viewport.priceMin;
+    pane.yMax = viewport.priceMax;
+    const previousContext = this.ctx;
+    context.save();
+    try {
+      context.beginPath();
+      context.rect(
+        this.margins.left,
+        pane.top,
+        this.options.width - this.margins.left - this.margins.right,
+        pane.height,
+      );
+      context.clip();
+      this.ctx = context;
+      this.drawCandlesInPane(bars, viewport, pane, plots);
+    } finally {
+      this.ctx = previousContext;
+      context.restore();
+    }
   }
 
   renderWithLayoutPasses({
@@ -4122,7 +4156,7 @@ export class TealchartRenderer {
       }
 
       // Draw candles (skip if a jailbreak indicator has hideCandles enabled)
-      if (!hideCandles) {
+      if (!hideCandles && !passOptions?.suppressMainSeries) {
         this.drawCandlesInPane(bars, viewport, pane, plots, passOptions?.timeContentOverscanPx);
       }
     }

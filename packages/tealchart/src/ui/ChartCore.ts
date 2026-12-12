@@ -352,6 +352,10 @@ export class ChartCore {
   private container: HTMLElement;
   private chartContainer: HTMLDivElement;
   private canvas: HTMLCanvasElement;
+  private seriesCanvas: HTMLCanvasElement;
+  private seriesContext: CanvasContext;
+  private tradeLinesInFront = true;
+  private layerPress: { x: number; y: number; time: number; moved: boolean } | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;
   private crosshairCtx: CanvasRenderingContext2D | null = null;
   private resetButton: HTMLButtonElement | null = null;
@@ -513,8 +517,27 @@ export class ChartCore {
     this.crosshairCanvas.style.top = '0';
     this.crosshairCanvas.style.left = '0';
     this.crosshairCanvas.style.pointerEvents = 'none';
-    this.crosshairCanvas.style.zIndex = '3'; // Above interactive line labels (z-index: 2)
+    this.crosshairCanvas.style.zIndex = '4'; // Above interactive line labels (z-index: 2)
     this.chartContainer.appendChild(this.crosshairCanvas);
+
+    this.seriesCanvas = document.createElement('canvas');
+    Object.assign(this.seriesCanvas.style, {
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      pointerEvents: 'none',
+      zIndex: '3',
+    });
+    this.chartContainer.appendChild(this.seriesCanvas);
+    const seriesContext = this.seriesCanvas.getContext('2d');
+    if (!seriesContext) throw new Error('Failed to get series canvas context');
+    this.seriesContext = new WebCanvasContext(seriesContext);
+    this.chartContainer.addEventListener('mousedown', this.handleLayerPress, true);
+    this.chartContainer.addEventListener('mousemove', this.handleLayerMove, true);
+    this.chartContainer.addEventListener('mouseup', this.handleLayerRelease, true);
+    this.chartContainer.addEventListener('touchstart', this.handleLayerPress, true);
+    this.chartContainer.addEventListener('touchmove', this.handleLayerMove, true);
+    this.chartContainer.addEventListener('touchend', this.handleLayerRelease, true);
 
     // Set initial canvas sizes
     const dpr = readDevicePixelRatio(this.canvas.ownerDocument.defaultView ?? window);
@@ -527,6 +550,12 @@ export class ChartCore {
     this.crosshairCanvas.height = options.height * dpr;
     this.crosshairCanvas.style.width = `${options.width}px`;
     this.crosshairCanvas.style.height = `${options.height}px`;
+
+    this.seriesCanvas.width = options.width * dpr;
+    this.seriesCanvas.height = options.height * dpr;
+    this.seriesCanvas.style.width = `${options.width}px`;
+    this.seriesCanvas.style.height = `${options.height}px`;
+    seriesContext.scale(dpr, dpr);
 
     // Get 2D context for main canvas
     const nativeCtx = this.canvas.getContext('2d');
@@ -587,13 +616,13 @@ export class ChartCore {
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
           onOrderMoveEnd: (orderId, committed) => this.options.onOrderMoveEnd?.(orderId, committed),
-          onOrderCancel: (orderId) => this.handleOrderCancel(orderId),
-          onPositionClose: (positionId) => this.handlePositionClose(positionId),
-          onPositionReverse: (positionId) => this.handlePositionReverse(positionId),
+          onOrderCancel: (orderId) => { if (this.tradeLinesInFront) this.handleOrderCancel(orderId); },
+          onPositionClose: (positionId) => { if (this.tradeLinesInFront) this.handlePositionClose(positionId); },
+          onPositionReverse: (positionId) => { if (this.tradeLinesInFront) this.handlePositionReverse(positionId); },
           onTPDragEnd: (bound, price, partialPercent) => this.handleBracketMoveEnd('tp', bound, price, partialPercent),
           onSLDragEnd: (bound, price, partialPercent) => this.handleBracketMoveEnd('sl', bound, price, partialPercent),
-          onTPClick: (bound) => this.handleBracketClick('tp', bound),
-          onSLClick: (bound) => this.handleBracketClick('sl', bound),
+          onTPClick: (bound) => { if (this.tradeLinesInFront) this.handleBracketClick('tp', bound); },
+          onSLClick: (bound) => { if (this.tradeLinesInFront) this.handleBracketClick('sl', bound); },
           onTPMovePreview: (positionId, price, partialPercent, dragStartX, dragCurrentX) => {
             this._updateBracketDragState('tp', positionId, price, partialPercent, dragStartX, dragCurrentX);
           },
@@ -736,7 +765,11 @@ export class ChartCore {
       },
       onMouseDown: () => this.options.onMouseDown?.(),
       onMouseUp: () => this.options.onMouseUp?.(),
-      onChartSurfaceClick: () => this.priceLineManager?.clearSelectedLine(),
+      onChartSurfaceClick: (x, y) => {
+        this.priceLineManager?.clearSelectedLine();
+        if (this.isMainPlotPoint(x, y) && !this.priceLineManager?.isTradeLayerTargetAtPoint(x, y))
+          this.setTradeLinesInFront(false);
+      },
       onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
       onRender: () => this.scheduleRender(),
@@ -1050,6 +1083,62 @@ export class ChartCore {
     }
   }
 
+  private isMainPlotPoint(x: number, y: number): boolean {
+    return (
+      this.bars.length > 0 &&
+      x >= this.getChartLabelMinX() &&
+      !this.isOverPriceAxis(x) &&
+      this.getPaneAtY(y)?.paneId === 'main'
+    );
+  }
+
+  private setTradeLinesInFront(inFront: boolean): void {
+    if (this.tradeLinesInFront === inFront) return;
+    this.tradeLinesInFront = inFront;
+    this.scheduleRender();
+  }
+
+  private layerEventPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
+    const pointer = 'changedTouches' in event ? event.changedTouches[0] : event;
+    if (!pointer || ('touches' in event && event.touches.length > 1)) return null;
+    const rect = this.chartContainer.getBoundingClientRect();
+    return { x: pointer.clientX - rect.left, y: pointer.clientY - rect.top };
+  }
+
+  private handleLayerPress = (event: MouseEvent | TouchEvent): void => {
+    const point = this.layerEventPoint(event);
+    this.layerPress =
+      point && (!('button' in event) || event.button === 0) ? { ...point, time: Date.now(), moved: false } : null;
+  };
+
+  private handleLayerMove = (event: MouseEvent | TouchEvent): void => {
+    const point = this.layerEventPoint(event);
+    if (this.layerPress && (!point || Math.hypot(point.x - this.layerPress.x, point.y - this.layerPress.y) >= 5))
+      this.layerPress.moved = true;
+  };
+
+  private handleLayerRelease = (event: MouseEvent | TouchEvent): void => {
+    const press = this.layerPress;
+    this.layerPress = null;
+    const point = this.layerEventPoint(event);
+    if (
+      !point ||
+      !press ||
+      press.moved ||
+      Date.now() - press.time >= 500 ||
+      Math.hypot(point.x - press.x, point.y - press.y) >= 5 ||
+      this.priceLineManager?.isDragging()
+    )
+      return;
+    if (!this.priceLineManager?.isTradeLayerTargetAtPoint(point.x, point.y)) return;
+    const wasInFront = this.tradeLinesInFront;
+    this.setTradeLinesInFront(true);
+    if (!wasInFront) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   private initKonvaInteractiveLines(): void {
     // Konva stops redrawing a layer's hit graph while anything on it is being
     // dragged, so every hit test taken during a trading-line drag reads the
@@ -1091,7 +1180,7 @@ export class ChartCore {
   }
 
   private resizeCanvasBackings(ratio: number): void {
-    for (const canvas of [this.canvas, this.crosshairCanvas]) {
+    for (const canvas of [this.canvas, this.seriesCanvas, this.crosshairCanvas]) {
       if (!canvas) continue;
       canvas.width = this.options.width * ratio;
       canvas.height = this.options.height * ratio;
@@ -1310,6 +1399,12 @@ export class ChartCore {
       clearTimeout(this.resetButtonTimer);
     }
     this.chartContainer.removeEventListener('click', this.plusButtonClickHandler);
+    this.chartContainer.removeEventListener('mousedown', this.handleLayerPress, true);
+    this.chartContainer.removeEventListener('mousemove', this.handleLayerMove, true);
+    this.chartContainer.removeEventListener('mouseup', this.handleLayerRelease, true);
+    this.chartContainer.removeEventListener('touchstart', this.handleLayerPress, true);
+    this.chartContainer.removeEventListener('touchmove', this.handleLayerMove, true);
+    this.chartContainer.removeEventListener('touchend', this.handleLayerRelease, true);
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
     this.eventManager.dispose();
@@ -2215,6 +2310,7 @@ export class ChartCore {
    * Does NOT draw crosshair (that's on the overlay canvas).
    */
   private renderMainCanvas(): void {
+    this.seriesCanvas.getContext('2d')?.clearRect(0, 0, this.options.width, this.options.height);
     if (this.bars.length === 0 || !this.viewport) {
       // Always clear the canvas to avoid stale content
       const ctx = this.canvas.getContext('2d');
@@ -2387,7 +2483,10 @@ export class ChartCore {
       canvasLabelBounds,
       this.executionLines,
       this.drawings,
+      { suppressMainSeries: !this.tradeLinesInFront },
     );
+    if (!this.tradeLinesInFront)
+      this.renderer.renderSeriesOnContext(this.seriesContext, this.bars, vp, layout, this.plots);
     this.growPriceAxisWidthFromMeasuredLabels();
 
     if (this.userDrawingState) {

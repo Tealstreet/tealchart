@@ -2402,3 +2402,17 @@ in flight per widget; stale or failed history retries after 5 s, doubling to 60 
 until history advances through the gap. Live ticks survive a late history response;
 symbol/interval/reset transitions and removal retire the repair and its timer.
 Hosts may observe `onDatafeedRecovery` decisions without enabling debug logging.
+
+
+## Series and trade-line layer selection (TEAL-531)
+
+Trade lines start above the series. A main-plot tap raises candles; a tap on an
+order/position label, axis tag or bare line raises trades again. Layer selection
+lasts across ticks and viewport repaints. The first tap raising trades consumes
+the tap without submitting cancel, close, reverse or bracket actions. The next
+label press uses the existing actions. Bare lines gain only layer selection;
+TEAL-318's painted-label context-menu and drag ownership stay unchanged.
+Web paints a foreground series canvas; native moves candle paint above the trade
+layer. Both omit the original candle paint while raised, keep volume below, and
+clip raised candles before the price axis. Native deferred drawing selection
+must decline before an empty-plot tap can change the trade/series order.

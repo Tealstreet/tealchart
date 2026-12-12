@@ -93,9 +93,9 @@ describe('native interaction shared values', () => {
     expect(orderDragZones.value).toEqual([{ objectId: 'order-1', price: 100, x1: 10, x2: 80 }]);
     expect(actionZones.value).toHaveLength(1);
     expect(rows.value).toEqual([
-      { objectType: 'order', objectId: 'order-1', price: 100, x1: 20, x2: 80 },
+      { objectType: 'order', objectId: 'order-1', price: 100, x1: 20, x2: 80, leftLineStartX: 10 },
       { objectType: 'order', objectId: 'order-1', price: 100, x1: 90, x2: 140, axisTag: true },
-      { objectType: 'position', objectId: 'position-1', price: 110, x1: 22, x2: 82 },
+      { objectType: 'position', objectId: 'position-1', price: 110, x1: 22, x2: 82, leftLineStartX: 12 },
       { objectType: 'position', objectId: 'position-1', price: 110, x1: 92, x2: 142, axisTag: true },
     ]);
   });
@@ -122,7 +122,7 @@ describe('native interaction shared values', () => {
 
     expect(rows.value).not.toBe(firstRows);
     expect(rows.value).toEqual([
-      { objectType: 'order', objectId: 'order-1', price: 100, x1: 34, x2: 94 },
+      { objectType: 'order', objectId: 'order-1', price: 100, x1: 34, x2: 94, leftLineStartX: 24 },
       { objectType: 'order', objectId: 'order-1', price: 100, x1: 104, x2: 154, axisTag: true },
     ]);
   });
@@ -175,6 +175,18 @@ describe('native interaction shared values', () => {
     expect(rows.value[0].contextMenuX1).toBe(15);
     publisher.syncGeometry([{ ...geometry, leftLineStartX: 15, rightLineEndX: 84 }]);
     expect(rows.value[0].contextMenuX2).toBe(84);
+  });
+
+  it('publishes bare-line hit ranges when their painted endpoints move without a label change', () => {
+    const { rows, publisher } = fixture();
+    const geometry = { objectType: 'order', objectId: 'o1', price: 100, labelX: 50, labelWidth: 60,
+      priceLabelX: 150, priceLabelWidth: 40, leftLineStartX: 20, leftLineEndX: 48,
+      rightLineStartX: 112, rightLineEndX: 148, dragZone: null, actionZones: [] } as NativeTradeLineGeometry;
+    publisher.syncGeometry([geometry]);
+    const previous = rows.value;
+    publisher.syncGeometry([{ ...geometry, leftLineEndX: 45, rightLineStartX: 115 }]);
+    expect(rows.value).not.toBe(previous);
+    expect(rows.value[0]).toMatchObject({ leftLineStartX: 20, leftLineEndX: 45, rightLineStartX: 115, rightLineEndX: 148 });
   });
 
   it('refreshes action zones when bracket preview metadata changes', () => {

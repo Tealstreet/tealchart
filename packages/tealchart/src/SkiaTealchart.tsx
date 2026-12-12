@@ -2601,7 +2601,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     sharedViewport,
   });
 
+  const [tradeLinesInFront, setTradeLinesInFront] = useState(true);
   const { nativeChartGesture } = useNativeChartGestureRuntime({
+    tradeLinesInFront,
+    onTradeLayerTap: setTradeLinesInFront,
     beginNativeViewportInteraction,
     bracketDragActive,
     bracketDragInteractionState,
@@ -2858,6 +2861,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               textFont={textFont}
               tradeAxisFont={tradeAxisFont}
               tradeAxisTagHeight={TRADE_AXIS_TAG_HEIGHT}
+              tradeLinesInFront={tradeLinesInFront}
               tradeLabelHeight={TRADE_LABEL_HEIGHT}
               tradeLineScene={tradeLineSceneShared}
               userDrawingDraftAnchorColor={nativeUserDrawingDraftAnchorColor}

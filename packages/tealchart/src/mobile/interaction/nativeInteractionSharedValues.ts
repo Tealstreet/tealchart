@@ -41,6 +41,10 @@ function isNativeTradeLineRowEqual(row: NativeTradeLineRow, other: NativeTradeLi
     row.x2 === other.x2 &&
     row.axisTag === other.axisTag &&
     row.contextMenu === other.contextMenu &&
+    row.leftLineStartX === other.leftLineStartX &&
+    row.leftLineEndX === other.leftLineEndX &&
+    row.rightLineStartX === other.rightLineStartX &&
+    row.rightLineEndX === other.rightLineEndX &&
     row.contextMenuX1 === other.contextMenuX1 &&
     row.contextMenuX2 === other.contextMenuX2
   );

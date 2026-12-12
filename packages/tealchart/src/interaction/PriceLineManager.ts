@@ -598,6 +598,19 @@ export class PriceLineManager {
     ) ? lineId : null;
   }
 
+  isTradeLayerTargetAtPoint(x: number, y: number): boolean {
+    if (this.getTradingLineIdAtPoint(x, y)) return true;
+    if (x >= this.options.width - this.options.margins.right) return false;
+    return this.labelBounds.some((bound) => {
+      if (bound.type !== 'order' && bound.type !== 'position') return false;
+      const layout = this.resolveTradingLineChartLabelLayout(bound, this.options.width - this.options.margins.right);
+      const lineY = this.cachedLineGroups.get(bound.lineId)?.getAttr('lineY') ?? this.options.priceToY(bound.price);
+      const onLeft = bound.extendLeft !== false && x >= layout.lineStartX && x < layout.chartLabelX - 2;
+      const onRight = x >= layout.rightLineStartX && x <= layout.rightLineEndX;
+      return (onLeft || onRight) && Math.abs(y - lineY) <= 3;
+    });
+  }
+
   clearHover(): void {
     this.axisTagHoveredLineId = null;
     if (this.hoveredLineIds.size === 0) return;

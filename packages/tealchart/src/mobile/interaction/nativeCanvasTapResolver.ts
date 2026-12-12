@@ -15,6 +15,7 @@ import { isNativeCrosshairContextMenuButtonTap } from './nativeCrosshairContextM
 import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import { isNativeResetViewRevealTap } from './nativeResetViewButton';
 import {
+  nativeTradeLinePriceToY,
   canBeginNativeChartPan,
   findNativeTradeAxisTagAt,
   getNativeTradeAxisTagOverflowIds,
@@ -48,6 +49,7 @@ import {
 export type NativeCanvasTapOutcome =
   /** Chrome owns the point - a bar, rail or overlay floating above the canvas. */
   | { kind: 'none' }
+  | { kind: 'raiseTradeLines' }
   | {
       kind: 'tradeLineAction';
       objectType: NativeTradeLineObjectType;
@@ -72,6 +74,7 @@ export type NativeCanvasTapOutcome =
   | { kind: 'crosshair' };
 
 export interface NativeCanvasTapContext {
+  tradeLinesInFront?: boolean;
   bracketDragActive: boolean;
   /**
    * False while a drawing is being placed, which suspends trade-line actions,
@@ -142,6 +145,35 @@ export function resolveNativeCanvasTap(
     })
   ) {
     return { kind: 'none' };
+  }
+
+  if (ctx.chartInteractionEnabled && !ctx.bracketDragActive) {
+    const onLabel = isNativeTradeLineTarget({
+      actionZones: ctx.tradeLineActionZones,
+      orderDragZones: ctx.orderDragZones,
+      rows: ctx.tradeLineRows,
+      tradeLabelLayout: ctx.tradeLabelLayout,
+      x: point.x,
+      y: point.y,
+      sharedViewport: ctx.sharedViewport,
+      frame: ctx.frame,
+      tradeLabelHeight: ctx.tradeLabelHeight,
+    });
+    const onLine =
+      point.x >= ctx.frame.contentLeft &&
+      point.x < ctx.frame.priceAxisLeft &&
+      point.y >= ctx.frame.mainPane.top && point.y < ctx.frame.mainPane.top + ctx.frame.mainPane.height &&
+      ctx.tradeLineRows.some(
+        (row) =>
+          !row.axisTag &&
+          ((point.x >= (row.leftLineStartX ?? Infinity) && point.x < (row.leftLineEndX ?? -Infinity)) ||
+           (point.x >= (row.rightLineStartX ?? Infinity) && point.x < (row.rightLineEndX ?? -Infinity))) &&
+          Math.abs(
+            point.y -
+              nativeTradeLinePriceToY(row.price, ctx.tradeLabelLayout?.staticPriceScale, ctx.sharedViewport, ctx.frame),
+          ) <= 3,
+      );
+    if ((ctx.tradeLinesInFront === false && onLabel) || (onLine && !onLabel)) return { kind: 'raiseTradeLines' };
   }
 
   // Mid-bracket-drag the action buttons are not live, matching the gate the

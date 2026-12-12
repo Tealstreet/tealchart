@@ -54,7 +54,7 @@ export interface EventManagerCallbacks {
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
-  onChartSurfaceClick?: () => void;
+  onChartSurfaceClick?: (x: number, y: number) => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -1118,14 +1118,8 @@ export class EventManager {
       this._lastClickPaneId = null;
     }
 
-    if (
-      wasClick &&
-      !handledDrawingInput &&
-      e.button === 0 &&
-      clickHitState &&
-      clickHitState.shouldShowCrosshair
-    ) {
-      this.callbacks.onChartSurfaceClick?.();
+    if (wasClick && !handledDrawingInput && e.button === 0 && clickHitState && clickHitState.shouldShowCrosshair) {
+      this.callbacks.onChartSurfaceClick?.(mouseX, mouseY);
     }
 
     if (this.state.isDragging) {
@@ -1780,7 +1774,7 @@ export class EventManager {
       // Could emit an event for this
     } else {
       if (tapHitState.shouldShowCrosshair) {
-        this.callbacks.onChartSurfaceClick?.();
+        this.callbacks.onChartSurfaceClick?.(x, y);
       }
       // Crosshair zone - toggle locked state
       if (this.touchCrosshairLocked) {
