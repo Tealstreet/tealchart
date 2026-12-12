@@ -54,7 +54,7 @@ export interface EventManagerCallbacks {
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
-  onChartSurfaceClick?: () => void;
+  onChartSurfaceClick?: (x: number, y: number) => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -1118,14 +1118,8 @@ export class EventManager {
       this._lastClickPaneId = null;
     }
 
-    if (
-      wasClick &&
-      !handledDrawingInput &&
-      e.button === 0 &&
-      clickHitState &&
-      clickHitState.shouldShowCrosshair
-    ) {
-      this.callbacks.onChartSurfaceClick?.();
+    if (wasClick && !handledDrawingInput && e.button === 0 && clickHitState && clickHitState.shouldShowCrosshair) {
+      this.callbacks.onChartSurfaceClick?.(mouseX, mouseY);
     }
 
     if (this.state.isDragging) {
@@ -1774,14 +1768,13 @@ export class EventManager {
     const dims = this.callbacks.getDimensions();
     const tapHitState = this.resolveCrosshairHitState(x, y, dims);
 
+    if (tapHitState.shouldShowCrosshair) this.callbacks.onChartSurfaceClick?.(x, y);
+
     // Bottom zone tap - toggle reset button (handled by UI)
     if (y > dims.height - 150) {
       // This would toggle reset button visibility
       // Could emit an event for this
     } else {
-      if (tapHitState.shouldShowCrosshair) {
-        this.callbacks.onChartSurfaceClick?.();
-      }
       // Crosshair zone - toggle locked state
       if (this.touchCrosshairLocked) {
         this.touchCrosshairLocked = false;

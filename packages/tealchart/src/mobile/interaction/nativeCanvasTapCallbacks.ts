@@ -31,6 +31,7 @@ export type NativeCanvasTapCallbackInput = Pick<
   | 'onDrawingSelectionTap'
   | 'onClearTradeLineSelection'
   | 'onCanvasClick'
+  | 'onTradeLayerTap'
 >;
 
 export function createNativeCanvasTapCallbacks({
@@ -45,6 +46,7 @@ export function createNativeCanvasTapCallbacks({
   onDrawingSelectionTap,
   onClearTradeLineSelection,
   onCanvasClick,
+  onTradeLayerTap,
 }: NativeCanvasTapCallbackInput): NativeCanvasTapCallbacks {
   const toggleCrosshairAt = (x: number, y: number) => {
     if (frame) toggleNativeCrosshair(crosshair, frame, x, y);
@@ -66,6 +68,7 @@ export function createNativeCanvasTapCallbacks({
         onClearTradeLineSelection();
         toggleCrosshairAt(x, y);
         if (!isNativeCrosshairOverMainPane(frame, y)) return;
+        if (x >= frame.contentLeft && x < frame.priceAxisLeft) onTradeLayerTap?.(false);
         const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, barSlotGrid);
         const price = snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision);
         runOnJS(onCanvasClick)(time, price);

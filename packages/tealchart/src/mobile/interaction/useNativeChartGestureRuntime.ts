@@ -60,6 +60,8 @@ import {
 import { useNativeCallback } from './useNativeCallback';
 
 export interface NativeChartGestureRuntimeInput {
+  tradeLinesInFront?: boolean;
+  onTradeLayerTap?: (inFront: boolean) => void;
   beginNativeViewportInteraction: () => void;
   bracketDragActive: SharedValue<boolean>;
   bracketDragInteractionState: NativeBracketDragInteractionState;
@@ -155,6 +157,8 @@ const noopNativePaneDividerResize = () => undefined;
 
 export function useNativeChartGestureRuntime({
   beginNativeViewportInteraction,
+  tradeLinesInFront,
+  onTradeLayerTap,
   bracketDragActive,
   bracketDragInteractionState,
   cancelNativeViewportInteraction,
@@ -222,6 +226,7 @@ export function useNativeChartGestureRuntime({
   drawnTradeLabelLayoutRevision,
   viewportGestureOwner,
 }: NativeChartGestureRuntimeInput): NativeChartGestureRuntime {
+  const stableOnTradeLayerTap = useNativeCallback(onTradeLayerTap ?? ((_inFront: boolean) => undefined));
   const stableBeginNativeViewportInteraction = useNativeCallback(beginNativeViewportInteraction);
   const stableCancelNativeViewportInteraction = useNativeCallback(cancelNativeViewportInteraction);
   const stableClearNativeBracketDrag = useNativeCallback(clearNativeBracketDrag);
@@ -385,6 +390,8 @@ export function useNativeChartGestureRuntime({
     return {
       chartInteractionEnabled: !drawingInputEnabled,
       commitTradeLineAction: stableCommitTradeLineAction,
+      tradeLinesInFront,
+      onTradeLayerTap: stableOnTradeLayerTap,
       controlZones,
       resetViewVisible,
       crosshair,
@@ -426,6 +433,8 @@ export function useNativeChartGestureRuntime({
     pricePrecision,
     sharedViewport,
     stableCommitTradeLineAction,
+    tradeLinesInFront,
+    stableOnTradeLayerTap,
     stableOnCanvasClick,
     stableOnContextMenuTap,
     stableOnDrawingSelectionTap,

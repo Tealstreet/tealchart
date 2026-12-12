@@ -52,6 +52,8 @@ import { canBeginNativePriceScaleGesture, getNativePriceScaleHitGeometry } from 
 
 export interface NativeCanvasTapGestureInput {
   callbacks: NativeCanvasTapCallbacks;
+  tradeLinesInFront?: boolean;
+  onTradeLayerTap?: (inFront: boolean) => void;
   chartInteractionEnabled: boolean;
   commitTradeLineAction: (
     objectType: NativeTradeLineObjectType,
@@ -101,6 +103,8 @@ export interface NativeCanvasTapGestureInput {
 export function createNativeCanvasTapGesture({
   callbacks: { toggleCrosshairAt, offerToDrawings },
   chartInteractionEnabled,
+  tradeLinesInFront,
+  onTradeLayerTap,
   commitTradeLineAction,
   controlZones,
   resetViewVisible,
@@ -148,6 +152,7 @@ export function createNativeCanvasTapGesture({
       {
         bracketDragActive: atTouchDown ? false : hasNativeBracketDragPassedCommit(bracketDragState),
         chartInteractionEnabled,
+        tradeLinesInFront,
         controlZones,
         resetViewVisible,
         crosshairVisible: crosshair.visible.value,
@@ -186,6 +191,10 @@ export function createNativeCanvasTapGesture({
       const outcome = resolveAt(event.x, event.y);
 
       if (outcome.kind === 'none') return;
+      if (outcome.kind === 'raiseTradeLines') {
+        if (onTradeLayerTap) runOnJS(onTradeLayerTap)(true);
+        return;
+      }
       if (outcome.kind === 'tradeLineAction') {
         // The pan claims an order 2 pt in and lifts its label out of the stack, inside the tap's
         // own 8 pt: a control the lift brought under the finger is not the one it pressed.
@@ -228,6 +237,14 @@ export function createNativeCanvasTapGesture({
         runOnJS(offerToDrawings)(event.x, event.y);
         return;
       }
+      if (
+        onTradeLayerTap &&
+        event.x >= frame.contentLeft &&
+        event.x < frame.priceAxisLeft &&
+        event.y >= frame.mainPane.top &&
+        event.y < frame.mainPane.top + frame.mainPane.height
+      )
+        runOnJS(onTradeLayerTap)(false);
       runOnJS(onClearTradeLineSelection)();
       runOnJS(toggleCrosshairAt)(event.x, event.y);
       clickAt(event.x, event.y);

@@ -134,7 +134,7 @@ describe('NativeChartCanvasLayers', () => {
     const plotGroup = children[1] as ReactElement;
 
     expect(children.map((child) => child.type)).toEqual([NativeChartChromeLayer, Group]);
-    expect((plotGroup.props.children as ReactElement[]).map((child) => child.type)).toEqual([
+    expect((plotGroup.props.children as ReactElement[]).filter(Boolean).map((child) => child.type)).toEqual([
       NativeChartPrimitiveLayer,
       NativeIndicatorPaneAxisLayer,
       NativeCandleVolumeLayer,
@@ -148,7 +148,7 @@ describe('NativeChartCanvasLayers', () => {
       NativeCrosshairLayer,
     ]);
 
-    const plotChildren = plotGroup.props.children as ReactElement[];
+    const plotChildren = (plotGroup.props.children as ReactElement[]).filter(Boolean);
     // Both axis layers are split the same way as the main pane's: grid lines
     // under the plots, value labels over them.
     expect(plotChildren[0]?.props).toMatchObject({ showAxisLabels: false, showGridLines: true });
@@ -170,6 +170,21 @@ describe('NativeChartCanvasLayers', () => {
       totalBarCount: 0,
     });
     expect(plotChildren[10]?.props).toMatchObject({ hasContextMenu: false });
+  });
+
+  it('raises one candle paint above trades while keeping volume below them at phone width', () => {
+    const layer = NativeChartCanvasLayersImpl({ ...createLayerProps(true), tradeLinesInFront: false }) as ReactElement;
+    const group = layer.props.children[1] as ReactElement;
+    const children = (group.props.children as ReactElement[]).filter(Boolean);
+    const background = children.find((child) => child.type === NativeCandleVolumeLayer)!;
+    const tradeIndex = children.findIndex((child) => child.type === NativeChartTradeLinesLayer);
+    const foreground = children[tradeIndex + 1];
+    expect(background.props).toMatchObject({ showCandles: false, volumeHeight: 80 });
+    expect(foreground.type).toBe(Group);
+    expect(foreground.props.clip).toBeDefined();
+    expect(foreground.props.children.type).toBe(NativeCandleVolumeLayer);
+    expect(foreground.props.children.props).toMatchObject({ volumeHeight: 0, frame });
+    expect(foreground.props.children.props.frame).toBe(frame);
   });
 
   it('applies loading opacity inside the Skia plot layer', () => {

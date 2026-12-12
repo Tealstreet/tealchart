@@ -240,3 +240,26 @@ describe('resolveNativeCanvasTap', () => {
     }
   });
 });
+
+describe('trade layer taps', () => {
+  it('consumes the first tap on a background cancel button and admits the next tap', () => {
+    const ctx = context({ tradeLinesInFront: false, tradeLineActionZones: [cancelZone()],
+      tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(CENTER_Y), x1: 130, x2: 156 }] });
+    expect(resolveNativeCanvasTap(ON_CANCEL, ctx)).toEqual({ kind: 'raiseTradeLines' });
+    expect(resolveNativeCanvasTap(ON_CANCEL, { ...ctx, tradeLinesInFront: true }).kind).toBe('tradeLineAction');
+  });
+
+  it.each(['order', 'position'] as const)('raises %s on a bare line without granting an action or menu target', (objectType) => {
+    const ctx = context({ tradeLinesInFront: false, tradeLineRows: [
+      { objectType, objectId: 'line-1', price: priceAt(CENTER_Y), x1: 130, x2: 156,
+        leftLineStartX: 20, leftLineEndX: 128, rightLineStartX: 158, rightLineEndX: 170 },
+    ] });
+    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y }, ctx)).toEqual({ kind: 'raiseTradeLines' });
+    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y - 20 }, ctx).kind).toBe('crosshair');
+  });
+
+  it('does not raise trades from a chrome or settling-label tap', () => {
+    expect(resolveNativeCanvasTap(ON_CANCEL, context({ tradeLinesInFront: false,
+      tradeLineActionZones: [cancelZone()], tradeLabelLayoutSettling: true })).kind).toBe('none');
+  });
+});

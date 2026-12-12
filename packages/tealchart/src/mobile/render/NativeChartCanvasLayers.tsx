@@ -85,6 +85,7 @@ export interface NativeChartCanvasLayersProps {
   textFont: ReturnType<typeof Skia.Font>;
   tradeAxisFont?: ReturnType<typeof Skia.Font>;
   tradeAxisTagHeight?: number;
+  tradeLinesInFront?: boolean;
   tradeLabelHeight: number;
   tradeLineScene: SharedValue<NativeTradeLineScene>;
   userDrawingDraftAnchorColor?: string;
@@ -136,6 +137,7 @@ export function NativeChartCanvasLayersImpl({
   tradeAxisFont,
   tradeAxisTagHeight,
   tradeLabelHeight,
+  tradeLinesInFront = true,
   tradeLineScene,
   userDrawingDraftAnchorColor,
   userDrawingDraftAnchors,
@@ -180,6 +182,7 @@ export function NativeChartCanvasLayersImpl({
           />
 
           <NativeCandleVolumeLayer
+            showCandles={tradeLinesInFront}
             totalBarCount={indicatorTotalBarCount}
             barColorPlots={indicatorPlots.filter((plot) => plot.type === 'barcolor')}
             frame={frame}
@@ -293,6 +296,23 @@ export function NativeChartCanvasLayersImpl({
             tradeLabelHeight={tradeLabelHeight}
             tradeLineScene={tradeLineScene}
           />
+
+          {!tradeLinesInFront && (
+            <Group clip={plotPrimitiveClip}>
+              <NativeCandleVolumeLayer
+                totalBarCount={indicatorTotalBarCount}
+                barColorPlots={indicatorPlots.filter((plot) => plot.type === 'barcolor')}
+                frame={frame}
+                liveMarket={liveMarket}
+                liveTail={liveTail}
+                options={options}
+                sharedViewport={sharedViewport}
+                staticProjection={staticProjection}
+                visibleBars={visibleBars}
+                volumeHeight={0}
+              />
+            </Group>
+          )}
 
           <NativeCrosshairLayer
             axisFont={axisFont}
