@@ -41,6 +41,41 @@ export interface NativeTradeLineSceneButton {
 }
 
 /**
+ * What a trading line draws that a move of its price leaves alone: its stroke, label, tag colours
+ * and layout. A line split this way keeps this object's identity while it only moves, so Worklets,
+ * which serializes by identity, sends the line's price and text again and not this (TEAL-388).
+ */
+export interface NativeTradeLineSceneBody {
+  /** An awaiting-callback line draws at 0.55. */
+  opacity: number;
+  lineColor: string;
+  lineStrokeWidth: number;
+  dash: number[] | null;
+  leftLineStartX: number;
+  leftLineEndX: number;
+  rightLineStartX: number;
+  rightLineEndX: number;
+  priceLabelX: number;
+  priceLabelWidth: number;
+  tagBackgroundColor: string;
+  tagBorderColor: string;
+  tagTextColor: string;
+  connector: NativeTradeLineBracketConnector | null;
+  segments: NativeTradeLineSceneSegment[];
+  buttons: NativeTradeLineSceneButton[];
+}
+
+/** Where the price text sits in its tag: it changes only when the text's length does. */
+export interface NativeTradeLineScenePriceTag {
+  /** The held (committed) tag's text x, inside `priceLabelX`/`priceLabelWidth`. */
+  heldTextX: number;
+  /** The tag the live branch draws: grown to fit its text, right-aligned with the lane. */
+  liveX: number;
+  liveWidth: number;
+  liveTextX: number;
+}
+
+/**
  * Everything the trade-line painter draws for one line, as plain data. The
  * canvas reads the whole set through one shared value, so a line change is a
  * shared-value write rather than a React commit that re-records the chart
@@ -51,29 +86,9 @@ export interface NativeTradeLineSceneLine {
   objectId: string;
   tagId: string;
   price: number;
-  /** An awaiting-callback line draws at 0.55. */
-  opacity: number;
-  lineColor: string;
-  lineStrokeWidth: number;
-  dash: number[] | null;
-  leftLineStartX: number;
-  leftLineEndX: number;
-  rightLineStartX: number;
-  rightLineEndX: number;
   priceLabelText: string;
-  priceLabelX: number;
-  priceLabelWidth: number;
-  priceLabelTextX: number;
-  /** The tag the live branch draws: grown to fit its text, right-aligned with the lane. */
-  liveTagX: number;
-  liveTagWidth: number;
-  liveTagTextX: number;
-  tagBackgroundColor: string;
-  tagBorderColor: string;
-  tagTextColor: string;
-  connector: NativeTradeLineBracketConnector | null;
-  segments: NativeTradeLineSceneSegment[];
-  buttons: NativeTradeLineSceneButton[];
+  priceTag: NativeTradeLineScenePriceTag;
+  body: NativeTradeLineSceneBody;
 }
 
 export interface NativeTradeLineScene {
@@ -130,37 +145,41 @@ function toSceneLine(
     objectId: geometry.objectId,
     tagId: getNativeTradeLineTagId(geometry.objectType, geometry.objectId),
     price: line.price,
-    opacity: line.actionState?.isAwaitingCallback ? 0.55 : 1,
-    lineColor: line.lineColor,
-    lineStrokeWidth: Math.max(1, line.lineWidth),
-    dash: dash ? [...dash] : null,
-    leftLineStartX: geometry.leftLineStartX,
-    leftLineEndX: geometry.leftLineEndX,
-    rightLineStartX: geometry.rightLineStartX,
-    rightLineEndX: geometry.rightLineEndX,
     priceLabelText: geometry.priceLabelText,
-    priceLabelX: geometry.priceLabelX,
-    priceLabelWidth: geometry.priceLabelWidth,
-    priceLabelTextX: geometry.priceLabelTextX,
-    liveTagX,
-    liveTagWidth,
-    liveTagTextX: liveTagX + Math.max(0, (liveTagWidth - priceTextWidth) / 2),
-    tagBackgroundColor: tagStyle.backgroundColor,
-    tagBorderColor: tagStyle.borderColor,
-    tagTextColor: tagStyle.textColor,
-    connector: geometry.bracketConnector ? { ...geometry.bracketConnector } : null,
-    segments: geometry.segments.map((segment) => ({
-      x: segment.x,
-      width: segment.width,
-      textX: segment.textX,
-      displayText: segment.displayText,
-      backgroundColor: segment.backgroundColor,
-      borderColor: segment.borderColor,
-      textColor: segment.textColor,
-      accentColor: segment.accentColor ?? null,
-      corners: segment.corners,
-    })),
-    buttons: geometry.buttons.map((button) => toSceneButton(button, tradeLabelHeight)),
+    priceTag: {
+      heldTextX: geometry.priceLabelTextX,
+      liveX: liveTagX,
+      liveWidth: liveTagWidth,
+      liveTextX: liveTagX + Math.max(0, (liveTagWidth - priceTextWidth) / 2),
+    },
+    body: {
+      opacity: line.actionState?.isAwaitingCallback ? 0.55 : 1,
+      lineColor: line.lineColor,
+      lineStrokeWidth: Math.max(1, line.lineWidth),
+      dash: dash ? [...dash] : null,
+      leftLineStartX: geometry.leftLineStartX,
+      leftLineEndX: geometry.leftLineEndX,
+      rightLineStartX: geometry.rightLineStartX,
+      rightLineEndX: geometry.rightLineEndX,
+      priceLabelX: geometry.priceLabelX,
+      priceLabelWidth: geometry.priceLabelWidth,
+      tagBackgroundColor: tagStyle.backgroundColor,
+      tagBorderColor: tagStyle.borderColor,
+      tagTextColor: tagStyle.textColor,
+      connector: geometry.bracketConnector ? { ...geometry.bracketConnector } : null,
+      segments: geometry.segments.map((segment) => ({
+        x: segment.x,
+        width: segment.width,
+        textX: segment.textX,
+        displayText: segment.displayText,
+        backgroundColor: segment.backgroundColor,
+        borderColor: segment.borderColor,
+        textColor: segment.textColor,
+        accentColor: segment.accentColor ?? null,
+        corners: segment.corners,
+      })),
+      buttons: geometry.buttons.map((button) => toSceneButton(button, tradeLabelHeight)),
+    },
   };
 }
 

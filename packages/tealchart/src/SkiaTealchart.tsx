@@ -2204,7 +2204,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     (tagIds: string[], anchorX: number, anchorY: number) => {
       const lines = latestTradeLineSceneRef.current.lines;
       const labelOf = (line: (typeof lines)[number]) =>
-        line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
+        line.body.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
       const rows: TradeAxisTagPickerRow[] = lines.map((line) => ({
         id: line.tagId, label: labelOf(line), priceText: line.priceLabelText,
       }));

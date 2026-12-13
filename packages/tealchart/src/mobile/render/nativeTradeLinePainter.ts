@@ -121,16 +121,16 @@ export function resolveLiveNativeTradeLinePlacement(
   const axisTag = input.axisTagsById.get(line.tagId);
   const tagCenterY = axisTag ? axisTag.centerY : lineY;
   const tagX = dragged
-    ? line.priceLabelX +
-      line.priceLabelWidth -
+    ? line.body.priceLabelX +
+      line.body.priceLabelWidth -
       Math.max(
-        line.priceLabelWidth,
+        line.body.priceLabelWidth,
         measureNativeTradeLineTagWidth(
           formatNativeTradeLinePriceWorklet(input.dragPrice, config.pricePrecision),
           config,
         ),
       )
-    : line.liveTagX;
+    : line.priceTag.liveX;
   return {
     visible: isNativeYInMainPane(rawY, config.frame),
     lineY,
@@ -138,7 +138,7 @@ export function resolveLiveNativeTradeLinePlacement(
     labelY: lineY - config.tradeLabelHeight / 2,
     tagY: tagCenterY - config.tradeAxisTagHeight / 2,
     tagVisible: !dragged && axisTag?.hidden !== true,
-    rightLineEndX: Math.min(line.rightLineEndX, tagX - 2),
+    rightLineEndX: Math.min(line.body.rightLineEndX, tagX - 2),
   };
 }
 
@@ -169,13 +169,14 @@ export function resolveHeldNativeTradeLinePlacement(
     tagY: (axisTag ? axisTag.centerY : lineY) - config.tradeAxisTagHeight / 2,
     // A drag can be in flight while a data load holds the canvas.
     tagVisible: !isNativeTradeLineDragged(line, input.dragObjectId) && axisTag?.hidden !== true,
-    rightLineEndX: line.rightLineEndX,
+    rightLineEndX: line.body.rightLineEndX,
   };
 }
 
 function getNativeTradeLineTagColors(line: NativeTradeLineSceneLine) {
   'worklet';
-  return { backgroundColor: line.tagBackgroundColor, borderColor: line.tagBorderColor, textColor: line.tagTextColor };
+  const { body } = line;
+  return { backgroundColor: body.tagBackgroundColor, borderColor: body.tagBorderColor, textColor: body.tagTextColor };
 }
 
 /**
@@ -209,7 +210,7 @@ export function resolveNativeTradeAxisTagOverflows(
       }
       tagLinesByTagId = new Map();
       for (const candidate of scene.lines) {
-        const tagWidth = held ? candidate.priceLabelWidth : candidate.liveTagWidth;
+        const tagWidth = held ? candidate.body.priceLabelWidth : candidate.priceTag.liveWidth;
         const entry = tagLinesByTagId.get(candidate.tagId);
         if (entry) {
           entry.width = Math.max(entry.width, tagWidth);
@@ -217,8 +218,8 @@ export function resolveNativeTradeAxisTagOverflows(
           tagLinesByTagId.set(candidate.tagId, {
             line: candidate,
             right: held
-              ? candidate.priceLabelX + candidate.priceLabelWidth
-              : candidate.liveTagX + candidate.liveTagWidth,
+              ? candidate.body.priceLabelX + candidate.body.priceLabelWidth
+              : candidate.priceTag.liveX + candidate.priceTag.liveWidth,
             width: tagWidth,
           });
         }
@@ -241,8 +242,8 @@ export function resolveNativeTradeAxisTagOverflows(
     // Only price-line trade tags (a liquidation) collapsed: borrow any trade line's tag geometry.
     if (line === null && scene.lines.length > 0) {
       line = scene.lines[0];
-      width = held ? line.priceLabelWidth : line.liveTagWidth;
-      right = held ? line.priceLabelX + line.priceLabelWidth : line.liveTagX + line.liveTagWidth;
+      width = held ? line.body.priceLabelWidth : line.priceTag.liveWidth;
+      right = held ? line.body.priceLabelX + line.body.priceLabelWidth : line.priceTag.liveX + line.priceTag.liveWidth;
     }
     if (line === null) {
       right = config.frame.priceAxisRight - NATIVE_PRICE_AXIS_LANE_RIGHT_INSET;
@@ -283,8 +284,9 @@ export function resolveNativeTradeLineDragTag(
   'worklet';
   const { config } = input;
   const text = formatNativeTradeLinePriceWorklet(input.dragPrice, config.pricePrecision);
-  const width = Math.max(line.priceLabelWidth, input.draggedMaxWidth, measureNativeTradeLineTagWidth(text, config));
-  const x = line.priceLabelX + line.priceLabelWidth - width;
+  const { priceLabelX, priceLabelWidth } = line.body;
+  const width = Math.max(priceLabelWidth, input.draggedMaxWidth, measureNativeTradeLineTagWidth(text, config));
+  const x = priceLabelX + priceLabelWidth - width;
   const centerY = clampNativePriceAxisTagCenterY(
     sharedPriceToNativeY(input.dragPrice, input.sharedViewport, config.frame),
     config.tradeAxisTagHeight,
@@ -321,10 +323,9 @@ export function paintNativeTradeLineBody(
   tradeLabelHeight: number,
 ) {
   'worklet';
-  const { opacity } = line;
+  const { opacity, connector, segments, buttons } = line.body;
   const textY = tradeLabelHeight / 2 + 4;
-  if (line.connector) {
-    const { connector } = line;
+  if (connector) {
     canvas.drawLine(
       connector.x1,
       tradeLabelHeight / 2,
@@ -333,8 +334,8 @@ export function paintNativeTradeLineBody(
       createNativeTradeLinePaint(connector.color, opacity, false, 1),
     );
   }
-  for (let index = 0; index < line.segments.length; index += 1) {
-    const segment = line.segments[index];
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
     paintNativeTradeLineBox(canvas, segment, tradeLabelHeight, opacity);
     if (segment.accentColor) {
       // Inset by half a stroke so the rail sits inside the segment's hairline.
@@ -355,7 +356,7 @@ export function paintNativeTradeLineBody(
       fonts.textFont,
     );
   }
-  for (const button of line.buttons) {
+  for (const button of buttons) {
     paintNativeTradeLineBox(canvas, button, tradeLabelHeight, opacity);
     if (button.iconText !== null) {
       canvas.drawText(
@@ -426,17 +427,18 @@ export function recordNativeTradeLineAssets(
   return {
     scene,
     lines: scene.lines.map((line) => {
-      const stroke = createNativeTradeLinePaint(line.lineColor, line.opacity, true, line.lineStrokeWidth);
-      if (line.dash) stroke.setPathEffect(Skia.PathEffect.MakeDash(line.dash, 0));
+      const { body, priceTag } = line;
+      const stroke = createNativeTradeLinePaint(body.lineColor, body.opacity, true, body.lineStrokeWidth);
+      if (body.dash) stroke.setPathEffect(Skia.PathEffect.MakeDash(body.dash, 0));
       const tag = held
-        ? { x: line.priceLabelX, width: line.priceLabelWidth, text: line.priceLabelText, textX: line.priceLabelTextX }
-        : { x: line.liveTagX, width: line.liveTagWidth, text: line.priceLabelText, textX: line.liveTagTextX };
+        ? { x: body.priceLabelX, width: body.priceLabelWidth, text: line.priceLabelText, textX: priceTag.heldTextX }
+        : { x: priceTag.liveX, width: priceTag.liveWidth, text: line.priceLabelText, textX: priceTag.liveTextX };
       return {
         body: recordNativeTradeLinePicture((canvas) =>
           paintNativeTradeLineBody(canvas, line, fonts, config.tradeLabelHeight),
         ),
         tag: recordNativeTradeLinePicture((canvas) =>
-          paintNativeTradeLineTag(canvas, tag, getNativeTradeLineTagColors(line), fonts.axisFont, config, line.opacity),
+          paintNativeTradeLineTag(canvas, tag, getNativeTradeLineTagColors(line), fonts.axisFont, config, body.opacity),
         ),
         stroke,
       };
@@ -472,11 +474,12 @@ export function paintNativeTradeLines(
     const placement = placements[index];
     const recorded = assets.lines[index];
     if (!placement.visible) continue;
-    if (line.leftLineEndX > line.leftLineStartX) {
-      canvas.drawLine(line.leftLineStartX, placement.lineY, line.leftLineEndX, placement.lineY, recorded.stroke);
+    const { body } = line;
+    if (body.leftLineEndX > body.leftLineStartX) {
+      canvas.drawLine(body.leftLineStartX, placement.lineY, body.leftLineEndX, placement.lineY, recorded.stroke);
     }
-    if (line.rightLineEndX > line.rightLineStartX) {
-      canvas.drawLine(line.rightLineStartX, placement.lineY, placement.rightLineEndX, placement.lineY, recorded.stroke);
+    if (body.rightLineEndX > body.rightLineStartX) {
+      canvas.drawLine(body.rightLineStartX, placement.lineY, placement.rightLineEndX, placement.lineY, recorded.stroke);
     }
     drawNativeTradeLinePictureAt(canvas, recorded.body, placement.labelY);
     if (placement.tagVisible) drawNativeTradeLinePictureAt(canvas, recorded.tag, placement.tagY);

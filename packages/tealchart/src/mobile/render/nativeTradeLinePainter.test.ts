@@ -508,7 +508,7 @@ describe('the floating drag tag', () => {
     });
 
     expect(tag.width).toBe(140);
-    expect(tag.x + tag.width).toBe(order.priceLabelX + order.priceLabelWidth);
+    expect(tag.x + tag.width).toBe(order.body.priceLabelX + order.body.priceLabelWidth);
   });
 
   it('is absent when nothing is being dragged', () => {
@@ -536,7 +536,7 @@ describe('where a held trade line draws', () => {
     expect(placement.lineY).toBeCloseTo(heldY, 5);
     expect(placement.labelY).toBeCloseTo(heldY - LABEL_HEIGHT / 2, 5);
     expect(placement.tagY).toBe(200 - TAG_HEIGHT / 2);
-    expect(placement.rightLineEndX).toBe(position.rightLineEndX);
+    expect(placement.rightLineEndX).toBe(position.body.rightLineEndX);
   });
 });
 
@@ -586,9 +586,9 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     expect(overflows).toHaveLength(1);
     expect(overflows[0]).toMatchObject({ y: 379.5 - TAG_HEIGHT / 2, tag: { text: '+2' } });
     expect(overflows[0].colors).toEqual({
-      backgroundColor: scene.lines[1].tagBackgroundColor,
-      borderColor: scene.lines[1].tagBorderColor,
-      textColor: scene.lines[1].tagTextColor,
+      backgroundColor: scene.lines[1].body.tagBackgroundColor,
+      borderColor: scene.lines[1].body.tagBorderColor,
+      textColor: scene.lines[1].body.tagTextColor,
     });
 
     const assets = recordNativeTradeLineAssets(scene, fonts as never, config, false);
