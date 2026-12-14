@@ -136,6 +136,36 @@ describe('trade line label resolver', () => {
     expect(label.buttons?.map((button) => button.icon)).toEqual(['⇄', '×', 'TP', 'SL']);
   });
 
+  it('names a live stop on the position line, beside the add-SL button (TEAL-632)', () => {
+    const label = resolvePositionTradeLineLabel(
+      createPositionLine({ brackets: {}, stopLossText: 'SL 93,414' }),
+      '#12c48b',
+      '#ff4d67',
+    );
+
+    expect(label.segments.map((segment) => segment.text)).toEqual(['Long', '0.0034', '+$1.33 (+0.17%)', 'SL 93,414']);
+    const chip = label.segments[3];
+    const slButton = label.buttons?.find((button) => button.type === 'sl');
+    // Drawn in the SL button's colours, so the chip and the button read as one stop.
+    expect(chip?.backgroundColor).toBe(slButton?.backgroundColor);
+    expect(chip?.textColor).toBe(slButton?.iconColor);
+    expect(label.buttons?.map((button) => button.type)).toEqual(['reverse', 'close', 'tp', 'sl']);
+  });
+
+  it('names the stop with the bracket buttons hidden too, and omits the chip without one', () => {
+    const hidden = resolvePositionTradeLineLabel(
+      createPositionLine({ brackets: null, stopLossText: 'SL 93,414' }),
+      '#12c48b',
+      '#ff4d67',
+    );
+    const none = resolvePositionTradeLineLabel(createPositionLine(), '#12c48b', '#ff4d67');
+
+    expect(hidden.segments.at(-1)?.text).toBe('SL 93,414');
+    expect(hidden.buttons?.map((button) => button.type)).toEqual(['reverse', 'close']);
+    expect(none.segments.map((segment) => segment.text)).not.toContain('SL 93,414');
+    expect(none.segments).toHaveLength(3);
+  });
+
   it('rails the leading segment in the line color on positions only', () => {
     const orderLabel = resolveOrderTradeLineLabel(createOrderLine(), '#12c48b');
     const positionLabel = resolvePositionTradeLineLabel(createPositionLine(), '#12c48b', '#ff4d67');

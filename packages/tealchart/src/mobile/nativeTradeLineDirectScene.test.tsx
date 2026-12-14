@@ -107,7 +107,7 @@ const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve
 
 function sceneTexts(): string[] {
   return canvas.props!.tradeLineScene.value.lines.flatMap((line) =>
-    line.segments.map((segment) => segment.displayText),
+    line.body.segments.map((segment) => segment.displayText),
   );
 }
 
@@ -241,7 +241,7 @@ it('folds a direct write into the next render without a second scene write', asy
   expect(onRender).toHaveBeenCalled();
   const rendered = canvas.props!.tradeLineScene.value.lines[0]!;
   expect(rendered.price).toBe(59_960);
-  expect(rendered.segments).toBe(directScene.lines[0]!.segments);
+  expect(rendered.body.segments).toBe(directScene.lines[0]!.body.segments);
 });
 
 it('puts the committed label back when a render follows a direct write and the PnL returns', async () => {

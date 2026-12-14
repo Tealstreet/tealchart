@@ -1338,6 +1338,13 @@ export class TealchartApi {
         notifyChange();
         return this;
       },
+      setEdgeMarkerText(text: string | null) {
+        const next = text || undefined;
+        if (Object.is(data.edgeMarkerText, next)) return this;
+        data.edgeMarkerText = next;
+        notifyChange();
+        return this;
+      },
       setQuantityShort(quantity: string) {
         if (Object.is(data.quantityShort, quantity)) return this;
         data.quantityShort = quantity;
@@ -1849,6 +1856,13 @@ export class TealchartApi {
       },
       setPnlShort(pnl: string) {
         data.pnlShort = pnl;
+        notifyChange();
+        return this;
+      },
+      setStopLossText(text: string | null) {
+        const next = text || undefined;
+        if (Object.is(data.stopLossText, next)) return this;
+        data.stopLossText = next;
         notifyChange();
         return this;
       },

@@ -1383,6 +1383,8 @@ export interface OrderLineRenderData {
   quantityShort: string; // TEALSTREET: compact display
   text: string;
   textShort: string; // TEALSTREET: compact display
+  /** Set through `setEdgeMarkerText`: drawn at the plot's top or bottom edge while the price is off it. */
+  edgeMarkerText?: string;
   // Line styling
   lineColor: string;
   lineStyle: number; // 0=solid, 1=dotted, 2=dashed, 4=long-dashed
@@ -1487,6 +1489,8 @@ export interface PositionLineRenderData {
   pnl: string;
   pnlShort: string;
   profitState: ProfitState;
+  /** Set through `setStopLossText`: a chip naming the position's live stop, e.g. "SL 93,414". */
+  stopLossText?: string;
   brackets: BracketConfig | null;
   partialEnabled: boolean;
   partialPercents?: number[];
@@ -1577,6 +1581,12 @@ export interface TealstreetOrderLineExtensions {
   setOrderId(orderId: string): this;
   /** Render the cancel button as a submit action while preserving onCancel semantics. */
   setCancelAsSubmit(enabled: boolean): this;
+  /**
+   * Text for a marker at the top or bottom edge of the price pane, drawn while the order's price
+   * is outside the visible range, with an arrow toward it (TEAL-632). Null or empty removes it.
+   * A Tealchart-only extension: hosts call it with optional chaining.
+   */
+  setEdgeMarkerText(text: string | null): this;
   // Compact display for mobile
   setTextShort(text: string): this;
   setQuantityShort(quantity: string): this;
@@ -1625,6 +1635,11 @@ export interface TealstreetPositionLineExtensions {
   setPnl(pnl: string): this;
   setPnlShort(pnl: string): this;
   setProfitState(state: ProfitState): this;
+  /**
+   * A label chip naming the position's live stop (TEAL-632), so a stop the chart cannot show is
+   * still visible on the line. Null or empty removes it. A Tealchart-only extension.
+   */
+  setStopLossText(text: string | null): this;
   setQuantityShort(quantity: string): this;
   // Position data for calculations
   setPositionData(data: PositionData): this;

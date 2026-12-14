@@ -91,10 +91,11 @@ function getNativeLiveVisibleBarsBoundingBox(
 export function applyNativePriceAutoScale(
   viewport: Viewport,
   bars: readonly NativeAutoScaleBar[],
-  padding: number = NATIVE_PRICE_AUTO_SCALE_PADDING,
+  paddingRatio?: number,
   tail: NativeAutoScaleBar | null = null,
 ): Viewport {
   'worklet';
+  const padding = paddingRatio ?? NATIVE_PRICE_AUTO_SCALE_PADDING;
   const bbox = getNativeLiveVisibleBarsBoundingBox(bars, viewport.startTime, viewport.endTime, tail);
   if (!bbox) return viewport;
 

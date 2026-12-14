@@ -65,9 +65,10 @@ function getNativeCrosshairPriceLabelCapacityText(pricePrecision: number): strin
 export function resolveNativeCrosshairPriceLabelLayout(
   frame: NativeChartFrame,
   pricePrecision: number,
-  labelText = getNativeCrosshairPriceLabelCapacityText(pricePrecision),
+  shownText?: string,
 ): NativeCrosshairPriceLabelLayout {
   'worklet';
+  const labelText = shownText ?? getNativeCrosshairPriceLabelCapacityText(pricePrecision);
   const laneLeft = frame.priceAxisLeft + NATIVE_PRICE_AXIS_LANE_LEFT_INSET;
   const laneRight = frame.dimensions.width - NATIVE_PRICE_AXIS_LANE_RIGHT_INSET;
   const laneWidth = Math.max(0, laneRight - laneLeft);

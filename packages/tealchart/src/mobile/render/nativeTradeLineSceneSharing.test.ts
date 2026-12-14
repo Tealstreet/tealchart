@@ -14,62 +14,61 @@ function line(tagId: string, text: string): NativeTradeLineSceneLine {
     objectId: tagId,
     tagId,
     price: 100,
-    opacity: 1,
-    lineColor: '#0af',
-    lineStrokeWidth: 1,
-    dash: [4, 2],
-    leftLineStartX: 0,
-    leftLineEndX: 10,
-    rightLineStartX: 50,
-    rightLineEndX: 300,
     priceLabelText: '100.00',
-    priceLabelX: 300,
-    priceLabelWidth: 40,
-    priceLabelTextX: 304,
-    liveTagX: 300,
-    liveTagWidth: 40,
-    liveTagTextX: 304,
-    tagBackgroundColor: '#000',
-    tagBorderColor: '#0af',
-    tagTextColor: '#fff',
-    connector: null,
-    segments: [
-      {
-        x: 10,
-        width: 30,
-        textX: 12,
-        displayText: 'LMT',
-        backgroundColor: '#000',
-        borderColor: '#0af',
-        textColor: '#fff',
-        accentColor: null,
-        corners,
-      },
-      {
-        x: 40,
-        width: 40,
-        textX: 42,
-        displayText: text,
-        backgroundColor: '#000',
-        borderColor: '#0af',
-        textColor: '#fff',
-        accentColor: null,
-        corners,
-      },
-    ],
-    buttons: [
-      {
-        x: 80,
-        width: 16,
-        backgroundColor: '#000',
-        borderColor: '#0af',
-        iconColor: '#fff',
-        corners,
-        iconLines: [{ x1: 84, y1: 4, x2: 92, y2: 12 }] as never,
-        iconText: null,
-        textX: 84,
-      },
-    ],
+    priceTag: { heldTextX: 304, liveX: 300, liveWidth: 40, liveTextX: 304 },
+    body: {
+      opacity: 1,
+      lineColor: '#0af',
+      lineStrokeWidth: 1,
+      dash: [4, 2],
+      leftLineStartX: 0,
+      leftLineEndX: 10,
+      rightLineStartX: 50,
+      rightLineEndX: 300,
+      priceLabelX: 300,
+      priceLabelWidth: 40,
+      tagBackgroundColor: '#000',
+      tagBorderColor: '#0af',
+      tagTextColor: '#fff',
+      connector: null,
+      segments: [
+        {
+          x: 10,
+          width: 30,
+          textX: 12,
+          displayText: 'LMT',
+          backgroundColor: '#000',
+          borderColor: '#0af',
+          textColor: '#fff',
+          accentColor: null,
+          corners,
+        },
+        {
+          x: 40,
+          width: 40,
+          textX: 42,
+          displayText: text,
+          backgroundColor: '#000',
+          borderColor: '#0af',
+          textColor: '#fff',
+          accentColor: null,
+          corners,
+        },
+      ],
+      buttons: [
+        {
+          x: 80,
+          width: 16,
+          backgroundColor: '#000',
+          borderColor: '#0af',
+          iconColor: '#fff',
+          corners,
+          iconLines: [{ x1: 84, y1: 4, x2: 92, y2: 12 }] as never,
+          iconText: null,
+          textX: 84,
+        },
+      ],
+    },
   } as NativeTradeLineSceneLine;
 }
 
@@ -89,10 +88,24 @@ describe('trade-line scene sharing (TEAL-388)', () => {
     expect(shared.lines[0]).toBe(previous.lines[0]);
     const [before, after] = [previous.lines[1]!, shared.lines[1]!];
     expect(after).not.toBe(before);
-    expect(after.segments[1]!.displayText).toBe('+2.50');
-    expect(after.segments[0]).toBe(before.segments[0]);
-    expect(after.buttons).toBe(before.buttons);
-    expect(after.dash).toBe(before.dash);
+    expect(after.body.segments[1]!.displayText).toBe('+2.50');
+    expect(after.body.segments[0]).toBe(before.body.segments[0]);
+    expect(after.body.buttons).toBe(before.body.buttons);
+    expect(after.body.dash).toBe(before.body.dash);
+    expect(after.priceTag).toBe(before.priceTag);
+  });
+
+  it("keeps a moved line's body and tag fit, so only its price and text are sent again", () => {
+    const previous: NativeTradeLineScene = { lines: [line('a', '+1.00')] };
+    const moved = { ...line('a', '+1.00'), price: 101, priceLabelText: '101.00' };
+    const shared = shareNativeTradeLineScene(previous, { lines: [moved] });
+
+    const [before, after] = [previous.lines[0]!, shared.lines[0]!];
+    expect(after).not.toBe(before);
+    expect(after.price).toBe(101);
+    expect(after.priceLabelText).toBe('101.00');
+    expect(after.body).toBe(before.body);
+    expect(after.priceTag).toBe(before.priceTag);
   });
 
   it('matches lines by tag, not position, and drops lines that left', () => {
@@ -192,9 +205,12 @@ describe('trade-line scene line reuse (TEAL-453)', () => {
     expect(remeasured.lines[1]).not.toBe(first.lines[1]);
     expect(remeasured.lines[1]).toEqual({
       ...first.lines[1],
-      liveTagWidth: expect.any(Number),
-      liveTagX: expect.any(Number),
-      liveTagTextX: expect.any(Number),
+      priceTag: {
+        ...first.lines[1]!.priceTag,
+        liveWidth: expect.any(Number),
+        liveX: expect.any(Number),
+        liveTextX: expect.any(Number),
+      },
     });
   });
 });

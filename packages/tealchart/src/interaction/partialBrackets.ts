@@ -194,14 +194,13 @@ export function resolvePartialBracketScaleStep({
 }
 
 /** Scale index (0 = leftmost, smallest) for a horizontal travel of `deltaX`. */
-export function calculatePartialBracketScaleIndex(
-  deltaX: number,
-  bandCount: number,
-  scaleStep: number = PARTIAL_BRACKET_MARKER_INTERVAL,
-): number {
+export function calculatePartialBracketScaleIndex(deltaX: number, bandCount: number, scaleStep?: number): number {
   'worklet';
   const last = Math.max(1, bandCount) - 1;
-  const step = Number.isFinite(scaleStep) && scaleStep > 0 ? scaleStep : PARTIAL_BRACKET_MARKER_INTERVAL;
+  const step =
+    typeof scaleStep === 'number' && Number.isFinite(scaleStep) && scaleStep > 0
+      ? scaleStep
+      : PARTIAL_BRACKET_MARKER_INTERVAL;
   const stepsLeft = Number.isFinite(deltaX) ? Math.floor(-deltaX / step + 0.5) : 0;
   return last - Math.min(last, Math.max(0, stepsLeft));
 }

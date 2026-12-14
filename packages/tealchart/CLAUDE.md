@@ -1776,6 +1776,14 @@ happily, eslint sees a legal forward reference, and the test suite runs against
 every worklet above its callers and read the ordering as load-bearing, not
 cosmetic.
 
+**A worklet never defaults a parameter to a module binding either.** The plugin
+unpacks the closure as the body's first statement, and parameter defaults run
+before the body, so `function f(y, slop = SLOP) { 'worklet'; … }` reads `SLOP` as
+a missing UI-runtime global and throws. Mobile Build 52 (Worklets 0.10) aborted
+on the first chart tap this way (`NATIVE_TRADE_LABEL_HIT_SLOP`). Resolve the
+default in the body (`slop ?? SLOP`). `src/mobile/workletParameterScope.test.ts`
+compiles every source file with the real worklets plugin and fails on one.
+
 ## One commit, two channels
 
 Pane geometry used to reach the canvas twice over: plain props took the new frame
@@ -2403,6 +2411,28 @@ until history advances through the gap. Live ticks survive a late history respon
 symbol/interval/reset transitions and removal retire the repair and its timer.
 Hosts may observe `onDatafeedRecovery` decisions without enabling debug logging.
 
+
+## Off-range stops: edge markers and the position chip (TEAL-632)
+
+A stop far from the price draws nowhere on the plot, so a protected position read as unprotected
+(Auto SL 97% away, and the position line showed only its add-SL button). Two host-driven,
+Tealchart-only extensions answer it; TradingView adapters lack both, so hosts call them with
+optional chaining.
+
+- **`setEdgeMarkerText(text)` on an order line.** While the line's price is outside the main pane,
+  a pill with an arrow toward the price and the host's text is pinned to the top or bottom edge,
+  right-aligned to the price axis. Markers at one edge stack nearest-price first. Geometry is shared
+  (`utils/tradeLineEdgeMarker.ts`); web draws it in the main price-line label pass from
+  `TealchartRenderPassOptions.tradeLineEdgeMarkers`, native records it per scene line and
+  `paintNativeTradeLines` places it per frame. A dragged line, an in-range line and a collapsed main
+  pane draw none. Markers are display-only and take no input, so both platforms draw them beneath the
+  trade labels: drawn on top, a pill hid a label's buttons while a tap there still pressed them.
+- **`setStopLossText(text)` on a position line** adds a label segment in the SL button's colours
+  after PnL, so the line names its stop on both platforms (`resolvePositionTradeLineLabel`). The SL
+  drag button stays.
+
+Both setters go through `notifyChange`; neither field is in `DIRECT_LINE_KEYS`, because both move
+geometry.
 
 ## Series and trade-line layer selection (TEAL-531)
 
