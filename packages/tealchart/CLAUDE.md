@@ -2412,6 +2412,28 @@ symbol/interval/reset transitions and removal retire the repair and its timer.
 Hosts may observe `onDatafeedRecovery` decisions without enabling debug logging.
 
 
+## Off-range stops: edge markers and the position chip (TEAL-632)
+
+A stop far from the price draws nowhere on the plot, so a protected position read as unprotected
+(Auto SL 97% away, and the position line showed only its add-SL button). Two host-driven,
+Tealchart-only extensions answer it; TradingView adapters lack both, so hosts call them with
+optional chaining.
+
+- **`setEdgeMarkerText(text)` on an order line.** While the line's price is outside the main pane,
+  a pill with an arrow toward the price and the host's text is pinned to the top or bottom edge,
+  right-aligned to the price axis. Markers at one edge stack nearest-price first. Geometry is shared
+  (`utils/tradeLineEdgeMarker.ts`); web draws it in the main price-line label pass from
+  `TealchartRenderPassOptions.tradeLineEdgeMarkers`, native records it per scene line and
+  `paintNativeTradeLines` places it per frame. A dragged line, an in-range line and a collapsed main
+  pane draw none. Markers are display-only and take no input, so both platforms draw them beneath the
+  trade labels: drawn on top, a pill hid a label's buttons while a tap there still pressed them.
+- **`setStopLossText(text)` on a position line** adds a label segment in the SL button's colours
+  after PnL, so the line names its stop on both platforms (`resolvePositionTradeLineLabel`). The SL
+  drag button stays.
+
+Both setters go through `notifyChange`; neither field is in `DIRECT_LINE_KEYS`, because both move
+geometry.
+
 ## Series and trade-line layer selection (TEAL-531)
 
 Trade lines start above the series. A main-plot tap raises candles; a tap on an

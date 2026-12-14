@@ -5,6 +5,7 @@ import { getOemsOrderObjectId, getOemsPositionObjectId } from '../../interaction
 import { hasOrderLineContextMenu } from '../../interaction/orderLineContextMenu';
 import { computeTradingLineLabelMinX, MOBILE_CHART_CHROME_METRICS } from '../../layout/chartGeometry';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
+import { measureTradeLineEdgeMarkerWidth } from '../../utils/tradeLineEdgeMarker';
 import {
   orderTradeLineButtonsForDisplay,
   resolveOrderTradeLineLabel,
@@ -129,6 +130,8 @@ export interface NativeTradeLineGeometry {
   actionZones: NativeTradeLineActionZone[];
   /** The line has context-menu items; see `hasOrderLineContextMenu`. */
   contextMenu?: true;
+  /** An order's off-range edge marker (TEAL-632): its text and measured box width. */
+  edgeMarker?: { text: string; width: number } | null;
 }
 
 export interface NativeTradeLineBracketConnector {
@@ -761,6 +764,13 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
     },
     priceLabelText,
     priceLabelTextX,
+    edgeMarker:
+      isOrderLineRenderData(line) && line.edgeMarkerText
+        ? {
+            text: line.edgeMarkerText,
+            width: measureTradeLineEdgeMarkerWidth(textWidth(line.edgeMarkerText)),
+          }
+        : null,
     labelX: layout.labelX,
     labelWidth: renderedLabelWidth,
     leftLineStartX: layout.lineStartX,
