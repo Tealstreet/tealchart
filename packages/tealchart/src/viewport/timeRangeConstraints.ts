@@ -25,12 +25,11 @@ function clampTimeRangeUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-export function resolveMaxVisibleBars({
-  maxVisibleBars = DEFAULT_MAX_VISIBLE_BARS,
-  minVisibleBarWidthPx = DEFAULT_MIN_VISIBLE_BAR_WIDTH_PX,
-  plotWidth,
-}: ResolveMaxVisibleBarsInput): number | null {
+export function resolveMaxVisibleBars(input: ResolveMaxVisibleBarsInput): number | null {
   'worklet';
+  const { plotWidth } = input;
+  const maxVisibleBars = input.maxVisibleBars ?? DEFAULT_MAX_VISIBLE_BARS;
+  const minVisibleBarWidthPx = input.minVisibleBarWidthPx ?? DEFAULT_MIN_VISIBLE_BAR_WIDTH_PX;
   if (!Number.isFinite(plotWidth) || plotWidth <= 0) return null;
   if (!Number.isFinite(minVisibleBarWidthPx) || minVisibleBarWidthPx <= 0) return null;
   if (!Number.isFinite(maxVisibleBars) || maxVisibleBars <= 0) return null;

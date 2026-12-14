@@ -197,7 +197,7 @@ export function resolvePartialBracketScaleStep({
 export function calculatePartialBracketScaleIndex(
   deltaX: number,
   bandCount: number,
-  scaleStep: number = PARTIAL_BRACKET_MARKER_INTERVAL,
+  scaleStep?: number,
 ): number {
   'worklet';
   const last = Math.max(1, bandCount) - 1;

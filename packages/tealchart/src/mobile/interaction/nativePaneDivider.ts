@@ -50,9 +50,10 @@ export interface NativePaneDividerBand {
 export function resolveNativePaneDividerAtY(
   frame: NativeChartFrame,
   y: number,
-  hitZone: number = NATIVE_PANE_DIVIDER_HIT_ZONE,
+  paneHitZone?: number,
 ): NativePaneDividerTarget | null {
   'worklet';
+  const hitZone = paneHitZone ?? NATIVE_PANE_DIVIDER_HIT_ZONE;
   const panes = frame.panes;
   if (panes.length < 2) return null;
 

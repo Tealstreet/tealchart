@@ -360,7 +360,7 @@ export function findNativeTradeLineRowIndex({
   sharedViewport,
   frame,
   tradeLabelHeight,
-  hitSlop = NATIVE_TRADE_LABEL_HIT_SLOP,
+  hitSlop: rowHitSlop,
 }: {
   rows: readonly NativeTradeLineRow[];
   tradeLabelLayout?: NativeTradeLabelLayout;
@@ -372,6 +372,7 @@ export function findNativeTradeLineRowIndex({
   hitSlop?: number;
 }): number {
   'worklet';
+  const hitSlop = rowHitSlop ?? NATIVE_TRADE_LABEL_HIT_SLOP;
   // Labels sit on their lines and overlap (TEAL-272), so a touch on a drawn label belongs to
   // the label drawn on top there: rows are in draw order, the last drawn last. Only in the
   // slop around the drawn boxes does the nearest centre win, as in the drag and action-zone
