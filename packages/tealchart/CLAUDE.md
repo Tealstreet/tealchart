@@ -2417,7 +2417,8 @@ optional chaining.
   (`utils/tradeLineEdgeMarker.ts`); web draws it in the main price-line label pass from
   `TealchartRenderPassOptions.tradeLineEdgeMarkers`, native records it per scene line and
   `paintNativeTradeLines` places it per frame. A dragged line, an in-range line and a collapsed main
-  pane draw none. Markers are display-only and take no input.
+  pane draw none. Markers are display-only and take no input, so both platforms draw them beneath the
+  trade labels: drawn on top, a pill hid a label's buttons while a tap there still pressed them.
 - **`setStopLossText(text)` on a position line** adds a label segment in the SL button's colours
   after PnL, so the line names its stop on both platforms (`resolvePositionTradeLineLabel`). The SL
   drag button stays.

@@ -706,6 +706,20 @@ describe('off-range edge markers (TEAL-632)', () => {
     expect(texts[1].op === 'text' && texts[0].op === 'text' && texts[1].y - texts[0].y).toBe(18 + 2);
   });
 
+  it('draws markers beneath in-range labels, so a marker never covers their buttons', () => {
+    const ops = paintFrame(
+      sceneOf([
+        { type: 'position', id: 'p', price: 63990 },
+        { type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP },
+      ]),
+    );
+    const marker = ops.findIndex((op) => op.op === 'text' && op.text === 'Auto SL 93,414.0');
+    const label = ops.findIndex((op) => op.op === 'text' && op.text === 'Long');
+
+    expect(marker).toBeGreaterThanOrEqual(0);
+    expect(label).toBeGreaterThan(marker);
+  });
+
   it('places no marker for a line being dragged, or on a collapsed main pane', () => {
     const [line] = sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]).lines;
 

@@ -570,7 +570,7 @@ function paintNativeTradeLineEdgeMarkers(
 }
 
 /**
- * Every trade line in scene order - line, label, tag per line - then the off-range edge markers, then the "+N" tags,
+ * The off-range edge markers, then every trade line in scene order - line, label, tag per line - then the "+N" tags,
  * then the dragged order's floating tag above them all.
  */
 export function paintNativeTradeLines(
@@ -584,6 +584,9 @@ export function paintNativeTradeLines(
 ) {
   'worklet';
   const { lines } = assets.scene;
+  // Beneath every line, as web draws them on the canvas under its labels: a marker never covers a
+  // label's buttons, whose taps the hit tests still give to the label (TEAL-632).
+  paintNativeTradeLineEdgeMarkers(canvas, assets, placements, config);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     const placement = placements[index];
@@ -599,7 +602,6 @@ export function paintNativeTradeLines(
     drawNativeTradeLinePictureAt(canvas, recorded.body, placement.labelY);
     if (placement.tagVisible) drawNativeTradeLinePictureAt(canvas, recorded.tag, placement.tagY);
   }
-  paintNativeTradeLineEdgeMarkers(canvas, assets, placements, config);
   for (const overflow of overflows) {
     canvas.save();
     canvas.translate(0, overflow.y);
