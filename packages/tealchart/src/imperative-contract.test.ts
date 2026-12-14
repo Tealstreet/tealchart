@@ -238,8 +238,12 @@ const TRADINGVIEW_BUNDLE_ORDER_EXTENSION_METHODS = [
   'onSLMoveEnd',
 ].sort();
 
-// Tealchart-only: the TradingView bundles have no bracket editability switch.
-const TEALSTREET_SERIALIZABLE_ORDER_METHODS = [...TRADINGVIEW_BUNDLE_ORDER_EXTENSION_METHODS, 'setBracketsEditable'];
+// Tealchart-only: the TradingView bundles have no bracket editability switch or off-range edge marker (TEAL-632).
+const TEALSTREET_SERIALIZABLE_ORDER_METHODS = [
+  ...TRADINGVIEW_BUNDLE_ORDER_EXTENSION_METHODS,
+  'setBracketsEditable',
+  'setEdgeMarkerText',
+];
 // Tealchart-only: the order-line context menu (TEAL-41) has no TradingView counterpart.
 const TEALCHART_ORDER_CONTEXT_MENU_METHODS = ['setContextMenuItems', 'getContextMenuItems', 'onContextMenuItemClick'];
 const TEALSTREET_ORDER_EXTENSION_METHODS = [
@@ -266,7 +270,8 @@ const TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS = [
   'onSLMoveEnd',
 ].sort();
 
-const TEALSTREET_SERIALIZABLE_POSITION_METHODS = [...TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS];
+// Tealchart-only: the stop chip (TEAL-632) has no TradingView counterpart.
+const TEALSTREET_SERIALIZABLE_POSITION_METHODS = [...TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS, 'setStopLossText'];
 const TEALSTREET_POSITION_EXTENSION_METHODS = [
   ...TEALSTREET_SERIALIZABLE_POSITION_METHODS,
   'setPnlCalculator',
@@ -687,6 +692,8 @@ describe('imperative chart API contract', () => {
       'setCloseTooltip',
       'setPnlShort',
       'setPositionData',
+      'setEdgeMarkerText',
+      'setStopLossText',
       'onMove',
       'onTPClick',
       'onSLClick',

@@ -98,6 +98,7 @@ import { dedupeBarsByTime } from '../utils/dedupeBars';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
+import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
@@ -2484,7 +2485,10 @@ export class ChartCore {
       canvasLabelBounds,
       this.executionLines,
       this.drawings,
-      { suppressMainSeries: !this.tradeLinesInFront },
+      {
+        suppressMainSeries: !this.tradeLinesInFront,
+        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines),
+      },
     );
     if (!this.tradeLinesInFront)
       this.renderer.renderSeriesOnContext(this.seriesContext, this.bars, vp, layout, this.plots);

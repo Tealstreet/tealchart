@@ -643,3 +643,105 @@ describe('liquidation-only overflow (TEAL-297)', () => {
     }
   });
 });
+
+describe('off-range edge markers (TEAL-632)', () => {
+  const STOP = { segments: [], buttons: [], edgeMarker: { text: 'Auto SL 93,414.0', width: 120 } };
+  const stopLine = { bodyBackgroundColor: '#20242a', bodyTextColor: '#12c48b', lineColor: '#12c48b' };
+  const markerTexts = (ops: DrawOp[]) => ops.filter((op) => op.op === 'text' && op.text.startsWith('Auto SL'));
+
+  it('pins a stop above the visible range to the top edge, right-aligned to the price axis', () => {
+    const ops = paintFrame(sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]));
+
+    const [text] = markerTexts(ops);
+    expect(text).toMatchObject({ text: 'Auto SL 93,414.0', y: frame.mainPane.top + 4 + 18 / 2 + 4 });
+    const box = ops.find((op) => op.op === 'rrect' && op.paint.style === 0)!;
+    expect(box).toMatchObject({ x: frame.priceAxisLeft - 4 - 120, y: frame.mainPane.top + 4, width: 120, height: 18 });
+    expect(box.paint.color).toBe('#20242a');
+    // The line, its label and its axis tag are still off the plot.
+    expect(ops.some((op) => op.op === 'line')).toBe(false);
+  });
+
+  it('pins a stop below the visible range to the bottom edge', () => {
+    const ops = paintFrame(sceneOf([{ type: 'order', id: 'sl', price: 40000, line: stopLine, geometry: STOP }]));
+
+    const box = ops.find((op) => op.op === 'rrect' && op.paint.style === 0)!;
+    expect(box.y).toBe(frame.mainPane.bottom - 4 - 18);
+  });
+
+  it('draws no marker while the stop is on the plot, and draws its line instead', () => {
+    const ops = paintFrame(sceneOf([{ type: 'order', id: 'sl', price: 63500, line: stopLine, geometry: STOP }]));
+
+    expect(markerTexts(ops)).toEqual([]);
+    expect(ops.some((op) => op.op === 'line' && op.y1 === projectedY(63500))).toBe(true);
+  });
+
+  it('draws no marker for an off-range line that asked for none', () => {
+    expect(
+      paintFrame(sceneOf([{ type: 'order', id: 'o', price: 93414, geometry: { segments: [], buttons: [] } }])),
+    ).toEqual([]);
+  });
+
+  it('stacks markers at one edge nearest-price first', () => {
+    const ops = paintFrame(
+      sceneOf([
+        {
+          type: 'order',
+          id: 'far',
+          price: 99000,
+          line: stopLine,
+          geometry: { ...STOP, edgeMarker: { text: 'Auto SL far', width: 90 } },
+        },
+        {
+          type: 'order',
+          id: 'near',
+          price: 70000,
+          line: stopLine,
+          geometry: { ...STOP, edgeMarker: { text: 'Auto SL near', width: 90 } },
+        },
+      ]),
+    );
+
+    const texts = markerTexts(ops);
+    expect(texts.map((op) => op.op === 'text' && op.text)).toEqual(['Auto SL near', 'Auto SL far']);
+    expect(texts[1].op === 'text' && texts[0].op === 'text' && texts[1].y - texts[0].y).toBe(18 + 2);
+  });
+
+  it('draws markers beneath in-range labels, so a marker never covers their buttons', () => {
+    const ops = paintFrame(
+      sceneOf([
+        { type: 'position', id: 'p', price: 63990 },
+        { type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP },
+      ]),
+    );
+    const marker = ops.findIndex((op) => op.op === 'text' && op.text === 'Auto SL 93,414.0');
+    const label = ops.findIndex((op) => op.op === 'text' && op.text === 'Long');
+
+    expect(marker).toBeGreaterThanOrEqual(0);
+    expect(label).toBeGreaterThan(marker);
+  });
+
+  it('places no marker for a line being dragged, or on a collapsed main pane', () => {
+    const [line] = sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]).lines;
+
+    expect(live(line).edge).toBe('above');
+    expect(live(line, { dragObjectId: 'sl', dragPrice: 93414 }).edge).toBeNull();
+    const collapsed = createNativeChartFrameFromPanes({
+      dimensions: { width: 390, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
+      panes: [{ id: 'main', type: 'main', top: 24, height: 0, yMin: 63000, yMax: 64000 }],
+    });
+    expect(live(line, { config: { ...config, frame: collapsed } }).edge).toBeNull();
+  });
+
+  it('places the marker on a held canvas from the held scale', () => {
+    const [line] = sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]).lines;
+    const placement = resolveHeldNativeTradeLinePlacement(line, {
+      config,
+      dragObjectId: '',
+      heldPriceScale: { top: frame.mainPane.top, height: frame.mainPane.height, priceMin: 63000, priceMax: 64000 },
+      axisTagsById: new Map(),
+      sharedViewport,
+    });
+
+    expect(placement).toMatchObject({ visible: false, edge: 'above' });
+  });
+});

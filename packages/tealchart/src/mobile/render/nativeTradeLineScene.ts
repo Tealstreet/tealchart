@@ -63,6 +63,16 @@ export interface NativeTradeLineSceneBody {
   connector: NativeTradeLineBracketConnector | null;
   segments: NativeTradeLineSceneSegment[];
   buttons: NativeTradeLineSceneButton[];
+  /** Drawn at the plot edge while the line is off it (TEAL-632); null when the host asked for none. */
+  edgeMarker: NativeTradeLineSceneEdgeMarker | null;
+}
+
+export interface NativeTradeLineSceneEdgeMarker {
+  text: string;
+  width: number;
+  backgroundColor: string;
+  borderColor: string;
+  textColor: string;
 }
 
 /** Where the price text sits in its tag: it changes only when the text's length does. */
@@ -179,6 +189,15 @@ function toSceneLine(
         corners: segment.corners,
       })),
       buttons: geometry.buttons.map((button) => toSceneButton(button, tradeLabelHeight)),
+      edgeMarker: geometry.edgeMarker
+        ? {
+            text: geometry.edgeMarker.text,
+            width: geometry.edgeMarker.width,
+            backgroundColor: line.bodyBackgroundColor,
+            borderColor: line.lineColor,
+            textColor: line.bodyTextColor,
+          }
+        : null,
     },
   };
 }

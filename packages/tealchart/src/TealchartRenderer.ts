@@ -14,6 +14,7 @@ import type { PriceLineLayoutProjection } from './rendering/priceLineLayout';
 import type { DrawingCoordinateResolvers } from './rendering/TealScriptDrawingCoordinates';
 import type { TealScriptDrawingPartition } from './rendering/TealScriptDrawingPartition';
 import type { LabelBounds } from './utils/labelCollision';
+import type { TradeLineEdgeMarkerSource } from './utils/tradeLineEdgeMarker';
 
 import {
   DEFAULT_SELL_CANDLE_COLOR,
@@ -85,6 +86,13 @@ import {
   WEB_PRICE_AXIS_TAG_SIZING,
 } from './utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle, withPriceAxisTagBackgroundAlpha } from './utils/priceAxisTagStyle';
+import {
+  layoutTradeLineEdgeMarkers,
+  TRADE_LINE_EDGE_MARKER_HEIGHT,
+  TRADE_LINE_EDGE_MARKER_RADIUS,
+  tradeLineEdgeMarkerArrow,
+  tradeLineEdgeMarkerTextX,
+} from './utils/tradeLineEdgeMarker';
 
 /**
  * TealchartRenderer - Pure canvas rendering for OHLCV data
@@ -127,6 +135,8 @@ export type TealchartRenderPass =
 
 export interface TealchartRenderPassOptions {
   suppressMainSeries?: boolean;
+  /** Order lines that asked for an edge marker (TEAL-632); drawn in the main price-line label pass. */
+  tradeLineEdgeMarkers?: readonly TradeLineEdgeMarkerSource[];
   paneIds?: readonly string[];
   timeAxisOverscanPx?: number;
   timeContentOverscanPx?: number;
@@ -4208,6 +4218,53 @@ export class TealchartRenderer {
         }
       }
     }
+
+    const edgeMarkers = passOptions?.tradeLineEdgeMarkers;
+    if (passes.has('main-price-line-labels') && edgeMarkers && edgeMarkers.length > 0) {
+      this.drawTradeLineEdgeMarkersInPane(edgeMarkers, pane);
+    }
+  }
+
+  /**
+   * Off-range order lines as pills at the main pane's top or bottom edge (TEAL-632). The top
+   * edge starts below the overlaid top bar, as the analysis frame does.
+   */
+  private drawTradeLineEdgeMarkersInPane(markers: readonly TradeLineEdgeMarkerSource[], pane: ComputedPane): void {
+    const { ctx, options, margins } = this;
+    const font = `11px ${this.font}`;
+    ctx.font = font;
+    const placements = layoutTradeLineEdgeMarkers(markers, {
+      top: Math.max(pane.top, margins.top),
+      bottom: pane.bottom,
+      right: options.width - margins.right,
+      priceToY: (price) => this.valueToY(price, pane),
+      measureText: (text) => ctx.measureText(text).width,
+    });
+    if (placements.length === 0) return;
+    ctx.save();
+    for (const { marker, edge, x, y, width } of placements) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, TRADE_LINE_EDGE_MARKER_HEIGHT, TRADE_LINE_EDGE_MARKER_RADIUS);
+      ctx.fillStyle = marker.backgroundColor;
+      ctx.fill();
+      ctx.strokeStyle = marker.lineColor;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const [x1, y1, x2, y2, x3, y3] = tradeLineEdgeMarkerArrow(edge, x, y);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x3, y3);
+      ctx.closePath();
+      ctx.fillStyle = marker.lineColor;
+      ctx.fill();
+      ctx.font = font;
+      ctx.fillStyle = marker.textColor;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(marker.text, tradeLineEdgeMarkerTextX(x), y + TRADE_LINE_EDGE_MARKER_HEIGHT / 2);
+    }
+    ctx.restore();
   }
 
   private getDrawablePriceLineLabelBounds(
