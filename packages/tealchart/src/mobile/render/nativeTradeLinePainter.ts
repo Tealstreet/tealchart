@@ -1,4 +1,5 @@
 import type { SkCanvas, SkFont, SkPaint, SkPicture } from '@shopify/react-native-skia';
+import type { TradeLineEdge } from '../../utils/tradeLineEdgeMarker';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineCornerStyle } from '../utils/tradeLineLayout';
@@ -14,12 +15,26 @@ import {
   DEFAULT_TRADE_LINE_SEGMENT_BORDER_COLOR,
   TRADE_LINE_ACCENT_RAIL_WIDTH,
 } from '../../constants';
+import {
+  resolveTradeLineEdge,
+  TRADE_LINE_EDGE_MARKER_HEIGHT,
+  TRADE_LINE_EDGE_MARKER_INSET,
+  TRADE_LINE_EDGE_MARKER_RADIUS,
+  tradeLineEdgeMarkerArrow,
+  tradeLineEdgeMarkerTextX,
+  tradeLineEdgeMarkerTop,
+} from '../../utils/tradeLineEdgeMarker';
 import { nativeTradeLinePriceToY } from '../interaction/nativeTradeLineHitTest';
 import { NATIVE_PRICE_AXIS_LANE_LEFT_INSET, NATIVE_PRICE_AXIS_LANE_RIGHT_INSET } from '../utils/nativePriceAxisLane';
 import { clampNativePriceAxisTagCenterY } from '../utils/priceAxisTagLayout';
 import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
-import { getNativePriceAxisTagFloor, isNativeYInMainPane, sharedPriceToNativeY } from './nativeSharedViewport';
+import {
+  getNativePriceAxisTagFloor,
+  isNativeMainPaneVisible,
+  isNativeYInMainPane,
+  sharedPriceToNativeY,
+} from './nativeSharedViewport';
 import { createNativeTradeLineBoxPath } from './NativeTradeLineBox';
 
 // Worklets do not hoist: every function here is declared above its callers.
@@ -52,6 +67,10 @@ export interface NativeTradeLinePlacement {
   /** A dragged line's tag is drawn by the floating drag tag instead, and a collapsed one by its "+N" tag. */
   tagVisible: boolean;
   rightLineEndX: number;
+  /** The plot edge an off-range line's marker sits at (TEAL-632), or null for none. */
+  edge: TradeLineEdge | null;
+  /** The line's unclamped y: markers at one edge stack nearest-price first. */
+  rawY: number;
 }
 
 /** A "+N" axis tag standing in for the trade tags the axis cannot hold (TEAL-272). */
@@ -72,7 +91,13 @@ export interface NativeTradeLineDragTag {
 /** A line's label and tag recorded once per scene, then only translated each frame. */
 export interface NativeTradeLineAssets {
   scene: NativeTradeLineScene;
-  lines: { body: SkPicture; tag: SkPicture; stroke: SkPaint }[];
+  lines: {
+    body: SkPicture;
+    tag: SkPicture;
+    stroke: SkPaint;
+    /** The edge marker at y = 0, its arrow pointing up or down; null when the line has none. */
+    edgeMarker: { above: SkPicture; below: SkPicture } | null;
+  }[];
 }
 
 export function createNativeTradeLinePaint(color: string, opacity: number, stroke: boolean, strokeWidth?: number) {
@@ -100,6 +125,18 @@ function measureNativeTradeLineTagWidth(text: string, config: NativeTradeLinePai
 function isNativeTradeLineDragged(line: NativeTradeLineSceneLine, dragObjectId: string): boolean {
   'worklet';
   return line.objectType === 'order' && dragObjectId !== '' && dragObjectId === line.objectId;
+}
+
+/** Only a line that asked for a marker, is off a visible main pane and is not being dragged has one. */
+function resolveNativeTradeLineEdge(
+  line: NativeTradeLineSceneLine,
+  rawY: number,
+  dragged: boolean,
+  frame: NativeChartFrame,
+): TradeLineEdge | null {
+  'worklet';
+  if (dragged || line.body.edgeMarker === null || !isNativeMainPaneVisible(frame)) return null;
+  return resolveTradeLineEdge(rawY, frame.mainPane.top, frame.mainPane.bottom);
 }
 
 export function resolveLiveNativeTradeLinePlacement(
@@ -139,6 +176,8 @@ export function resolveLiveNativeTradeLinePlacement(
     tagY: tagCenterY - config.tradeAxisTagHeight / 2,
     tagVisible: !dragged && axisTag?.hidden !== true,
     rightLineEndX: Math.min(line.body.rightLineEndX, tagX - 2),
+    edge: resolveNativeTradeLineEdge(line, rawY, dragged, config.frame),
+    rawY,
   };
 }
 
@@ -170,6 +209,8 @@ export function resolveHeldNativeTradeLinePlacement(
     // A drag can be in flight while a data load holds the canvas.
     tagVisible: !isNativeTradeLineDragged(line, input.dragObjectId) && axisTag?.hidden !== true,
     rightLineEndX: line.body.rightLineEndX,
+    edge: resolveNativeTradeLineEdge(line, rawY, isNativeTradeLineDragged(line, input.dragObjectId), config.frame),
+    rawY,
   };
 }
 
@@ -401,6 +442,40 @@ export function paintNativeTradeLineTag(
   );
 }
 
+/** An edge marker at y = 0, right-aligned to the plot: box, arrow toward the price, text. */
+export function paintNativeTradeLineEdgeMarker(
+  canvas: SkCanvas,
+  marker: NonNullable<NativeTradeLineSceneLine['body']['edgeMarker']>,
+  edge: TradeLineEdge,
+  font: SkFont,
+  config: NativeTradeLinePaintConfig,
+  opacity: number,
+) {
+  'worklet';
+  const x = config.frame.priceAxisLeft - TRADE_LINE_EDGE_MARKER_INSET - marker.width;
+  const rect = Skia.RRectXY(
+    Skia.XYWHRect(x, 0, marker.width, TRADE_LINE_EDGE_MARKER_HEIGHT),
+    TRADE_LINE_EDGE_MARKER_RADIUS,
+    TRADE_LINE_EDGE_MARKER_RADIUS,
+  );
+  canvas.drawRRect(rect, createNativeTradeLinePaint(marker.backgroundColor, opacity, false));
+  canvas.drawRRect(rect, createNativeTradeLinePaint(marker.borderColor, opacity, true, 1));
+  const [x1, y1, x2, y2, x3, y3] = tradeLineEdgeMarkerArrow(edge, x, 0);
+  const arrow = Skia.Path.Make();
+  arrow.moveTo(x1, y1);
+  arrow.lineTo(x2, y2);
+  arrow.lineTo(x3, y3);
+  arrow.close();
+  canvas.drawPath(arrow, createNativeTradeLinePaint(marker.borderColor, opacity, false));
+  canvas.drawText(
+    marker.text,
+    tradeLineEdgeMarkerTextX(x),
+    TRADE_LINE_EDGE_MARKER_HEIGHT / 2 + 4,
+    createNativeTradeLinePaint(marker.textColor, opacity, false),
+    font,
+  );
+}
+
 function recordNativeTradeLinePicture(paint: (canvas: SkCanvas) => void): SkPicture {
   'worklet';
   const recorder = Skia.PictureRecorder();
@@ -441,6 +516,16 @@ export function recordNativeTradeLineAssets(
           paintNativeTradeLineTag(canvas, tag, getNativeTradeLineTagColors(line), fonts.axisFont, config, body.opacity),
         ),
         stroke,
+        edgeMarker: body.edgeMarker
+          ? {
+              above: recordNativeTradeLinePicture((canvas) =>
+                paintNativeTradeLineEdgeMarker(canvas, body.edgeMarker!, 'above', fonts.textFont, config, body.opacity),
+              ),
+              below: recordNativeTradeLinePicture((canvas) =>
+                paintNativeTradeLineEdgeMarker(canvas, body.edgeMarker!, 'below', fonts.textFont, config, body.opacity),
+              ),
+            }
+          : null,
       };
     }),
   };
@@ -454,8 +539,38 @@ function drawNativeTradeLinePictureAt(canvas: SkCanvas, picture: SkPicture, y: n
   canvas.restore();
 }
 
+/** Off-range lines' markers, stacked at each edge nearest-price first, as web stacks them. */
+function paintNativeTradeLineEdgeMarkers(
+  canvas: SkCanvas,
+  assets: NativeTradeLineAssets,
+  placements: readonly NativeTradeLinePlacement[],
+  config: NativeTradeLinePaintConfig,
+) {
+  'worklet';
+  const above: number[] = [];
+  const below: number[] = [];
+  for (let index = 0; index < placements.length; index += 1) {
+    const { edge } = placements[index];
+    if (edge === null || assets.lines[index].edgeMarker === null) continue;
+    if (edge === 'above') above.push(index);
+    else below.push(index);
+  }
+  if (above.length === 0 && below.length === 0) return;
+  above.sort((a, b) => placements[b].rawY - placements[a].rawY);
+  below.sort((a, b) => placements[a].rawY - placements[b].rawY);
+  const { top, bottom } = config.frame.mainPane;
+  for (let slot = 0; slot < above.length; slot += 1) {
+    const marker = assets.lines[above[slot]].edgeMarker!;
+    drawNativeTradeLinePictureAt(canvas, marker.above, tradeLineEdgeMarkerTop('above', slot, top, bottom));
+  }
+  for (let slot = 0; slot < below.length; slot += 1) {
+    const marker = assets.lines[below[slot]].edgeMarker!;
+    drawNativeTradeLinePictureAt(canvas, marker.below, tradeLineEdgeMarkerTop('below', slot, top, bottom));
+  }
+}
+
 /**
- * Every trade line in scene order - line, label, tag per line - then the "+N" tags,
+ * Every trade line in scene order - line, label, tag per line - then the off-range edge markers, then the "+N" tags,
  * then the dragged order's floating tag above them all.
  */
 export function paintNativeTradeLines(
@@ -484,6 +599,7 @@ export function paintNativeTradeLines(
     drawNativeTradeLinePictureAt(canvas, recorded.body, placement.labelY);
     if (placement.tagVisible) drawNativeTradeLinePictureAt(canvas, recorded.tag, placement.tagY);
   }
+  paintNativeTradeLineEdgeMarkers(canvas, assets, placements, config);
   for (const overflow of overflows) {
     canvas.save();
     canvas.translate(0, overflow.y);
