@@ -1776,6 +1776,14 @@ happily, eslint sees a legal forward reference, and the test suite runs against
 every worklet above its callers and read the ordering as load-bearing, not
 cosmetic.
 
+**A worklet never defaults a parameter to a module binding either.** The plugin
+unpacks the closure as the body's first statement, and parameter defaults run
+before the body, so `function f(y, slop = SLOP) { 'worklet'; … }` reads `SLOP` as
+a missing UI-runtime global and throws. Mobile Build 52 (Worklets 0.10) aborted
+on the first chart tap this way (`NATIVE_TRADE_LABEL_HIT_SLOP`). Resolve the
+default in the body (`slop ?? SLOP`). `src/mobile/workletParameterScope.test.ts`
+compiles every source file with the real worklets plugin and fails on one.
+
 ## One commit, two channels
 
 Pane geometry used to reach the canvas twice over: plain props took the new frame
