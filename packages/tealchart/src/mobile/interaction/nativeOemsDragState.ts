@@ -270,11 +270,7 @@ export function updateNativeBracketDragState(
   return true;
 }
 
-export function hasNativeBracketDragMoved(
-  translationX: number,
-  translationY: number,
-  dragThreshold?: number,
-): boolean {
+export function hasNativeBracketDragMoved(translationX: number, translationY: number, dragThreshold?: number): boolean {
   'worklet';
   const threshold = dragThreshold ?? NATIVE_BRACKET_DRAG_THRESHOLD;
   return Math.abs(translationX) > threshold || Math.abs(translationY) > threshold;

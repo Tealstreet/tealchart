@@ -55,11 +55,13 @@ function workletCodes(source: string, filename: string): string[] {
  * name resolves to a missing global and throws: from a gesture callback that aborts the
  * app (mobile Build 52, the first chart tap).
  */
-function closureReadsInParameters(code: string): string[] {
+function closureReadsInParameters(code: string): { name: string; reads: string[] } {
   const ast = babel.parseSync(code, { babelrc: false, configFile: false, sourceType: 'script' });
   const reads: string[] = [];
+  let name = '(anonymous)';
   babel.traverse(ast, {
     Function(fn: any) {
+      name = fn.node.id?.name ?? name;
       const first = fn.node.body.body?.[0];
       // Worklets up to 0.10 unpack the closure as an object, 0.13 as an array.
       const unpack = t.isVariableDeclaration(first)
@@ -81,7 +83,7 @@ function closureReadsInParameters(code: string): string[] {
       fn.stop();
     },
   });
-  return reads;
+  return { name, reads };
 }
 
 describe('worklet parameter scope', () => {
@@ -91,7 +93,7 @@ describe('worklet parameter scope', () => {
       FIXTURE_FILE,
     );
     expect(codes).toHaveLength(1);
-    expect(closureReadsInParameters(codes[0])).toEqual(['SLOP']);
+    expect(closureReadsInParameters(codes[0]).reads).toEqual(['SLOP']);
   });
 
   it('accepts a default resolved in the body', () => {
@@ -100,7 +102,7 @@ describe('worklet parameter scope', () => {
       FIXTURE_FILE,
     );
     expect(codes).toHaveLength(1);
-    expect(closureReadsInParameters(codes[0])).toEqual([]);
+    expect(closureReadsInParameters(codes[0]).reads).toEqual([]);
   });
 
   it('no worklet reads its closure from a parameter default', () => {
@@ -111,9 +113,8 @@ describe('worklet parameter scope', () => {
       if (!MAY_HOLD_WORKLETS.test(source)) continue;
       for (const code of workletCodes(source, file)) {
         worklets += 1;
-        const reads = closureReadsInParameters(code);
-        if (reads.length)
-          offenders.push(`${path.relative(SOURCE_ROOT, file)}: ${code.slice(0, code.indexOf('('))} reads ${reads}`);
+        const { name, reads } = closureReadsInParameters(code);
+        if (reads.length) offenders.push(`${path.relative(SOURCE_ROOT, file)}: ${name} reads ${reads}`);
       }
     }
     // Guards the guard: a plugin output change that hides every worklet must fail here.
