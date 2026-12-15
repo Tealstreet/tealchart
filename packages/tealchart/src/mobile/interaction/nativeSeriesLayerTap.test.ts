@@ -1,7 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeVisibleBar } from '../render/nativeVisibleBars';
-import type { NativeTradeLineActionZone } from '../utils/tradeLineLayout';
+import type { NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tradeLineLayout';
 import type { NativeBracketDragInteractionState } from './nativeOemsDragState';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -105,10 +105,18 @@ function bracketDragState(): NativeBracketDragInteractionState {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, shared(value)])) as never;
 }
 
-function chart(tradeLinesInFront: boolean, bars: NativeVisibleBar[]) {
+function chart(
+  tradeLinesInFront: boolean,
+  bars: NativeVisibleBar[],
+  {
+    actionZones = [cancelZone],
+    rows = [],
+  }: { actionZones?: NativeTradeLineActionZone[]; rows?: NativeTradeLineRow[] } = {},
+) {
   const onTradeLayerTap = vi.fn();
   const commitTradeLineAction = vi.fn();
   const onCanvasClick = vi.fn();
+  const onSelectTradeLine = vi.fn();
   const input = {
     barSlotGrid: createBarSlotGrid('1'),
     candleHitBars: shared({ bars, liveMarket: '' }),
@@ -126,16 +134,17 @@ function chart(tradeLinesInFront: boolean, bars: NativeVisibleBar[]) {
     onClearTradeLineSelection: () => {},
     onDrawingPlacementTap: () => {},
     onDrawingSelectionTap: () => {},
-    onSelectTradeLine: () => {},
+    onSelectTradeLine,
     onTradeLayerTap,
     orderDragZones: shared([]),
     pricePrecision: 2,
     resetViewVisible: shared(false),
     sharedViewport: sharedViewport(),
     tradeLabelHeight: 18,
-    tradeLineActionZones: shared([cancelZone]),
-    tradeLineRows: shared([]),
+    tradeLineActionZones: shared(actionZones),
+    tradeLineRows: shared(rows),
     tradeLineTapTarget: shared(''),
+    tradeLineTapBand: shared(''),
     tradeLinesInFront,
     bracketDragState: bracketDragState(),
   } as unknown as Parameters<typeof createNativeCanvasTapCallbacks>[0];
@@ -147,7 +156,7 @@ function chart(tradeLinesInFront: boolean, bars: NativeVisibleBar[]) {
     gesture.handlers.onTouchesDown({ allTouches: [{ x, y }] });
     gesture.handlers.onEnd({ x, y }, true);
   };
-  return { tap, onTradeLayerTap, commitTradeLineAction, onCanvasClick };
+  return { tap, onTradeLayerTap, commitTradeLineAction, onCanvasClick, onSelectTradeLine };
 }
 
 describe('native candle hit-test', () => {
@@ -234,5 +243,74 @@ describe('native plot tap layering', () => {
     expect(onTradeLayerTap).not.toHaveBeenCalled();
     expect(commitTradeLineAction).not.toHaveBeenCalled();
     expect(onCanvasClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+// TEAL-667: a trade line's body is drawn, not a control. A tap on it is the canvas's, exactly as
+// if the line were not there; only the label and the axis tag claim a tap.
+describe('a tap on a bare trade line is a canvas tap', () => {
+  const lineRow = (y: number): NativeTradeLineRow => ({
+    objectType: 'order',
+    objectId: 'o1',
+    price: priceAt(y),
+    x1: 120,
+    x2: 160,
+    leftLineStartX: 20,
+    leftLineEndX: 118,
+    rightLineStartX: 162,
+    rightLineEndX: 170,
+  });
+  const tpLineBand: NativeTradeLineActionZone = {
+    ...cancelZone,
+    actionType: 'tp',
+    price: priceAt(110),
+    dragPrice: priceAt(110),
+    x1: 20,
+    x2: 170,
+    lineDrag: true,
+  };
+
+  it.each([true, false])('changes no order and selects nothing (trades in front: %s)', (inFront) => {
+    const { tap, onTradeLayerTap, commitTradeLineAction, onCanvasClick, onSelectTradeLine } = chart(
+      inFront,
+      [CANDLE_UNDER_LABEL],
+      { rows: [lineRow(LABEL_Y)] },
+    );
+    tap({ x: 40, y: LABEL_Y });
+    expect(onTradeLayerTap).not.toHaveBeenCalled();
+    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    expect(commitTradeLineAction).not.toHaveBeenCalled();
+    expect(onCanvasClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('raises candles where the line crosses a candle, as with no line there', () => {
+    const { tap, onTradeLayerTap, onCanvasClick, onSelectTradeLine } = chart(true, [CANDLE_ALONE], {
+      rows: [lineRow(63)],
+    });
+    tap({ x: 60, y: 63 });
+    expect(onTradeLayerTap).toHaveBeenCalledWith(false);
+    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    expect(onCanvasClick).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    'gives a tap on an editable TP/SL line band to the canvas (trades in front: %s)',
+    (inFront) => {
+      const { tap, onTradeLayerTap, commitTradeLineAction, onCanvasClick, onSelectTradeLine } = chart(inFront, [], {
+        actionZones: [cancelZone, tpLineBand],
+      });
+      tap({ x: 60, y: 110 });
+      expect(onTradeLayerTap).not.toHaveBeenCalled();
+      expect(onSelectTradeLine).not.toHaveBeenCalled();
+      expect(commitTradeLineAction).not.toHaveBeenCalled();
+      expect(onCanvasClick).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('still lets the label claim its tap', () => {
+    const { tap, commitTradeLineAction, onCanvasClick } = chart(true, [], { rows: [lineRow(LABEL_Y)] });
+    tap(ON_LABEL);
+    expect(commitTradeLineAction).toHaveBeenCalledWith('order', 'o1', 'cancel');
+    expect(onCanvasClick).not.toHaveBeenCalled();
   });
 });

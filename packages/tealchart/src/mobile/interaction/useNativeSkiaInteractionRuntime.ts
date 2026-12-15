@@ -111,6 +111,7 @@ export function useNativeSkiaInteractionRuntime({
   // TP touch void an order move still queued for JS.
   const bracketTouchSequence = useSharedValue(0);
   const bracketTouchStartedAt = useSharedValue(0);
+  const bracketTouchLineDragKey = useSharedValue('');
   const bracketDragStartPrice = useSharedValue(0);
   const bracketDragPricePerPixel = useSharedValue(0);
   const activeBracketDragObjectId = useSharedValue('');
@@ -257,6 +258,7 @@ export function useNativeSkiaInteractionRuntime({
       ...bracketDragState,
       touchSequence: bracketTouchSequence,
       touchStartedAt: bracketTouchStartedAt,
+      touchLineDragKey: bracketTouchLineDragKey,
       active: bracketDragActive,
       startPrice: bracketDragStartPrice,
       pricePerPixel: bracketDragPricePerPixel,
@@ -268,6 +270,7 @@ export function useNativeSkiaInteractionRuntime({
       bracketDragState,
       bracketTouchSequence,
       bracketTouchStartedAt,
+      bracketTouchLineDragKey,
     ],
   );
   const panIndicatorPaneTarget = useSharedValue<NativeIndicatorPaneScaleTarget | null>(null);

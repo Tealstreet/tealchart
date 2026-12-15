@@ -18,7 +18,6 @@ import { isNativeCrosshairContextMenuButtonTap } from './nativeCrosshairContextM
 import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import { isNativeResetViewRevealTap } from './nativeResetViewButton';
 import {
-  nativeTradeLinePriceToY,
   canBeginNativeChartPan,
   findNativeTradeAxisTagAt,
   getNativeTradeAxisTagOverflowIds,
@@ -147,12 +146,17 @@ export function resolveNativeCanvasTap(
       sharedViewport: ctx.sharedViewport,
       frame: ctx.frame,
       tradeLabelHeight: ctx.tradeLabelHeight,
+      purpose: 'tap',
     })
   ) {
     return { kind: 'none' };
   }
 
-  // Candles drawn over a trade line own the tap there, so its label and line do not act.
+  // A TP/SL drag that moved past its commit distance owns this touch: the lift is its
+  // release, not a tap, so neither the canvas nor a control hears it.
+  if (ctx.bracketDragActive) return { kind: 'none' };
+
+  // Candles drawn over a trade label own the tap there, so the label does not act.
   let seriesOwnsTap = false;
   let raiseSeries = false;
   if (ctx.chartInteractionEnabled) {
@@ -168,22 +172,8 @@ export function resolveNativeCanvasTap(
         sharedViewport: ctx.sharedViewport,
         frame: ctx.frame,
         tradeLabelHeight: ctx.tradeLabelHeight,
+        purpose: 'tap',
       });
-    const onLine =
-      !ctx.bracketDragActive &&
-      point.x >= ctx.frame.contentLeft &&
-      point.x < ctx.frame.priceAxisLeft &&
-      point.y >= ctx.frame.mainPane.top && point.y < ctx.frame.mainPane.top + ctx.frame.mainPane.height &&
-      ctx.tradeLineRows.some(
-        (row) =>
-          !row.axisTag &&
-          ((point.x >= (row.leftLineStartX ?? Infinity) && point.x < (row.leftLineEndX ?? -Infinity)) ||
-           (point.x >= (row.rightLineStartX ?? Infinity) && point.x < (row.rightLineEndX ?? -Infinity))) &&
-          Math.abs(
-            point.y -
-              nativeTradeLinePriceToY(row.price, ctx.tradeLabelLayout?.staticPriceScale, ctx.sharedViewport, ctx.frame),
-          ) <= 3,
-      );
     const tradeLinesInFront = ctx.tradeLinesInFront !== false;
     const onCandle = isNativeCandleAt({
       candles: ctx.candles,
@@ -192,9 +182,9 @@ export function resolveNativeCanvasTap(
       x: point.x,
       y: point.y,
     });
-    const layer = resolveSeriesLayerTap(onLabel || onLine, onCandle, tradeLinesInFront);
-    // Raising trades consumes the tap, and a bare line has no action to take.
-    if (layer.owner === 'trades' && (!tradeLinesInFront || !onLabel)) return { kind: 'raiseTradeLines' };
+    const layer = resolveSeriesLayerTap(onLabel, onCandle, tradeLinesInFront);
+    // Raising trades consumes the tap.
+    if (layer.owner === 'trades' && !tradeLinesInFront) return { kind: 'raiseTradeLines' };
     seriesOwnsTap = layer.owner === 'series';
     raiseSeries = tradeLinesInFront && !layer.tradeLinesInFront;
   }
@@ -211,11 +201,8 @@ export function resolveNativeCanvasTap(
       sharedViewport: ctx.sharedViewport,
       frame: ctx.frame,
       tradeLabelHeight: ctx.tradeLabelHeight,
+      purpose: 'tap',
     });
-    // A TP/SL line is dragged, not pressed: a tap on it selects its order.
-    if (zone?.lineDrag) {
-      return { kind: 'tradeLineSelect', objectType: zone.objectType, objectId: zone.objectId };
-    }
     if (zone) {
       return {
         kind: 'tradeLineAction',
@@ -289,7 +276,8 @@ export function resolveNativeCanvasTap(
   if (!ctx.chartInteractionEnabled) return { kind: 'none' };
 
   // A tap on a trade-line row or order drag zone belongs to that line even when
-  // it misses an action button, so the crosshair must not swallow it.
+  // it misses an action button, so the crosshair must not swallow it. A line's
+  // body is not one: it only starts drags, and a tap there is the crosshair's.
   if (
     !seriesOwnsTap &&
     !canBeginNativeChartPan({
@@ -302,6 +290,7 @@ export function resolveNativeCanvasTap(
       sharedViewport: ctx.sharedViewport,
       frame: ctx.frame,
       tradeLabelHeight: ctx.tradeLabelHeight,
+      purpose: 'tap',
     })
   ) {
     return { kind: 'none' };

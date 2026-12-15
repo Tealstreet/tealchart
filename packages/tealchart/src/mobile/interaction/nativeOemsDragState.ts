@@ -72,6 +72,12 @@ export interface NativeBracketDragInteractionState extends NativeBracketDragShar
   // order drags: without both, a bracket drag never begins.
   touchSequence?: SharedValue<number>;
   touchStartedAt?: SharedValue<number>;
+  /**
+   * The TP/SL line band a touch went down on (`objectType|objectId|actionType`), claimed by
+   * identity when the pan activates (TEAL-667). Optional for retained Fast Refresh state,
+   * where a band drag never begins.
+   */
+  touchLineDragKey?: SharedValue<string>;
   active: SharedValue<boolean>;
   startPrice: SharedValue<number>;
   pricePerPixel: SharedValue<number>;
