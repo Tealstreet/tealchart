@@ -958,11 +958,12 @@ export function userDrawingsClaimTapAtPoint(
   state: UserDrawingState,
   point: DrawingScreenPoint,
   spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
-  hitTest?: UserDrawingSelectionInputOptions['hitTest'],
+  options: Pick<UserDrawingSelectionInputOptions, 'additive' | 'hitTest'> = {},
 ): boolean {
   if (state.activeTool !== 'select') return false;
-  if (getUserDrawingSelectionIds(state.selection).length > 0) return true;
-  return hitTestUserDrawings(state.drawings, point, spacesByPaneId, hitTest) !== null;
+  // An additive tap only adds or removes the drawing it hits: off every drawing it dismisses nothing.
+  if (!options.additive && getUserDrawingSelectionIds(state.selection).length > 0) return true;
+  return hitTestUserDrawings(state.drawings, point, spacesByPaneId, options.hitTest) !== null;
 }
 
 export function resolveUserDrawingSelectionAtPoint(

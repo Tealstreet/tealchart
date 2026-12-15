@@ -28,7 +28,6 @@ import { resolveNativeCanvasTap, resolveNativeLabelTapAction, type NativeLabelTa
 import { hideNativeCrosshair } from './nativeCrosshair';
 import {
   isNativeCrosshairContextMenuButtonTap,
-  isNativeCrosshairOverMainPane,
   nativeCrosshairYToPrice,
   resolveNativeCrosshairContextMenuButtonLayout,
   resolveNativeCrosshairPriceLabelText,
@@ -45,6 +44,7 @@ import {
 import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuGesture';
 import {
   isNativeResetViewButtonTap,
+  isNativeResetViewRevealTap,
   isNativeResetViewTapWithinTolerance,
   NATIVE_RESET_VIEW_HIT_SIZE,
   resolveNativeResetViewButtonLayout,
@@ -422,7 +422,8 @@ export function createNativePaneMaximizeTapGesture({
         // A plot tap with no label under it arms the double tap. If pane maximize wins, onEnd
         // below briefly suppresses the canvas tap's JS-thread crosshair so it cannot repaint
         // the crosshair after the pane has been maximized.
-        if (outcome.kind !== 'plot') {
+        // The reset reveal strip is the canvas's own affordance, so the double tap stays out of it.
+        if (outcome.kind !== 'plot' || isNativeResetViewRevealTap(frame, touch.x, touch.y)) {
           stateManager.fail();
           return;
         }

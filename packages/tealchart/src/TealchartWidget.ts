@@ -1772,6 +1772,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       onUserDrawingInput: (point) => this._handleUserDrawingInput(point),
       onUserDrawingSelection: (point, spacesByPaneId, options) =>
         this._handleUserDrawingSelection(point, spacesByPaneId, options),
+      userDrawingHitTest: this._getUserDrawingHitTestOptions(),
       onUserDrawingEditStart: (point, spacesByPaneId, options) =>
         this._handleUserDrawingEditStart(point, spacesByPaneId, options),
       onUserDrawingContextMenu: (point, spacesByPaneId) => this._handleUserDrawingContextMenu(point, spacesByPaneId),

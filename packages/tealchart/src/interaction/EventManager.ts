@@ -261,8 +261,11 @@ export interface CrosshairState {
 // ============================================================================
 
 const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be considered a tap
-/** A drag-only element commits past 5 px, so a surface tap on it must travel less, as a mouse click does. */
-const DRAG_ONLY_TAP_MAX_TRAVEL = 5;
+/**
+ * Konva starts a TP/SL band's drag past 3 px (`BRACKET_LINE_DRAG_DISTANCE`), so a press on one that
+ * ever travelled that far is the drag's, and never also a plot tap.
+ */
+const DRAG_ONLY_TAP_MAX_TRAVEL = 3;
 const TOUCH_TAP_TIMEOUT = 300; // Max duration in ms for a touch to be considered a tap
 const LONG_PRESS_DURATION = 500; // Duration for long-press context menu
 
@@ -322,7 +325,9 @@ export class EventManager {
   // Touch tracking
   private activeTouches = new Map<number, { x: number; y: number }>();
   /** A touch that went down on a drag-only element: Konva owns its drag, and a tap is the surface's. */
-  private dragOnlyTouchStart: { x: number; y: number; time: number } | null = null;
+  private dragOnlyTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
+  /** How far a mouse press on a drag-only element has travelled from its start, at most. */
+  private dragOnlyPressMaxTravel = 0;
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
   private isTouchDragging = false;
@@ -637,6 +642,7 @@ export class EventManager {
         this.callbacks.onMouseDown?.();
         this.state.isDragging = true;
         this.state.dragMode = 'dragOnlyPress';
+        this.dragOnlyPressMaxTravel = 0;
         this.state.dragStartX = x;
         this.state.dragStartY = y;
         this.attachWindowDragListeners();
@@ -904,6 +910,11 @@ export class EventManager {
 
   private handleWindowMouseMove(e: MouseEvent): void {
     if (!this.state.isDragging) return;
+    if (this.state.dragMode === 'dragOnlyPress') {
+      const rect = this.container.getBoundingClientRect();
+      const travel = Math.hypot(e.clientX - rect.left - this.state.dragStartX, e.clientY - rect.top - this.state.dragStartY);
+      this.dragOnlyPressMaxTravel = Math.max(this.dragOnlyPressMaxTravel, travel);
+    }
     if (this.priceAxisTagDrag === 'pending' && Math.abs(e.clientY - this.priceAxisTagStartClientY) >= 5) {
       this.priceAxisTagPassedThreshold = true;
     }
@@ -1104,8 +1115,11 @@ export class EventManager {
         invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, mouseX, mouseY, 'mouse', drawingDragOptions);
       }
     }
+    const dragOnlyDragged =
+      this.state.dragMode === 'dragOnlyPress' &&
+      Math.max(this.dragOnlyPressMaxTravel, Math.hypot(dx, dy)) >= DRAG_ONLY_TAP_MAX_TRAVEL;
     const plotTap =
-      wasClick && !wasDrawingDrag && e.button === 0
+      wasClick && !wasDrawingDrag && !dragOnlyDragged && e.button === 0
         ? this.dispatchPlotTap(mouseX, mouseY, 'mouse', {
             additiveSelection: e.shiftKey || e.metaKey || e.ctrlKey,
             constrainedPlacement: e.shiftKey,
@@ -1398,7 +1412,9 @@ export class EventManager {
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     if (!axisTarget && this.callbacks.isOverInteractiveElement?.(x, y)) {
       this.dragOnlyTouchStart =
-        e.touches.length === 1 && this.callbacks.isOverDragOnlyElement?.(x, y) ? { x, y, time: Date.now() } : null;
+        e.touches.length === 1 && this.callbacks.isOverDragOnlyElement?.(x, y)
+          ? { x, y, time: Date.now(), maxTravel: 0 }
+          : null;
       return;
     }
     this.dragOnlyTouchStart = null;
@@ -1485,6 +1501,15 @@ export class EventManager {
   }
 
   private handleTouchMove(e: TouchEvent): void {
+    const dragOnlyTouch = this.dragOnlyTouchStart;
+    const movedTouch = e.touches[0];
+    if (dragOnlyTouch && movedTouch) {
+      const rect = this.container.getBoundingClientRect();
+      dragOnlyTouch.maxTravel = Math.max(
+        dragOnlyTouch.maxTravel,
+        Math.hypot(movedTouch.clientX - rect.left - dragOnlyTouch.x, movedTouch.clientY - rect.top - dragOnlyTouch.y),
+      );
+    }
     // Update tracked touches synchronously (needed for state consistency)
     for (const touch of Array.from(e.changedTouches)) {
       this.activeTouches.set(touch.identifier, {
@@ -1636,7 +1661,8 @@ export class EventManager {
       const endY = changedTouch ? changedTouch.clientY - rect.top : dragOnlyTouchStart.y;
       if (
         Date.now() - dragOnlyTouchStart.time < TOUCH_TAP_TIMEOUT &&
-        Math.hypot(endX - dragOnlyTouchStart.x, endY - dragOnlyTouchStart.y) < DRAG_ONLY_TAP_MAX_TRAVEL
+        Math.max(dragOnlyTouchStart.maxTravel, Math.hypot(endX - dragOnlyTouchStart.x, endY - dragOnlyTouchStart.y)) <
+          DRAG_ONLY_TAP_MAX_TRAVEL
       ) {
         this.handleTap(dragOnlyTouchStart.x, dragOnlyTouchStart.y);
       }
@@ -1768,9 +1794,9 @@ export class EventManager {
   }
 
   /**
-   * Hands a click or tap on the plot to the layer engine. Chrome (the price axis, a pane divider,
-   * the crosshair's "+") is resolved first and never reaches it: null. The top bar is a DOM
-   * element and takes its own events, so the band under it is plot here (TEAL-417).
+   * Hands a click or tap on the plot to the layer engine. Chrome (the price and time axes, a pane
+   * divider, the crosshair's "+") is resolved first and never reaches it: null. The top bar is a
+   * DOM element and takes its own events, so the band under it is plot here (TEAL-417).
    */
   private dispatchPlotTap(
     x: number,
@@ -1778,8 +1804,10 @@ export class EventManager {
     source: 'mouse' | 'touch',
     options?: DrawingInputEventOptions,
   ): PlotTapResult | null {
-    const hit = this.resolveCrosshairHitState(x, y, undefined, 'tap');
-    if (hit.isOverPriceAxis || hit.isOverPaneDivider || this.callbacks.isOverCrosshairChrome?.(x, y)) {
+    const dims = this.callbacks.getDimensions();
+    const hit = this.resolveCrosshairHitState(x, y, dims, 'tap');
+    const overTimeAxis = y > dims.height - dims.timeAxisHeight;
+    if (hit.isOverPriceAxis || hit.isOverPaneDivider || overTimeAxis || this.callbacks.isOverCrosshairChrome?.(x, y)) {
       return null;
     }
     return this.callbacks.onPlotTap?.(x, y, source, options) ?? null;
@@ -1810,8 +1838,8 @@ export class EventManager {
       }
     }
 
-    // A label, drawing or candle that took the tap keeps it: the crosshair is the canvas's.
-    if (plotTap && plotTap.target !== 'canvas') {
+    // Chrome, or a label, drawing or candle that took the tap, keeps it: the crosshair is the canvas's.
+    if (!plotTap || plotTap.target !== 'canvas') {
       this.scheduleRender();
       return;
     }

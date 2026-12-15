@@ -37,6 +37,8 @@ vi.mock('./plotInputLayers', async (importOriginal) => {
 
 type Region =
   | 'label'
+  | 'controlReach'
+  | 'textLabelTail'
   | 'lineBodyOverCandle'
   | 'lineBodyOverCanvas'
   | 'candle'
@@ -53,6 +55,8 @@ interface Fixture {
   line: 'clear' | 'acrossCandles';
   tool?: 'trendLine';
   drawingSelected?: boolean;
+  /** The drawing on the chart: a trend line, or a text label whose measured text runs far right. */
+  drawing?: 'trend' | 'text';
   expected: Effects;
 }
 
@@ -79,6 +83,13 @@ const FIXTURES: Fixture[] = [
   {
     name: 'a label in front acts',
     region: 'label',
+    tradeLinesInFront: true,
+    line: 'clear',
+    expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+  },
+  {
+    name: "a press in a control's touch reach acts, beyond its painted box",
+    region: 'controlReach',
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
@@ -141,6 +152,22 @@ const FIXTURES: Fixture[] = [
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
   },
   {
+    name: "a text label's measured text takes the tap, past a 6 px-per-character guess",
+    region: 'textLabelTail',
+    tradeLinesInFront: true,
+    line: 'clear',
+    drawing: 'text',
+    expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+  },
+  {
+    name: 'an empty-canvas tap with a drawing selected only dismisses it',
+    region: 'canvas',
+    tradeLinesInFront: true,
+    line: 'clear',
+    drawingSelected: true,
+    expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+  },
+  {
     name: 'an armed drawing tool takes a tap on a label',
     region: 'label',
     tradeLinesInFront: true,
@@ -174,6 +201,30 @@ function trendLine(start: { time: number; price: number }, end: { time: number; 
   } as UserDrawing;
 }
 
+function textLabel(point: { time: number; price: number }): UserDrawing {
+  return {
+    id: 'text',
+    kind: 'textLabel',
+    paneId: 'main',
+    point,
+    text: 'Support level',
+    textAlign: 'left',
+    visible: true,
+    locked: false,
+    createdAt: 0,
+    updatedAt: 0,
+    style: { ...DEFAULT_USER_DRAWING_STYLE },
+  } as UserDrawing;
+}
+
+/** Both platforms measure text the same way here: 120 px a line, far past the 6 px-per-character guess. */
+const DRAWING_HIT_TEST = {
+  handleTolerance: 12,
+  labelHeight: 20,
+  tolerance: 10,
+  measureTextLabelLine: () => 120,
+};
+
 function drawingState(fixture: Fixture, drawing: UserDrawing): UserDrawingState {
   return {
     version: 1,
@@ -193,7 +244,7 @@ let backing: WeakMap<HTMLCanvasElement, Canvas>;
 let core: ChartCore | null = null;
 let api: TealchartApi | null = null;
 
-async function runWeb(fixture: Fixture): Promise<Effects> {
+async function runWeb(fixture: Fixture, pointer: 'touch' | 'mouse'): Promise<Effects> {
   const container = document.createElement('div');
   document.body.append(container);
   const cancel = vi.fn();
@@ -209,6 +260,7 @@ async function runWeb(fixture: Fixture): Promise<Effects> {
     onOrderCancel: cancel,
     onUserDrawingSelection,
     onUserDrawingInput,
+    userDrawingHitTest: DRAWING_HIT_TEST,
   });
   // Every candle spans 20-80: a line at 90 clears them, one at 50 crosses them.
   core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })));
@@ -234,8 +286,12 @@ async function runWeb(fixture: Fixture): Promise<Effects> {
   };
   const x = (time: number) => probe.renderer.publicTimeToX(time, WEB_VIEWPORT);
   const y = (price: number) => ((100 - price) / 100) * 448;
-  // A trend line at price 97 across bars 1-3: left of the order label and above every candle.
-  const drawing = trendLine({ time: 1 * HOUR, price: 97 }, { time: 3 * HOUR, price: 97 });
+  // A trend line at price 97 across bars 1-3, or a text label anchored at bar 1: left of the order
+  // label and above every candle.
+  const drawing =
+    fixture.drawing === 'text'
+      ? textLabel({ time: 1 * HOUR, price: 97 })
+      : trendLine({ time: 1 * HOUR, price: 97 }, { time: 3 * HOUR, price: 97 });
   core.setUserDrawingState(drawingState(fixture, drawing));
   probe.tradeLinesInFront = fixture.tradeLinesInFront;
   core.paint(DIRTY.FULL);
@@ -250,6 +306,11 @@ async function runWeb(fixture: Fixture): Promise<Effects> {
   )!;
   const points: Record<Region, { x: number; y: number }> = {
     label: { x: cancelRect.x + cancelRect.width / 2, y: cancelRect.y + cancelRect.height / 2 },
+    // 8 px above the painted ✕, inside its 44 px touch reach.
+    controlReach: { x: cancelRect.x + cancelRect.width / 2, y: cancelRect.y - 8 },
+    // The label box is centred on its anchor: 55 px out is inside the measured box (about 66 px each
+    // side) and outside the 6 px-per-character guess (about 45).
+    textLabelTail: { x: x(1 * HOUR) + 55, y: y(97) },
     labelOverCandle: { x: x(candleUnderCancel * HOUR), y: cancelRect.y + cancelRect.height / 2 },
     lineBodyOverCandle: { x: x(2 * HOUR), y: lineY },
     // The dashes left of the label, clear of the drawing and the candles.
@@ -271,9 +332,21 @@ async function runWeb(fixture: Fixture): Promise<Effects> {
     target.dispatchEvent(event);
     vi.advanceTimersByTime(20);
   };
+  const mouse = (type: string) => {
+    target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientX: point.x, clientY: point.y, button: 0 }),
+    );
+    vi.advanceTimersByTime(20);
+  };
   resolvePlotTap.mockClear();
-  touch('touchstart');
-  touch('touchend');
+  if (pointer === 'touch') {
+    touch('touchstart');
+    touch('touchend');
+  } else {
+    mouse('mousedown');
+    mouse('mouseup');
+    mouse('click');
+  }
   return observe(resolvePlotTap, {
     tradeLinesInFront: probe.tradeLinesInFront,
     labelActed: cancel.mock.calls.length > 0,
@@ -386,8 +459,12 @@ function runNative(fixture: Fixture): Effects {
     x2: 160,
   };
   const bars = [candle(60, 46, 100), candle(140, 70, 106)];
-  // A trend line at y 44, across x 30-50: above the order label and clear of every candle.
-  const drawing = trendLine({ time: timeAt(30), price: priceAt(44) }, { time: timeAt(50), price: priceAt(44) });
+  // A trend line at y 44 across x 30-50, or a text label anchored at x 30: above the order label and
+  // clear of every candle.
+  const drawing =
+    fixture.drawing === 'text'
+      ? textLabel({ time: timeAt(30), price: priceAt(44) })
+      : trendLine({ time: timeAt(30), price: priceAt(44) }, { time: timeAt(50), price: priceAt(44) });
   const state = drawingState(fixture, drawing);
   const spaces = new Map([['main', nativeSpace]]);
   const onTradeLayerTap = vi.fn();
@@ -407,7 +484,7 @@ function runNative(fixture: Fixture): Effects {
     drawingPlacementEnabled: !!fixture.tool,
     drawingSelectionEnabled: !fixture.tool,
     drawingsClaimTapAt: (x: number, y: number) =>
-      userDrawingsClaimTapAtPoint(state, { x, y }, spaces, { handleTolerance: 12, labelHeight: 20, tolerance: 10 }),
+      userDrawingsClaimTapAtPoint(state, { x, y }, spaces, { hitTest: DRAWING_HIT_TEST }),
     frame,
     hasContextMenu: false,
     onCanvasClick,
@@ -440,6 +517,9 @@ function runNative(fixture: Fixture): Effects {
   } as never) as any;
   const points: Record<Region, { x: number; y: number }> = {
     label: { x: 148, y: labelY },
+    // Inside the ✕'s slop, above the painted label box.
+    controlReach: { x: 148, y: labelY - 13 },
+    textLabelTail: { x: 85, y: 44 },
     labelOverCandle: { x: 140, y: labelY },
     lineBodyOverCandle: { x: 60, y: labelY },
     lineBodyOverCanvas: { x: 90, y: labelY },
@@ -502,8 +582,15 @@ afterEach(() => {
 
 describe('plot input layers: web and native parity', () => {
   it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))('%s', async (_name, fixture) => {
-    const web = await runWeb(fixture);
+    const web = await runWeb(fixture, 'touch');
     const native = runNative(fixture);
     expect({ web, native }).toEqual({ web: fixture.expected, native: fixture.expected });
+  });
+
+  // A mouse click takes the same target and side effects; only the touch crosshair lock is touch's.
+  it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))('%s, by mouse on web', async (_name, fixture) => {
+    const { canvas: _canvas, ...web } = await runWeb(fixture, 'mouse');
+    const { canvas: _expectedCanvas, ...expected } = fixture.expected;
+    expect(web).toEqual(expected);
   });
 });

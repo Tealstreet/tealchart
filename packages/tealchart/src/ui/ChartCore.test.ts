@@ -545,17 +545,14 @@ describe('ChartCore viewport management', () => {
       additive: undefined,
       toggleSelected: false,
     });
+    // An additive click off every drawing keeps the selection, so it is the canvas's tap.
     expect(testCore.handlePlotTap(100, 100, 'mouse', { additiveSelection: true })).toEqual({
-      target: 'drawing',
+      target: 'canvas',
       allowPaneDoubleClick: true,
     });
-    expect(onUserDrawingSelection).toHaveBeenCalledTimes(2);
-    expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
-      additive: true,
-      toggleSelected: false,
-    });
+    expect(onUserDrawingSelection).toHaveBeenCalledTimes(1);
     expect(testCore.handlePlotTap(100, 100, 'touch')).toEqual({ target: 'drawing', allowPaneDoubleClick: true });
-    expect(onUserDrawingSelection).toHaveBeenCalledTimes(3);
+    expect(onUserDrawingSelection).toHaveBeenCalledTimes(2);
     expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
       additive: undefined,
       toggleSelected: true,
@@ -564,7 +561,7 @@ describe('ChartCore viewport management', () => {
     // edge (>= width) or in the time axis are out of bounds.
     expect(testCore.handlePlotTap(810, 100, 'mouse')).toEqual({ target: 'canvas', allowPaneDoubleClick: true });
     expect(testCore.handlePlotTap(100, 590, 'mouse')).toEqual({ target: 'canvas', allowPaneDoubleClick: true });
-    expect(onUserDrawingSelection).toHaveBeenCalledTimes(3);
+    expect(onUserDrawingSelection).toHaveBeenCalledTimes(2);
     expect(testCore.handleUserDrawingDragStart(100, 100)).toBe(true);
     expect(onUserDrawingEditStart).toHaveBeenCalledTimes(1);
     expect(testCore.handleUserDrawingDragStart(810, 100)).toBe(false);
