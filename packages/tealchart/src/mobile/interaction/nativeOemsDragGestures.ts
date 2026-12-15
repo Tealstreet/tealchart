@@ -306,6 +306,40 @@ export function createNativeBracketDragGesture({
   drawnTradeLabelLayoutRevision,
 }: NativeBracketDragGestureInput) {
   if (!frame) return Gesture.Pan().enabled(false);
+  const findBracketZoneAt = (x: number, y: number) => {
+    'worklet';
+    if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return null;
+    return findNativeBracketDragZone({
+      zones: tradeLineActionZones.value,
+      rows: tradeLineRows.value,
+      tradeLabelLayout: tradeLabelLayout?.value,
+      x,
+      y,
+      sharedViewport,
+      frame,
+      tradeLabelHeight,
+    });
+  };
+  const beginBracketDrag = (zone: NativeTradeLineActionZone, x: number, y: number) => {
+    'worklet';
+    if (onSelectTradeLine) {
+      runOnJS(onSelectTradeLine)(zone.objectType, zone.objectId);
+    }
+    beginNativeBracketDragState(
+      bracketDragInteractionState,
+      zone,
+      getLiveNativePricePerPixel(sharedViewport, frame),
+      x,
+      y,
+      resolveNativePartialBracketScaleStep(frame, x),
+    );
+    if (hasNativeBracketTouchState(bracketDragInteractionState)) {
+      runOnJS(beginBracketMove)(zone.objectType, zone.objectId, zone.actionType as NativeTradeLineBracketType, {
+        sequence: bracketDragInteractionState.touchSequence.value,
+        startedAt: bracketDragInteractionState.touchStartedAt.value,
+      });
+    }
+  };
   return Gesture.Pan()
     .minDistance(2)
     .onTouchesDown((event, stateManager) => {
@@ -351,34 +385,20 @@ export function createNativeBracketDragGesture({
       bracketDragInteractionState.touchStartedAt.value = Date.now();
     })
     .onBegin((event) => {
-      const zone = findNativeBracketDragZone({
-        zones: tradeLineActionZones.value,
-        rows: tradeLineRows.value,
-        tradeLabelLayout: tradeLabelLayout?.value,
-        x: event.x,
-        y: event.y,
-        sharedViewport,
-        frame,
-        tradeLabelHeight,
-      });
-      if (!zone || isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
-      if (onSelectTradeLine) {
-        runOnJS(onSelectTradeLine)(zone.objectType, zone.objectId);
-      }
-      beginNativeBracketDragState(
-        bracketDragInteractionState,
-        zone,
-        getLiveNativePricePerPixel(sharedViewport, frame),
-        event.x,
-        event.y,
-        resolveNativePartialBracketScaleStep(frame, event.x),
-      );
-      if (hasNativeBracketTouchState(bracketDragInteractionState)) {
-        runOnJS(beginBracketMove)(zone.objectType, zone.objectId, zone.actionType as NativeTradeLineBracketType, {
-          sequence: bracketDragInteractionState.touchSequence.value,
-          startedAt: bracketDragInteractionState.touchStartedAt.value,
-        });
-      }
+      const zone = findBracketZoneAt(event.x, event.y);
+      // A TP/SL line band claims nothing until the pan activates: a still tap on the line
+      // is the canvas's (TEAL-667). Its chip on the label still claims at touch-down.
+      if (!zone || zone.lineDrag) return;
+      beginBracketDrag(zone, event.x, event.y);
+    })
+    .onStart((event) => {
+      if (bracketDragInteractionState.active.value) return;
+      // Hit-test where the finger went down, not 2 pt in, where a neighbouring line may be.
+      const x = event.x - event.translationX;
+      const y = event.y - event.translationY;
+      const zone = findBracketZoneAt(x, y);
+      if (!zone?.lineDrag) return;
+      beginBracketDrag(zone, x, y);
     })
     .onUpdate((event) => {
       updateNativeBracketDragState(bracketDragInteractionState, event.translationX, event.translationY);

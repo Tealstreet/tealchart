@@ -3361,3 +3361,107 @@ describe.each([1, 3])('maximized panes through native viewport gestures (TEAL-33
     },
   );
 });
+
+// TEAL-667: an editable TP/SL line's band starts a drag but claims nothing from a still touch,
+// so the canvas tap beside it receives a tap there. The order label still drags at once.
+describe('trade line bodies start drags but claim no tap', () => {
+  const centerY = 88;
+  const price =
+    viewportValue.priceMax -
+    ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+  const tpLineBand = {
+    objectType: 'order' as const,
+    objectId: 'order-1',
+    actionType: 'tp' as const,
+    price,
+    entryPrice: price - 100,
+    dragPrice: price,
+    partialEnabled: false,
+    positionNotional: 0,
+    positionIsLong: true,
+    color: '#00c878',
+    lineColor: '#00c878',
+    x1: 20,
+    x2: 170,
+    lineDrag: true as const,
+  };
+  const bracketGesture = () => {
+    const beginBracketMove = vi.fn();
+    const commitBracketMove = vi.fn();
+    const onSelectTradeLine = vi.fn();
+    const state = createBracketDragState();
+    const gesture = createNativeBracketDragGesture({
+      beginBracketMove,
+      commitBracketMove,
+      clearNativeBracketDrag: vi.fn(),
+      bracketDragInteractionState: state,
+      frame,
+      onSelectTradeLine,
+      sharedViewport: sharedViewport(viewportValue),
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([tpLineBand]),
+      tradeLineRows: shared([]),
+    }) as any;
+    return { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine };
+  };
+  const touch = { x: 60, y: centerY };
+
+  it('claims nothing from a still touch on a TP/SL line band', () => {
+    const { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture();
+    const admitted = mockStateManager();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, admitted);
+    expect(admitted.failed).toBe(false);
+    gesture.handlers.onBegin(touch);
+    expect(state.active.value).toBe(false);
+    gesture.handlers.onEnd({ ...touch, translationX: 0, translationY: 0 }, false);
+    gesture.handlers.onFinalize({}, false);
+    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    expect(beginBracketMove).not.toHaveBeenCalled();
+    expect(commitBracketMove).not.toHaveBeenCalled();
+  });
+
+  it('drags the TP from its line band once the pan activates', () => {
+    const { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, mockStateManager());
+    gesture.handlers.onBegin(touch);
+    // Activated 2 pt in: the band is hit where the finger went down.
+    gesture.handlers.onStart({ x: touch.x, y: touch.y + 2, translationX: 0, translationY: 2 });
+    expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-1');
+    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-1', 'tp', expect.objectContaining({ sequence: 1 }));
+    expect(state.activeDragStartY.value).toBe(touch.y);
+    gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(commitBracketMove).toHaveBeenCalledWith(
+      'order',
+      'order-1',
+      'tp',
+      expect.any(Number),
+      undefined,
+      expect.objectContaining({ sequence: 1 }),
+    );
+    expect(commitBracketMove.mock.calls[0][3]).toBeLessThan(price);
+  });
+
+  it('still drags the order from its label', () => {
+    const commitOrderMove = vi.fn();
+    const beginOrderMove = vi.fn();
+    const gesture = createNativeOrderDragGesture({
+      commitOrderMove,
+      beginOrderMove,
+      frame,
+      orderDragState: createOrderDragState(),
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 120, x2: 160 }]),
+      sharedViewport: sharedViewport(viewportValue),
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([{ objectType: 'order' as const, objectId: 'order-1', price, x1: 120, x2: 160 }]),
+    }) as any;
+    const onLabel = { x: 140, y: centerY };
+    gesture.handlers.onTouchesDown({ changedTouches: [onLabel], allTouches: [onLabel] }, mockStateManager());
+    gesture.handlers.onStart(onLabel);
+    gesture.handlers.onUpdate({ translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(beginOrderMove).toHaveBeenCalledWith('order-1', expect.objectContaining({ sequence: 1 }));
+    expect(commitOrderMove).toHaveBeenCalledWith('order-1', expect.any(Number), expect.objectContaining({ sequence: 1 }));
+  });
+});

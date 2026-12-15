@@ -700,6 +700,7 @@ export class ChartCore {
         }
         return this.isOverKonvaInteractiveElement(x, y);
       },
+      isOverDragOnlyElement: (x, y) => this.isOverKonvaDragOnlyElement(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
       isOverPriceAxisScaleTarget: (x, y) =>
         x >= this.options.width - this.margins.right && x <= this.options.width && this.getPaneAtY(y) !== null,
@@ -769,9 +770,9 @@ export class ChartCore {
       onMouseUp: () => this.options.onMouseUp?.(),
       onChartSurfaceClick: (x, y) => {
         this.priceLineManager?.clearSelectedLine();
-        const onTradeTarget = this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false;
+        const onTradeLabel = this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false;
         this.setTradeLinesInFront(
-          resolveSeriesLayerTap(onTradeTarget, this.isCandleAtPoint(x, y), this.tradeLinesInFront).tradeLinesInFront,
+          resolveSeriesLayerTap(onTradeLabel, this.isCandleAtPoint(x, y), this.tradeLinesInFront).tradeLinesInFront,
         );
       },
       onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
@@ -1229,9 +1230,19 @@ export class ChartCore {
   }
 
   private isPassiveCrosshairHit(hit: Konva.Node): boolean {
+    return this.hasKonvaAncestorAttr(hit, 'tealchartPassiveCrosshairHit');
+  }
+
+  /** A node that only starts drags (a TP/SL line band): a click on it is the chart surface's. */
+  private isOverKonvaDragOnlyElement(x: number, y: number): boolean {
+    const hit = this.stage?.getIntersection({ x, y }) ?? null;
+    return hit !== null && hit.listening() && this.hasKonvaAncestorAttr(hit, 'tealchartDragOnly');
+  }
+
+  private hasKonvaAncestorAttr(hit: Konva.Node, attr: string): boolean {
     let node: Konva.Node | null = hit;
     while (node && node !== this.stage) {
-      if (node.getAttr('tealchartPassiveCrosshairHit') === true) return true;
+      if (node.getAttr(attr) === true) return true;
       node = node.getParent();
     }
     return false;

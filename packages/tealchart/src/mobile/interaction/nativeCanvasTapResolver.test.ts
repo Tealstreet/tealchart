@@ -249,13 +249,16 @@ describe('trade layer taps', () => {
     expect(resolveNativeCanvasTap(ON_CANCEL, { ...ctx, tradeLinesInFront: true }).kind).toBe('tradeLineAction');
   });
 
-  it.each(['order', 'position'] as const)('raises %s on a bare line without granting an action or menu target', (objectType) => {
+  it.each(['order', 'position'] as const)('gives a tap on a bare %s line to the crosshair (TEAL-667)', (objectType) => {
     const ctx = context({ tradeLinesInFront: false, tradeLineRows: [
       { objectType, objectId: 'line-1', price: priceAt(CENTER_Y), x1: 130, x2: 156,
         leftLineStartX: 20, leftLineEndX: 128, rightLineStartX: 158, rightLineEndX: 170 },
     ] });
-    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y }, ctx)).toEqual({ kind: 'raiseTradeLines' });
-    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y - 20 }, ctx).kind).toBe('crosshair');
+    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y }, ctx)).toEqual({ kind: 'crosshair', raiseSeries: false });
+    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y }, { ...ctx, tradeLinesInFront: true })).toEqual({
+      kind: 'crosshair',
+      raiseSeries: false,
+    });
   });
 
   it('does not raise trades from a chrome or settling-label tap', () => {

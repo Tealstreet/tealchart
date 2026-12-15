@@ -1,6 +1,8 @@
 // Plot-tap layering (TEAL-531), shared by web clicks and native taps: an empty point changes
-// nothing, a candle alone raises candles, a trade label or line alone raises trades, and on
-// both the order stays and whichever is on top receives the tap.
+// nothing, a candle alone raises candles, a trade label or axis tag alone raises trades, and on
+// both the order stays and whichever is on top receives the tap. A trade line's body (its dashes,
+// an editable TP/SL band) is never a trade target: it starts drags only, and a tap there is the
+// canvas's, as if the line were not drawn (TEAL-667).
 
 export type SeriesLayerTapOwner = 'trades' | 'series' | 'none';
 
@@ -10,13 +12,13 @@ export interface SeriesLayerTap {
 }
 
 export function resolveSeriesLayerTap(
-  onTradeTarget: boolean,
+  onTradeLabel: boolean,
   onCandle: boolean,
   tradeLinesInFront: boolean,
 ): SeriesLayerTap {
   'worklet';
-  if (onTradeTarget && onCandle) return { owner: tradeLinesInFront ? 'trades' : 'series', tradeLinesInFront };
-  if (onTradeTarget) return { owner: 'trades', tradeLinesInFront: true };
+  if (onTradeLabel && onCandle) return { owner: tradeLinesInFront ? 'trades' : 'series', tradeLinesInFront };
+  if (onTradeLabel) return { owner: 'trades', tradeLinesInFront: true };
   if (onCandle) return { owner: 'series', tradeLinesInFront: false };
   return { owner: 'none', tradeLinesInFront };
 }

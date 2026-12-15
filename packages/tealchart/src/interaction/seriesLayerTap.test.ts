@@ -4,15 +4,15 @@ import { isPointOnCandle, resolveSeriesLayerTap } from './seriesLayerTap';
 
 describe('resolveSeriesLayerTap', () => {
   it.each([
-    // onTradeTarget, onCandle, tradeLinesInFront -> owner, tradeLinesInFront
+    // onTradeLabel, onCandle, tradeLinesInFront -> owner, tradeLinesInFront
     ['rule 1, trades in front', false, false, true, 'none', true],
     ['rule 1, candles on top', false, false, false, 'none', false],
     ['rule 2', false, true, true, 'series', false],
     ['rule 3', true, false, false, 'trades', true],
     ['rule 4, label on top', true, true, true, 'trades', true],
     ['rule 4, candle on top', true, true, false, 'series', false],
-  ] as const)('%s', (_rule, onTradeTarget, onCandle, inFront, owner, nextInFront) => {
-    expect(resolveSeriesLayerTap(onTradeTarget, onCandle, inFront)).toEqual({ owner, tradeLinesInFront: nextInFront });
+  ] as const)('%s', (_rule, onTradeLabel, onCandle, inFront, owner, nextInFront) => {
+    expect(resolveSeriesLayerTap(onTradeLabel, onCandle, inFront)).toEqual({ owner, tradeLinesInFront: nextInFront });
   });
 });
 

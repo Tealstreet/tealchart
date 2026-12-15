@@ -48,13 +48,13 @@ const VIEWPORT = { startTime: 0, endTime: 30 * HOUR, priceMin: 0, priceMax: 100 
 // Every candle spans 20-80 (y 89-358): a line at 90 has no candle under it, one at 50 crosses them.
 const CLEAR_OF_CANDLES = 90;
 
-async function harness(kind: 'order' | 'position', { brackets = false, linePrice = 50 } = {}) {
+async function harness(kind: 'order' | 'position', { brackets = false, bracketsEditable = false, linePrice = 50 } = {}) {
   const container = document.createElement('div');
   document.body.append(container);
   const action = vi.fn();
   core = new ChartCore({ container, width: 390, height: 480, margins: { left: 8, top: 0, right: 76, bottom: 32 },
     renderOptions: { showVolume: false, upColor: '#00ff00' }, isAutoScale: () => false,
-    onOrderCancel: action, onPositionClose: action });
+    onOrderCancel: action, onOrderMove: action, onPositionClose: action });
   core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
@@ -62,6 +62,13 @@ async function harness(kind: 'order' | 'position', { brackets = false, linePrice
   if (kind === 'order') (line as Awaited<ReturnType<TealchartApi['createOrderLine']>>).setCancellable(true).onCancel(action).onMove(action);
   else (line as Awaited<ReturnType<TealchartApi['createPositionLine']>>).onClose(action);
   if (brackets) line.setBrackets({ takeProfit: 70, stopLoss: 30 }).onTPClick(action);
+  if (bracketsEditable && kind === 'order') {
+    (line as Awaited<ReturnType<TealchartApi['createOrderLine']>>)
+      .setBrackets({ takeProfit: 95, stopLoss: 30 })
+      .setBracketsEditable(true)
+      .onTPMoveEnd(action)
+      .onSLMoveEnd(action);
+  }
   line.setPrice(linePrice).setText('Long').setQuantity('370').setLineLength(50).setLineColor('#0000ff');
   core.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
   core.setPositionLines(getTealchartApiLineRenderSnapshot(api).positionLines);
@@ -178,13 +185,6 @@ describe('rule 3: a label alone raises labels', () => {
     expect(action).toHaveBeenCalledTimes(1);
   });
 
-  it('raises a bare trade line without adding an order action or a label context-menu target', async () => {
-    const { action, probe, tap, onCandle, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
-    tap(onCandle.x, onCandle.y);
-    tap(290, labelGroup().getAttr('lineY') as number);
-    expect(probe.tradeLinesInFront).toBe(true);
-    expect(action).not.toHaveBeenCalled();
-  });
 
   it.each(['mouse', 'touch'] as const)('raises a stationary editable order-label %s press and retires its eager drag', async (source) => {
     const { probe, tap, touch, action, onCandle, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
@@ -239,5 +239,88 @@ describe('rule 4: a label over a candle keeps the order', () => {
     expect(probe.tradeLinesInFront).toBe(false);
     expect(action).not.toHaveBeenCalled();
     expect((probe.priceLineManager as unknown as { isDragging(): boolean }).isDragging()).toBe(false);
+  });
+});
+
+// TEAL-667: an order's dotted line is drawn, not a control. A tap on it is the chart's, exactly
+// as if the line were not there; only the label and the axis tag claim a tap.
+describe('a tap on a bare trade line is a canvas tap', () => {
+  // Konva drags are driven through its own events, as jsdom has no pointer geometry for them.
+  const drag = (stage: Konva.Stage, handle: Konva.Node, dy: number) => {
+    const start = handle.getClientRect({ skipStroke: true });
+    const x = start.x + start.width / 2;
+    const y = start.y + start.height / 2;
+    const pointer = vi.spyOn(stage, 'getPointerPosition').mockReturnValue({ x, y });
+    handle.fire('dragstart');
+    pointer.mockReturnValue({ x, y: y + dy });
+    handle.fire('dragmove');
+    handle.fire('dragend');
+    pointer.mockRestore();
+  };
+  const selectedLineId = (probe: { priceLineManager: unknown }) =>
+    (probe.priceLineManager as unknown as { selectedLineId: string | null }).selectedLineId;
+  const touchCrosshairLocked = () => (core as unknown as { eventManager: { touchCrosshairLocked: boolean } }).eventManager
+    .touchCrosshairLocked;
+
+  it.each(['mouse', 'touch'] as const)('leaves raised candles on top and selects nothing on a %s tap', async (source) => {
+    const { action, probe, tap, touch, onCandle, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    tap(onCandle.x, onCandle.y);
+    expect(probe.tradeLinesInFront).toBe(false);
+    // Past the double-tap window, so the next tap is a single one.
+    vi.advanceTimersByTime(400);
+    const y = labelGroup().getAttr('lineY') as number;
+    if (source === 'mouse') tap(290, y);
+    else { touch('touchstart', 290, y); touch('touchend', 290, y); }
+    expect(probe.tradeLinesInFront).toBe(false);
+    expect(selectedLineId(probe)).toBeNull();
+    expect(action).not.toHaveBeenCalled();
+    if (source === 'touch') expect(touchCrosshairLocked()).toBe(true);
+  });
+
+  it('raises candles from a tap where the line crosses a candle, as with no line there', async () => {
+    const { probe, tap, candleX, labelGroup } = await harness('order');
+    tap(candleX(2), labelGroup().getAttr('lineY') as number);
+    expect(probe.tradeLinesInFront).toBe(false);
+  });
+
+  it('still drags the order from its label', async () => {
+    const { action, probe, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const handle = labelGroup().findOne((node: Konva.Node) => node.draggable())!;
+    drag(probe.stage, handle, 40);
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  describe('an editable TP/SL line band', () => {
+    const tpBandNode = (probe: { priceLineManager: { cachedLineGroups: Map<string, Konva.Group> } }) => {
+      for (const group of probe.priceLineManager.cachedLineGroups.values()) {
+        const band = group.findOne((node: Konva.Node) => node.getAttr('tealchartDragOnly') === true) as Konva.Rect | undefined;
+        if (band && (group.getAttr('boundData') as { bracketOf?: { bracketType: string } }).bracketOf?.bracketType === 'tp')
+          return band;
+      }
+      throw new Error('no TP line band');
+    };
+    const tpBand = (probe: Parameters<typeof tpBandNode>[0]) => tpBandNode(probe).getClientRect({ skipStroke: true });
+
+    it.each(['mouse', 'touch'] as const)('gives a %s tap to the chart and selects nothing', async (source) => {
+      const { action, probe, tap, touch, candleX } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const band = tpBand(probe);
+      const x = candleX(10);
+      const y = band.y + band.height / 2;
+      if (source === 'mouse') tap(x, y);
+      else { touch('touchstart', x, y); touch('touchend', x, y); }
+      expect(selectedLineId(probe)).toBeNull();
+      expect(probe.tradeLinesInFront).toBe(true);
+      expect((probe.priceLineManager as unknown as { isDragging(): boolean }).isDragging()).toBe(false);
+      expect(action).not.toHaveBeenCalled();
+      if (source === 'touch') expect(touchCrosshairLocked()).toBe(true);
+    });
+
+    it('still drags the TP from the band', async () => {
+      const { probe } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
+      drag(probe.stage, tpBandNode(probe), 40);
+      expect(moveEnd).toHaveBeenCalledTimes(1);
+      expect(moveEnd.mock.calls[0][0]).toBe('tp');
+    });
   });
 });
