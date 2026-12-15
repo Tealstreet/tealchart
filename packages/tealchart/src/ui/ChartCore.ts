@@ -64,6 +64,7 @@ import {
 } from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
+import { resolveSeriesLayerTap } from '../interaction/seriesLayerTap';
 import { computePaneGeometry, computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
 import { drawBracketDragPreview } from '../rendering/bracketDragPreview';
 import { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
@@ -768,8 +769,10 @@ export class ChartCore {
       onMouseUp: () => this.options.onMouseUp?.(),
       onChartSurfaceClick: (x, y) => {
         this.priceLineManager?.clearSelectedLine();
-        if (this.isMainPlotPoint(x, y) && !this.priceLineManager?.isTradeLayerTargetAtPoint(x, y))
-          this.setTradeLinesInFront(false);
+        const onTradeTarget = this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false;
+        this.setTradeLinesInFront(
+          resolveSeriesLayerTap(onTradeTarget, this.isCandleAtPoint(x, y), this.tradeLinesInFront).tradeLinesInFront,
+        );
       },
       onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
@@ -1084,12 +1087,13 @@ export class ChartCore {
     }
   }
 
-  private isMainPlotPoint(x: number, y: number): boolean {
+  private isCandleAtPoint(x: number, y: number): boolean {
     return (
-      this.bars.length > 0 &&
+      this.viewport !== null &&
       x >= this.margins.left &&
       !this.isOverPriceAxis(x) &&
-      this.getPaneAtY(y)?.paneId === 'main'
+      this.getPaneAtY(y)?.paneId === 'main' &&
+      this.renderer.isCandleAtPoint(this.bars, this.viewport, this.getUnifiedLayout(), x, y)
     );
   }
 
@@ -1130,9 +1134,13 @@ export class ChartCore {
       Math.hypot(point.x - press.x, point.y - press.y) >= 5
     )
       return;
+    // A click with no trade label or line under it is the chart surface click's to resolve.
     if (!this.priceLineManager?.isTradeLayerTargetAtPoint(point.x, point.y)) return;
     const wasInFront = this.tradeLinesInFront;
-    this.setTradeLinesInFront(true);
+    this.setTradeLinesInFront(
+      resolveSeriesLayerTap(true, this.isCandleAtPoint(point.x, point.y), wasInFront).tradeLinesInFront,
+    );
+    // Behind the candles a label never takes the click: it raises trades, or the candles over it keep it.
     if (!wasInFront) {
       // Konva arms label drags at pointer-down; retire that drag before consuming the tap release.
       this.priceLineManager?.cancelDrag();

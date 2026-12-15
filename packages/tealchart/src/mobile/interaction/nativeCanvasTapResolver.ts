@@ -9,8 +9,11 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeCandleHitSource } from './nativeCandleHitTest';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
 
+import { resolveSeriesLayerTap } from '../../interaction/seriesLayerTap';
+import { isNativeCandleAt } from './nativeCandleHitTest';
 import { isNativeCrosshairContextMenuButtonTap } from './nativeCrosshairContextMenu';
 import { isNativeReservedControlPoint } from './nativeGestureControlZones';
 import { isNativeResetViewRevealTap } from './nativeResetViewButton';
@@ -70,11 +73,13 @@ export type NativeCanvasTapOutcome =
    * to the drawing system and falls through to the crosshair when it declines.
    * A returned outcome rather than an opt-in claim, so it cannot be forgotten.
    */
-  | { kind: 'drawingThenCrosshair' }
-  | { kind: 'crosshair' };
+  | { kind: 'drawingThenCrosshair'; raiseSeries: boolean }
+  /** `raiseSeries`: a candle alone was under the point, so candles go above the trade lines. */
+  | { kind: 'crosshair'; raiseSeries: boolean };
 
 export interface NativeCanvasTapContext {
   tradeLinesInFront?: boolean;
+  candles?: NativeCandleHitSource;
   bracketDragActive: boolean;
   /**
    * False while a drawing is being placed, which suspends trade-line actions,
@@ -147,19 +152,25 @@ export function resolveNativeCanvasTap(
     return { kind: 'none' };
   }
 
-  if (ctx.chartInteractionEnabled && !ctx.bracketDragActive) {
-    const onLabel = isNativeTradeLineTarget({
-      actionZones: ctx.tradeLineActionZones,
-      orderDragZones: ctx.orderDragZones,
-      rows: ctx.tradeLineRows,
-      tradeLabelLayout: ctx.tradeLabelLayout,
-      x: point.x,
-      y: point.y,
-      sharedViewport: ctx.sharedViewport,
-      frame: ctx.frame,
-      tradeLabelHeight: ctx.tradeLabelHeight,
-    });
+  // Candles drawn over a trade line own the tap there, so its label and line do not act.
+  let seriesOwnsTap = false;
+  let raiseSeries = false;
+  if (ctx.chartInteractionEnabled) {
+    const onLabel =
+      !ctx.bracketDragActive &&
+      isNativeTradeLineTarget({
+        actionZones: ctx.tradeLineActionZones,
+        orderDragZones: ctx.orderDragZones,
+        rows: ctx.tradeLineRows,
+        tradeLabelLayout: ctx.tradeLabelLayout,
+        x: point.x,
+        y: point.y,
+        sharedViewport: ctx.sharedViewport,
+        frame: ctx.frame,
+        tradeLabelHeight: ctx.tradeLabelHeight,
+      });
     const onLine =
+      !ctx.bracketDragActive &&
       point.x >= ctx.frame.contentLeft &&
       point.x < ctx.frame.priceAxisLeft &&
       point.y >= ctx.frame.mainPane.top && point.y < ctx.frame.mainPane.top + ctx.frame.mainPane.height &&
@@ -173,12 +184,24 @@ export function resolveNativeCanvasTap(
               nativeTradeLinePriceToY(row.price, ctx.tradeLabelLayout?.staticPriceScale, ctx.sharedViewport, ctx.frame),
           ) <= 3,
       );
-    if ((ctx.tradeLinesInFront === false && onLabel) || (onLine && !onLabel)) return { kind: 'raiseTradeLines' };
+    const tradeLinesInFront = ctx.tradeLinesInFront !== false;
+    const onCandle = isNativeCandleAt({
+      candles: ctx.candles,
+      frame: ctx.frame,
+      sharedViewport: ctx.sharedViewport,
+      x: point.x,
+      y: point.y,
+    });
+    const layer = resolveSeriesLayerTap(onLabel || onLine, onCandle, tradeLinesInFront);
+    // Raising trades consumes the tap, and a bare line has no action to take.
+    if (layer.owner === 'trades' && (!tradeLinesInFront || !onLabel)) return { kind: 'raiseTradeLines' };
+    seriesOwnsTap = layer.owner === 'series';
+    raiseSeries = tradeLinesInFront && !layer.tradeLinesInFront;
   }
 
   // Mid-bracket-drag the action buttons are not live, matching the gate the
   // trade-line tap applied for itself.
-  if (ctx.chartInteractionEnabled && !ctx.bracketDragActive) {
+  if (ctx.chartInteractionEnabled && !ctx.bracketDragActive && !seriesOwnsTap) {
     const zone = findNativeTradeLineActionZone({
       zones: ctx.tradeLineActionZones,
       rows: ctx.tradeLineRows,
@@ -244,7 +267,7 @@ export function resolveNativeCanvasTap(
     const owner = tag ? getNativeTradeAxisTagOwner(tag) : null;
     if (owner) return { kind: 'tradeLineSelect', objectType: owner.objectType, objectId: owner.objectId };
     if (tag) return { kind: 'none' };
-    const tradeLineRow = findNativeTradeLineRow({
+    const tradeLineRow = seriesOwnsTap ? null : findNativeTradeLineRow({
       rows: ctx.tradeLineRows,
       tradeLabelLayout: ctx.tradeLabelLayout,
       x: point.x,
@@ -262,12 +285,13 @@ export function resolveNativeCanvasTap(
     }
   }
 
-  if (ctx.drawingTapEnabled) return { kind: 'drawingThenCrosshair' };
+  if (ctx.drawingTapEnabled) return { kind: 'drawingThenCrosshair', raiseSeries };
   if (!ctx.chartInteractionEnabled) return { kind: 'none' };
 
   // A tap on a trade-line row or order drag zone belongs to that line even when
   // it misses an action button, so the crosshair must not swallow it.
   if (
+    !seriesOwnsTap &&
     !canBeginNativeChartPan({
       actionZones: ctx.tradeLineActionZones,
       orderDragZones: ctx.orderDragZones,
@@ -283,5 +307,5 @@ export function resolveNativeCanvasTap(
     return { kind: 'none' };
   }
 
-  return { kind: 'crosshair' };
+  return { kind: 'crosshair', raiseSeries };
 }

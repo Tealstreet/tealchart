@@ -15,7 +15,7 @@ import { useNativeCallback } from './useNativeCallback';
 
 export interface NativeCanvasTapCallbacks {
   toggleCrosshairAt(x: number, y: number): void;
-  offerToDrawings(x: number, y: number): void;
+  offerToDrawings(x: number, y: number, raiseSeries: boolean): void;
 }
 
 export type NativeCanvasTapCallbackInput = Pick<
@@ -53,7 +53,7 @@ export function createNativeCanvasTapCallbacks({
   };
   return {
     toggleCrosshairAt,
-    offerToDrawings(x, y) {
+    offerToDrawings(x, y, raiseSeries) {
       if (!frame) return;
       if (drawingPlacementEnabled) {
         onDrawingPlacementTap(x, y);
@@ -68,7 +68,7 @@ export function createNativeCanvasTapCallbacks({
         onClearTradeLineSelection();
         toggleCrosshairAt(x, y);
         if (!isNativeCrosshairOverMainPane(frame, y)) return;
-        if (x >= frame.contentLeft && x < frame.priceAxisLeft) onTradeLayerTap?.(false);
+        if (raiseSeries) onTradeLayerTap?.(false);
         const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, barSlotGrid);
         const price = snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision);
         runOnJS(onCanvasClick)(time, price);
