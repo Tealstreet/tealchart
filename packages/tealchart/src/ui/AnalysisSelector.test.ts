@@ -277,7 +277,7 @@ describe('web analysis controls', () => {
       }),
       onMouseDown: mouseDown,
       onMouseUp: mouseUp,
-      onChartSurfaceClick: onClick,
+      onPlotTap: onClick,
       onContextMenu,
     });
     window.addEventListener('keydown', financialKey);

@@ -1267,8 +1267,8 @@ describe('PriceLineManager order-line context-menu hit test', () => {
   });
 
   // Every guarded surface: the cancel and reverse/close buttons ACT on mousedown,
-  // and the order body, TP/SL chips and bracket band call startDrag directly,
-  // which bypasses Konva's own left-button-only drag default.
+  // and the order body and TP/SL chips call startDrag directly, which bypasses
+  // Konva's own left-button-only drag default. The bracket band keeps that default.
   describe('a right or middle press is left to the menu', () => {
     const button = (type: 'cancel' | 'reverse' | 'close', icon: string) =>
       ({ type, icon, backgroundColor: '#000', iconColor: '#fff', borderColor: '#000' }) as never;
@@ -1313,7 +1313,8 @@ describe('PriceLineManager order-line context-menu hit test', () => {
           },
         ],
         acts: [] as string[],
-        drags: true,
+        // A press claims nothing: Konva starts the band's drag once the pointer moves (TEAL-667).
+        drags: false,
       },
     };
 

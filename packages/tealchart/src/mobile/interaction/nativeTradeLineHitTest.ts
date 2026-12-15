@@ -37,6 +37,12 @@ export const NATIVE_TRADE_LABEL_HIT_SLOP = 8;
 /** Half-height of the band along an editable TP/SL line: thin, so pans across the line still pan. */
 export const NATIVE_BRACKET_LINE_HIT_SLOP = 10;
 
+/**
+ * What a hit test is asked for. A line's body (a TP/SL line band) starts a drag but never
+ * claims a tap: a tap there is the canvas's, as if the line were not drawn (TEAL-667).
+ */
+export type NativeTradeLineHitPurpose = 'dragStart' | 'tap';
+
 /** The main-pane price scale a held static projection draws trade lines on, as plain numbers a worklet can read. */
 export interface NativeTradeLinePriceScale {
   top: number;
@@ -496,6 +502,7 @@ export function findNativeTradeLineActionZoneIndex({
   sharedViewport,
   frame,
   tradeLabelHeight,
+  purpose,
 }: {
   zones: readonly NativeTradeLineActionZone[];
   rows: readonly NativeTradeLineRow[];
@@ -505,6 +512,7 @@ export function findNativeTradeLineActionZoneIndex({
   sharedViewport: NativeViewportSharedValues;
   frame: NativeChartFrame;
   tradeLabelHeight: number;
+  purpose?: NativeTradeLineHitPurpose;
 }): number {
   'worklet';
   // Lines closer than a label plus its slop share a band, so the line nearest the finger
@@ -523,6 +531,7 @@ export function findNativeTradeLineActionZoneIndex({
   let bestDistance = Infinity;
   for (let index = zones.length - 1; index >= 0; index -= 1) {
     const zone = zones[index];
+    if (zone.lineDrag && purpose === 'tap') continue;
     if (owner && (zone.objectType !== owner.objectType || zone.objectId !== owner.objectId)) continue;
     const priceY = nativeTradeLinePriceToY(zone.price, tradeLabelLayout?.staticPriceScale, sharedViewport, frame);
     if (!isNativeYInMainPane(priceY, frame)) continue;
@@ -590,9 +599,11 @@ type NativeTradeLineTargetInput = {
   sharedViewport: NativeViewportSharedValues;
   frame: NativeChartFrame;
   tradeLabelHeight: number;
+  /** Omitted: a drag start, which TP/SL line bands also claim. */
+  purpose?: NativeTradeLineHitPurpose;
 };
 
-/** Whether the point is on any trade-line label, control, drag body or TP/SL band. */
+/** Whether the point is on any trade-line label, control or drag body, and for a drag start a TP/SL band. */
 export function isNativeTradeLineTarget({
   actionZones,
   orderDragZones,
@@ -603,6 +614,7 @@ export function isNativeTradeLineTarget({
   sharedViewport,
   frame,
   tradeLabelHeight,
+  purpose,
 }: NativeTradeLineTargetInput): boolean {
   'worklet';
   return Boolean(
@@ -617,6 +629,7 @@ export function isNativeTradeLineTarget({
         sharedViewport,
         frame,
         tradeLabelHeight,
+        purpose,
       }) ||
       findNativeOrderDragZone({
         zones: orderDragZones,

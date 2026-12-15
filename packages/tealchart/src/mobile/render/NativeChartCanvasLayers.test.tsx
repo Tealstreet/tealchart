@@ -94,6 +94,12 @@ describe('NativeChartCanvasLayers', () => {
         width: frame.contentWidth,
         height: frame.mainPane.height,
       }),
+      raisedSeriesClip: shared({
+        x: frame.contentLeft,
+        y: frame.mainPane.top,
+        width: frame.priceAxisLeft - frame.contentLeft,
+        height: frame.mainPane.height,
+      }),
       pricePrecision: 0.1,
       nowMs: shared(0),
       resolvedPriceAxisTags: shared([]),
@@ -181,7 +187,13 @@ describe('NativeChartCanvasLayers', () => {
     const foreground = children[tradeIndex + 1];
     expect(background.props).toMatchObject({ showCandles: false, volumeHeight: 80 });
     expect(foreground.type).toBe(Group);
-    expect(foreground.props.clip).toBeDefined();
+    // Raised candles paint only where a tap on them hits: the plot, before the price axis.
+    expect(foreground.props.clip.value).toEqual({
+      x: frame.contentLeft,
+      y: frame.mainPane.top,
+      width: frame.priceAxisLeft - frame.contentLeft,
+      height: frame.mainPane.height,
+    });
     expect(foreground.props.children.type).toBe(NativeCandleVolumeLayer);
     expect(foreground.props.children.props).toMatchObject({ volumeHeight: 0, frame });
     expect(foreground.props.children.props.frame).toBe(frame);

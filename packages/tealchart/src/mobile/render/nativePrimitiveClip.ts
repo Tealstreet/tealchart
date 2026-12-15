@@ -24,3 +24,18 @@ export function createNativeOhlcvPrimitiveClip(frame: NativeChartFrame): NativeP
     height: Math.max(0, frame.timeAxisBottom - frame.mainPane.top),
   };
 }
+
+/**
+ * Raised candles cover exactly what a tap on them hits (`isNativeCandleAt`): the main pane, before
+ * the price axis. The drawings' clip reaches across the axis column; raised candles must not, or a
+ * candle painted there would cover the axis tags it cannot take a tap from (PLOT_INPUT_LAYERS.md).
+ */
+export function createNativeRaisedSeriesClip(frame: NativeChartFrame): NativePrimitiveClip {
+  'worklet';
+  return {
+    x: frame.contentLeft,
+    y: frame.mainPane.top,
+    width: Math.max(0, frame.priceAxisLeft - frame.contentLeft),
+    height: Math.max(0, frame.mainPane.height),
+  };
+}

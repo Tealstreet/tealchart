@@ -3,7 +3,7 @@ import type { NativeLiveTailBar } from '../render/nativeLiveTail';
 import type { NativeViewportValues } from '../render/nativeSharedViewport';
 import type { NativeVisibleBar } from '../render/nativeVisibleBars';
 
-import { isPointOnCandle } from '../../interaction/seriesLayerTap';
+import { isPointOnCandle } from '../../interaction/plotInputLayers';
 import { getNativeLiveTailVisibleBar } from '../render/nativeLiveTail';
 import { isNativeMainPaneVisible, sharedPriceToNativeY, sharedTimeToNativeX } from '../render/nativeSharedViewport';
 import { getNativeCandleWidth } from '../render/nativeVisibleBars';

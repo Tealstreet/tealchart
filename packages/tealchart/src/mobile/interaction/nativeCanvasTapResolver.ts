@@ -9,17 +9,15 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { PlotTap } from '../../interaction/plotInputLayers';
 import type { NativeCandleHitSource } from './nativeCandleHitTest';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
 
-import { resolveSeriesLayerTap } from '../../interaction/seriesLayerTap';
+import { resolvePlotTap } from '../../interaction/plotInputLayers';
 import { isNativeCandleAt } from './nativeCandleHitTest';
 import { isNativeCrosshairContextMenuButtonTap } from './nativeCrosshairContextMenu';
 import { isNativeReservedControlPoint } from './nativeGestureControlZones';
-import { isNativeResetViewRevealTap } from './nativeResetViewButton';
 import {
-  nativeTradeLinePriceToY,
-  canBeginNativeChartPan,
   findNativeTradeAxisTagAt,
   getNativeTradeAxisTagOverflowIds,
   getNativeTradeAxisTagOwner,
@@ -29,30 +27,17 @@ import {
 } from './nativeTradeLineHitTest';
 
 /**
- * The single owner of a canvas tap.
+ * The native entry point of the plot input layer engine (PLOT_INPUT_LAYERS.md).
  *
- * Every canvas gesture used to decide for itself whether a tap was its own, and
- * `createNativeChartGesture` says so in its own comment: "Ordering is not
- * ownership. Each broad canvas gesture must reject reserved control zones
- * before it can compete." Under `Gesture.Simultaneous` they all fire, and none
- * of them declines in its recognizer - each accepts every tap and filters
- * inside `onEnd`. The crosshair could not see what the others concluded, so it
- * deferred its toggle a tick and skipped only if somebody called
- * `claimNativeTap`.
- *
- * Claiming was opt-in, which makes leaking the default. Exactly one caller ever
- * claimed, so tapping an order's cancel button toggled the crosshair too. Any
- * tap consumer added later would have done the same.
- *
- * So the point is resolved once, here, and the caller dispatches the single
- * outcome. Crosshair is the else-branch rather than a competitor, and there is
- * nothing left to opt into.
+ * Chrome is resolved here first and never reaches the plot layers. The plot layers are then decided
+ * once, by the shared `resolvePlotTap`. A label under the finger is resolved here, on the UI thread:
+ * labels outrank drawings in both layer orders, so the drawing hit cannot change the result, and the
+ * label's action must retire a live TP/SL drag before the pan's own onEnd. Any other plot tap goes to
+ * JS whole (`plot`), where drawings are hit-tested, and is resolved there by the same function.
  */
 
-export type NativeCanvasTapOutcome =
-  /** Chrome owns the point - a bar, rail or overlay floating above the canvas. */
-  | { kind: 'none' }
-  | { kind: 'raiseTradeLines' }
+/** What a label that claims a tap does with it. */
+export type NativeLabelTapAction =
   | {
       kind: 'tradeLineAction';
       objectType: NativeTradeLineObjectType;
@@ -66,16 +51,17 @@ export type NativeCanvasTapOutcome =
     }
   /** A "+N" tag collapsing trade tags the axis cannot hold: its tap lists their orders. */
   | { kind: 'tradeAxisTagOverflow'; tagIds: string[]; centerY: number }
+  /** The label claims the tap and does nothing: a liquidation tag, or a raise-only tap. */
+  | { kind: 'none' };
+
+export type NativeCanvasTapOutcome =
+  /** Chrome owns the point, a TP/SL drag owns the lift, or the label layout has not caught up. */
+  | { kind: 'none' }
   | { kind: 'crosshairContextMenu' }
-  /**
-   * Drawings hit-test on the JS thread inside their own callback, so their
-   * ownership cannot be settled here with the rest. The caller offers the tap
-   * to the drawing system and falls through to the crosshair when it declines.
-   * A returned outcome rather than an opt-in claim, so it cannot be forgotten.
-   */
-  | { kind: 'drawingThenCrosshair'; raiseSeries: boolean }
-  /** `raiseSeries`: a candle alone was under the point, so candles go above the trade lines. */
-  | { kind: 'crosshair'; raiseSeries: boolean };
+  /** A trade label or tag is under the finger: the layers are resolved, and the label's action. */
+  | { kind: 'label'; tap: PlotTap; action: NativeLabelTapAction }
+  /** No label: drawings, candles and the canvas are resolved on JS, where drawings hit-test. */
+  | { kind: 'plot'; candle: boolean };
 
 export interface NativeCanvasTapContext {
   tradeLinesInFront?: boolean;
@@ -94,7 +80,6 @@ export interface NativeCanvasTapContext {
   crosshairVisible: boolean;
   resetViewVisible?: SharedValue<boolean>;
   crosshairY: number;
-  drawingTapEnabled: boolean;
   frame: NativeChartFrame;
   hasContextMenu: boolean;
   orderDragZones: readonly NativeOrderDragZone[];
@@ -108,17 +93,56 @@ export interface NativeCanvasTapContext {
   tradeLabelLayoutSettling?: boolean;
 }
 
-/**
- * Most-specific-first, matching the geometric nesting: an action button sits
- * inside a trade-line row, which sits inside the plot area the crosshair claims.
- */
+/** What the label under the point would do: its own geometry, before any layer is resolved. */
+export function resolveNativeLabelTapAction(
+  point: { x: number; y: number },
+  ctx: NativeCanvasTapContext,
+): NativeLabelTapAction {
+  'worklet';
+  const zone = findNativeTradeLineActionZone({
+    zones: ctx.tradeLineActionZones,
+    rows: ctx.tradeLineRows,
+    tradeLabelLayout: ctx.tradeLabelLayout,
+    x: point.x,
+    y: point.y,
+    sharedViewport: ctx.sharedViewport,
+    frame: ctx.frame,
+    tradeLabelHeight: ctx.tradeLabelHeight,
+    purpose: 'tap',
+  });
+  if (zone) {
+    return { kind: 'tradeLineAction', objectType: zone.objectType, objectId: zone.objectId, actionType: zone.actionType };
+  }
+  // A drawn axis tag selects its own order, a TP/SL tag its owner, and "+N" lists those it holds.
+  const tag = findNativeTradeAxisTagAt({ tradeLabelLayout: ctx.tradeLabelLayout, x: point.x, y: point.y, frame: ctx.frame });
+  if (tag && ctx.tradeLabelLayout && tag.overflowCount !== undefined) {
+    return {
+      kind: 'tradeAxisTagOverflow',
+      tagIds: getNativeTradeAxisTagOverflowIds(ctx.tradeLabelLayout, tag),
+      centerY: tag.centerY,
+    };
+  }
+  const owner = tag ? getNativeTradeAxisTagOwner(tag) : null;
+  if (owner) return { kind: 'tradeLineSelect', objectType: owner.objectType, objectId: owner.objectId };
+  if (tag) return { kind: 'none' };
+  const row = findNativeTradeLineRow({
+    rows: ctx.tradeLineRows,
+    tradeLabelLayout: ctx.tradeLabelLayout,
+    x: point.x,
+    y: point.y,
+    sharedViewport: ctx.sharedViewport,
+    frame: ctx.frame,
+    tradeLabelHeight: ctx.tradeLabelHeight,
+  });
+  return row ? { kind: 'tradeLineSelect', objectType: row.objectType, objectId: row.objectId } : { kind: 'none' };
+}
+
 export function resolveNativeCanvasTap(
   point: { x: number; y: number },
   ctx: NativeCanvasTapContext,
 ): NativeCanvasTapOutcome {
   'worklet';
-  // Chrome first, and it is the only gate that returns `none`: a tap that lands
-  // on a bar or rail never belonged to the canvas at all.
+  // Chrome first: a tap on a bar, rail or overlay never belonged to the plot.
   if (
     isNativeReservedControlPoint({
       controlZones: ctx.controlZones,
@@ -131,104 +155,11 @@ export function resolveNativeCanvasTap(
     return { kind: 'none' };
   }
 
-  // For the frame the gesture-side layout trails a held/live switch, a label under
-  // the finger may be its neighbour in this layout, and its ✕ would cancel the wrong
-  // order: a tap on any trade-line target does nothing until the layout catches up.
-  if (
-    ctx.chartInteractionEnabled &&
-    ctx.tradeLabelLayoutSettling &&
-    isNativeTradeLineTarget({
-      actionZones: ctx.tradeLineActionZones,
-      orderDragZones: ctx.orderDragZones,
-      rows: ctx.tradeLineRows,
-      tradeLabelLayout: ctx.tradeLabelLayout,
-      x: point.x,
-      y: point.y,
-      sharedViewport: ctx.sharedViewport,
-      frame: ctx.frame,
-      tradeLabelHeight: ctx.tradeLabelHeight,
-    })
-  ) {
-    return { kind: 'none' };
-  }
+  // A TP/SL drag that moved past its commit distance owns this touch: the lift is its release.
+  if (ctx.bracketDragActive) return { kind: 'none' };
 
-  // Candles drawn over a trade line own the tap there, so its label and line do not act.
-  let seriesOwnsTap = false;
-  let raiseSeries = false;
-  if (ctx.chartInteractionEnabled) {
-    const onLabel =
-      !ctx.bracketDragActive &&
-      isNativeTradeLineTarget({
-        actionZones: ctx.tradeLineActionZones,
-        orderDragZones: ctx.orderDragZones,
-        rows: ctx.tradeLineRows,
-        tradeLabelLayout: ctx.tradeLabelLayout,
-        x: point.x,
-        y: point.y,
-        sharedViewport: ctx.sharedViewport,
-        frame: ctx.frame,
-        tradeLabelHeight: ctx.tradeLabelHeight,
-      });
-    const onLine =
-      !ctx.bracketDragActive &&
-      point.x >= ctx.frame.contentLeft &&
-      point.x < ctx.frame.priceAxisLeft &&
-      point.y >= ctx.frame.mainPane.top && point.y < ctx.frame.mainPane.top + ctx.frame.mainPane.height &&
-      ctx.tradeLineRows.some(
-        (row) =>
-          !row.axisTag &&
-          ((point.x >= (row.leftLineStartX ?? Infinity) && point.x < (row.leftLineEndX ?? -Infinity)) ||
-           (point.x >= (row.rightLineStartX ?? Infinity) && point.x < (row.rightLineEndX ?? -Infinity))) &&
-          Math.abs(
-            point.y -
-              nativeTradeLinePriceToY(row.price, ctx.tradeLabelLayout?.staticPriceScale, ctx.sharedViewport, ctx.frame),
-          ) <= 3,
-      );
-    const tradeLinesInFront = ctx.tradeLinesInFront !== false;
-    const onCandle = isNativeCandleAt({
-      candles: ctx.candles,
-      frame: ctx.frame,
-      sharedViewport: ctx.sharedViewport,
-      x: point.x,
-      y: point.y,
-    });
-    const layer = resolveSeriesLayerTap(onLabel || onLine, onCandle, tradeLinesInFront);
-    // Raising trades consumes the tap, and a bare line has no action to take.
-    if (layer.owner === 'trades' && (!tradeLinesInFront || !onLabel)) return { kind: 'raiseTradeLines' };
-    seriesOwnsTap = layer.owner === 'series';
-    raiseSeries = tradeLinesInFront && !layer.tradeLinesInFront;
-  }
-
-  // Mid-bracket-drag the action buttons are not live, matching the gate the
-  // trade-line tap applied for itself.
-  if (ctx.chartInteractionEnabled && !ctx.bracketDragActive && !seriesOwnsTap) {
-    const zone = findNativeTradeLineActionZone({
-      zones: ctx.tradeLineActionZones,
-      rows: ctx.tradeLineRows,
-      tradeLabelLayout: ctx.tradeLabelLayout,
-      x: point.x,
-      y: point.y,
-      sharedViewport: ctx.sharedViewport,
-      frame: ctx.frame,
-      tradeLabelHeight: ctx.tradeLabelHeight,
-    });
-    // A TP/SL line is dragged, not pressed: a tap on it selects its order.
-    if (zone?.lineDrag) {
-      return { kind: 'tradeLineSelect', objectType: zone.objectType, objectId: zone.objectId };
-    }
-    if (zone) {
-      return {
-        kind: 'tradeLineAction',
-        objectType: zone.objectType,
-        objectId: zone.objectId,
-        actionType: zone.actionType,
-      };
-    }
-  }
-
-  // Deliberately geometry-only, like the gesture it replaces: the button floats
-  // beside the crosshair and gating it on control zones would suppress
-  // legitimate taps near chrome.
+  // The crosshair's "+" floats above the plot. Geometry only, like the button it is: gating it
+  // on control zones would suppress legitimate taps near chrome.
   if (
     ctx.chartInteractionEnabled &&
     ctx.hasContextMenu &&
@@ -245,67 +176,41 @@ export function resolveNativeCanvasTap(
     return { kind: 'crosshairContextMenu' };
   }
 
-  // The reveal target is not a control zone; it is a frame-relative affordance
-  // centered on the reset button, and the crosshair yields only to that target.
-  if (isNativeResetViewRevealTap(ctx.frame, point.x, point.y)) return { kind: 'none' };
+  const candle = isNativeCandleAt({
+    candles: ctx.candles,
+    frame: ctx.frame,
+    sharedViewport: ctx.sharedViewport,
+    x: point.x,
+    y: point.y,
+  });
+  // An armed drawing tool suspends trade-line interaction: JS hands the tap to the tool.
+  if (!ctx.chartInteractionEnabled) return { kind: 'plot', candle };
 
-  if (ctx.chartInteractionEnabled) {
-    // A drawn axis tag selects its own order, a TP/SL tag its owner, and "+N" lists those it holds.
-    const tag = findNativeTradeAxisTagAt({
-      tradeLabelLayout: ctx.tradeLabelLayout,
-      x: point.x,
-      y: point.y,
-      frame: ctx.frame,
-    });
-    if (tag && ctx.tradeLabelLayout && tag.overflowCount !== undefined) {
-      return {
-        kind: 'tradeAxisTagOverflow',
-        tagIds: getNativeTradeAxisTagOverflowIds(ctx.tradeLabelLayout, tag),
-        centerY: tag.centerY,
-      };
-    }
-    const owner = tag ? getNativeTradeAxisTagOwner(tag) : null;
-    if (owner) return { kind: 'tradeLineSelect', objectType: owner.objectType, objectId: owner.objectId };
-    if (tag) return { kind: 'none' };
-    const tradeLineRow = seriesOwnsTap ? null : findNativeTradeLineRow({
-      rows: ctx.tradeLineRows,
-      tradeLabelLayout: ctx.tradeLabelLayout,
-      x: point.x,
-      y: point.y,
-      sharedViewport: ctx.sharedViewport,
-      frame: ctx.frame,
-      tradeLabelHeight: ctx.tradeLabelHeight,
-    });
-    if (tradeLineRow) {
-      return {
-        kind: 'tradeLineSelect',
-        objectType: tradeLineRow.objectType,
-        objectId: tradeLineRow.objectId,
-      };
-    }
+  const label = isNativeTradeLineTarget({
+    actionZones: ctx.tradeLineActionZones,
+    orderDragZones: ctx.orderDragZones,
+    rows: ctx.tradeLineRows,
+    tradeLabelLayout: ctx.tradeLabelLayout,
+    x: point.x,
+    y: point.y,
+    sharedViewport: ctx.sharedViewport,
+    frame: ctx.frame,
+    tradeLabelHeight: ctx.tradeLabelHeight,
+    purpose: 'tap',
+  });
+  // The price and time axes are chrome below their own trade tags: a tap there that no tag claimed
+  // reaches no plot layer, as on web.
+  if (!label) {
+    return point.x >= ctx.frame.priceAxisLeft || point.y >= ctx.frame.timeAxisTop ? { kind: 'none' } : { kind: 'plot', candle };
   }
+  // For the frame the gesture-side layout trails a held/live switch, a label under the finger may
+  // be its neighbour in this layout, and its ✕ would cancel the wrong order: nothing acts until it
+  // catches up.
+  if (ctx.tradeLabelLayoutSettling) return { kind: 'none' };
 
-  if (ctx.drawingTapEnabled) return { kind: 'drawingThenCrosshair', raiseSeries };
-  if (!ctx.chartInteractionEnabled) return { kind: 'none' };
-
-  // A tap on a trade-line row or order drag zone belongs to that line even when
-  // it misses an action button, so the crosshair must not swallow it.
-  if (
-    !seriesOwnsTap &&
-    !canBeginNativeChartPan({
-      actionZones: ctx.tradeLineActionZones,
-      orderDragZones: ctx.orderDragZones,
-      rows: ctx.tradeLineRows,
-      tradeLabelLayout: ctx.tradeLabelLayout,
-      x: point.x,
-      y: point.y,
-      sharedViewport: ctx.sharedViewport,
-      frame: ctx.frame,
-      tradeLabelHeight: ctx.tradeLabelHeight,
-    })
-  ) {
-    return { kind: 'none' };
-  }
-
-  return { kind: 'crosshair', raiseSeries };
+  const tap = resolvePlotTap(
+    { drawingTool: false, label: true, drawing: false, candle },
+    ctx.tradeLinesInFront !== false,
+  );
+  return { kind: 'label', tap, action: tap.labelActs ? resolveNativeLabelTapAction(point, ctx) : { kind: 'none' } };
 }

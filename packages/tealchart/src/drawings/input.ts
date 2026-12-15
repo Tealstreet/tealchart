@@ -950,6 +950,22 @@ export function selectUserDrawingAtPoint(
   return resolveUserDrawingSelectionAtPoint(state, point, spacesByPaneId, options).state;
 }
 
+/**
+ * Whether a select-tool tap at the point belongs to the drawings layer (PLOT_INPUT_LAYERS.md): it
+ * lands on a drawing, or a drawing is selected and the tap dismisses it.
+ */
+export function userDrawingsClaimTapAtPoint(
+  state: UserDrawingState,
+  point: DrawingScreenPoint,
+  spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
+  options: Pick<UserDrawingSelectionInputOptions, 'additive' | 'hitTest'> = {},
+): boolean {
+  if (state.activeTool !== 'select') return false;
+  // An additive tap only adds or removes the drawing it hits: off every drawing it dismisses nothing.
+  if (!options.additive && getUserDrawingSelectionIds(state.selection).length > 0) return true;
+  return hitTestUserDrawings(state.drawings, point, spacesByPaneId, options.hitTest) !== null;
+}
+
 export function resolveUserDrawingSelectionAtPoint(
   state: UserDrawingState,
   point: DrawingScreenPoint,

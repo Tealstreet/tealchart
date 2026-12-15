@@ -55,6 +55,7 @@ import {
 } from '../utils/tradeLineLayout';
 import { formatNativeCountdown } from './nativeAxisTagLayout';
 import { getNativePriceGridSlot, getNativePriceGridSlotCount } from './nativeGridSlots';
+import { createNativeRaisedSeriesClip } from './nativePrimitiveClip';
 import {
   formatNativePriceAxisTickWithPrecisionWorklet,
   normalizeNativePricePrecisionToTickSizeWorklet,
@@ -162,6 +163,7 @@ export interface NativeSkiaRenderModel {
   nativeMutedTextColor: string;
   nativePriceLines: readonly NativeRenderablePriceLine[];
   plotPrimitiveClip: SharedValue<NativePrimitiveClip>;
+  raisedSeriesClip: SharedValue<NativePrimitiveClip>;
   priceAxisTagSources: NativePriceAxisTagSource[];
   smallFont: ReturnType<typeof Skia.Font>;
   textColor: string;
@@ -361,6 +363,9 @@ export function useNativeSkiaRenderModel({
         }
       : { x: 0, y: 0, width: 0, height: 0 },
   );
+  const raisedSeriesClip = useDerivedValue<NativePrimitiveClip>(() =>
+    frame ? createNativeRaisedSeriesClip(frame) : { x: 0, y: 0, width: 0, height: 0 },
+  );
   const lastBar = bars[bars.length - 1] ?? null;
   const lastTradeLine = useMemo((): NativeRenderablePriceLine | null => {
     const line = buildLastTradePriceLine({
@@ -519,6 +524,7 @@ export function useNativeSkiaRenderModel({
     nativeMutedTextColor,
     nativePriceLines,
     plotPrimitiveClip,
+    raisedSeriesClip,
     priceAxisTagSources,
     smallFont,
     textColor,

@@ -1,0 +1,157 @@
+# Plot input layers
+
+This is the one place that defines input order on the plot. Every tap or click on the plot goes to
+exactly one target, chosen by one ordered layer stack, on web and on native. The stack matches what
+is painted: whatever you see on top takes the input, and nothing below it hears that input.
+
+The stack and its resolver, `resolvePlotTap(hits, tradeLinesInFront)`, live in
+`src/interaction/plotInputLayers.ts`. Each platform supplies only its own geometry, and dispatches
+the one target the resolver returns.
+
+## The stack, top first
+
+| Rank | Layer | Tap / click | Drag | Long-press, double-tap | What a claim does |
+|---|---|---|---|---|---|
+| — | **Chrome**: DOM and React Native controls, reserved control zones, the price- and time-axis bands (an axis tag still claims as a label), pane dividers, the crosshair "+" | its own handler | its own handler | its own handler | Resolved before the plot. The plot resolver never sees the press. |
+| 1 | **Armed drawing tool** (any tool except select) | claims | claims | — | Places a point or draws. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
+| 2 | **Trade labels and tags** (order, position and TP/SL labels, their controls, axis tags, "+N") | claims | claims (order body, TP/SL chip) | claims (order menu) | If the labels are behind and nothing else is hit, the tap raises them and does nothing else. Otherwise the label acts or selects. |
+| 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
+| 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
+| — | **Line bodies** (order, position and TP/SL dashes) | — | TP/SL band only | — | A line body is never a tap target. Only an editable TP/SL band takes a drag, just below the labels. |
+| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, the reset reveal strip is the canvas's own affordance there: it stops only the crosshair. |
+
+**Layer selection** (`tradeLinesInFront`) moves the candles above the labels and the drawings. That
+is where both platforms paint raised candles: web on the series canvas, which sits above Konva and
+the main canvas, and native in its raised candle layer. Raised candles paint only where a tap on them
+hits: the main pane, before the price axis (`createNativeRaisedSeriesClip`).
+
+**Overlap rule (#1644).** A tap whose target is a label or a candle changes the layer order only when
+the other of the two is not also under the point. An overlapping tap still goes to the top layer,
+and it never reaches the canvas.
+
+## Rules
+
+- **One resolver, one target.** Each tap is resolved exactly once, by `resolvePlotTap`. Only that
+  target's handler runs. No handler checks another's result afterwards, and nothing falls through
+  after a claim.
+- **The layer order changes in one place only:** the result of that one resolution. Hover and hit
+  tests never re-order anything. (Selection or hover promoting one trade line is a draw order
+  inside the label layer, not a layer change.)
+- **Web entry points:**
+  - `ChartCore.handleLayerPress` resolves a press that Konva owns on a label, before Konva's own
+    handlers act. The label's handlers then read `labelPressTap.labelActs`.
+  - `EventManager.dispatchPlotTap` sends every other click or tap to `ChartCore.handlePlotTap`.
+  - Only a `canvas` target toggles the touch crosshair.
+- **Native entry points:**
+  - When a label is under the finger, `resolveNativeCanvasTap` resolves the tap on the UI thread.
+    Labels outrank drawings in both orders, so the drawing hit, which is known only on JS, cannot
+    change the result. The label's action also has to retire a live TP/SL drag before the pan's
+    own `onEnd`.
+  - Any other plot tap goes to JS whole (`onPlotTap` in `nativeCanvasTapCallbacks.ts`), where
+    drawings are hit-tested, and is resolved there.
+- **Geometry per platform:**
+  - Labels: web uses Konva painted pieces (`PriceLineManager.isTradeLayerTargetAtPoint`); native
+    uses rows, zones and tags (`isNativeTradeLineTarget` with `purpose: 'tap'`).
+  - Candles: `isPointOnCandle` on both.
+  - Drawings: `userDrawingsClaimTapAtPoint` on both.
+- **Parity:** `src/interaction/plotInputLayers.parity.test.ts` runs one fixture table through both
+  entry points: a label in front and behind, a line body over a candle and over the canvas, a lone
+  candle, both overlaps, a drawing body, a selected drawing's handle, an armed tool, and empty
+  canvas. It spies on the resolver, so each tap must be resolved exactly once, through it. It
+  asserts the same target, layer order, label action, drawing call and canvas effect on both.
+
+## Why drawings rank between labels and candles
+
+Drawings paint above the candles and below the trade lines on both platforms, so ranking them
+anywhere else would let an invisible layer take a tap. Labels stay above drawings so a trend line
+drawn across an order never covers its controls. When candles are raised they cover drawings in the
+paint as well, so they claim the tap there too. An armed tool is a mode rather than a layer: while
+you are drawing, every plot press is part of the drawing.
+
+## Drags and long-presses
+
+Drags and long-presses follow the same table. Candles claim neither, so a label they cover still
+drags and still opens its menu, and a TP/SL band only drags. Routing drag starts and long-presses
+through the resolver is the stacked follow-up PR. It closes three gaps:
+
+- On native, one touch can start both a drawing-edit drag and an order drag.
+- On web, a press on a non-editable label's body falls through to pan.
+- The reset button's hover zone takes presses meant for the chart beneath it.
+
+## Inventory before the cutover (2026-12-16)
+
+This is what decided plot input before the engine existed, at master 753684e7 with #1645 on top.
+Paths are under `src/`. Each entry says what the item hits and the special case it adds.
+
+### Shared
+
+- **`interaction/seriesLayerTap.ts`** (#1639, #1644): `resolveSeriesLayerTap(onTradeTarget, onCandle, inFront)`
+  decides label versus candle only. #1639 also counted bare lines as trade targets; #1645 removed
+  that. Drawings and the canvas were not in it, so each platform decided those on its own.
+- **`isPointOnCandle`**: the candle column. Web calls it through `TealchartRenderer.isCandleAtPoint`
+  and repeats the margin and axis bounds in `ChartCore.isCandleAtPoint`. Native calls it through
+  `isNativeCandleAt`, bounded at `priceAxisLeft`, while raised candles paint up to `priceAxisRight`.
+- **`drawings/hitTesting.ts` `hitTestUserDrawings`**: topmost drawing first, handles before the body,
+  and handles hit on every drawing. Bounds include the price-axis column.
+
+### Web
+
+- **Konva trade layer** (`interaction/PriceLineManager.ts`). Every listening node claims at mousedown
+  or touchstart, before any layer rule runs.
+  - The order drag rect selects on press.
+  - Buttons act on press (cancel, close, reverse); `ChartCore` then gates them on `tradeLinesInFront`.
+  - TP/SL chips: drag, or click on release.
+  - Axis tags and "+N" tags select, or open the picker.
+  - Passive hover rows are tagged `tealchartPassiveCrosshairHit`.
+  - The TP/SL band (#1645) is tagged `tealchartDragOnly`.
+  - Label bodies listen only through the drag rect, so a position's body falls through to pan.
+- **`ChartCore`**:
+  - `isOverInteractiveElement` decides whether the press is Konva's. It also calls `updateHoverAt`,
+    so a hit test re-orders the layers as a side effect.
+  - `handleLayerPress` and `handleLayerRelease` apply the layer rule a second time on a Konva label
+    release, and consume the release when trades are behind.
+  - `onChartSurfaceClick` applies the rule a third time for non-Konva clicks.
+  - The "+" button has its own bubble `click` listener.
+  - `handleOrderLineContextMenu` and `handleContextMenu` handle the two menus.
+- **`EventManager`**:
+  - `resolveCrosshairHitState` (chrome, interactive, unlocked drawing) gates the crosshair.
+  - `handleMouseDown`: Konva-interactive returns; then `dragOnlyPress` (#1645); then axis-tag
+    pending; then divider; then drawing pending or start; then pan or axis zoom.
+  - The window mouseup click path runs `onDrawingInput`, then a double-click on the pane, then
+    `onChartSurfaceClick`.
+  - Touch: `handleTouchStart` has the interactive gate and `dragOnlyTouchStart` (#1645), plus a
+    500 ms long-press that opens the chart menu. `handleTap` runs `onDrawingInput`, then a
+    double-tap, then the surface click, then the crosshair lock toggle.
+  - The wheel zooms everywhere.
+- **Drawings**: `handleUserDrawingInput` places a drawing or selects one (select tool), and
+  `handleUserDrawingDragPending` / `Start` begin a draw or an edit. Konva beats drawings because
+  the EventManager gate runs first, even while a drawing tool is armed. Drawings paint on the main
+  canvas, below Konva and below the raised series canvas.
+- **Paint, bottom to top:** main canvas (candles, drawings), Konva at z 2, raised series canvas at
+  z 3, crosshair at z 4, then DOM chrome.
+
+### Native
+
+- **Composition** (`mobile/interaction/nativeChartGestures.ts`): 16 gestures in one
+  `Gesture.Simultaneous`. The only real precedence is `Exclusive(drawingEditDrag, crosshairPan,
+  chartPan)`. Everything else is arbitrated by `fail()` in `onTouchesDown`, the viewport owner,
+  and shared flags (`menuTapClaim`, `tradeLineTapTarget`, `tradeLineTapBand`, `touchLineDragKey`,
+  bracket `active`).
+- **Canvas tap** (`nativeTapGestures.ts`, `nativeCanvasTapResolver.ts`):
+  - The order of checks is chrome, settling, bracket lift, the series layer rule, action zone,
+    crosshair "+", reset reveal, tag, row, drawings, then crosshair.
+  - Drawings are offered last, through `offerToDrawings` (`nativeCanvasTapCallbacks.ts`). That is a
+    deferred `setTimeout(0)` that selects a drawing, or falls back to the crosshair, the series raise
+    and the host click.
+  - `drawingTapEnabled` is always true, so the resolver's own crosshair branch never runs.
+- **Trade lines** (`nativeTradeLineHitTest.ts`): rows in draw order, action zones (owner only; bands
+  skipped for taps since #1645), order drag zones, axis tags.
+  - The order drag selects at touch-down when no zone is hit.
+  - The bracket drag claims a chip at touch-down and a band when the pan activates (#1645).
+  - The long-press and double-tap menus have their own hit rules (label only, or the line span).
+- **Drawings**: `nativeUserDrawingEditGestures.ts` drag zones cover selected drawings only, while
+  the JS start check tests the topmost drawing. The selected-drawing toolbar gesture duplicates
+  real `Pressable`s. Drawings paint below trade lines and below raised candles.
+- **Viewport and chrome**: chart pan, pinch, price and time scale, pane divider, the pane-maximize
+  double-tap (which runs the tap resolver with a different context), reset-view tap, crosshair
+  long-press and pan, and the rail toggle (a re-derived rect).

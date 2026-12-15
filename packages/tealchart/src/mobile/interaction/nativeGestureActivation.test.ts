@@ -160,6 +160,7 @@ function createBracketDragState(active = false): NativeBracketDragInteractionSta
     pricePerPixel: shared(0),
     touchSequence: shared(0),
     touchStartedAt: shared(0),
+    touchLineDragKey: shared(''),
   };
 }
 
@@ -220,7 +221,6 @@ function paneMaximizeInput(overrides: Record<string, unknown> = {}) {
     paneMaximizeCrosshairSnapshotVisible: shared(false),
     paneMaximizeCrosshairSnapshotX: shared(0),
     paneMaximizeCrosshairSnapshotY: shared(0),
-    drawingTapEnabled: false,
     frame: multiPaneFrame,
     hasContextMenu: false,
     onTogglePaneMaximize: () => {},
@@ -260,6 +260,8 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineActionZones: shared([]),
     tradeLineRows: shared([]),
     tradeLineTapTarget: shared(''),
+    tradeLineTapBand: shared(''),
+    drawingsClaimTapAt: () => false,
     bracketDragState: createBracketDragState(),
     ...overrides,
   } as Parameters<typeof createNativeCanvasTapCallbacks>[0];
@@ -2649,12 +2651,10 @@ describe('canvas tap vs pane maximize double tap', () => {
     expect(onPlot.failed).toBe(false);
   });
 
-  it('stays armed in the default drawing-select state', () => {
-    // `drawingSelectionEnabled` is true out of the box, so the resolver answers
-    // `drawingThenCrosshair` for the whole plot. That path can claim a drawing
-    // tap or schedule a delayed crosshair fallback; pane maximize still stays
-    // available and suppresses the fallback if its double tap wins.
-    const gesture = createNativePaneMaximizeTapGesture(paneMaximizeInput({ drawingTapEnabled: true })) as any;
+  it('stays armed wherever no label takes the tap', () => {
+    // With no label under the finger the tap goes to JS as a plot tap, where a drawing or the
+    // canvas takes it; pane maximize stays available and suppresses the crosshair if it wins.
+    const gesture = createNativePaneMaximizeTapGesture(paneMaximizeInput()) as any;
     const manager = mockStateManager();
 
     gesture.handlers.onTouchesDown({ changedTouches: [{ x: 150, y: 100 }], allTouches: [{ x: 150, y: 100 }] }, manager);
@@ -2715,13 +2715,13 @@ describe('canvas tap vs pane maximize double tap', () => {
   });
 
   it('uses the owning hook callbacks instead of capturing a fresh chart in local JS helpers', () => {
-    const callbacks = { toggleCrosshairAt: vi.fn(), offerToDrawings: vi.fn() };
+    const callbacks = { onPlotTap: vi.fn() };
     const plain = createNativeCanvasTapGesture(canvasTapInput({ callbacks })) as any;
     plain.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(callbacks.toggleCrosshairAt).toHaveBeenCalledWith(150, 60);
+    expect(callbacks.onPlotTap).toHaveBeenCalledWith(150, 60, false);
     const drawing = createNativeCanvasTapGesture(canvasTapInput({ callbacks, drawingSelectionEnabled: true })) as any;
     drawing.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(callbacks.offerToDrawings).toHaveBeenCalledWith(150, 60, false);
+    expect(callbacks.onPlotTap).toHaveBeenCalledTimes(2);
   });
 
   it('does not report a tap outside the price pane as a chart click', () => {
@@ -2772,7 +2772,6 @@ describe('canvas tap vs pane maximize double tap', () => {
         paneMaximizeCrosshairSnapshotVisible,
         paneMaximizeCrosshairSnapshotX,
         paneMaximizeCrosshairSnapshotY,
-        drawingTapEnabled: true,
       }),
     ) as any;
 
@@ -2810,7 +2809,6 @@ describe('canvas tap vs pane maximize double tap', () => {
         paneMaximizeCrosshairSnapshotVisible,
         paneMaximizeCrosshairSnapshotX,
         paneMaximizeCrosshairSnapshotY,
-        drawingTapEnabled: true,
       }),
     ) as any;
 
@@ -2849,7 +2847,6 @@ describe('canvas tap vs pane maximize double tap', () => {
         paneMaximizeCrosshairSnapshotVisible,
         paneMaximizeCrosshairSnapshotX,
         paneMaximizeCrosshairSnapshotY,
-        drawingTapEnabled: true,
       }),
     ) as any;
 
@@ -3360,4 +3357,203 @@ describe.each([1, 3])('maximized panes through native viewport gestures (TEAL-33
       expect(raster().equals(expandedRaster)).toBe(true);
     },
   );
+});
+
+// TEAL-667: an editable TP/SL line's band starts a drag but claims nothing from a still touch,
+// so the canvas tap beside it receives a tap there. The order label still drags at once.
+describe('trade line bodies start drags but claim no tap', () => {
+  const centerY = 88;
+  const price =
+    viewportValue.priceMax -
+    ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+  const tpLineBand = {
+    objectType: 'order' as const,
+    objectId: 'order-1',
+    actionType: 'tp' as const,
+    price,
+    entryPrice: price - 100,
+    dragPrice: price,
+    partialEnabled: false,
+    positionNotional: 0,
+    positionIsLong: true,
+    color: '#00c878',
+    lineColor: '#00c878',
+    x1: 20,
+    x2: 170,
+    lineDrag: true as const,
+  };
+  const bracketGesture = (bands = [tpLineBand]) => {
+    const beginBracketMove = vi.fn();
+    const commitBracketMove = vi.fn();
+    const onSelectTradeLine = vi.fn();
+    const state = createBracketDragState();
+    const gesture = createNativeBracketDragGesture({
+      beginBracketMove,
+      commitBracketMove,
+      clearNativeBracketDrag: vi.fn(),
+      bracketDragInteractionState: state,
+      frame,
+      onSelectTradeLine,
+      sharedViewport: sharedViewport(viewportValue),
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared(bands),
+      tradeLineRows: shared([]),
+    }) as any;
+    return { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine };
+  };
+  const touch = { x: 60, y: centerY };
+
+  it('claims nothing from a still touch on a TP/SL line band', () => {
+    const { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture();
+    const admitted = mockStateManager();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, admitted);
+    expect(admitted.failed).toBe(false);
+    gesture.handlers.onBegin(touch);
+    expect(state.active.value).toBe(false);
+    gesture.handlers.onEnd({ ...touch, translationX: 0, translationY: 0 }, false);
+    gesture.handlers.onFinalize({}, false);
+    expect(state.touchLineDragKey!.value).toBe('');
+    expect(onSelectTradeLine).not.toHaveBeenCalled();
+    expect(beginBracketMove).not.toHaveBeenCalled();
+    expect(commitBracketMove).not.toHaveBeenCalled();
+  });
+
+  it('drags the TP from its line band once the pan activates', () => {
+    const { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture();
+    gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, mockStateManager());
+    gesture.handlers.onBegin(touch);
+    // RNGH restarts translation where the pan activates, 2 pt in.
+    const activation = { x: touch.x, y: touch.y + 2, translationX: 0, translationY: 0 };
+    gesture.handlers.onStart(activation);
+    expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-1');
+    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-1', 'tp', expect.objectContaining({ sequence: 1 }));
+    expect(state.activeDragStartY.value).toBe(activation.y);
+    gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(commitBracketMove).toHaveBeenCalledWith(
+      'order',
+      'order-1',
+      'tp',
+      expect.any(Number),
+      undefined,
+      expect.objectContaining({ sequence: 1 }),
+    );
+    expect(commitBracketMove.mock.calls[0][3]).toBeLessThan(price);
+  });
+
+  it('drags the band the touch went down on, not the one the pan activates nearer', () => {
+    // Two editable TP lines 6 pt apart: the touch lands nearer A, and the pan activates nearer B.
+    const priceAtY = (y: number) =>
+      viewportValue.priceMax - ((y - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const bandA = { ...tpLineBand, objectId: 'order-a', price: priceAtY(centerY), dragPrice: priceAtY(centerY) };
+    const bandB = { ...tpLineBand, objectId: 'order-b', price: priceAtY(centerY + 6), dragPrice: priceAtY(centerY + 6) };
+    const { gesture, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture([bandA, bandB]);
+    const down = { x: 60, y: centerY + 2.5 };
+    gesture.handlers.onTouchesDown({ changedTouches: [down], allTouches: [down] }, mockStateManager());
+    gesture.handlers.onBegin(down);
+    gesture.handlers.onStart({ x: 60, y: centerY + 4.5, translationX: 0, translationY: 0 });
+    gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-a');
+    expect(onSelectTradeLine).not.toHaveBeenCalledWith('order', 'order-b');
+    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.anything());
+    expect(commitBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.any(Number), undefined, expect.anything());
+  });
+
+  // Review on #1645 (Opus): either gesture may hear the lift first, and the pan's commit clears
+  // `active` in its own onEnd, so the tap cannot read the drag from `active` alone.
+  describe('a lift shared by a band drag and the canvas tap does one thing', () => {
+    const both = () => {
+      const state = createBracketDragState();
+      const commitBracketMove = vi.fn();
+      const onCanvasClick = vi.fn();
+      const bracket = createNativeBracketDragGesture({
+        beginBracketMove: vi.fn(),
+        commitBracketMove,
+        clearNativeBracketDrag: vi.fn(),
+        bracketDragInteractionState: state,
+        frame,
+        sharedViewport: sharedViewport(viewportValue),
+        tradeLabelHeight: 18,
+        tradeLineActionZones: shared([tpLineBand]),
+        tradeLineRows: shared([]),
+      }) as any;
+      const tap = createNativeCanvasTapGesture(
+        canvasTapInput({
+          bracketDragState: state,
+          frame,
+          onCanvasClick,
+          sharedViewport: sharedViewport(viewportValue),
+          tradeLineActionZones: shared([tpLineBand]),
+        }),
+      ) as any;
+      const down = { changedTouches: [touch], allTouches: [touch] };
+      bracket.handlers.onTouchesDown(down, mockStateManager());
+      tap.handlers.onTouchesDown(down, mockStateManager());
+      bracket.handlers.onBegin(touch);
+      bracket.handlers.onStart({ x: touch.x, y: touch.y + 2, translationX: 0, translationY: 0 });
+      return { state, bracket, tap, commitBracketMove, onCanvasClick };
+    };
+    const bracketEnd = (g: ReturnType<typeof both>, translationY: number) => {
+      g.bracket.handlers.onEnd({ translationX: 0, translationY }, true);
+      g.bracket.handlers.onFinalize({}, true);
+    };
+    const tapEnd = (g: ReturnType<typeof both>, travel: number) =>
+      g.tap.handlers.onEnd({ x: touch.x, y: touch.y + travel }, true);
+
+    it.each(['bracketEndFirst', 'tapEndFirst'] as const)('a drag past its commit only commits (%s)', (order) => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 5.5 });
+      if (order === 'bracketEndFirst') {
+        bracketEnd(g, 5.5);
+        tapEnd(g, 7.5);
+      } else {
+        tapEnd(g, 7.5);
+        bracketEnd(g, 5.5);
+      }
+      expect(g.commitBracketMove).toHaveBeenCalledTimes(1);
+      expect(g.onCanvasClick).not.toHaveBeenCalled();
+    });
+
+    it('a wobble the tap hears first is only a tap, even when the up event carries the pan past its commit', () => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 2 });
+      tapEnd(g, 4);
+      bracketEnd(g, 6);
+      expect(g.onCanvasClick).toHaveBeenCalledTimes(1);
+      expect(g.commitBracketMove).not.toHaveBeenCalled();
+    });
+
+    it('a wobble the pan hears first is only a tap', () => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 2 });
+      bracketEnd(g, 2);
+      tapEnd(g, 4);
+      expect(g.commitBracketMove).not.toHaveBeenCalled();
+      expect(g.onCanvasClick).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('still drags the order from its label', () => {
+    const commitOrderMove = vi.fn();
+    const beginOrderMove = vi.fn();
+    const gesture = createNativeOrderDragGesture({
+      commitOrderMove,
+      beginOrderMove,
+      frame,
+      orderDragState: createOrderDragState(),
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 120, x2: 160 }]),
+      sharedViewport: sharedViewport(viewportValue),
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([{ objectType: 'order' as const, objectId: 'order-1', price, x1: 120, x2: 160 }]),
+    }) as any;
+    const onLabel = { x: 140, y: centerY };
+    gesture.handlers.onTouchesDown({ changedTouches: [onLabel], allTouches: [onLabel] }, mockStateManager());
+    gesture.handlers.onStart(onLabel);
+    gesture.handlers.onUpdate({ translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(beginOrderMove).toHaveBeenCalledWith('order-1', expect.objectContaining({ sequence: 1 }));
+    expect(commitOrderMove).toHaveBeenCalledWith('order-1', expect.any(Number), expect.objectContaining({ sequence: 1 }));
+  });
 });

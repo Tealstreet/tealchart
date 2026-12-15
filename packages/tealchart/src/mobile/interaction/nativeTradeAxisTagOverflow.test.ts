@@ -180,7 +180,8 @@ function tapCanvasAt(
   settling = false,
   actionZones: NativeTradeLineActionZone[] = [],
 ) {
-  return resolveNativeCanvasTap(
+  // What the tag does with the tap: the label layer's action, or nothing (a settling layout).
+  const outcome = resolveNativeCanvasTap(
     { x: frame.priceAxisLeft + 10, y },
     {
       bracketDragActive: false,
@@ -188,7 +189,6 @@ function tapCanvasAt(
       controlZones: [],
       crosshairVisible: false,
       crosshairY: 0,
-      drawingTapEnabled: false,
       frame,
       hasContextMenu: false,
       orderDragZones: [],
@@ -201,6 +201,7 @@ function tapCanvasAt(
       tradeLabelLayoutSettling: settling,
     },
   );
+  return outcome.kind === 'label' ? outcome.action : outcome;
 }
 
 describe('two identical-price orders under 31 indicator readouts (Codex P1 at d7330f40)', () => {
