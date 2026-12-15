@@ -950,6 +950,21 @@ export function selectUserDrawingAtPoint(
   return resolveUserDrawingSelectionAtPoint(state, point, spacesByPaneId, options).state;
 }
 
+/**
+ * Whether a select-tool tap at the point belongs to the drawings layer (PLOT_INPUT_LAYERS.md): it
+ * lands on a drawing, or a drawing is selected and the tap dismisses it.
+ */
+export function userDrawingsClaimTapAtPoint(
+  state: UserDrawingState,
+  point: DrawingScreenPoint,
+  spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
+  hitTest?: UserDrawingSelectionInputOptions['hitTest'],
+): boolean {
+  if (state.activeTool !== 'select') return false;
+  if (getUserDrawingSelectionIds(state.selection).length > 0) return true;
+  return hitTestUserDrawings(state.drawings, point, spacesByPaneId, hitTest) !== null;
+}
+
 export function resolveUserDrawingSelectionAtPoint(
   state: UserDrawingState,
   point: DrawingScreenPoint,

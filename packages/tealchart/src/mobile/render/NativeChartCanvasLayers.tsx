@@ -74,6 +74,7 @@ export interface NativeChartCanvasLayersProps {
   plotOpacity: number;
   orderDragState: NativeOrderDragSharedValues;
   plotPrimitiveClip: SharedValue<NativePrimitiveClip>;
+  raisedSeriesClip: SharedValue<NativePrimitiveClip>;
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
@@ -125,6 +126,7 @@ export function NativeChartCanvasLayersImpl({
   plotOpacity,
   orderDragState,
   plotPrimitiveClip,
+  raisedSeriesClip,
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
@@ -298,7 +300,7 @@ export function NativeChartCanvasLayersImpl({
           />
 
           {!tradeLinesInFront && (
-            <Group clip={plotPrimitiveClip}>
+            <Group clip={raisedSeriesClip}>
               <NativeCandleVolumeLayer
                 totalBarCount={indicatorTotalBarCount}
                 barColorPlots={indicatorPlots.filter((plot) => plot.type === 'barcolor')}

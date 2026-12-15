@@ -1,27 +1,29 @@
 # Plot input layers
 
-Every press on the plot, whether a tap, a click, a drag start or a long-press, goes to exactly one
-target. One ordered layer stack decides that target, on web and on native. The stack matches what
+This is the one place that defines input order on the plot. Every tap or click on the plot goes to
+exactly one target, chosen by one ordered layer stack, on web and on native. The stack matches what
 is painted: whatever you see on top takes the input, and nothing below it hears that input.
-`interaction/plotInputLayers.ts` holds the stack and the resolver. Web (`ChartCore`, `EventManager`)
-and native (`nativeCanvasTapResolver`, the tap gesture) call it and dispatch the one target it returns.
+
+The stack and its resolver, `resolvePlotTap(hits, tradeLinesInFront)`, live in
+`src/interaction/plotInputLayers.ts`. Each platform supplies only its own geometry, and dispatches
+the one target the resolver returns.
 
 ## The stack, top first
 
 | Rank | Layer | Tap / click | Drag | Long-press, double-tap | What a claim does |
 |---|---|---|---|---|---|
-| — | **Chrome**: DOM and React Native controls, reserved control zones, the reset button, the crosshair "+" | its own handler | its own handler | its own handler | Resolved before the plot. The plot resolver never sees the press. |
-| 1 | **Armed drawing tool** (any tool except select) | claims | claims | — | Places a point or draws. Trade labels are inert while a tool is armed. |
+| — | **Chrome**: DOM and React Native controls, reserved control zones, the price-axis column, pane dividers, the crosshair "+" | its own handler | its own handler | its own handler | Resolved before the plot. The plot resolver never sees the press. |
+| 1 | **Armed drawing tool** (any tool except select) | claims | claims | — | Places a point or draws. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
 | 2 | **Trade labels and tags** (order, position and TP/SL labels, their controls, axis tags, "+N") | claims | claims (order body, TP/SL chip) | claims (order menu) | If the labels are behind and nothing else is hit, the tap raises them and does nothing else. Otherwise the label acts or selects. |
-| 3 | **Drawings**, select tool only (the selected drawing first, handles before body, then topmost first) | claims | claims | — | Selects, or edits the drawing. |
-| 4 | **Candles** (body-width column from high to low) | claims | — | — | A lone candle raises the candle layer. The tap is consumed. |
-| — | **Line bodies** (order, position and TP/SL dashes) | — | TP/SL band only | — | A line body is never a tap target. Only an editable TP/SL band takes a drag, ranking just below the labels. |
-| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | Crosshair and the host canvas click. If a drawing is selected, the tap only deselects it. |
+| 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
+| 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
+| — | **Line bodies** (order, position and TP/SL dashes) | — | TP/SL band only | — | A line body is never a tap target. Only an editable TP/SL band takes a drag, just below the labels. |
+| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, the reset reveal strip is the canvas's own affordance there: it stops only the crosshair. |
 
-**Layer selection** (`tradeLinesInFront`) moves the candles to rank 1.5, above the labels and the
-drawings. Both platforms already paint raised candles over trade lines and drawings: web through the
-series canvas, which sits above Konva and the main canvas, and native through its raised candle
-layer.
+**Layer selection** (`tradeLinesInFront`) moves the candles above the labels and the drawings. That
+is where both platforms paint raised candles: web on the series canvas, which sits above Konva and
+the main canvas, and native in its raised candle layer. Raised candles paint only where a tap on them
+hits: the main pane, before the price axis (`createNativeRaisedSeriesClip`).
 
 **Overlap rule (#1644).** A tap whose target is a label or a candle changes the layer order only when
 the other of the two is not also under the point. An overlapping tap still goes to the top layer,
@@ -29,35 +31,50 @@ and it never reaches the canvas.
 
 ## Rules
 
-- **One resolver, one target.** `resolvePlotInput(kind, hits, tradeLinesInFront)` walks the stack top
-  down and returns the first layer that is hit and claims that kind of input. Only that target's
-  handler runs. No handler checks another handler's result afterwards, and nothing falls through
+- **One resolver, one target.** Each tap is resolved exactly once, by `resolvePlotTap`. Only that
+  target's handler runs. No handler checks another's result afterwards, and nothing falls through
   after a claim.
-- **The layer order changes in one place only:** the target's rule inside the resolver. Hover, hit
-  tests and selection never re-order layers. (Selection promotes a trade line within the label
-  layer. That is a draw order inside one layer, not a layer change.)
-- **Each platform supplies only its geometry.** Web answers "label here?" from Konva painted pieces
-  (`PriceLineManager.isTradeLayerTargetAtPoint`), native from rows, zones and tags
-  (`isNativeTradeLineTarget` with `purpose: 'tap'`). Candles come from `isPointOnCandle` on both.
-  Drawings come from the shared `hitTestUserDrawings`.
-- **Parity.** `plotInputLayers.parity.test.ts` runs one fixture table through the web entry point
-  (ChartCore with a real EventManager and Konva) and the native one (the real tap gesture), and
-  asserts the same target, layer order, label action and canvas effect for each fixture.
+- **The layer order changes in one place only:** the result of that one resolution. Hover and hit
+  tests never re-order anything. (Selection or hover promoting one trade line is a draw order
+  inside the label layer, not a layer change.)
+- **Web entry points:**
+  - `ChartCore.handleLayerPress` resolves a press that Konva owns on a label, before Konva's own
+    handlers act. The label's handlers then read `labelPressTap.labelActs`.
+  - `EventManager.dispatchPlotTap` sends every other click or tap to `ChartCore.handlePlotTap`.
+  - Only a `canvas` target toggles the touch crosshair.
+- **Native entry points:**
+  - When a label is under the finger, `resolveNativeCanvasTap` resolves the tap on the UI thread.
+    Labels outrank drawings in both orders, so the drawing hit, which is known only on JS, cannot
+    change the result. The label's action also has to retire a live TP/SL drag before the pan's
+    own `onEnd`.
+  - Any other plot tap goes to JS whole (`onPlotTap` in `nativeCanvasTapCallbacks.ts`), where
+    drawings are hit-tested, and is resolved there.
+- **Geometry per platform:**
+  - Labels: web uses Konva painted pieces (`PriceLineManager.isTradeLayerTargetAtPoint`); native
+    uses rows, zones and tags (`isNativeTradeLineTarget` with `purpose: 'tap'`).
+  - Candles: `isPointOnCandle` on both.
+  - Drawings: `userDrawingsClaimTapAtPoint` on both.
+- **Parity:** `src/interaction/plotInputLayers.parity.test.ts` runs one fixture table through both
+  entry points: a label in front and behind, a line body over a candle and over the canvas, a lone
+  candle, both overlaps, a drawing body, a selected drawing's handle, an armed tool, and empty
+  canvas. It spies on the resolver, so each tap must be resolved exactly once, through it. It
+  asserts the same target, layer order, label action, drawing call and canvas effect on both.
 
 ## Why drawings rank between labels and candles
 
-Drawings paint above the candles and below the trade lines on both platforms. Ranking them anywhere
-else would let an invisible layer take a tap. Labels stay above drawings so an order's controls are
-never covered by a trend line drawn across them. When candles are raised, they cover drawings in the
-paint too, so they claim the tap there. An armed tool is a mode rather than a layer: while you are
-drawing, every plot press is part of the drawing.
+Drawings paint above the candles and below the trade lines on both platforms, so ranking them
+anywhere else would let an invisible layer take a tap. Labels stay above drawings so a trend line
+drawn across an order never covers its controls. When candles are raised they cover drawings in the
+paint as well, so they claim the tap there too. An armed tool is a mode rather than a layer: while
+you are drawing, every plot press is part of the drawing.
 
-## Out of scope for this cutover
+## Drags and long-presses
 
-Drags and long-presses already follow the table: candles claim neither, so a covered label still
-drags and opens its menu, and a TP/SL band only drags. Three gaps are known and tracked separately:
+Drags and long-presses follow the same table. Candles claim neither, so a label they cover still
+drags and still opens its menu, and a TP/SL band only drags. Routing drag starts and long-presses
+through the resolver is the stacked follow-up PR. It closes three gaps:
 
-- On native, a drawing edit drag and an order drag can both start on one touch.
+- On native, one touch can start both a drawing-edit drag and an order drag.
 - On web, a press on a non-editable label's body falls through to pan.
 - The reset button's hover zone takes presses meant for the chart beneath it.
 

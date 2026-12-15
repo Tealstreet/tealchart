@@ -221,7 +221,6 @@ function paneMaximizeInput(overrides: Record<string, unknown> = {}) {
     paneMaximizeCrosshairSnapshotVisible: shared(false),
     paneMaximizeCrosshairSnapshotX: shared(0),
     paneMaximizeCrosshairSnapshotY: shared(0),
-    drawingTapEnabled: false,
     frame: multiPaneFrame,
     hasContextMenu: false,
     onTogglePaneMaximize: () => {},
@@ -262,6 +261,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineRows: shared([]),
     tradeLineTapTarget: shared(''),
     tradeLineTapBand: shared(''),
+    drawingsClaimTapAt: () => false,
     bracketDragState: createBracketDragState(),
     ...overrides,
   } as Parameters<typeof createNativeCanvasTapCallbacks>[0];
@@ -2651,12 +2651,10 @@ describe('canvas tap vs pane maximize double tap', () => {
     expect(onPlot.failed).toBe(false);
   });
 
-  it('stays armed in the default drawing-select state', () => {
-    // `drawingSelectionEnabled` is true out of the box, so the resolver answers
-    // `drawingThenCrosshair` for the whole plot. That path can claim a drawing
-    // tap or schedule a delayed crosshair fallback; pane maximize still stays
-    // available and suppresses the fallback if its double tap wins.
-    const gesture = createNativePaneMaximizeTapGesture(paneMaximizeInput({ drawingTapEnabled: true })) as any;
+  it('stays armed wherever no label takes the tap', () => {
+    // With no label under the finger the tap goes to JS as a plot tap, where a drawing or the
+    // canvas takes it; pane maximize stays available and suppresses the crosshair if it wins.
+    const gesture = createNativePaneMaximizeTapGesture(paneMaximizeInput()) as any;
     const manager = mockStateManager();
 
     gesture.handlers.onTouchesDown({ changedTouches: [{ x: 150, y: 100 }], allTouches: [{ x: 150, y: 100 }] }, manager);
@@ -2717,13 +2715,13 @@ describe('canvas tap vs pane maximize double tap', () => {
   });
 
   it('uses the owning hook callbacks instead of capturing a fresh chart in local JS helpers', () => {
-    const callbacks = { toggleCrosshairAt: vi.fn(), offerToDrawings: vi.fn() };
+    const callbacks = { onPlotTap: vi.fn() };
     const plain = createNativeCanvasTapGesture(canvasTapInput({ callbacks })) as any;
     plain.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(callbacks.toggleCrosshairAt).toHaveBeenCalledWith(150, 60);
+    expect(callbacks.onPlotTap).toHaveBeenCalledWith(150, 60, false);
     const drawing = createNativeCanvasTapGesture(canvasTapInput({ callbacks, drawingSelectionEnabled: true })) as any;
     drawing.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(callbacks.offerToDrawings).toHaveBeenCalledWith(150, 60, false);
+    expect(callbacks.onPlotTap).toHaveBeenCalledTimes(2);
   });
 
   it('does not report a tap outside the price pane as a chart click', () => {
@@ -2774,7 +2772,6 @@ describe('canvas tap vs pane maximize double tap', () => {
         paneMaximizeCrosshairSnapshotVisible,
         paneMaximizeCrosshairSnapshotX,
         paneMaximizeCrosshairSnapshotY,
-        drawingTapEnabled: true,
       }),
     ) as any;
 
@@ -2812,7 +2809,6 @@ describe('canvas tap vs pane maximize double tap', () => {
         paneMaximizeCrosshairSnapshotVisible,
         paneMaximizeCrosshairSnapshotX,
         paneMaximizeCrosshairSnapshotY,
-        drawingTapEnabled: true,
       }),
     ) as any;
 
@@ -2851,7 +2847,6 @@ describe('canvas tap vs pane maximize double tap', () => {
         paneMaximizeCrosshairSnapshotVisible,
         paneMaximizeCrosshairSnapshotX,
         paneMaximizeCrosshairSnapshotY,
-        drawingTapEnabled: true,
       }),
     ) as any;
 

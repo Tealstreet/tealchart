@@ -75,7 +75,7 @@ import {
   UnifiedPaneLayout,
   Viewport,
 } from './types';
-import { isPointOnCandle } from './interaction/seriesLayerTap';
+import { isPointOnCandle } from './interaction/plotInputLayers';
 import { countdownTargetMs } from './utils/countdownTarget';
 import { resolveLabelCollisionsWithinBounds } from './utils/labelCollision';
 import {

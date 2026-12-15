@@ -11,6 +11,7 @@
 
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
 import type { Viewport } from '../types';
+import type { PlotTapTarget } from './plotInputLayers';
 
 import { scaleViewportPricesFromAxisDrag } from '../viewport/priceScaleTransform';
 import { clampViewportTimeRange } from '../viewport/timeRangeConstraints';
@@ -54,7 +55,13 @@ export interface EventManagerCallbacks {
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
-  onChartSurfaceClick?: (x: number, y: number) => void;
+  /**
+   * A click or tap on the plot that no element took: the plot input layer engine
+   * (PLOT_INPUT_LAYERS.md) gives it one target. Only a `canvas` target toggles the touch crosshair.
+   */
+  onPlotTap?: (x: number, y: number, source: 'mouse' | 'touch', options?: DrawingInputEventOptions) => PlotTapResult;
+  /** The pointer moved over the plot: hover is the only thing it changes. */
+  onPlotHover?: (x: number, y: number) => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -105,13 +112,6 @@ export interface EventManagerCallbacks {
   getTimeFromX?: (x: number) => number;
   /** Called on double-click/double-tap on a pane */
   onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }) => void;
-  /** Called on chart-surface click/tap when user drawing input wants first refusal */
-  onDrawingInput?: (
-    x: number,
-    y: number,
-    source: 'mouse' | 'touch',
-    options?: DrawingInputEventOptions,
-  ) => DrawingInputResult;
   /** Called before drag starts when drawing mode may need to preserve click input */
   onDrawingDragPending?: (
     x: number,
@@ -131,9 +131,10 @@ export interface EventManagerCallbacks {
   onCrosshairRender?: () => void;
 }
 
-export interface DrawingInputHandledResult {
-  handled: boolean;
-  allowPaneDoubleClick?: boolean;
+export interface PlotTapResult {
+  target: PlotTapTarget;
+  /** Whether this click counts toward a pane double-click. */
+  allowPaneDoubleClick: boolean;
 }
 
 export interface DrawingInputEventOptions {
@@ -147,15 +148,6 @@ export interface DrawingDragEventOptions {
   pressure?: number;
 }
 
-export type DrawingInputResult = boolean | DrawingInputHandledResult;
-
-function isDrawingInputHandled(result: DrawingInputResult | undefined): boolean {
-  return typeof result === 'boolean' ? result : result?.handled === true;
-}
-
-function allowsPaneDoubleClick(result: DrawingInputResult | undefined): boolean {
-  return typeof result === 'boolean' ? false : result?.allowPaneDoubleClick === true;
-}
 
 function normalizeDrawingPressure(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
@@ -866,6 +858,7 @@ export class EventManager {
 
     this.state.hoveredX = x;
     this.state.hoveredY = y;
+    if (!this.state.isDragging) this.callbacks.onPlotHover?.(x, y);
 
     const dims = this.callbacks.getDimensions();
     const crosshairHitState = this.resolveCrosshairHitState(x, y, dims);
@@ -1026,7 +1019,7 @@ export class EventManager {
     }
 
     if (wasClick && !wasDrawingDrag) {
-      this.callbacks.onDrawingInput?.(pointerX, pointerY, 'mouse', {
+      this.dispatchPlotTap(pointerX, pointerY, 'mouse', {
         additiveSelection: e.shiftKey || e.metaKey || e.ctrlKey,
         constrainedPlacement: e.shiftKey,
       });
@@ -1111,19 +1104,17 @@ export class EventManager {
         invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, mouseX, mouseY, 'mouse', drawingDragOptions);
       }
     }
-    const drawingInputResult =
+    const plotTap =
       wasClick && !wasDrawingDrag && e.button === 0
-        ? this.callbacks.onDrawingInput?.(mouseX, mouseY, 'mouse', {
+        ? this.dispatchPlotTap(mouseX, mouseY, 'mouse', {
             additiveSelection: e.shiftKey || e.metaKey || e.ctrlKey,
             constrainedPlacement: e.shiftKey,
           })
-        : false;
-    const handledDrawingInput = isDrawingInputHandled(drawingInputResult);
-    const clickHitState = wasClick ? this.resolveCrosshairHitState(mouseX, mouseY, undefined, 'tap') : null;
+        : null;
 
     if (
       wasClick &&
-      !handledDrawingInput &&
+      (plotTap?.allowPaneDoubleClick ?? true) &&
       e.button === 0 &&
       this.callbacks.onPaneDoubleClick &&
       this.callbacks.getPaneAtY
@@ -1144,10 +1135,6 @@ export class EventManager {
     } else if (!wasClick) {
       this._lastClickTime = 0;
       this._lastClickPaneId = null;
-    }
-
-    if (wasClick && !handledDrawingInput && e.button === 0 && clickHitState && clickHitState.shouldShowCrosshair) {
-      this.callbacks.onChartSurfaceClick?.(mouseX, mouseY);
     }
 
     if (this.state.isDragging) {
@@ -1780,11 +1767,27 @@ export class EventManager {
     this.scheduleRender();
   }
 
-  private handleTap(x: number, y: number): void {
-    const drawingInputResult = this.callbacks.onDrawingInput?.(x, y, 'touch');
-    const handledDrawingInput = isDrawingInputHandled(drawingInputResult);
+  /**
+   * Hands a click or tap on the plot to the layer engine. Chrome (the price axis, a pane divider,
+   * the crosshair's "+") is resolved first and never reaches it: null. The top bar is a DOM
+   * element and takes its own events, so the band under it is plot here (TEAL-417).
+   */
+  private dispatchPlotTap(
+    x: number,
+    y: number,
+    source: 'mouse' | 'touch',
+    options?: DrawingInputEventOptions,
+  ): PlotTapResult | null {
+    const hit = this.resolveCrosshairHitState(x, y, undefined, 'tap');
+    if (hit.isOverPriceAxis || hit.isOverPaneDivider || this.callbacks.isOverCrosshairChrome?.(x, y)) {
+      return null;
+    }
+    return this.callbacks.onPlotTap?.(x, y, source, options) ?? null;
+  }
 
-    if (handledDrawingInput && !allowsPaneDoubleClick(drawingInputResult)) {
+  private handleTap(x: number, y: number): void {
+    const plotTap = this.dispatchPlotTap(x, y, 'touch');
+    if (plotTap && !plotTap.allowPaneDoubleClick) {
       this.scheduleRender();
       return;
     }
@@ -1807,34 +1810,24 @@ export class EventManager {
       }
     }
 
-    if (handledDrawingInput) {
+    // A label, drawing or candle that took the tap keeps it: the crosshair is the canvas's.
+    if (plotTap && plotTap.target !== 'canvas') {
       this.scheduleRender();
       return;
     }
 
-    const dims = this.callbacks.getDimensions();
-    const tapHitState = this.resolveCrosshairHitState(x, y, dims, 'tap');
-
-    if (tapHitState.shouldShowCrosshair) this.callbacks.onChartSurfaceClick?.(x, y);
-
-    // Bottom zone tap - toggle reset button (handled by UI)
-    if (y > dims.height - 150) {
-      // This would toggle reset button visibility
-      // Could emit an event for this
+    // The canvas's tap: toggle the locked crosshair.
+    if (this.touchCrosshairLocked) {
+      this.touchCrosshairLocked = false;
+      this.crosshair.visible = false;
     } else {
-      // Crosshair zone - toggle locked state
-      if (this.touchCrosshairLocked) {
-        this.touchCrosshairLocked = false;
-        this.crosshair.visible = false;
-      } else {
-        const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
-        this.touchCrosshairLocked = true;
-        this.crosshair.visible = true;
-        this.crosshair.x = point.x;
-        this.crosshair.y = point.y;
-        this.touchCrosshairPosition = { x, y };
-        this.callbacks.onCrossHairMoved?.(point.x, point.y);
-      }
+      const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
+      this.touchCrosshairLocked = true;
+      this.crosshair.visible = true;
+      this.crosshair.x = point.x;
+      this.crosshair.y = point.y;
+      this.touchCrosshairPosition = { x, y };
+      this.callbacks.onCrossHairMoved?.(point.x, point.y);
     }
 
     this.scheduleRender();

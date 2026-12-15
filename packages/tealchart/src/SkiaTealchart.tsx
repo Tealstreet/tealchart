@@ -100,6 +100,7 @@ import {
   resolveUserDrawingObjectTreeModel,
   resolveUserDrawingRenderEntriesFromSlices,
   resolveUserDrawingSelectionActionAnchorFromDrawings,
+  userDrawingsClaimTapAtPoint,
 } from './drawings';
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
@@ -139,7 +140,10 @@ import { NativeStableGestureDetector } from './mobile/interaction/NativeStableGe
 import { useNativeSkiaInteractionRuntime } from './mobile/interaction/useNativeSkiaInteractionRuntime';
 import { useNativeSkiaSharedValueBridge } from './mobile/interaction/useNativeSkiaSharedValueBridge';
 import { useNativeTopBarActionRuntime } from './mobile/interaction/useNativeTopBarActionRuntime';
-import { useNativeUserDrawingRuntime } from './mobile/interaction/useNativeUserDrawingRuntime';
+import {
+  NATIVE_USER_DRAWING_SELECTION_HIT_TEST,
+  useNativeUserDrawingRuntime,
+} from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
 import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
@@ -1865,7 +1869,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     ],
   );
   const handleNativeUserDrawingSelectionTap = useCallback(
-    (x: number, y: number, claimTap: () => void) => {
+    (x: number, y: number) => {
       if (!frame || !nativeUserDrawingCoordinateSpaces || !nativeDrawingSelectionEnabled) return;
       const selectionPoint = resolveNativeUserDrawingSelectionPoint({
         bars: nativeRenderBars,
@@ -1876,8 +1880,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         y,
       });
       if (!selectionPoint) return;
-      const result = selectNativeUserDrawingAtPoint(selectionPoint.point, selectionPoint.spacesByPaneId);
-      if (result.hit || result.changed) claimTap();
+      selectNativeUserDrawingAtPoint(selectionPoint.point, selectionPoint.spacesByPaneId);
     },
     [
       frame,
@@ -1886,6 +1889,36 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeRenderViewport,
       nativeUserDrawingCoordinateSpaces,
       selectNativeUserDrawingAtPoint,
+    ],
+  );
+  const nativeDrawingsClaimTapAt = useCallback(
+    (x: number, y: number) => {
+      if (!frame || !nativeUserDrawingCoordinateSpaces || !nativeDrawingSelectionEnabled) return false;
+      const selectionPoint = resolveNativeUserDrawingSelectionPoint({
+        bars: nativeRenderBars,
+        frame,
+        spacesByPaneId: nativeUserDrawingCoordinateSpaces,
+        viewport: nativeRenderViewport,
+        x,
+        y,
+      });
+      return (
+        !!selectionPoint &&
+        userDrawingsClaimTapAtPoint(
+          nativeUserDrawingState,
+          selectionPoint.point,
+          selectionPoint.spacesByPaneId,
+          NATIVE_USER_DRAWING_SELECTION_HIT_TEST,
+        )
+      );
+    },
+    [
+      frame,
+      nativeDrawingSelectionEnabled,
+      nativeRenderBars,
+      nativeRenderViewport,
+      nativeUserDrawingCoordinateSpaces,
+      nativeUserDrawingState,
     ],
   );
   const resolveNativeUserDrawingEditDragPoint = useCallback(
@@ -2037,6 +2070,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     nativeMutedTextColor,
     nativePriceLines,
     plotPrimitiveClip,
+    raisedSeriesClip,
     priceAxisTagSources,
     smallFont,
     textColor,
@@ -2652,6 +2686,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onDrawingEditDragEnd: endNativeUserDrawingEditDrag,
     onDrawingEditDragMove: handleNativeUserDrawingEditDragMove,
     onDrawingSelectionTap: handleNativeUserDrawingSelectionTap,
+    drawingsClaimTapAt: nativeDrawingsClaimTapAt,
     onLeftToolRailToggleTap: toggleLeftToolRailCollapsed,
     onCanvasClick: handleNativeCanvasClick,
     onContextMenuTap: handleNativeContextMenuTap,
@@ -2858,6 +2893,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               plotOpacity={nativeCanvasLoading ? LOADING_OPACITY : 1}
               orderDragState={orderDragState}
               plotPrimitiveClip={plotPrimitiveClip}
+              raisedSeriesClip={raisedSeriesClip}
               pricePrecision={nativePricePrecision}
               nowMs={nativeCountdownNowMs}
               resolvedPriceAxisTags={resolvedPriceAxisTags}

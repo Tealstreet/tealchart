@@ -2435,37 +2435,27 @@ optional chaining.
 Both setters go through `notifyChange`; neither field is in `DIRECT_LINE_KEYS`, because both move
 geometry.
 
-## Series and trade-line layer selection (TEAL-531)
+## Plot input layers: one stack, web and native (TEAL-531, TEAL-667)
 
-Trade lines start above the series. Sam's four rules decide every plot tap, in
-`interaction/seriesLayerTap.ts`, shared by web clicks and native taps: empty canvas
-changes nothing; a candle alone raises candles; an order/position label or axis tag
-alone raises trades; where a trade label overlaps a candle the order stays and the one
-on top takes the tap (candles on top: the label neither acts nor selects). A candle is its body-width column from high to low (`isPointOnCandle`),
-never the whole plot: web asks `TealchartRenderer.isCandleAtPoint`, native
-`isNativeCandleAt` over the drawn bars and live tail, published to the tap gesture
-as a shared value. Layer selection lasts across ticks and viewport repaints. The first tap raising trades consumes
-the tap without submitting cancel, close, reverse or bracket actions. The next
-label press uses the existing actions.
+**`PLOT_INPUT_LAYERS.md` is the one place plot input order is defined.** Read it before changing any
+tap, click, hit test or layer rule. It replaces the per-case rules of #1639, #1644 and #1645: a
+tap is resolved once, top down, by `resolvePlotTap` in `interaction/plotInputLayers.ts`, and only
+the resolved target's handler runs. The stack, top first, is: an armed drawing tool, then trade
+labels and tags, then drawings, then candles, then the canvas. Line bodies claim no taps. Raised
+candles (`tradeLinesInFront` false) sit above the labels and drawings. Each platform supplies only
+its geometry; `plotInputLayers.parity.test.ts` runs one fixture table through both entry points.
 
-**A tap on a trade line's body is a canvas tap (TEAL-667).** #1639 counted the bare
-dashes as a trade target, so a tap there raised trades and the canvas never heard it.
-The line body only starts drags; a tap on it selects nothing, changes no layer order and
-reaches the canvas, exactly as if the line were not drawn. Orders still drag from their
-label only, so a pan that starts near a line never amends. The opt-in TP/SL line band
-(`setBracketsEditable(true)`) is the one draggable body, and it splits the two hits:
-native lookups take `purpose: 'tap'`, which skips `lineDrag` zones, and its drag records
-the band at touch-down (`touchLineDragKey`) but claims it only when the pan activates,
-by that identity: the pan restarts its translation there, so the activation point cannot
-be walked back, and re-hit-testing it can land on a neighbouring line. Either gesture
-may hear the lift first, and the pan's commit clears `active` in its own `onEnd`, so the
-tap records the band it went down on (`tradeLineTapBand`) and reads that band's drag
-state: past its commit distance, or committed and still previewing, the lift is the
-drag's; short of it, the tap retires the drag and acts alone. Web marks the band
-`tealchartDragOnly`, so `EventManager` blocks a pan from it but runs a release within
-5 px (the band's commit distance) as a surface click, and Konva starts its drag only past
-`BRACKET_LINE_DRAG_DISTANCE`.
-Web paints a foreground series canvas; native moves candle paint above the trade
-layer. Both omit the original candle paint while raised, keep volume below, and
-clip raised candles before the price axis. Native deferred drawing selection
-must decline before a candle tap can change the trade/series order.
+Paint follows the same order. Web paints raised candles on a foreground series canvas; native moves
+candle paint above the trade layer (`createNativeRaisedSeriesClip`, bounded at the plot like the
+candle hit test). Both omit the original candle paint while raised, and keep volume below.
+
+The editable TP/SL band is the one draggable line body:
+
+- **Native:** its drag records the band at touch-down (`touchLineDragKey`) and claims it by that
+  identity when the pan activates. The pan restarts its translation there, so re-hit-testing the
+  activation point could land on a neighbouring line.
+- **Native, shared lift:** the canvas tap records the band it went down on (`tradeLineTapBand`).
+  Past the band's commit distance, or committed and still previewing, the lift belongs to the drag.
+  Short of it, the tap retires the drag and acts alone.
+- **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it but runs a release
+  within 5 px as a plot tap, and Konva starts the band's drag only past `BRACKET_LINE_DRAG_DISTANCE`.

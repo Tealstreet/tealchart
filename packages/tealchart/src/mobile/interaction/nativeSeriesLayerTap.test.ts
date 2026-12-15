@@ -134,6 +134,7 @@ function chart(
     onClearTradeLineSelection: () => {},
     onDrawingPlacementTap: () => {},
     onDrawingSelectionTap: () => {},
+    drawingsClaimTapAt: () => false,
     onSelectTradeLine,
     onTradeLayerTap,
     orderDragZones: shared([]),
@@ -210,11 +211,11 @@ describe('native plot tap layering', () => {
     expect(onCanvasClick).toHaveBeenCalledTimes(1);
   });
 
-  it('rule 2: a tap on a candle alone raises candles', () => {
+  it('rule 2: a tap on a candle alone raises candles, and the candle consumes it', () => {
     const { tap, onTradeLayerTap, onCanvasClick } = chart(true, [CANDLE_ALONE]);
     tap({ x: 60, y: 63 });
     expect(onTradeLayerTap).toHaveBeenCalledWith(false);
-    expect(onCanvasClick).toHaveBeenCalledTimes(1);
+    expect(onCanvasClick).not.toHaveBeenCalled();
   });
 
   it('rule 3: a tap on a label alone raises labels and is consumed, then the label acts', () => {
@@ -242,7 +243,7 @@ describe('native plot tap layering', () => {
     tap(ON_LABEL);
     expect(onTradeLayerTap).not.toHaveBeenCalled();
     expect(commitTradeLineAction).not.toHaveBeenCalled();
-    expect(onCanvasClick).toHaveBeenCalledTimes(1);
+    expect(onCanvasClick).not.toHaveBeenCalled();
   });
 });
 
@@ -290,7 +291,7 @@ describe('a tap on a bare trade line is a canvas tap', () => {
     tap({ x: 60, y: 63 });
     expect(onTradeLayerTap).toHaveBeenCalledWith(false);
     expect(onSelectTradeLine).not.toHaveBeenCalled();
-    expect(onCanvasClick).toHaveBeenCalledTimes(1);
+    expect(onCanvasClick).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

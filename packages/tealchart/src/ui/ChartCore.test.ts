@@ -515,10 +515,10 @@ describe('ChartCore viewport management', () => {
     } satisfies UserDrawingState);
 
     const testCore = core as unknown as {
-      handleUserDrawingInput(
+      handlePlotTap(
         x: number,
         y: number,
-        source?: 'mouse' | 'touch',
+        source: 'mouse' | 'touch',
         options?: { additiveSelection?: boolean },
       ): unknown;
       handleUserDrawingDragPending(x: number, y: number): boolean;
@@ -527,38 +527,44 @@ describe('ChartCore viewport management', () => {
       handleUserDrawingDragEnd(): void;
     };
 
-    expect(testCore.handleUserDrawingInput(100, 100)).toBe(false);
+    // No drawing under the point and none selected: the tap is the canvas's, not the drawings'.
+    expect(testCore.handlePlotTap(100, 100, 'mouse')).toEqual({ target: 'canvas', allowPaneDoubleClick: true });
+    expect(onUserDrawingSelection).not.toHaveBeenCalled();
+    // A selection makes the drawings layer claim the tap, which dismisses or replaces it.
+    core.setUserDrawingState({
+      version: 1,
+      activeTool: 'select',
+      selection: { drawingId: 'drawing-1' },
+      draft: null,
+      textEdit: null,
+      drawings: [],
+    } satisfies UserDrawingState);
+    expect(testCore.handlePlotTap(100, 100, 'mouse')).toEqual({ target: 'drawing', allowPaneDoubleClick: true });
     expect(onUserDrawingSelection).toHaveBeenCalledTimes(1);
     expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
       additive: undefined,
       toggleSelected: false,
     });
-    expect(testCore.handleUserDrawingInput(100, 100, 'mouse', { additiveSelection: true })).toBe(false);
+    expect(testCore.handlePlotTap(100, 100, 'mouse', { additiveSelection: true })).toEqual({
+      target: 'drawing',
+      allowPaneDoubleClick: true,
+    });
     expect(onUserDrawingSelection).toHaveBeenCalledTimes(2);
     expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
       additive: true,
       toggleSelected: false,
     });
-    expect(testCore.handleUserDrawingInput(100, 100, 'touch')).toEqual({
-      handled: true,
-      allowPaneDoubleClick: true,
-    });
+    expect(testCore.handlePlotTap(100, 100, 'touch')).toEqual({ target: 'drawing', allowPaneDoubleClick: true });
     expect(onUserDrawingSelection).toHaveBeenCalledTimes(3);
-    onUserDrawingSelection.mockReturnValueOnce({
-      state: { ...selectionResult.state, selection: null },
-      hit: false,
-      changed: true,
+    expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
+      additive: undefined,
+      toggleSelected: true,
     });
-    expect(testCore.handleUserDrawingInput(100, 100, 'touch')).toEqual({
-      handled: true,
-      allowPaneDoubleClick: true,
-    });
-    expect(onUserDrawingSelection).toHaveBeenCalledTimes(4);
     // Drawings span the full width (under the price axis), so only clicks past the right
     // edge (>= width) or in the time axis are out of bounds.
-    expect(testCore.handleUserDrawingInput(810, 100)).toBe(false);
-    expect(testCore.handleUserDrawingInput(100, 590)).toBe(false);
-    expect(onUserDrawingSelection).toHaveBeenCalledTimes(4);
+    expect(testCore.handlePlotTap(810, 100, 'mouse')).toEqual({ target: 'canvas', allowPaneDoubleClick: true });
+    expect(testCore.handlePlotTap(100, 590, 'mouse')).toEqual({ target: 'canvas', allowPaneDoubleClick: true });
+    expect(onUserDrawingSelection).toHaveBeenCalledTimes(3);
     expect(testCore.handleUserDrawingDragStart(100, 100)).toBe(true);
     expect(onUserDrawingEditStart).toHaveBeenCalledTimes(1);
     expect(testCore.handleUserDrawingDragStart(810, 100)).toBe(false);
@@ -784,10 +790,10 @@ describe('ChartCore viewport management', () => {
       core.setViewport({ startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 });
 
       const testCore = core as unknown as {
-        handleUserDrawingInput(
+        handlePlotTap(
           x: number,
           y: number,
-          source?: 'mouse' | 'touch',
+          source: 'mouse' | 'touch',
           options?: { constrainedPlacement?: boolean },
         ): unknown;
         resolveUserDrawingInputPoint(x: number, y: number): UserDrawingInputPoint | null;
@@ -803,7 +809,7 @@ describe('ChartCore viewport management', () => {
         drawings: [],
       } satisfies UserDrawingState);
 
-      testCore.handleUserDrawingInput(160, 120, 'mouse', { constrainedPlacement: true });
+      testCore.handlePlotTap(160, 120, 'mouse', { constrainedPlacement: true });
 
       const expectedConstrainedEnd = testCore.resolveUserDrawingInputPoint(160, 160)!;
       expect(onUserDrawingInput).toHaveBeenCalledWith(
@@ -849,10 +855,10 @@ describe('ChartCore viewport management', () => {
     } satisfies UserDrawingState);
 
     const testCore = core as unknown as {
-      handleUserDrawingInput(x: number, y: number): unknown;
+      handlePlotTap(x: number, y: number, source: 'mouse' | 'touch'): unknown;
     };
 
-    expect(testCore.handleUserDrawingInput(48, 18)).toBe(true);
+    expect(testCore.handlePlotTap(48, 18, 'mouse')).toMatchObject({ target: 'drawingTool' });
     expect(onUserDrawingInput).toHaveBeenCalledWith(
       expect.objectContaining({
         paneId: 'main',
@@ -887,14 +893,14 @@ describe('ChartCore viewport management', () => {
       } satisfies UserDrawingState);
 
       const testCore = core as unknown as {
-        handleUserDrawingInput(x: number, y: number): unknown;
+        handlePlotTap(x: number, y: number, source: 'mouse' | 'touch'): unknown;
         resolveUserDrawingInputPoint(x: number, y: number): UserDrawingInputPoint | null;
       };
 
       const firstAnchor = testCore.resolveUserDrawingInputPoint(48, 18)?.anchor;
       const secondAnchor = testCore.resolveUserDrawingInputPoint(72, 40)?.anchor;
-      expect(testCore.handleUserDrawingInput(48, 18)).toBe(true);
-      expect(testCore.handleUserDrawingInput(72, 40)).toBe(true);
+      expect(testCore.handlePlotTap(48, 18, 'mouse')).toMatchObject({ target: 'drawingTool' });
+      expect(testCore.handlePlotTap(72, 40, 'mouse')).toMatchObject({ target: 'drawingTool' });
       expect(onUserDrawingInput).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({ paneId: 'main', anchor: firstAnchor }),
@@ -930,12 +936,12 @@ describe('ChartCore viewport management', () => {
     } satisfies UserDrawingState);
 
     const testCore = core as unknown as {
-      handleUserDrawingInput(x: number, y: number): unknown;
+      handlePlotTap(x: number, y: number, source: 'mouse' | 'touch'): unknown;
     };
 
-    expect(testCore.handleUserDrawingInput(20, 20)).toBe(true);
-    expect(testCore.handleUserDrawingInput(48, 18)).toBe(true);
-    expect(testCore.handleUserDrawingInput(70, 60)).toBe(true);
+    expect(testCore.handlePlotTap(20, 20, 'mouse')).toMatchObject({ target: 'drawingTool' });
+    expect(testCore.handlePlotTap(48, 18, 'mouse')).toMatchObject({ target: 'drawingTool' });
+    expect(testCore.handlePlotTap(70, 60, 'mouse')).toMatchObject({ target: 'drawingTool' });
     expect(onUserDrawingInput).toHaveBeenCalledTimes(3);
     expect(onUserDrawingInput).toHaveBeenCalledWith(expect.objectContaining({ paneId: 'main' }));
 
@@ -954,10 +960,10 @@ describe('ChartCore viewport management', () => {
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 });
 
     const testCore = core as unknown as {
-      handleUserDrawingInput(
+      handlePlotTap(
         x: number,
         y: number,
-        source?: 'mouse' | 'touch',
+        source: 'mouse' | 'touch',
         options?: { constrainedPlacement?: boolean },
       ): unknown;
       resolveUserDrawingInputPoint(x: number, y: number): UserDrawingInputPoint | null;
@@ -979,7 +985,7 @@ describe('ChartCore viewport management', () => {
       drawings: [],
     } satisfies UserDrawingState);
 
-    testCore.handleUserDrawingInput(160, 120, 'mouse', { constrainedPlacement: true });
+    testCore.handlePlotTap(160, 120, 'mouse', { constrainedPlacement: true });
 
     const expectedConstrainedEnd = testCore.resolveUserDrawingInputPoint(160, 100);
     expect(onUserDrawingInput).toHaveBeenCalledWith(
