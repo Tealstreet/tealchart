@@ -1,17 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
-import { NATIVE_TAP_MAX_DISTANCE } from './nativeGestureThresholds';
 import {
   NATIVE_RESET_VIEW_BUTTON_SIZE,
   NATIVE_RESET_VIEW_HIT_SIZE,
   NATIVE_RESET_VIEW_REVEAL_TOP_BUFFER,
   isNativeResetViewButtonTap,
   isNativeResetViewRevealTap,
-  isNativeResetViewTapWithinTolerance,
   resolveNativeResetViewButtonLayout,
   resolveNativeResetViewRevealTopY,
-  resolveNativeResetViewTapTarget,
 } from './nativeResetViewButton';
 
 const frame = createNativeChartFrameFromPanes({
@@ -51,65 +48,5 @@ describe('native reset view button', () => {
     expect(isNativeResetViewButtonTap(layout, layout.centerX, layout.centerY)).toBe(true);
     expect(isNativeResetViewButtonTap(layout, layout.centerX + layout.hitRadius, layout.centerY)).toBe(true);
     expect(isNativeResetViewButtonTap(layout, layout.centerX + layout.hitRadius + 0.1, layout.centerY)).toBe(false);
-  });
-
-  it('resolves passive tap targets without using chart gestures', () => {
-    const layout = resolveNativeResetViewButtonLayout(frame);
-
-    expect(
-      resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: true,
-        x: layout.centerX,
-        y: layout.centerY,
-        isTradeLineTarget: false,
-      }),
-    ).toBe('button');
-
-    expect(
-      resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: false,
-        x: layout.centerX,
-        y: 420,
-        isTradeLineTarget: false,
-      }),
-    ).toBe('reveal');
-
-    expect(
-      resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: false,
-        x: layout.centerX,
-        y: 420,
-        isTradeLineTarget: true,
-      }),
-    ).toBeNull();
-
-    expect(
-      resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: false,
-        x: layout.centerX,
-        y: 420,
-        isControlTarget: true,
-        isTradeLineTarget: false,
-      }),
-    ).toBeNull();
-
-    expect(
-      resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: false,
-        x: layout.centerX + layout.hitRadius + 1,
-        y: 420,
-        isTradeLineTarget: false,
-      }),
-    ).toBeNull();
-  });
-
-  it('cancels passive reset taps once movement exceeds tolerance', () => {
-    expect(isNativeResetViewTapWithinTolerance(80, 360, 84, 364, NATIVE_TAP_MAX_DISTANCE)).toBe(true);
-    expect(isNativeResetViewTapWithinTolerance(80, 360, 80, 369, NATIVE_TAP_MAX_DISTANCE)).toBe(false);
   });
 });

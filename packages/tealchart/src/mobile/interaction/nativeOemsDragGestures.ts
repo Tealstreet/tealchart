@@ -338,6 +338,9 @@ export function createNativeBracketDragGesture({
       resolveNativePartialBracketScaleStep(frame, x),
     );
     if (hasNativeBracketTouchState(bracketDragInteractionState)) {
+      if (bracketDragInteractionState.activeTouchSequence) {
+        bracketDragInteractionState.activeTouchSequence.value = bracketDragInteractionState.touchSequence.value;
+      }
       runOnJS(beginBracketMove)(zone.objectType, zone.objectId, zone.actionType as NativeTradeLineBracketType, {
         sequence: bracketDragInteractionState.touchSequence.value,
         startedAt: bracketDragInteractionState.touchStartedAt.value,

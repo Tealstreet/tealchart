@@ -2456,7 +2456,14 @@ The editable TP/SL band is the one draggable line body:
   activation point could land on a neighbouring line.
 - **Native, shared lift:** the canvas tap records the band it went down on (`tradeLineTapBand`).
   Past the band's commit distance, or committed and still previewing, the lift belongs to the drag.
-  Short of it, the tap retires the drag and acts alone.
+  Short of it, the tap retires the drag and acts alone. The drag records the touch sequence it began
+  under (`activeTouchSequence`), so a preview left by an earlier touch never takes a new tap's lift.
 - **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it and runs its release
   as a plot tap only if the press never travelled `BRACKET_LINE_DRAG_DISTANCE` (3 px), where Konva
   starts the band's drag.
+
+Drag starts go through `resolvePlotDragStart` (TEAL-690): drawing tool, labels, the TP/SL band,
+drawings, else pan. A native drawing-edit drag yields to a label or band under it, a web press on a
+label Konva does not drag holds the press instead of panning, and DOM chrome over the plot carries
+`CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
+geometry, never by an element over the plot.

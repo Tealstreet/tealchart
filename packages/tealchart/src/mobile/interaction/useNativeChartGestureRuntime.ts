@@ -123,6 +123,7 @@ export interface NativeChartGestureRuntimeInput {
   onPriceAxisResetTap: () => void;
   onTogglePaneMaximize?: (paneId: string) => void;
   onResetViewTap: Parameters<typeof createNativeResetViewTapGesture>[0]['onResetViewTap'];
+  onResetViewReveal: Parameters<typeof createNativeCanvasTapGesture>[0]['onResetViewReveal'];
   panActive: SharedValue<boolean>;
   pinchActive: SharedValue<boolean>;
   pricePrecision: number;
@@ -216,6 +217,7 @@ export function useNativeChartGestureRuntime({
   onPriceAxisResetTap,
   onTogglePaneMaximize = () => undefined,
   onResetViewTap,
+  onResetViewReveal,
   panActive,
   pinchActive,
   pricePrecision,
@@ -261,6 +263,7 @@ export function useNativeChartGestureRuntime({
   const stableOnClearTradeLineSelection = useNativeCallback(onClearTradeLineSelection);
   const stableOnTradeAxisTagOverflowTap = useNativeCallback(onTradeAxisTagOverflowTap);
   const stableOnCanvasClick = useNativeCallback(onCanvasClick);
+  const stableOnResetViewReveal = useNativeCallback(onResetViewReveal);
   const stableOnContextMenuTap = useNativeCallback(onContextMenuTap);
   const stableOnOverlayAction = useNativeCallback(onOverlayAction);
   const stableOnSelectedDrawingAction = useNativeCallback(onSelectedDrawingAction);
@@ -268,11 +271,8 @@ export function useNativeChartGestureRuntime({
   const stableOnPriceAxisResetTap = useNativeCallback(onPriceAxisResetTap);
   const stableOnTogglePaneMaximize = useNativeCallback(onTogglePaneMaximize);
   const stableOnResetViewTap = useNativeCallback(onResetViewTap);
-  const resetTapStartX = useSharedValue(0);
-  const resetTapStartY = useSharedValue(0);
   const resetTapStartedOnButton = useSharedValue(false);
   const resetTapBlockedByContextMenuButton = useSharedValue(false);
-  const resetTapMaxTravel = useSharedValue(0);
   const drawingCrosshairFallbackSuppressedUntilMs = useSharedValue(0);
   const tradeLineTapTarget = useSharedValue('');
   const tradeLineTapBand = useSharedValue('');
@@ -284,12 +284,9 @@ export function useNativeChartGestureRuntime({
   const resetTapGestureState = useMemo(
     () => ({
       blockedByContextMenuButton: resetTapBlockedByContextMenuButton,
-      maxTravel: resetTapMaxTravel,
-      startX: resetTapStartX,
-      startY: resetTapStartY,
       startedOnButton: resetTapStartedOnButton,
     }),
-    [resetTapBlockedByContextMenuButton, resetTapMaxTravel, resetTapStartX, resetTapStartY, resetTapStartedOnButton],
+    [resetTapBlockedByContextMenuButton, resetTapStartedOnButton],
   );
   const dataFrame = hasDataViewport ? frame : null;
   const chartInteractionFrame = drawingInputEnabled ? null : dataFrame;
@@ -413,6 +410,7 @@ export function useNativeChartGestureRuntime({
       hasContextMenu,
       barSlotGrid,
       onCanvasClick: stableOnCanvasClick,
+      onResetViewReveal: stableOnResetViewReveal,
       onContextMenuTap: stableOnContextMenuTap,
       onDrawingPlacementTap: stableOnDrawingTap,
       onDrawingSelectionTap: stableOnDrawingSelectionTap,
@@ -451,6 +449,7 @@ export function useNativeChartGestureRuntime({
     candleHitBars,
     liveTail,
     stableOnCanvasClick,
+    stableOnResetViewReveal,
     stableOnContextMenuTap,
     stableOnDrawingSelectionTap,
     stableDrawingsClaimTapAt,
@@ -763,6 +762,12 @@ export function useNativeChartGestureRuntime({
       onBeginDrag: stableOnDrawingEditDragBegin,
       onEndDrag: stableOnDrawingEditDragEnd,
       onMoveDrag: stableOnDrawingEditDragMove,
+      orderDragZones,
+      sharedViewport,
+      tradeLabelHeight,
+      tradeLabelLayout,
+      tradeLineActionZones,
+      tradeLineRows,
     });
   }, [
     controlZones,
@@ -771,6 +776,12 @@ export function useNativeChartGestureRuntime({
     drawingEditDragActive,
     drawingEditDragZonesShared,
     drawingSelectionEnabled,
+    orderDragZones,
+    sharedViewport,
+    tradeLabelHeight,
+    tradeLabelLayout,
+    tradeLineActionZones,
+    tradeLineRows,
     stableOnDrawingEditDragBegin,
     stableOnDrawingEditDragEnd,
     stableOnDrawingEditDragMove,

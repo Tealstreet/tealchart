@@ -56,6 +56,7 @@ import {
   userDrawingsClaimTapAtPoint,
 } from '../drawings';
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
+import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import { EventManager } from '../interaction/EventManager';
 import { getOemsOrderObjectId, getOemsPositionObjectId } from '../interaction/oemsLineState';
 import {
@@ -66,7 +67,7 @@ import {
 } from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
-import { resolvePlotTap, type PlotTap } from '../interaction/plotInputLayers';
+import { resolvePlotDragStart, resolvePlotTap, type PlotTap } from '../interaction/plotInputLayers';
 import { computePaneGeometry, computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
 import { drawBracketDragPreview } from '../rendering/bracketDragPreview';
 import { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
@@ -252,6 +253,8 @@ export interface ChartCoreOptions {
 // too (TEAL-419). TealchartRenderer.test.ts,
 // ChartCore.drawingAnchors.test.ts and ChartCore.topBarPointer.test.ts lock the origins together.
 const RENDERED_PANE_TOP_OFFSET = 0;
+/** Within this distance of the reset button's centre, hover reveals it. */
+const RESET_BUTTON_REVEAL_RADIUS = 50;
 /** What a select-tool tap or hover hits on a drawing when the host supplies no hit test. */
 const USER_DRAWING_TAP_HIT_TEST: UserDrawingHitTestOptions = { labelHeight: 20 };
 
@@ -376,7 +379,6 @@ export class ChartCore {
   private crosshairCanvas: HTMLCanvasElement | null = null;
   private crosshairCtx: CanvasRenderingContext2D | null = null;
   private resetButton: HTMLButtonElement | null = null;
-  private resetButtonHoverZone: HTMLDivElement | null = null;
   private contextMenu: HTMLDivElement | null = null;
   private contextMenuCloseHandler: ((e: MouseEvent) => void) | null = null;
   private contextMenuCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -708,11 +710,13 @@ export class ChartCore {
       // and this is what keeps a click on it from starting a pan.
       isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
       onPlotHover: (x, y) => {
+        this.updateResetButtonReveal(x, y);
         // A Konva line drag is not EventManager's, so its own state is checked here.
         if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
-      isOverDragOnlyElement: (x, y) => this.isOverKonvaDragOnlyElement(x, y),
+      onPlotLeave: () => this.hideResetButtonFn(),
+      holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
       isOverPriceAxisScaleTarget: (x, y) =>
         x >= this.options.width - this.margins.right && x <= this.options.width && this.getPaneAtY(y) !== null,
@@ -1321,7 +1325,23 @@ export class ChartCore {
     return this.hasKonvaAncestorAttr(hit, 'tealchartPassiveCrosshairHit');
   }
 
-  /** A node that only starts drags (a TP/SL line band): a click on it is the chart surface's. */
+  /**
+   * Whether the plot layer a drag here belongs to holds the press (PLOT_INPUT_LAYERS.md): Konva drags
+   * a TP/SL band itself, and a label Konva does not own (a position's or a non-editable order's body)
+   * takes the press and moves nothing, so neither may start a pan. The layers above the drawings
+   * decide this, so the drawing hit cannot change it.
+   */
+  private holdsPlotPress(x: number, y: number): boolean {
+    const target = resolvePlotDragStart({
+      drawingTool: this.userDrawingState !== null && this.userDrawingState.activeTool !== 'select',
+      label: this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false,
+      lineBody: this.isOverKonvaDragOnlyElement(x, y),
+      drawing: false,
+    });
+    return target === 'lineBody' || (target === 'label' && !this.isOverKonvaInteractiveElement(x, y));
+  }
+
+  /** A node that only starts drags (a TP/SL line band). */
   private isOverKonvaDragOnlyElement(x: number, y: number): boolean {
     const hit = this.stage?.getIntersection({ x, y }) ?? null;
     return hit !== null && hit.listening() && this.hasKonvaAncestorAttr(hit, 'tealchartDragOnly');
@@ -1569,10 +1589,9 @@ export class ChartCore {
         pointerEvents: 'none',
         zIndex: '10',
       },
-      attrs: { title: 'Reset view' },
+      // Chrome takes its own events: EventManager ignores a press on it (PLOT_INPUT_LAYERS.md).
+      attrs: { title: 'Reset view', [CHART_CHROME_ATTR]: 'true' },
       onClick: () => this.resetViewport(),
-      onMouseEnter: () => this.showResetButtonFn(),
-      onMouseLeave: () => this.hideResetButtonFn(),
     });
 
     // Add refresh icon
@@ -1580,27 +1599,7 @@ export class ChartCore {
 
     this.chartContainer.appendChild(this.resetButton);
 
-    // Create circular hover zone (larger than button for easier targeting).
-    // Must sit above the chart canvas + Konva interactive layer (z-index 2) and
-    // crosshair overlay (z-index 3) so it actually receives hover; just below the
-    // button (z-index 10). Pointer events still bubble to chartContainer, so this
-    // does not block panning/crosshair.
-    this.resetButtonHoverZone = div({
-      style: {
-        position: 'absolute',
-        width: '100px',
-        height: '100px',
-        borderRadius: '50%',
-        zIndex: '9',
-        // Debug: uncomment to see hover zone
-        // backgroundColor: 'rgba(255, 0, 0, 0.1)',
-      },
-      onMouseEnter: () => this.showResetButtonFn(),
-      onMouseLeave: () => this.hideResetButtonFn(),
-    });
-    this.chartContainer.appendChild(this.resetButtonHoverZone);
-
-    // Position button and hover zone
+    // Position the button
     this.updateResetButtonPosition();
   }
 
@@ -1613,12 +1612,20 @@ export class ChartCore {
       this.resetButton.style.top = `${bottomY}px`;
       this.resetButton.style.transform = 'translate(-50%, -50%)';
     }
+  }
 
-    if (this.resetButtonHoverZone) {
-      this.resetButtonHoverZone.style.left = `${centerX}px`;
-      this.resetButtonHoverZone.style.top = `${bottomY}px`;
-      this.resetButtonHoverZone.style.transform = 'translate(-50%, -50%)';
-    }
+  /**
+   * The pointer within the reveal radius shows the reset button. This is geometry read from hover,
+   * not an element over the chart: a hover zone element took the presses meant for the labels and
+   * candles beneath it.
+   */
+  private updateResetButtonReveal(x: number, y: number): void {
+    const centerX = this.options.width / 2;
+    const centerY = this.options.height - this.margins.bottom - 30;
+    const inside = Math.hypot(x - centerX, y - centerY) <= RESET_BUTTON_REVEAL_RADIUS;
+    if (inside === this.showResetButton) return;
+    if (inside) this.showResetButtonFn();
+    else this.hideResetButtonFn();
   }
 
   private showResetButtonFn(): void {

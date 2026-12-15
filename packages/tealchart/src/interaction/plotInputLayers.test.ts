@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isPointOnCandle, plotTapLayerOrder, resolvePlotTap } from './plotInputLayers';
+import { isPointOnCandle, plotTapLayerOrder, resolvePlotDragStart, resolvePlotTap } from './plotInputLayers';
 
 const none = { drawingTool: false, label: false, drawing: false, candle: false };
 
@@ -26,6 +26,20 @@ describe('resolvePlotTap', () => {
   it('orders the claiming layers by the layer selection, as they paint', () => {
     expect(plotTapLayerOrder(true)).toEqual(['drawingTool', 'label', 'drawing', 'candle']);
     expect(plotTapLayerOrder(false)).toEqual(['drawingTool', 'candle', 'label', 'drawing']);
+  });
+});
+
+describe('resolvePlotDragStart', () => {
+  const noDrag = { drawingTool: false, label: false, lineBody: false, drawing: false };
+  it.each([
+    ['nothing under the press pans the canvas', {}, 'canvas'],
+    ['a label drags its order, over a drawing', { label: true, drawing: true }, 'label'],
+    ['a label outranks a TP/SL band', { label: true, lineBody: true }, 'label'],
+    ['a TP/SL band outranks a drawing', { lineBody: true, drawing: true }, 'lineBody'],
+    ['a drawing alone starts its edit', { drawing: true }, 'drawing'],
+    ['an armed tool draws from every press', { drawingTool: true, label: true }, 'drawingTool'],
+  ] as const)('%s', (_rule, hits, target) => {
+    expect(resolvePlotDragStart({ ...noDrag, ...hits })).toBe(target);
   });
 });
 

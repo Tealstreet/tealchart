@@ -199,6 +199,25 @@ describe('NativeChartCanvasLayers', () => {
     expect(foreground.props.children.props.frame).toBe(frame);
   });
 
+  // One commit, two channels: held candles draw from the commit, so their clip is a plain rect from the
+  // same frame, never the derived clip that lags it by a propagation (CodeRabbit on #1646).
+  it('clips held raised candles with a plain rect from the committed frame', () => {
+    const layer = NativeChartCanvasLayersImpl({
+      ...createLayerProps(true),
+      tradeLinesInFront: false,
+      staticProjection: { frame } as never,
+    }) as ReactElement;
+    const group = layer.props.children[1] as ReactElement;
+    const children = (group.props.children as ReactElement[]).filter(Boolean);
+    const tradeIndex = children.findIndex((child) => child.type === NativeChartTradeLinesLayer);
+    expect(children[tradeIndex + 1].props.clip).toEqual({
+      x: frame.contentLeft,
+      y: frame.mainPane.top,
+      width: frame.priceAxisLeft - frame.contentLeft,
+      height: frame.mainPane.height,
+    });
+  });
+
   it('applies loading opacity inside the Skia plot layer', () => {
     const layer = NativeChartCanvasLayersImpl({ ...createLayerProps(true), plotOpacity: 0.7 }) as ReactElement;
     const children = layer.props.children as ReactElement[];

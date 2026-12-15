@@ -52,6 +52,40 @@ export function resolvePlotTap(hits: PlotTapHits, tradeLinesInFront: boolean): P
   };
 }
 
+// Drag starts follow the same stack (PLOT_INPUT_LAYERS.md). Candles claim no drag, so the layer
+// selection does not change the order, and a label under raised candles still drags. A trade line's
+// body claims a drag only as an editable TP/SL band, just below the labels.
+
+export type PlotDragLayer = 'drawingTool' | 'label' | 'lineBody' | 'drawing';
+export type PlotDragTarget = PlotDragLayer | 'canvas';
+
+export interface PlotDragHits {
+  /** A drawing tool other than select is armed: it draws from every plot press. */
+  drawingTool: boolean;
+  /** A trade label, its controls, or a trade axis tag: the order body drags, a TP/SL chip drags its bracket. */
+  label: boolean;
+  /** An editable TP/SL line band. */
+  lineBody: boolean;
+  /** Select tool: a drawing an edit drag can start from. */
+  drawing: boolean;
+}
+
+/** The drag-claiming layers, top first. */
+export function plotDragLayerOrder(): readonly PlotDragLayer[] {
+  'worklet';
+  return ['drawingTool', 'label', 'lineBody', 'drawing'];
+}
+
+/** The one layer a drag starting at the point belongs to; `canvas` pans. */
+export function resolvePlotDragStart(hits: PlotDragHits): PlotDragTarget {
+  'worklet';
+  const order = plotDragLayerOrder();
+  for (let index = 0; index < order.length; index += 1) {
+    if (hits[order[index]]) return order[index];
+  }
+  return 'canvas';
+}
+
 export interface CandleHitGeometry {
   centerX: number;
   bodyWidth: number;

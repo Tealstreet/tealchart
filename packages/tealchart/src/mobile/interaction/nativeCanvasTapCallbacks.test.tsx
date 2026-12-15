@@ -28,6 +28,7 @@ const input = (overrides: Partial<NativeCanvasTapCallbackInput> = {}): NativeCan
   onDrawingSelectionTap: vi.fn(),
   onClearTradeLineSelection: vi.fn(),
   onCanvasClick: vi.fn(),
+  onResetViewReveal: vi.fn(),
   onTradeLayerTap: vi.fn(),
   ...overrides,
 });
@@ -79,10 +80,22 @@ it.each([
   expect(value.onCanvasClick).toHaveBeenCalledTimes(expected === 'canvas' ? 1 : 0);
 });
 
-it('keeps the crosshair off in the reset reveal strip, the canvas affordance there', () => {
+it('reveals the reset button from a canvas tap in its strip, instead of the crosshair', () => {
   const value = input();
   const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
   act(() => result.current.onPlotTap(110, 100, false));
+  expect(value.onResetViewReveal).toHaveBeenCalledTimes(1);
   expect(value.crosshair.visible.value).toBe(false);
   expect(value.onCanvasClick).not.toHaveBeenCalled();
+});
+
+// The strip is the canvas's affordance, so every layer above it keeps its tap there (CodeRabbit #1646).
+it.each([
+  ['a drawing', { drawingsClaimTapAt: () => true }, false],
+  ['a candle', {}, true],
+] as const)('leaves the reset button hidden when %s in the strip claims the tap', (_name, overrides, candle) => {
+  const value = input(overrides as Partial<NativeCanvasTapCallbackInput>);
+  const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
+  act(() => result.current.onPlotTap(110, 100, candle));
+  expect(value.onResetViewReveal).not.toHaveBeenCalled();
 });

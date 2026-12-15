@@ -347,9 +347,10 @@ async function runWeb(fixture: Fixture, pointer: 'touch' | 'mouse'): Promise<Eff
     mouse('mouseup');
     mouse('click');
   }
+  expect(cancel.mock.calls.length).toBeLessThanOrEqual(1);
   return observe(resolvePlotTap, {
     tradeLinesInFront: probe.tradeLinesInFront,
-    labelActed: cancel.mock.calls.length > 0,
+    labelActed: cancel.mock.calls.length === 1,
     canvas: probe.eventManager.touchCrosshairLocked,
     drawingSelected: onUserDrawingSelection.mock.calls.length > 0,
     drawingPlaced: onUserDrawingInput.mock.calls.length > 0,
@@ -488,6 +489,7 @@ function runNative(fixture: Fixture): Effects {
     frame,
     hasContextMenu: false,
     onCanvasClick,
+    onResetViewReveal: vi.fn(),
     onContextMenuTap: () => {},
     onClearTradeLineSelection: () => {},
     onDrawingPlacementTap,
@@ -533,10 +535,13 @@ function runNative(fixture: Fixture): Effects {
   gesture.handlers.onTouchesDown({ allTouches: [point] });
   gesture.handlers.onEnd(point, true);
   const raised = onTradeLayerTap.mock.calls.at(-1)?.[0] as boolean | undefined;
+  // The crosshair and the host click are one canvas effect: a tap that reaches one reaches both.
+  expect(onCanvasClick).toHaveBeenCalledTimes(crosshair.visible.value ? 1 : 0);
+  expect(commitTradeLineAction.mock.calls.length).toBeLessThanOrEqual(1);
   return observe(resolvePlotTap, {
     tradeLinesInFront: raised ?? fixture.tradeLinesInFront,
-    labelActed: commitTradeLineAction.mock.calls.length > 0,
-    canvas: crosshair.visible.value && onCanvasClick.mock.calls.length > 0,
+    labelActed: commitTradeLineAction.mock.calls.length === 1,
+    canvas: crosshair.visible.value,
     drawingSelected: onDrawingSelectionTap.mock.calls.length > 0,
     drawingPlaced: onDrawingPlacementTap.mock.calls.length > 0,
   });
