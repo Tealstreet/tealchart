@@ -18,7 +18,7 @@ the one target the resolver returns.
 | 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
 | 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
 | — | **Line bodies** (order, position and TP/SL dashes) | — | TP/SL band only | — | A line body is never a tap target. Only an editable TP/SL band takes a drag, just below the labels. |
-| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, a canvas tap in the reset reveal strip shows the reset button instead of the crosshair; the reset gesture itself takes only presses on the visible button. |
+| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, a canvas tap in the reset reveal strip shows the reset button instead of the crosshair; the reset gesture itself takes only presses on the visible button. The strip's part inside the time-axis band is chrome and reveals nothing. |
 
 **Layer selection** (`tradeLinesInFront`) moves the candles above the labels and the drawings. That
 is where both platforms paint raised candles: web on the series canvas, which sits above Konva and
@@ -80,7 +80,9 @@ the one line body in this stack, because it is the one line body that drags.
   and drags the order or bracket at once (`nativeGestureActivation.test.ts`).
 - **Web:** `ChartCore.holdsPlotPress` asks the resolver. A label that Konva does not drag (no
   `onMove`, or a passive piece) and a TP/SL band hold the press: `EventManager` starts no pan from
-  it, and runs its release as a plot tap only if it never travelled 3 px.
+  it, and runs its release as a plot tap only if it never travelled 3 px. A held press that travelled is not
+  half of a pane double click either. A held label touch keeps its long-press menu, and a second
+  finger joining it pinches; a finger joining a TP/SL band drag does not.
 - **Chrome is DOM:** the reset button carries `CHART_CHROME_ATTR` (`interaction/chartChrome.ts`), and
   `EventManager` ignores a press that starts on it. It is revealed by hover geometry
   (`RESET_BUTTON_REVEAL_RADIUS`) and hidden on leave, not by a hover-zone element, which took the

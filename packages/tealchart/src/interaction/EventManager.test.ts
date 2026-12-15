@@ -229,6 +229,35 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
+  // TEAL-690 (CodeRabbit on #1647): a held press that moved is neither a tap nor half of a double click.
+  it('never counts a moved held press toward pane double-click', () => {
+    vi.useFakeTimers();
+    const container = createContainer();
+    const onPaneDoubleClick = vi.fn();
+    const onPlotTap = vi.fn(() => PLOT_TAP_CANVAS);
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        getPaneAtY: () => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 600 }),
+        holdsPlotPress: () => true,
+        onPlotTap,
+        onPaneDoubleClick,
+      }),
+    );
+    const heldClick = (time: number) => {
+      vi.setSystemTime(time);
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 104, clientY: 100 }));
+      vi.advanceTimersByTime(20);
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 104, clientY: 100 }));
+    };
+    heldClick(1_000);
+    heldClick(1_100);
+    expect(onPlotTap).not.toHaveBeenCalled();
+    expect(onPaneDoubleClick).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
   it('starts pending drawing drags after pointer movement', () => {
     const container = createContainer();
     const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
@@ -1470,6 +1499,47 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     expect(dispatchTouchEvent(container, 'touchmove', [touch(102, 140)]).defaultPrevented).toBe(false);
     flush();
     expect(onViewportChangeInternal).not.toHaveBeenCalled();
+  });
+
+  // TEAL-690 (CodeRabbit on #1647): a held label press stops a pan, never a pinch or its long press.
+  describe('a touch held on a label Konva does not drag', () => {
+    const onLabel = (x: number) => x < 120;
+
+    it('pinches when a second finger joins', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100), touch(180, 100, 2)], [touch(180, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(60, 100), touch(200, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).toHaveBeenCalledOnce();
+      const viewport = onViewportChangeInternal.mock.calls[0][0];
+      expect(viewport.endTime - viewport.startTime).toBeLessThan(100);
+    });
+
+    it('still pans nothing on one finger', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(30, 102)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+    });
+
+    it('opens the context menu on a long press, and its release is no tap', () => {
+      const { container, touch, onContextMenu, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).toHaveBeenCalledOnce();
+      dispatchTouchEvent(container, 'touchend', [], [touch(80, 100)]);
+      expect(onPlotTap).not.toHaveBeenCalled();
+    });
+
+    it('opens no menu once the finger has moved', () => {
+      const { container, touch, onContextMenu } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(80, 120)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).not.toHaveBeenCalled();
+    });
   });
 
   // AGT-416: a pinch moves the chart through the internal callback only, so its release

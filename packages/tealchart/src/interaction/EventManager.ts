@@ -329,7 +329,7 @@ export class EventManager {
 
   // Touch tracking
   private activeTouches = new Map<number, { x: number; y: number }>();
-  /** A touch that went down on a drag-only element: Konva owns its drag, and a tap is the surface's. */
+  /** A touch the plot holds (a label Konva does not drag, or a TP/SL band): no pan, and a still release is a tap. */
   private heldTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
   /** How far a held mouse press has travelled from its start, at most. */
   private heldPressMaxTravel = 0;
@@ -443,7 +443,7 @@ export class EventManager {
    * Used by ChartCore to skip expensive updates during drag
    */
   getIsDragging(): boolean {
-    // A pending tag click or a drag-only press monitors the press without holding incoming line snapshots.
+    // A pending tag click or a held press monitors the press without holding incoming line snapshots.
     return this.state.isDragging && this.priceAxisTagDrag !== 'pending' && this.state.dragMode !== 'heldPress';
   }
 
@@ -1136,6 +1136,7 @@ export class EventManager {
 
     if (
       wasClick &&
+      !heldPressDragged &&
       (plotTap?.allowPaneDoubleClick ?? true) &&
       e.button === 0 &&
       this.callbacks.onPaneDoubleClick &&
@@ -1154,7 +1155,7 @@ export class EventManager {
           this._lastClickPaneId = pane.paneId;
         }
       }
-    } else if (!wasClick) {
+    } else if (!wasClick || heldPressDragged) {
       this._lastClickTime = 0;
       this._lastClickPaneId = null;
     }
@@ -1421,11 +1422,24 @@ export class EventManager {
 
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
-    if (!axisTarget && (held || this.callbacks.isOverInteractiveElement?.(x, y))) {
-      this.heldTouchStart = e.touches.length === 1 && held ? { x, y, time: Date.now(), maxTravel: 0 } : null;
+    const konvaOwned = !axisTarget && (this.callbacks.isOverInteractiveElement?.(x, y) ?? false);
+    if (held && e.touches.length === 1) {
+      this.heldTouchStart = { x, y, time: Date.now(), maxTravel: 0 };
+      // A held label still opens its menu on a long press, as it did before it held the press.
+      this.clearLongPressTimer();
+      if (!konvaOwned) {
+        this.longPressTimer = setTimeout(() => {
+          const heldTouch = this.heldTouchStart;
+          if (!heldTouch || heldTouch.maxTravel >= TOUCH_TAP_THRESHOLD) return;
+          this.heldTouchStart = null;
+          this.emitContextMenuForPoint(heldTouch.x, heldTouch.y);
+        }, LONG_PRESS_DURATION);
+      }
       return;
     }
     this.heldTouchStart = null;
+    // A second finger joining a held label pinches; one joining a Konva drag (a TP/SL band) does not.
+    if (konvaOwned) return;
 
     if (e.touches.length === 1) {
       // Single touch - start potential drag or long-press
