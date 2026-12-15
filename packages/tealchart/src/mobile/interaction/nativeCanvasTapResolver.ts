@@ -198,7 +198,11 @@ export function resolveNativeCanvasTap(
     tradeLabelHeight: ctx.tradeLabelHeight,
     purpose: 'tap',
   });
-  if (!label) return { kind: 'plot', candle };
+  // The price and time axes are chrome below their own trade tags: a tap there that no tag claimed
+  // reaches no plot layer, as on web.
+  if (!label) {
+    return point.x >= ctx.frame.priceAxisLeft || point.y >= ctx.frame.timeAxisTop ? { kind: 'none' } : { kind: 'plot', candle };
+  }
   // For the frame the gesture-side layout trails a held/live switch, a label under the finger may
   // be its neighbour in this layout, and its ✕ would cancel the wrong order: nothing acts until it
   // catches up.

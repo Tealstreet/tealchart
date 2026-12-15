@@ -1908,7 +1908,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           nativeUserDrawingState,
           selectionPoint.point,
           selectionPoint.spacesByPaneId,
-          NATIVE_USER_DRAWING_SELECTION_HIT_TEST,
+          { hitTest: NATIVE_USER_DRAWING_SELECTION_HIT_TEST },
         )
       );
     },

@@ -2457,5 +2457,6 @@ The editable TP/SL band is the one draggable line body:
 - **Native, shared lift:** the canvas tap records the band it went down on (`tradeLineTapBand`).
   Past the band's commit distance, or committed and still previewing, the lift belongs to the drag.
   Short of it, the tap retires the drag and acts alone.
-- **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it but runs a release
-  within 5 px as a plot tap, and Konva starts the band's drag only past `BRACKET_LINE_DRAG_DISTANCE`.
+- **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it and runs its release
+  as a plot tap only if the press never travelled `BRACKET_LINE_DRAG_DISTANCE` (3 px), where Konva
+  starts the band's drag.

@@ -13,6 +13,7 @@ import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../co
 import type { Viewport } from '../types';
 import type { PlotTapTarget } from './plotInputLayers';
 
+import { isChartChromeTarget } from './chartChrome';
 import { scaleViewportPricesFromAxisDrag } from '../viewport/priceScaleTransform';
 import { clampViewportTimeRange } from '../viewport/timeRangeConstraints';
 
@@ -263,17 +264,11 @@ export interface CrosshairState {
 // ============================================================================
 
 const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be considered a tap
-/** A drag-only element commits past 5 px, so a surface tap on it must travel less, as a mouse click does. */
-const HELD_PRESS_TAP_MAX_TRAVEL = 5;
 /**
- * Marks a DOM control inside the chart container. It takes its own events, so a press that starts on
- * it is never the plot's (the hit-testing rule in the package CLAUDE.md).
+ * A held press never pans. Konva starts a TP/SL band's drag past 3 px (`BRACKET_LINE_DRAG_DISTANCE`),
+ * so a held press that ever travelled that far is not a plot tap either.
  */
-export const CHART_CHROME_ATTR = 'data-tealchart-chrome';
-
-function isChartChromeTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(`[${CHART_CHROME_ATTR}]`) !== null;
-}
+const HELD_PRESS_TAP_MAX_TRAVEL = 3;
 const TOUCH_TAP_TIMEOUT = 300; // Max duration in ms for a touch to be considered a tap
 const LONG_PRESS_DURATION = 500; // Duration for long-press context menu
 
@@ -333,7 +328,9 @@ export class EventManager {
   // Touch tracking
   private activeTouches = new Map<number, { x: number; y: number }>();
   /** A touch that went down on a drag-only element: Konva owns its drag, and a tap is the surface's. */
-  private heldTouchStart: { x: number; y: number; time: number } | null = null;
+  private heldTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
+  /** How far a held mouse press has travelled from its start, at most. */
+  private heldPressMaxTravel = 0;
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
   private isTouchDragging = false;
@@ -650,6 +647,7 @@ export class EventManager {
         this.callbacks.onMouseDown?.();
         this.state.isDragging = true;
         this.state.dragMode = 'heldPress';
+        this.heldPressMaxTravel = 0;
         this.state.dragStartX = x;
         this.state.dragStartY = y;
         this.attachWindowDragListeners();
@@ -918,6 +916,11 @@ export class EventManager {
 
   private handleWindowMouseMove(e: MouseEvent): void {
     if (!this.state.isDragging) return;
+    if (this.state.dragMode === 'heldPress') {
+      const rect = this.container.getBoundingClientRect();
+      const travel = Math.hypot(e.clientX - rect.left - this.state.dragStartX, e.clientY - rect.top - this.state.dragStartY);
+      this.heldPressMaxTravel = Math.max(this.heldPressMaxTravel, travel);
+    }
     if (this.priceAxisTagDrag === 'pending' && Math.abs(e.clientY - this.priceAxisTagStartClientY) >= 5) {
       this.priceAxisTagPassedThreshold = true;
     }
@@ -1118,8 +1121,11 @@ export class EventManager {
         invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, mouseX, mouseY, 'mouse', drawingDragOptions);
       }
     }
+    const heldPressDragged =
+      this.state.dragMode === 'heldPress' &&
+      Math.max(this.heldPressMaxTravel, Math.hypot(dx, dy)) >= HELD_PRESS_TAP_MAX_TRAVEL;
     const plotTap =
-      wasClick && !wasDrawingDrag && e.button === 0
+      wasClick && !wasDrawingDrag && !heldPressDragged && e.button === 0
         ? this.dispatchPlotTap(mouseX, mouseY, 'mouse', {
             additiveSelection: e.shiftKey || e.metaKey || e.ctrlKey,
             constrainedPlacement: e.shiftKey,
@@ -1413,7 +1419,7 @@ export class EventManager {
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
     if (!axisTarget && (held || this.callbacks.isOverInteractiveElement?.(x, y))) {
-      this.heldTouchStart = e.touches.length === 1 && held ? { x, y, time: Date.now() } : null;
+      this.heldTouchStart = e.touches.length === 1 && held ? { x, y, time: Date.now(), maxTravel: 0 } : null;
       return;
     }
     this.heldTouchStart = null;
@@ -1500,6 +1506,15 @@ export class EventManager {
   }
 
   private handleTouchMove(e: TouchEvent): void {
+    const heldTouch = this.heldTouchStart;
+    const movedTouch = e.touches[0];
+    if (heldTouch && movedTouch) {
+      const rect = this.container.getBoundingClientRect();
+      heldTouch.maxTravel = Math.max(
+        heldTouch.maxTravel,
+        Math.hypot(movedTouch.clientX - rect.left - heldTouch.x, movedTouch.clientY - rect.top - heldTouch.y),
+      );
+    }
     // Update tracked touches synchronously (needed for state consistency)
     for (const touch of Array.from(e.changedTouches)) {
       this.activeTouches.set(touch.identifier, {
@@ -1651,7 +1666,8 @@ export class EventManager {
       const endY = changedTouch ? changedTouch.clientY - rect.top : heldTouchStart.y;
       if (
         Date.now() - heldTouchStart.time < TOUCH_TAP_TIMEOUT &&
-        Math.hypot(endX - heldTouchStart.x, endY - heldTouchStart.y) < HELD_PRESS_TAP_MAX_TRAVEL
+        Math.max(heldTouchStart.maxTravel, Math.hypot(endX - heldTouchStart.x, endY - heldTouchStart.y)) <
+          HELD_PRESS_TAP_MAX_TRAVEL
       ) {
         this.handleTap(heldTouchStart.x, heldTouchStart.y);
       }
@@ -1783,9 +1799,9 @@ export class EventManager {
   }
 
   /**
-   * Hands a click or tap on the plot to the layer engine. Chrome (the price axis, a pane divider,
-   * the crosshair's "+") is resolved first and never reaches it: null. The top bar is a DOM
-   * element and takes its own events, so the band under it is plot here (TEAL-417).
+   * Hands a click or tap on the plot to the layer engine. Chrome (the price and time axes, a pane
+   * divider, the crosshair's "+") is resolved first and never reaches it: null. The top bar is a
+   * DOM element and takes its own events, so the band under it is plot here (TEAL-417).
    */
   private dispatchPlotTap(
     x: number,
@@ -1793,8 +1809,10 @@ export class EventManager {
     source: 'mouse' | 'touch',
     options?: DrawingInputEventOptions,
   ): PlotTapResult | null {
-    const hit = this.resolveCrosshairHitState(x, y, undefined, 'tap');
-    if (hit.isOverPriceAxis || hit.isOverPaneDivider || this.callbacks.isOverCrosshairChrome?.(x, y)) {
+    const dims = this.callbacks.getDimensions();
+    const hit = this.resolveCrosshairHitState(x, y, dims, 'tap');
+    const overTimeAxis = y > dims.height - dims.timeAxisHeight;
+    if (hit.isOverPriceAxis || hit.isOverPaneDivider || overTimeAxis || this.callbacks.isOverCrosshairChrome?.(x, y)) {
       return null;
     }
     return this.callbacks.onPlotTap?.(x, y, source, options) ?? null;
@@ -1825,8 +1843,8 @@ export class EventManager {
       }
     }
 
-    // A label, drawing or candle that took the tap keeps it: the crosshair is the canvas's.
-    if (plotTap && plotTap.target !== 'canvas') {
+    // Chrome, or a label, drawing or candle that took the tap, keeps it: the crosshair is the canvas's.
+    if (!plotTap || plotTap.target !== 'canvas') {
       this.scheduleRender();
       return;
     }

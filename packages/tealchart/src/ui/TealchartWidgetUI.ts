@@ -7,6 +7,7 @@ import type {
   UpdateUserDrawingOptions,
   UserDrawingCommandAvailability,
   UserDrawingFavoriteToolbarPosition,
+  UserDrawingHitTestOptions,
   UserDrawingIconName,
   UserDrawingInputPoint,
   UserDrawingMagnetMode,
@@ -192,6 +193,8 @@ export interface TealchartWidgetUIOptions {
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
+  /** How the host's selection hit-tests drawings; see ChartCore's option of the same name. */
+  userDrawingHitTest?: UserDrawingHitTestOptions;
   /** Called when select-mode chart-surface input should select or clear a user drawing */
   onUserDrawingSelection?: (
     point: DrawingScreenPoint,
@@ -651,6 +654,7 @@ export class TealchartWidgetUI {
       },
       onUserDrawingInput: this.options.onUserDrawingInput,
       onUserDrawingSelection: this.options.onUserDrawingSelection,
+      userDrawingHitTest: this.options.userDrawingHitTest,
       onUserDrawingEditStart: (point, spacesByPaneId, options) => {
         const started = this.options.onUserDrawingEditStart?.(point, spacesByPaneId, options) === true;
         this.setUserDrawingEditDragActive(started);
