@@ -1,6 +1,12 @@
+import type { NativeAxisGlyph } from './nativeAxisLabelGlyphs';
+
 import { describe, expect, it } from 'vitest';
 
-import { appendNativeAxisLabelGlyphs, createNativeAxisGlyphMetrics, type NativeAxisGlyph } from './nativeAxisLabelGlyphs';
+import {
+  appendNativeAxisLabelGlyphs,
+  createNativeAxisGlyphMetrics,
+  fitNativeAxisTextToGlyphWidthWorklet,
+} from './nativeAxisLabelGlyphs';
 
 // Digits advance 7, everything else 3 - the asymmetry is the point.
 const font = {
@@ -56,5 +62,14 @@ describe('native axis label glyphs', () => {
 
     expect(String.fromCodePoint(...glyphs.map((glyph) => glyph.id))).toBe('19');
     expect(glyphs.map((glyph) => glyph.pos.x)).toEqual([100, 107]);
+  });
+
+  // "46,200.0" is 6 digits and 2 marks: 48 wide here, where eight digit cells are 56.
+  it('fits a label by its advances, not by digit cells', () => {
+    const metrics = createNativeAxisGlyphMetrics(font, '0123456789,.-:+ ');
+
+    expect(fitNativeAxisTextToGlyphWidthWorklet('46,200.0', 48, metrics)).toBe('46,200.0');
+    expect(fitNativeAxisTextToGlyphWidthWorklet('46,200.0', 46, metrics)).toBe('46,20...');
+    expect(fitNativeAxisTextToGlyphWidthWorklet('46,200.0', 8, metrics)).toBe('');
   });
 });
