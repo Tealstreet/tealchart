@@ -261,6 +261,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineActionZones: shared([]),
     tradeLineRows: shared([]),
     tradeLineTapTarget: shared(''),
+    tradeLineTapBand: shared(''),
     bracketDragState: createBracketDragState(),
     ...overrides,
   } as Parameters<typeof createNativeCanvasTapCallbacks>[0];
@@ -3462,6 +3463,80 @@ describe('trade line bodies start drags but claim no tap', () => {
     expect(onSelectTradeLine).not.toHaveBeenCalledWith('order', 'order-b');
     expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.anything());
     expect(commitBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.any(Number), undefined, expect.anything());
+  });
+
+  // Review on #1645 (Opus): either gesture may hear the lift first, and the pan's commit clears
+  // `active` in its own onEnd, so the tap cannot read the drag from `active` alone.
+  describe('a lift shared by a band drag and the canvas tap does one thing', () => {
+    const both = () => {
+      const state = createBracketDragState();
+      const commitBracketMove = vi.fn();
+      const onCanvasClick = vi.fn();
+      const bracket = createNativeBracketDragGesture({
+        beginBracketMove: vi.fn(),
+        commitBracketMove,
+        clearNativeBracketDrag: vi.fn(),
+        bracketDragInteractionState: state,
+        frame,
+        sharedViewport: sharedViewport(viewportValue),
+        tradeLabelHeight: 18,
+        tradeLineActionZones: shared([tpLineBand]),
+        tradeLineRows: shared([]),
+      }) as any;
+      const tap = createNativeCanvasTapGesture(
+        canvasTapInput({
+          bracketDragState: state,
+          frame,
+          onCanvasClick,
+          sharedViewport: sharedViewport(viewportValue),
+          tradeLineActionZones: shared([tpLineBand]),
+        }),
+      ) as any;
+      const down = { changedTouches: [touch], allTouches: [touch] };
+      bracket.handlers.onTouchesDown(down, mockStateManager());
+      tap.handlers.onTouchesDown(down, mockStateManager());
+      bracket.handlers.onBegin(touch);
+      bracket.handlers.onStart({ x: touch.x, y: touch.y + 2, translationX: 0, translationY: 0 });
+      return { state, bracket, tap, commitBracketMove, onCanvasClick };
+    };
+    const bracketEnd = (g: ReturnType<typeof both>, translationY: number) => {
+      g.bracket.handlers.onEnd({ translationX: 0, translationY }, true);
+      g.bracket.handlers.onFinalize({}, true);
+    };
+    const tapEnd = (g: ReturnType<typeof both>, travel: number) =>
+      g.tap.handlers.onEnd({ x: touch.x, y: touch.y + travel }, true);
+
+    it.each(['bracketEndFirst', 'tapEndFirst'] as const)('a drag past its commit only commits (%s)', (order) => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 5.5 });
+      if (order === 'bracketEndFirst') {
+        bracketEnd(g, 5.5);
+        tapEnd(g, 7.5);
+      } else {
+        tapEnd(g, 7.5);
+        bracketEnd(g, 5.5);
+      }
+      expect(g.commitBracketMove).toHaveBeenCalledTimes(1);
+      expect(g.onCanvasClick).not.toHaveBeenCalled();
+    });
+
+    it('a wobble the tap hears first is only a tap, even when the up event carries the pan past its commit', () => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 2 });
+      tapEnd(g, 4);
+      bracketEnd(g, 6);
+      expect(g.onCanvasClick).toHaveBeenCalledTimes(1);
+      expect(g.commitBracketMove).not.toHaveBeenCalled();
+    });
+
+    it('a wobble the pan hears first is only a tap', () => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 2 });
+      bracketEnd(g, 2);
+      tapEnd(g, 4);
+      expect(g.commitBracketMove).not.toHaveBeenCalled();
+      expect(g.onCanvasClick).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('still drags the order from its label', () => {

@@ -144,6 +144,7 @@ function chart(
     tradeLineActionZones: shared(actionZones),
     tradeLineRows: shared(rows),
     tradeLineTapTarget: shared(''),
+    tradeLineTapBand: shared(''),
     tradeLinesInFront,
     bracketDragState: bracketDragState(),
   } as unknown as Parameters<typeof createNativeCanvasTapCallbacks>[0];

@@ -2457,8 +2457,11 @@ label only, so a pan that starts near a line never amends. The opt-in TP/SL line
 native lookups take `purpose: 'tap'`, which skips `lineDrag` zones, and its drag records
 the band at touch-down (`touchLineDragKey`) but claims it only when the pan activates,
 by that identity: the pan restarts its translation there, so the activation point cannot
-be walked back, and re-hit-testing it can land on a neighbouring line. A lift after a
-TP/SL drag passed its commit distance is no tap at all. Web marks the band
+be walked back, and re-hit-testing it can land on a neighbouring line. Either gesture
+may hear the lift first, and the pan's commit clears `active` in its own `onEnd`, so the
+tap records the band it went down on (`tradeLineTapBand`) and reads that band's drag
+state: past its commit distance, or committed and still previewing, the lift is the
+drag's; short of it, the tap retires the drag and acts alone. Web marks the band
 `tealchartDragOnly`, so `EventManager` blocks a pan from it but runs a release within
 5 px (the band's commit distance) as a surface click, and Konva starts its drag only past
 `BRACKET_LINE_DRAG_DISTANCE`.

@@ -272,6 +272,7 @@ export function useNativeChartGestureRuntime({
   const resetTapMaxTravel = useSharedValue(0);
   const drawingCrosshairFallbackSuppressedUntilMs = useSharedValue(0);
   const tradeLineTapTarget = useSharedValue('');
+  const tradeLineTapBand = useSharedValue('');
   const paneMaximizeCrosshairSnapshotActive = useSharedValue(false);
   const paneMaximizeCrosshairSnapshotVisible = useSharedValue(false);
   const paneMaximizeCrosshairSnapshotX = useSharedValue(0);
@@ -425,6 +426,7 @@ export function useNativeChartGestureRuntime({
       tradeLabelLayout,
       drawnTradeLabelLayoutRevision,
       tradeLineTapTarget,
+      tradeLineTapBand,
       bracketDragState: bracketDragInteractionState,
     };
   }, [
@@ -458,6 +460,7 @@ export function useNativeChartGestureRuntime({
     tradeLabelLayout,
     drawnTradeLabelLayoutRevision,
     tradeLineTapTarget,
+    tradeLineTapBand,
     bracketDragInteractionState,
   ]);
   const canvasTapCallbacks = useNativeCanvasTapCallbacks(canvasTapInput);
