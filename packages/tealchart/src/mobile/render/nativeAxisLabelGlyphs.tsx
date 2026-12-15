@@ -69,3 +69,45 @@ export function appendNativeAxisLabelGlyphs({
     cursor += metric.advance;
   }
 }
+
+/** A label's drawn width: the sum of the advances appendNativeAxisLabelGlyphs steps by. */
+function measureNativeAxisLabelGlyphsWidth(
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>,
+  text: string,
+): number {
+  'worklet';
+  let width = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === undefined) continue;
+    width += glyphMetrics[character]?.advance ?? 0;
+  }
+  return width;
+}
+
+/**
+ * Fits a label to `maxWidth` by its measured advances, the rule the price-axis
+ * lane is sized by. Counting characters at the widest digit instead charges a
+ * comma a full cell, and truncates labels the lane was sized to hold.
+ */
+export function fitNativeAxisTextToGlyphWidthWorklet(
+  text: string,
+  maxWidth: number,
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>,
+): string {
+  'worklet';
+  if (maxWidth <= 0) return '';
+  let width = measureNativeAxisLabelGlyphsWidth(glyphMetrics, text);
+  if (width <= maxWidth) return text;
+
+  const suffix = '...';
+  const suffixWidth = measureNativeAxisLabelGlyphsWidth(glyphMetrics, suffix);
+  if (suffixWidth > maxWidth) return '';
+
+  let end = text.length;
+  while (end > 0 && width + suffixWidth > maxWidth) {
+    end -= 1;
+    width -= glyphMetrics[text[end] ?? '']?.advance ?? 0;
+  }
+  return `${text.slice(0, end)}${suffix}`;
+}

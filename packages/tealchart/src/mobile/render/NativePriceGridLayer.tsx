@@ -1,4 +1,4 @@
-import type { NativeAxisGlyph } from './nativeAxisLabelGlyphs';
+import type { NativeAxisGlyph, NativeAxisGlyphMetric } from './nativeAxisLabelGlyphs';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeChartProjection } from './nativeProjection';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
@@ -8,22 +8,17 @@ import { useMemo } from 'react';
 import { Glyphs, Group, Skia, Line as SkiaLine, Path as SkiaPath } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
-import {
-  clampNativePriceAxisTickLabelY,
-  createNativeLeftAlignedAxisTextX,
-  getNativeAxisTextCharacterCapacity,
-} from '../utils/axisTickLayout';
+import { clampNativePriceAxisTickLabelY, createNativeLeftAlignedAxisTextX } from '../utils/axisTickLayout';
 import { createNativePriceAxisLane } from '../utils/nativePriceAxisLane';
-import { appendNativeAxisLabelGlyphs, createNativeAxisGlyphMetrics } from './nativeAxisLabelGlyphs';
-import { fitNativeAxisTextToCharacterCountWorklet } from './nativeAxisTagLayout';
+import {
+  appendNativeAxisLabelGlyphs,
+  createNativeAxisGlyphMetrics,
+  fitNativeAxisTextToGlyphWidthWorklet,
+} from './nativeAxisLabelGlyphs';
 import { getNativePriceGridSlot, getNativePriceGridSlotCount } from './nativeGridSlots';
 import { formatNativePriceAxisTickWithPrecisionWorklet } from './nativePriceFormat';
 import { isNativeMainPaneVisible } from './nativeSharedViewport';
-import {
-  measureNativeSkiaAxisCharacterWidth,
-  NATIVE_ANIMATED_TEXT_CHARACTERS,
-  NativeAnimatedSkiaText,
-} from './nativeSkiaText';
+import { NATIVE_ANIMATED_TEXT_CHARACTERS, NativeAnimatedSkiaText } from './nativeSkiaText';
 
 interface NativeStaticPriceGridSlot {
   labelText: string;
@@ -57,17 +52,19 @@ function nativePriceToYFromViewport({
 
 export function resolveNativePriceGridSlotModel({
   frame,
+  glyphMetrics,
   index,
   labelLeft,
-  maxCharacters,
+  labelMaxWidth,
   priceMax,
   priceMin,
   pricePrecision,
 }: {
   frame: NativeChartFrame;
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>;
   index: number;
   labelLeft: number;
-  maxCharacters: number;
+  labelMaxWidth: number;
   priceMax: number;
   priceMin: number;
   pricePrecision: number;
@@ -80,9 +77,10 @@ export function resolveNativePriceGridSlotModel({
     priceHeight: frame.mainPane.height,
   });
   const y = nativePriceToYFromViewport({ frame, price: slot.price, priceMax, priceMin });
-  const labelText = fitNativeAxisTextToCharacterCountWorklet(
+  const labelText = fitNativeAxisTextToGlyphWidthWorklet(
     formatNativePriceAxisTickWithPrecisionWorklet(slot.price, slot.spacing, pricePrecision),
-    maxCharacters,
+    labelMaxWidth,
+    glyphMetrics,
   );
 
   return {
@@ -102,7 +100,8 @@ function NativeAnimatedPriceGrid({
   gridColor,
   index,
   labelLeft,
-  maxCharacters,
+  glyphMetrics,
+  labelMaxWidth,
   pricePrecision,
   sharedViewport,
   showAxisLabels,
@@ -114,7 +113,8 @@ function NativeAnimatedPriceGrid({
   gridColor: string;
   index: number;
   labelLeft: number;
-  maxCharacters: number;
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>;
+  labelMaxWidth: number;
   pricePrecision: number;
   sharedViewport: NativeViewportSharedValues;
   showAxisLabels: boolean;
@@ -126,7 +126,8 @@ function NativeAnimatedPriceGrid({
       frame,
       index,
       labelLeft,
-      maxCharacters,
+      glyphMetrics,
+      labelMaxWidth,
       priceMax: sharedViewport.priceMax.value,
       priceMin: sharedViewport.priceMin.value,
       pricePrecision,
@@ -152,14 +153,16 @@ function NativeAnimatedPriceGrid({
 function getNativeStaticPriceGridSlots({
   frame,
   labelLeft,
-  maxCharacters,
+  glyphMetrics,
+  labelMaxWidth,
   projection,
   pricePrecision,
   slotCount,
 }: {
   frame: NativeChartFrame;
   labelLeft: number;
-  maxCharacters: number;
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>;
+  labelMaxWidth: number;
   projection: NativeChartProjection;
   pricePrecision: number;
   slotCount: number;
@@ -172,9 +175,10 @@ function getNativeStaticPriceGridSlots({
       priceHeight: frame.mainPane.height,
     });
     const y = projection.priceToY(slot.price);
-    const labelText = fitNativeAxisTextToCharacterCountWorklet(
+    const labelText = fitNativeAxisTextToGlyphWidthWorklet(
       formatNativePriceAxisTickWithPrecisionWorklet(slot.price, slot.spacing, pricePrecision),
-      maxCharacters,
+      labelMaxWidth,
+      glyphMetrics,
     );
 
     return {
@@ -212,11 +216,13 @@ export function NativePriceGridLayer({
 }) {
   if (!showAxisLabels && !showGridLines) return null;
 
-  const characterWidth = measureNativeSkiaAxisCharacterWidth(axisFont);
   const priceAxisLane = createNativePriceAxisLane(frame);
   const labelLeft = priceAxisLane.left;
   const labelMaxWidth = priceAxisLane.width;
-  const maxCharacters = getNativeAxisTextCharacterCapacity(labelMaxWidth, characterWidth);
+  const glyphMetrics = useMemo(
+    () => createNativeAxisGlyphMetrics(axisFont, NATIVE_ANIMATED_TEXT_CHARACTERS),
+    [axisFont],
+  );
   const slotCount = getNativePriceGridSlotCount(frame.mainPane.height);
   const staticSlots = useMemo(
     () =>
@@ -224,13 +230,14 @@ export function NativePriceGridLayer({
         ? getNativeStaticPriceGridSlots({
             frame,
             labelLeft,
-            maxCharacters,
+            glyphMetrics,
+            labelMaxWidth,
             pricePrecision,
             projection: staticProjection,
             slotCount,
           })
         : null,
-    [frame, labelLeft, maxCharacters, pricePrecision, staticProjection, slotCount],
+    [frame, glyphMetrics, labelLeft, labelMaxWidth, pricePrecision, staticProjection, slotCount],
   );
 
   if (staticSlots) {
@@ -268,7 +275,8 @@ export function NativePriceGridLayer({
         axisFont={axisFont}
         frame={frame}
         labelLeft={labelLeft}
-        maxCharacters={maxCharacters}
+        glyphMetrics={glyphMetrics}
+        labelMaxWidth={labelMaxWidth}
         pricePrecision={pricePrecision}
         sharedViewport={sharedViewport}
         slotCount={slotCount}
@@ -283,7 +291,8 @@ export function NativePriceGridLayer({
         frame={frame}
         gridColor={gridColor}
         labelLeft={labelLeft}
-        maxCharacters={maxCharacters}
+        glyphMetrics={glyphMetrics}
+        labelMaxWidth={labelMaxWidth}
         pricePrecision={pricePrecision}
         sharedViewport={sharedViewport}
         slotCount={slotCount}
@@ -301,7 +310,8 @@ export function NativePriceGridLayer({
           gridColor={gridColor}
           index={index}
           labelLeft={labelLeft}
-          maxCharacters={maxCharacters}
+          glyphMetrics={glyphMetrics}
+          labelMaxWidth={labelMaxWidth}
           pricePrecision={pricePrecision}
           sharedViewport={sharedViewport}
           showAxisLabels={showAxisLabels}
@@ -318,7 +328,8 @@ function NativePriceGridLinePath({
   frame,
   gridColor,
   labelLeft,
-  maxCharacters,
+  glyphMetrics,
+  labelMaxWidth,
   pricePrecision,
   sharedViewport,
   slotCount,
@@ -326,7 +337,8 @@ function NativePriceGridLinePath({
   frame: NativeChartFrame;
   gridColor: string;
   labelLeft: number;
-  maxCharacters: number;
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>;
+  labelMaxWidth: number;
   pricePrecision: number;
   sharedViewport: NativeViewportSharedValues;
   slotCount: number;
@@ -338,7 +350,8 @@ function NativePriceGridLinePath({
         frame,
         index,
         labelLeft,
-        maxCharacters,
+        glyphMetrics,
+        labelMaxWidth,
         priceMax: sharedViewport.priceMax.value,
         priceMin: sharedViewport.priceMin.value,
         pricePrecision,
@@ -358,7 +371,8 @@ function NativePriceGridLabelGlyphs({
   axisFont,
   frame,
   labelLeft,
-  maxCharacters,
+  glyphMetrics,
+  labelMaxWidth,
   pricePrecision,
   sharedViewport,
   slotCount,
@@ -367,16 +381,13 @@ function NativePriceGridLabelGlyphs({
   axisFont: ReturnType<typeof Skia.Font>;
   frame: NativeChartFrame;
   labelLeft: number;
-  maxCharacters: number;
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>;
+  labelMaxWidth: number;
   pricePrecision: number;
   sharedViewport: NativeViewportSharedValues;
   slotCount: number;
   textColor: string;
 }) {
-  const glyphMetrics = useMemo(
-    () => createNativeAxisGlyphMetrics(axisFont, NATIVE_ANIMATED_TEXT_CHARACTERS),
-    [axisFont],
-  );
   const glyphs = useDerivedValue(() => {
     const out: NativeAxisGlyph[] = [];
     for (let index = 0; index < slotCount; index += 1) {
@@ -384,7 +395,8 @@ function NativePriceGridLabelGlyphs({
         frame,
         index,
         labelLeft,
-        maxCharacters,
+        glyphMetrics,
+        labelMaxWidth,
         priceMax: sharedViewport.priceMax.value,
         priceMin: sharedViewport.priceMin.value,
         pricePrecision,

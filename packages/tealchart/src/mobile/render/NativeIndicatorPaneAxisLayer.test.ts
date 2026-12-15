@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createNativeAxisGlyphMetrics } from './nativeAxisLabelGlyphs';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import {
   resolveNativeIndicatorPaneAxisSlot,
@@ -29,13 +30,23 @@ function frameWith(indicatorPane: { yMin: number; yMax: number; top?: number; he
   });
 }
 
+// Digits advance 7, everything else 3: proportional, as the real axis font is.
+const glyphMetrics = createNativeAxisGlyphMetrics(
+  {
+    getGlyphIDs: (text: string) => Array.from(text, (character) => character.codePointAt(0) ?? 0),
+    getGlyphWidths: (ids: number[]) => ids.map((id) => (id >= 48 && id <= 57 ? 7 : 3)),
+  } as never,
+  '0123456789,.-:+ ',
+);
+
 function slotsFor(pane: { yMin: number; yMax: number; top?: number; height?: number }) {
   const frame = frameWith(pane);
   const indicator = frame.panes.find((entry) => entry.type === 'indicator')!;
   return resolveNativeIndicatorPaneAxisSlots({
     frame,
+    glyphMetrics,
     labelLeft: 346,
-    maxCharacters: 9,
+    labelMaxWidth: 63,
     pane: indicator,
   });
 }
@@ -110,8 +121,9 @@ describe('NativeIndicatorPaneAxisLayer', () => {
     const slot = resolveNativeIndicatorPaneAxisSlot({
       frame,
       index: 0,
+      glyphMetrics,
       labelLeft: 346,
-      maxCharacters: 9,
+      labelMaxWidth: 63,
       pane: collapsed,
       range: { yMin: 0, yMax: 100 },
     });

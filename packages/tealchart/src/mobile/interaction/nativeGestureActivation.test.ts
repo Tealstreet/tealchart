@@ -3379,7 +3379,7 @@ describe.each([1, 3])('maximized panes through native viewport gestures (TEAL-33
       expect(paneDividerBands.value).toEqual([]);
       expect(makeFrame().panes).toEqual(collapsedGeometry);
       for (const pane of makeFrame().panes.slice(1)) {
-        expect(resolveNativeIndicatorPaneAxisSlots({ frame: makeFrame(), pane, labelLeft: 180, maxCharacters: 9 })).toEqual([]);
+        expect(resolveNativeIndicatorPaneAxisSlots({ frame: makeFrame(), glyphMetrics: {}, pane, labelLeft: 180, labelMaxWidth: 63 })).toEqual([]);
       }
       // Hold the data viewport fixed: only pane/axis/volume geometry may affect this raster.
       expect(raster().equals(collapsedRaster)).toBe(true);
