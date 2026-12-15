@@ -269,6 +269,8 @@ export interface CrosshairState {
 // ============================================================================
 
 const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be considered a tap
+/** A drag-only element commits past 5 px, so a surface tap on it must travel less, as a mouse click does. */
+const DRAG_ONLY_TAP_MAX_TRAVEL = 5;
 const TOUCH_TAP_TIMEOUT = 300; // Max duration in ms for a touch to be considered a tap
 const LONG_PRESS_DURATION = 500; // Duration for long-press context menu
 
@@ -1647,7 +1649,7 @@ export class EventManager {
       const endY = changedTouch ? changedTouch.clientY - rect.top : dragOnlyTouchStart.y;
       if (
         Date.now() - dragOnlyTouchStart.time < TOUCH_TAP_TIMEOUT &&
-        Math.hypot(endX - dragOnlyTouchStart.x, endY - dragOnlyTouchStart.y) <= TOUCH_TAP_THRESHOLD
+        Math.hypot(endX - dragOnlyTouchStart.x, endY - dragOnlyTouchStart.y) < DRAG_ONLY_TAP_MAX_TRAVEL
       ) {
         this.handleTap(dragOnlyTouchStart.x, dragOnlyTouchStart.y);
       }

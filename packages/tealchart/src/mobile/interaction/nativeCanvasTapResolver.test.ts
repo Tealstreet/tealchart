@@ -261,6 +261,10 @@ describe('trade layer taps', () => {
     });
   });
 
+  it('gives the lift of a TP/SL drag past its commit distance to nobody', () => {
+    expect(resolveNativeCanvasTap(EMPTY_PLOT, context({ bracketDragActive: true }))).toEqual({ kind: 'none' });
+  });
+
   it('does not raise trades from a chrome or settling-label tap', () => {
     expect(resolveNativeCanvasTap(ON_CANCEL, context({ tradeLinesInFront: false,
       tradeLineActionZones: [cancelZone()], tradeLabelLayoutSettling: true })).kind).toBe('none');

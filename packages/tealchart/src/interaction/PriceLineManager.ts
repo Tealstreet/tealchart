@@ -1746,6 +1746,8 @@ export class PriceLineManager {
       hitRect.x(originalX);
       if (!activeDrag || activeDrag.type !== 'tpsl' || activeDrag.node !== hitRect) {
         hitRect.y(originalY);
+        // A band stopped because another drag owns the pointer leaves that drag's state alone.
+        if (activeDrag) return;
         this.dragCancelled = false;
         this.options.onCursorChange?.('crosshair');
         return;

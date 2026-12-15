@@ -2453,10 +2453,14 @@ The line body only starts drags; a tap on it selects nothing, changes no layer o
 reaches the canvas, exactly as if the line were not drawn. Orders still drag from their
 label only, so a pan that starts near a line never amends. The opt-in TP/SL line band
 (`setBracketsEditable(true)`) is the one draggable body, and it splits the two hits:
-native lookups take `purpose: 'tap'`, which skips `lineDrag` zones, and its drag claims
-the band when the pan activates, not on touch-down; web marks the band
-`tealchartDragOnly`, so `EventManager` blocks a pan from it but runs a release in place
-as a surface click, and Konva starts its drag only past `BRACKET_LINE_DRAG_DISTANCE`.
+native lookups take `purpose: 'tap'`, which skips `lineDrag` zones, and its drag records
+the band at touch-down (`touchLineDragKey`) but claims it only when the pan activates,
+by that identity: the pan restarts its translation there, so the activation point cannot
+be walked back, and re-hit-testing it can land on a neighbouring line. A lift after a
+TP/SL drag passed its commit distance is no tap at all. Web marks the band
+`tealchartDragOnly`, so `EventManager` blocks a pan from it but runs a release within
+5 px (the band's commit distance) as a surface click, and Konva starts its drag only past
+`BRACKET_LINE_DRAG_DISTANCE`.
 Web paints a foreground series canvas; native moves candle paint above the trade
 layer. Both omit the original candle paint while raised, keep volume below, and
 clip raised candles before the price axis. Native deferred drawing selection

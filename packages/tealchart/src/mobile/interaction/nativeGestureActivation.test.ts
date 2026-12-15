@@ -160,6 +160,7 @@ function createBracketDragState(active = false): NativeBracketDragInteractionSta
     pricePerPixel: shared(0),
     touchSequence: shared(0),
     touchStartedAt: shared(0),
+    touchLineDragKey: shared(''),
   };
 }
 
@@ -3385,7 +3386,7 @@ describe('trade line bodies start drags but claim no tap', () => {
     x2: 170,
     lineDrag: true as const,
   };
-  const bracketGesture = () => {
+  const bracketGesture = (bands = [tpLineBand]) => {
     const beginBracketMove = vi.fn();
     const commitBracketMove = vi.fn();
     const onSelectTradeLine = vi.fn();
@@ -3399,7 +3400,7 @@ describe('trade line bodies start drags but claim no tap', () => {
       onSelectTradeLine,
       sharedViewport: sharedViewport(viewportValue),
       tradeLabelHeight: 18,
-      tradeLineActionZones: shared([tpLineBand]),
+      tradeLineActionZones: shared(bands),
       tradeLineRows: shared([]),
     }) as any;
     return { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine };
@@ -3415,6 +3416,7 @@ describe('trade line bodies start drags but claim no tap', () => {
     expect(state.active.value).toBe(false);
     gesture.handlers.onEnd({ ...touch, translationX: 0, translationY: 0 }, false);
     gesture.handlers.onFinalize({}, false);
+    expect(state.touchLineDragKey!.value).toBe('');
     expect(onSelectTradeLine).not.toHaveBeenCalled();
     expect(beginBracketMove).not.toHaveBeenCalled();
     expect(commitBracketMove).not.toHaveBeenCalled();
@@ -3424,11 +3426,12 @@ describe('trade line bodies start drags but claim no tap', () => {
     const { gesture, state, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture();
     gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, mockStateManager());
     gesture.handlers.onBegin(touch);
-    // Activated 2 pt in: the band is hit where the finger went down.
-    gesture.handlers.onStart({ x: touch.x, y: touch.y + 2, translationX: 0, translationY: 2 });
+    // RNGH restarts translation where the pan activates, 2 pt in.
+    const activation = { x: touch.x, y: touch.y + 2, translationX: 0, translationY: 0 };
+    gesture.handlers.onStart(activation);
     expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-1');
     expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-1', 'tp', expect.objectContaining({ sequence: 1 }));
-    expect(state.activeDragStartY.value).toBe(touch.y);
+    expect(state.activeDragStartY.value).toBe(activation.y);
     gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
     gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
     expect(commitBracketMove).toHaveBeenCalledWith(
@@ -3440,6 +3443,25 @@ describe('trade line bodies start drags but claim no tap', () => {
       expect.objectContaining({ sequence: 1 }),
     );
     expect(commitBracketMove.mock.calls[0][3]).toBeLessThan(price);
+  });
+
+  it('drags the band the touch went down on, not the one the pan activates nearer', () => {
+    // Two editable TP lines 6 pt apart: the touch lands nearer A, and the pan activates nearer B.
+    const priceAtY = (y: number) =>
+      viewportValue.priceMax - ((y - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
+    const bandA = { ...tpLineBand, objectId: 'order-a', price: priceAtY(centerY), dragPrice: priceAtY(centerY) };
+    const bandB = { ...tpLineBand, objectId: 'order-b', price: priceAtY(centerY + 6), dragPrice: priceAtY(centerY + 6) };
+    const { gesture, beginBracketMove, commitBracketMove, onSelectTradeLine } = bracketGesture([bandA, bandB]);
+    const down = { x: 60, y: centerY + 2.5 };
+    gesture.handlers.onTouchesDown({ changedTouches: [down], allTouches: [down] }, mockStateManager());
+    gesture.handlers.onBegin(down);
+    gesture.handlers.onStart({ x: 60, y: centerY + 4.5, translationX: 0, translationY: 0 });
+    gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
+    gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
+    expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-a');
+    expect(onSelectTradeLine).not.toHaveBeenCalledWith('order', 'order-b');
+    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.anything());
+    expect(commitBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.any(Number), undefined, expect.anything());
   });
 
   it('still drags the order from its label', () => {

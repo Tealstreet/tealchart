@@ -152,6 +152,10 @@ export function resolveNativeCanvasTap(
     return { kind: 'none' };
   }
 
+  // A TP/SL drag that moved past its commit distance owns this touch: the lift is its
+  // release, not a tap, so neither the canvas nor a control hears it.
+  if (ctx.bracketDragActive) return { kind: 'none' };
+
   // Candles drawn over a trade label own the tap there, so the label does not act.
   let seriesOwnsTap = false;
   let raiseSeries = false;

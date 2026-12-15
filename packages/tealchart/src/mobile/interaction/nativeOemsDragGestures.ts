@@ -320,6 +320,10 @@ export function createNativeBracketDragGesture({
       tradeLabelHeight,
     });
   };
+  const bracketZoneKey = (zone: NativeTradeLineActionZone) => {
+    'worklet';
+    return `${zone.objectType}|${zone.objectId}|${zone.actionType}`;
+  };
   const beginBracketDrag = (zone: NativeTradeLineActionZone, x: number, y: number) => {
     'worklet';
     if (onSelectTradeLine) {
@@ -383,6 +387,9 @@ export function createNativeBracketDragGesture({
       // leased to this touch alone.
       bracketDragInteractionState.touchSequence.value += 1;
       bracketDragInteractionState.touchStartedAt.value = Date.now();
+      if (bracketDragInteractionState.touchLineDragKey) {
+        bracketDragInteractionState.touchLineDragKey.value = zone.lineDrag ? bracketZoneKey(zone) : '';
+      }
     })
     .onBegin((event) => {
       const zone = findBracketZoneAt(event.x, event.y);
@@ -391,14 +398,16 @@ export function createNativeBracketDragGesture({
       if (!zone || zone.lineDrag) return;
       beginBracketDrag(zone, event.x, event.y);
     })
+    // The pan restarts its translation where it activates, so the activation point cannot
+    // be walked back to the touch-down one: the band is claimed by the identity recorded there.
     .onStart((event) => {
-      if (bracketDragInteractionState.active.value) return;
-      // Hit-test where the finger went down, not 2 pt in, where a neighbouring line may be.
-      const x = event.x - event.translationX;
-      const y = event.y - event.translationY;
-      const zone = findBracketZoneAt(x, y);
-      if (!zone?.lineDrag) return;
-      beginBracketDrag(zone, x, y);
+      const key = bracketDragInteractionState.touchLineDragKey?.value ?? '';
+      if (bracketDragInteractionState.touchLineDragKey) bracketDragInteractionState.touchLineDragKey.value = '';
+      if (key === '' || bracketDragInteractionState.active.value) return;
+      if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) return;
+      const zone = tradeLineActionZones.value.find((candidate) => candidate.lineDrag && bracketZoneKey(candidate) === key);
+      if (!zone) return;
+      beginBracketDrag(zone, event.x, event.y);
     })
     .onUpdate((event) => {
       updateNativeBracketDragState(bracketDragInteractionState, event.translationX, event.translationY);
@@ -438,6 +447,7 @@ export function createNativeBracketDragGesture({
       );
     })
     .onFinalize((_event, success) => {
+      if (bracketDragInteractionState.touchLineDragKey) bracketDragInteractionState.touchLineDragKey.value = '';
       finalizeNativeBracketDragState(bracketDragInteractionState, success);
     });
 }

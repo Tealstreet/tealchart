@@ -291,7 +291,9 @@ describe('a tap on a bare trade line is a canvas tap', () => {
   });
 
   describe('an editable TP/SL line band', () => {
-    const tpBandNode = (probe: { priceLineManager: { cachedLineGroups: Map<string, Konva.Group> } }) => {
+    const tpBandNode = (probe: { stage: Konva.Stage; priceLineManager: { cachedLineGroups: Map<string, Konva.Group> } }) => {
+      // Konva hit-tests its drawn hit canvas, so the band must be drawn before the first press.
+      probe.stage.getLayers().forEach((layer) => layer.draw());
       for (const group of probe.priceLineManager.cachedLineGroups.values()) {
         const band = group.findOne((node: Konva.Node) => node.getAttr('tealchartDragOnly') === true) as Konva.Rect | undefined;
         if (band && (group.getAttr('boundData') as { bracketOf?: { bracketType: string } }).bracketOf?.bracketType === 'tp')
@@ -302,10 +304,12 @@ describe('a tap on a bare trade line is a canvas tap', () => {
     const tpBand = (probe: Parameters<typeof tpBandNode>[0]) => tpBandNode(probe).getClientRect({ skipStroke: true });
 
     it.each(['mouse', 'touch'] as const)('gives a %s tap to the chart and selects nothing', async (source) => {
-      const { action, probe, tap, touch, candleX } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const { action, probe, tap, touch } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
       const band = tpBand(probe);
-      const x = candleX(10);
+      // Left of the order's label row, which sits over the band beside it; candles are far below.
+      const x = 30;
       const y = band.y + band.height / 2;
+      expect((core as unknown as { isOverKonvaDragOnlyElement(x: number, y: number): boolean }).isOverKonvaDragOnlyElement(x, y)).toBe(true);
       if (source === 'mouse') tap(x, y);
       else { touch('touchstart', x, y); touch('touchend', x, y); }
       expect(selectedLineId(probe)).toBeNull();
@@ -313,6 +317,17 @@ describe('a tap on a bare trade line is a canvas tap', () => {
       expect((probe.priceLineManager as unknown as { isDragging(): boolean }).isDragging()).toBe(false);
       expect(action).not.toHaveBeenCalled();
       if (source === 'touch') expect(touchCrosshairLocked()).toBe(true);
+    });
+
+    it('gives a touch that travels its commit distance to the drag, not the chart', async () => {
+      const { probe, touch } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const band = tpBand(probe);
+      // Left of the order's label row, which sits over the band beside it; candles are far below.
+      const x = 30;
+      const y = band.y + band.height / 2;
+      touch('touchstart', x, y);
+      touch('touchend', x, y + 6);
+      expect(touchCrosshairLocked()).toBe(false);
     });
 
     it('still drags the TP from the band', async () => {
