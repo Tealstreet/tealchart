@@ -1,4 +1,3 @@
-import { sharedPriceToNativeY } from '../render/nativeSharedViewport';
 import type { SharedValue } from 'react-native-reanimated';
 import type { Viewport } from '../../types';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
@@ -2703,33 +2702,6 @@ describe('canvas tap vs pane maximize double tap', () => {
     expect(canvasTapGesture.config.requireToFail).toBeUndefined();
   });
 
-  it('switches series/trade layering on completed taps without executing the raising tap', () => {
-    let inFront = true;
-    const onTradeLayerTap = vi.fn((next: boolean) => { inFront = next; });
-    const commitTradeLineAction = vi.fn();
-    const onCanvasClick = vi.fn();
-    const input = () => canvasTapInput({ tradeLinesInFront: inFront, onTradeLayerTap, commitTradeLineAction, onCanvasClick });
-    const plot = createNativeCanvasTapGesture(input()) as any;
-    plot.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(inFront).toBe(false);
-    const zone = { objectType: 'order', objectId: 'o1', actionType: 'cancel', price: 63000,
-      x1: 120, x2: 160, entryPrice: 63000, partialEnabled: false, positionNotional: 0,
-      positionIsLong: true, color: '#00f', lineColor: '#00f' };
-    const tap = () => {
-      const gesture = createNativeCanvasTapGesture(canvasTapInput({ tradeLinesInFront: inFront,
-        onTradeLayerTap, commitTradeLineAction, onCanvasClick, tradeLineActionZones: shared([zone]) })) as any;
-      const y = sharedPriceToNativeY(63000, sharedViewport(viewportValue), multiPaneFrame);
-      gesture.handlers.onTouchesDown({ allTouches: [{ x: 140, y }] });
-      gesture.handlers.onEnd({ x: 140, y }, true);
-    };
-    tap();
-    expect(inFront).toBe(true);
-    expect(commitTradeLineAction).not.toHaveBeenCalled();
-    expect(onCanvasClick).toHaveBeenCalledTimes(1);
-    tap();
-    expect(commitTradeLineAction).toHaveBeenCalledWith('order', 'o1', 'cancel');
-  });
-
   it('reports a plain canvas tap over the price pane as a chart click', () => {
     const onCanvasClick = vi.fn();
     const canvasGesture = createNativeCanvasTapGesture(canvasTapInput({ onCanvasClick })) as any;
@@ -2749,7 +2721,7 @@ describe('canvas tap vs pane maximize double tap', () => {
     expect(callbacks.toggleCrosshairAt).toHaveBeenCalledWith(150, 60);
     const drawing = createNativeCanvasTapGesture(canvasTapInput({ callbacks, drawingSelectionEnabled: true })) as any;
     drawing.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(callbacks.offerToDrawings).toHaveBeenCalledWith(150, 60);
+    expect(callbacks.offerToDrawings).toHaveBeenCalledWith(150, 60, false);
   });
 
   it('does not report a tap outside the price pane as a chart click', () => {

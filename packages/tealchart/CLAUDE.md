@@ -2436,13 +2436,19 @@ geometry.
 
 ## Series and trade-line layer selection (TEAL-531)
 
-Trade lines start above the series. A main-plot tap raises candles; a tap on an
-order/position label, axis tag or bare line raises trades again. Layer selection
-lasts across ticks and viewport repaints. The first tap raising trades consumes
+Trade lines start above the series. Sam's four rules decide every plot tap, in
+`interaction/seriesLayerTap.ts`, shared by web clicks and native taps: empty canvas
+changes nothing; a candle alone raises candles; an order/position label, axis tag
+or bare line alone raises trades; where a trade label or line overlaps a candle the
+order stays and the one on top takes the tap (candles on top: the label neither acts
+nor selects). A candle is its body-width column from high to low (`isPointOnCandle`),
+never the whole plot: web asks `TealchartRenderer.isCandleAtPoint`, native
+`isNativeCandleAt` over the drawn bars and live tail, published to the tap gesture
+as a shared value. Layer selection lasts across ticks and viewport repaints. The first tap raising trades consumes
 the tap without submitting cancel, close, reverse or bracket actions. The next
 label press uses the existing actions. Bare lines gain only layer selection;
 TEAL-318's painted-label context-menu and drag ownership stay unchanged.
 Web paints a foreground series canvas; native moves candle paint above the trade
 layer. Both omit the original candle paint while raised, keep volume below, and
 clip raised candles before the price axis. Native deferred drawing selection
-must decline before an empty-plot tap can change the trade/series order.
+must decline before a candle tap can change the trade/series order.

@@ -3,6 +3,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { Viewport } from '../../types';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
+import type { NativeLiveTailSharedValue } from '../render/nativeLiveTail';
 import type { NativePaneRangeOverrides } from '../render/nativePaneRangeOverride';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeSelectedDrawingActionHitTarget } from '../render/NativeUserDrawingSelectionActionOverlay';
@@ -14,6 +15,7 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeCandleHitBars } from './nativeCandleHitTest';
 import type { NativeChartGesture } from './nativeChartGestures';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
@@ -62,6 +64,8 @@ import { useNativeCallback } from './useNativeCallback';
 export interface NativeChartGestureRuntimeInput {
   tradeLinesInFront?: boolean;
   onTradeLayerTap?: (inFront: boolean) => void;
+  candleHitBars?: SharedValue<NativeCandleHitBars>;
+  liveTail?: NativeLiveTailSharedValue;
   beginNativeViewportInteraction: () => void;
   bracketDragActive: SharedValue<boolean>;
   bracketDragInteractionState: NativeBracketDragInteractionState;
@@ -159,6 +163,8 @@ export function useNativeChartGestureRuntime({
   beginNativeViewportInteraction,
   tradeLinesInFront,
   onTradeLayerTap,
+  candleHitBars,
+  liveTail,
   bracketDragActive,
   bracketDragInteractionState,
   cancelNativeViewportInteraction,
@@ -392,6 +398,8 @@ export function useNativeChartGestureRuntime({
       commitTradeLineAction: stableCommitTradeLineAction,
       tradeLinesInFront,
       onTradeLayerTap: stableOnTradeLayerTap,
+      candleHitBars,
+      liveTail,
       controlZones,
       resetViewVisible,
       crosshair,
@@ -435,6 +443,8 @@ export function useNativeChartGestureRuntime({
     stableCommitTradeLineAction,
     tradeLinesInFront,
     stableOnTradeLayerTap,
+    candleHitBars,
+    liveTail,
     stableOnCanvasClick,
     stableOnContextMenuTap,
     stableOnDrawingSelectionTap,

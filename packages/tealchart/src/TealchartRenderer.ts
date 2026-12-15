@@ -75,6 +75,7 @@ import {
   UnifiedPaneLayout,
   Viewport,
 } from './types';
+import { isPointOnCandle } from './interaction/seriesLayerTap';
 import { countdownTargetMs } from './utils/countdownTarget';
 import { resolveLabelCollisionsWithinBounds } from './utils/labelCollision';
 import {
@@ -587,6 +588,29 @@ export class TealchartRenderer {
       this.ctx = previousContext;
       context.restore();
     }
+  }
+
+  /** Whether a candle's body or wick is under the point, where `renderSeriesOnContext` paints it. */
+  isCandleAtPoint(bars: Bar[], viewport: Viewport, layout: UnifiedPaneLayout, x: number, y: number): boolean {
+    if (this.jailbreakManager?.hasSettingEnabled('hideCandles')) return false;
+    const pane = this.computePanesLayout(layout, this.options.height).find((candidate) => candidate.type === 'main');
+    if (!pane || pane.height <= 0 || bars.length === 0) return false;
+    if (x < this.margins.left || x >= this.options.width - this.margins.right) return false;
+    if (y < pane.top || y >= pane.top + pane.height) return false;
+    pane.yMin = viewport.priceMin;
+    pane.yMax = viewport.priceMax;
+    const bodyWidth = this.candleBodyWidth(bars, viewport);
+    return bars.some(
+      (bar) =>
+        bar.time >= viewport.startTime &&
+        bar.time <= viewport.endTime &&
+        isPointOnCandle(x, y, {
+          centerX: this.barCentreX(bar.time, viewport),
+          bodyWidth,
+          highY: this.valueToY(bar.high, pane),
+          lowY: this.valueToY(bar.low, pane),
+        }),
+    );
   }
 
   renderWithLayoutPasses({
@@ -5208,17 +5232,8 @@ export class TealchartRenderer {
     const chartWidth = this.getTimeContentWidth();
     if (chartWidth <= 0) return;
 
-    // Calculate candle width
-    const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length;
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
-
-    const pixelsPerMs = chartWidth / viewportTimeRange;
-    const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
-    const spacingRatio = 0.2;
-    const candleWidth = Math.max(options.minCandleWidth, slotWidth * (1 - spacingRatio));
+    const pixelsPerMs = chartWidth / (viewport.endTime - viewport.startTime);
+    const candleWidth = this.candleBodyWidth(bars, viewport);
     const overscanTime = Math.max(0, timeContentOverscanPx) / pixelsPerMs;
     const minVisibleTime = viewport.startTime - overscanTime;
     const maxVisibleTime = viewport.endTime + overscanTime;
@@ -5251,6 +5266,15 @@ export class TealchartRenderer {
       ctx.fillStyle = color;
       ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
     }
+  }
+
+  private candleBodyWidth(bars: Bar[], viewport: Viewport): number {
+    const viewportTimeRange = viewport.endTime - viewport.startTime;
+    const barInterval = bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / bars.length;
+    const slotWidth =
+      this.externalProjection?.barSpacingPx ?? barInterval * (this.getTimeContentWidth() / viewportTimeRange);
+    const spacingRatio = 0.2;
+    return Math.max(this.options.minCandleWidth, slotWidth * (1 - spacingRatio));
   }
 
   /**

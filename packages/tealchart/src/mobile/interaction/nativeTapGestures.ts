@@ -1,6 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
+import type { NativeLiveTailSharedValue } from '../render/nativeLiveTail';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 import type {
@@ -10,6 +11,7 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeCandleHitBars } from './nativeCandleHitTest';
 import type { NativeCanvasTapCallbacks } from './nativeCanvasTapCallbacks';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
@@ -54,6 +56,8 @@ export interface NativeCanvasTapGestureInput {
   callbacks: NativeCanvasTapCallbacks;
   tradeLinesInFront?: boolean;
   onTradeLayerTap?: (inFront: boolean) => void;
+  candleHitBars?: SharedValue<NativeCandleHitBars>;
+  liveTail?: NativeLiveTailSharedValue;
   chartInteractionEnabled: boolean;
   commitTradeLineAction: (
     objectType: NativeTradeLineObjectType,
@@ -105,6 +109,8 @@ export function createNativeCanvasTapGesture({
   chartInteractionEnabled,
   tradeLinesInFront,
   onTradeLayerTap,
+  candleHitBars,
+  liveTail,
   commitTradeLineAction,
   controlZones,
   resetViewVisible,
@@ -153,6 +159,7 @@ export function createNativeCanvasTapGesture({
         bracketDragActive: atTouchDown ? false : hasNativeBracketDragPassedCommit(bracketDragState),
         chartInteractionEnabled,
         tradeLinesInFront,
+        candles: candleHitBars ? { ...candleHitBars.value, liveTail: liveTail?.value ?? null } : undefined,
         controlZones,
         resetViewVisible,
         crosshairVisible: crosshair.visible.value,
@@ -234,17 +241,10 @@ export function createNativeCanvasTapGesture({
         return;
       }
       if (outcome.kind === 'drawingThenCrosshair') {
-        runOnJS(offerToDrawings)(event.x, event.y);
+        runOnJS(offerToDrawings)(event.x, event.y, outcome.raiseSeries);
         return;
       }
-      if (
-        onTradeLayerTap &&
-        event.x >= frame.contentLeft &&
-        event.x < frame.priceAxisLeft &&
-        event.y >= frame.mainPane.top &&
-        event.y < frame.mainPane.top + frame.mainPane.height
-      )
-        runOnJS(onTradeLayerTap)(false);
+      if (onTradeLayerTap && outcome.raiseSeries) runOnJS(onTradeLayerTap)(false);
       runOnJS(onClearTradeLineSelection)();
       runOnJS(toggleCrosshairAt)(event.x, event.y);
       clickAt(event.x, event.y);

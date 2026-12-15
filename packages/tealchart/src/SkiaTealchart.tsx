@@ -23,6 +23,7 @@ import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
+import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
 import type {
@@ -2602,9 +2603,16 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   });
 
   const [tradeLinesInFront, setTradeLinesInFront] = useState(true);
+  // A shared value, so the tap gesture reads the drawn candles without rebuilding per bars change.
+  const candleHitBars = useSharedValue<NativeCandleHitBars>({ bars: [], liveMarket: '' });
+  useLayoutEffect(() => {
+    candleHitBars.value = { bars: visibleBars, liveMarket: nativeRenderLiveMarket };
+  }, [candleHitBars, nativeRenderLiveMarket, visibleBars]);
   const { nativeChartGesture } = useNativeChartGestureRuntime({
     tradeLinesInFront,
     onTradeLayerTap: setTradeLinesInFront,
+    candleHitBars,
+    liveTail: nativeLiveTail.tail,
     beginNativeViewportInteraction,
     bracketDragActive,
     bracketDragInteractionState,
