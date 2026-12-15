@@ -43,7 +43,6 @@ import { createNativeOverlayActionTapGesture } from './nativeOverlayActionGestur
 import {
   NATIVE_RESET_VIEW_HIT_SIZE,
   resolveNativeResetViewButtonLayout,
-  resolveNativeResetViewRevealTopY,
 } from './nativeResetViewButton';
 import { createNativeSelectedDrawingActionTapGesture } from './nativeSelectedDrawingActionGestures';
 import {
@@ -179,6 +178,7 @@ function createBracketDragState(active = false): NativeBracketDragInteractionSta
     touchSequence: shared(0),
     touchStartedAt: shared(0),
     touchLineDragKey: shared(''),
+    activeTouchSequence: shared(0),
   };
 }
 
@@ -195,9 +195,6 @@ function createCrosshair(visible = false) {
 function resetTapState() {
   return {
     blockedByContextMenuButton: shared(false),
-    maxTravel: shared(0),
-    startX: shared(0),
-    startY: shared(0),
     startedOnButton: shared(false),
   };
 }
@@ -280,6 +277,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineTapTarget: shared(''),
     tradeLineTapBand: shared(''),
     drawingsClaimTapAt: () => false,
+    onResetViewReveal: vi.fn(),
     bracketDragState: createBracketDragState(),
     ...overrides,
   } as Parameters<typeof createNativeCanvasTapCallbacks>[0];
@@ -703,15 +701,9 @@ describe('native gesture activation', () => {
     expect(blocked.failed).toBe(true);
   });
 
-  it('keeps reset reveal taps strict but makes the visible button forgiving', () => {
+  it('makes the visible button forgiving, and a hidden one never fires', () => {
     const visibleReset = vi.fn();
     const layout = resolveNativeResetViewButtonLayout(frame);
-    const hiddenResetTapGesture = createNativeResetViewTapGesture({
-      frame,
-      onResetViewTap: () => {},
-      resetTapGestureState: resetTapState(),
-      resetViewVisible: shared(false),
-    }) as any;
     const visibleResetTapGesture = createNativeResetViewTapGesture({
       frame,
       onResetViewTap: visibleReset,
@@ -719,10 +711,21 @@ describe('native gesture activation', () => {
       resetViewVisible: shared(true),
     }) as any;
 
-    // Visibility is a shared value now, so `maxDistance` cannot branch on it and
-    // the travel a reveal tap is allowed is enforced in the handlers instead.
-    expect(hiddenResetTapGesture.config.maxDistance).toBe(NATIVE_RESET_VIEW_HIT_SIZE / 2);
     expect(visibleResetTapGesture.config.maxDistance).toBe(NATIVE_RESET_VIEW_HIT_SIZE / 2);
+    // The reveal strip is the canvas tap's (nativeCanvasTapCallbacks.test.tsx), never this gesture's.
+    const hiddenReset = vi.fn();
+    const hidden = createNativeResetViewTapGesture({
+      frame,
+      onResetViewTap: hiddenReset,
+      resetTapGestureState: resetTapState(),
+      resetViewVisible: shared(false),
+    }) as any;
+    hidden.handlers.onTouchesDown({
+      changedTouches: [{ x: layout.centerX, y: layout.centerY }],
+      allTouches: [{ x: layout.centerX, y: layout.centerY }],
+    });
+    hidden.handlers.onEnd({ x: layout.centerX, y: layout.centerY }, true);
+    expect(hiddenReset).not.toHaveBeenCalled();
 
     visibleResetTapGesture.handlers.onTouchesDown({
       changedTouches: [{ x: layout.centerX, y: layout.centerY }],
@@ -1000,29 +1003,6 @@ describe('native gesture activation', () => {
     resetTapGesture.handlers.onEnd({ x: layout.centerX, y: layout.centerY }, true);
 
     expect(onResetViewTap).toHaveBeenCalledTimes(1);
-  });
-
-  it('reveals nothing when the tap wandered and came back', () => {
-    const onResetViewTap = vi.fn();
-    const revealY = resolveNativeResetViewRevealTopY(frame) + 4;
-    const resetTapGesture = createNativeResetViewTapGesture({
-      frame,
-      onResetViewTap,
-      resetTapGestureState: resetTapState(),
-      resetViewVisible: shared(false),
-    }) as any;
-
-    resetTapGesture.handlers.onTouchesDown({
-      changedTouches: [{ x: 100, y: revealY }],
-      allTouches: [{ x: 100, y: revealY }],
-    });
-    resetTapGesture.handlers.onTouchesMove({
-      changedTouches: [{ x: 140, y: revealY }],
-      allTouches: [{ x: 140, y: revealY }],
-    });
-    resetTapGesture.handlers.onEnd({ x: 100, y: revealY }, true);
-
-    expect(onResetViewTap).not.toHaveBeenCalled();
   });
 
   it('commits left tool rail toggle taps through the chart gesture layer', () => {
@@ -3596,6 +3576,23 @@ describe('trade line bodies start drags but claim no tap', () => {
       bracketEnd(g, 6);
       expect(g.onCanvasClick).toHaveBeenCalledTimes(1);
       expect(g.commitBracketMove).not.toHaveBeenCalled();
+    });
+
+    // CodeRabbit on #1646: a committed drag keeps previewing until the projection carries it, and
+    // that preview belongs to its own touch. A still tap on the band afterwards is a tap.
+    it("a still tap after a committed drag is a tap, not that drag's lift", () => {
+      const g = both();
+      g.bracket.handlers.onUpdate({ translationX: 0, translationY: 20 });
+      bracketEnd(g, 20);
+      expect(g.commitBracketMove).toHaveBeenCalledTimes(1);
+      expect(g.state.active.value).toBe(false);
+      expect(g.state.activeObjectId.value).toBe('order-1');
+      const down = { changedTouches: [touch], allTouches: [touch] };
+      g.bracket.handlers.onTouchesDown(down, mockStateManager());
+      g.tap.handlers.onTouchesDown(down, mockStateManager());
+      tapEnd(g, 0);
+      expect(g.onCanvasClick).toHaveBeenCalledTimes(1);
+      expect(g.commitBracketMove).toHaveBeenCalledTimes(1);
     });
 
     it('a wobble the pan hears first is only a tap', () => {

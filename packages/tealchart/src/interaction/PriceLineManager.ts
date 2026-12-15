@@ -1685,6 +1685,11 @@ export class PriceLineManager {
     };
     const pointerY = () =>
       this.getStagePointerPosition(hitRect)?.y ?? hitRect.getAbsolutePosition().y + BRACKET_LINE_HIT_HEIGHT / 2;
+    // Konva starts the drag 3 px in, so the drag measures from the press, not from where it started.
+    let pressPointer: { x: number; y: number } | null = null;
+    hitRect.on('mousedown touchstart', () => {
+      pressPointer = this.getStagePointerPosition(hitRect);
+    });
 
     hitRect.on('dragstart', (e) => {
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'start')) return;
@@ -1699,7 +1704,8 @@ export class PriceLineManager {
         return;
       }
       this.selectLine(bracketOf.lineId);
-      const startPointer = this.getStagePointerPosition(hitRect);
+      const startPointer = pressPointer ?? this.getStagePointerPosition(hitRect);
+      pressPointer = null;
       this.activeDrag = {
         node: hitRect,
         type: 'tpsl',

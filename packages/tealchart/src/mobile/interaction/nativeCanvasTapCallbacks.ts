@@ -34,6 +34,7 @@ export type NativeCanvasTapCallbackInput = Pick<
   | 'onDrawingSelectionTap'
   | 'onClearTradeLineSelection'
   | 'onCanvasClick'
+  | 'onResetViewReveal'
   | 'onTradeLayerTap'
 >;
 
@@ -52,6 +53,7 @@ export function createNativeCanvasTapCallbacks({
   onDrawingSelectionTap,
   onClearTradeLineSelection,
   onCanvasClick,
+  onResetViewReveal,
   onTradeLayerTap,
 }: NativeCanvasTapCallbackInput): NativeCanvasTapCallbacks {
   return {
@@ -78,9 +80,13 @@ export function createNativeCanvasTapCallbacks({
         onDrawingSelectionTap(x, y);
         return;
       }
-      // The reset reveal strip is the canvas's own affordance: it yields to every layer above and
-      // only keeps the crosshair from toggling where the reset button reveals.
-      if (tap.target !== 'canvas' || isNativeResetViewRevealTap(frame, x, y)) return;
+      if (tap.target !== 'canvas') return;
+      // The reset reveal strip is the canvas's own affordance: it yields to every layer above, and
+      // a canvas tap there shows the button instead of toggling the crosshair.
+      if (isNativeResetViewRevealTap(frame, x, y)) {
+        onResetViewReveal();
+        return;
+      }
       // A pane-maximize double tap that won suppresses its second tap's crosshair. Its onEnd runs
       // on the UI thread in the same touch-up as the tap's, before this queued JS call.
       if (Date.now() <= drawingCrosshairFallbackSuppressedUntilMs.value) return;

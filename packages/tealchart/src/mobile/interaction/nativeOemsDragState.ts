@@ -78,6 +78,11 @@ export interface NativeBracketDragInteractionState extends NativeBracketDragShar
    * where a band drag never begins.
    */
   touchLineDragKey?: SharedValue<string>;
+  /**
+   * The `touchSequence` the active or previewing drag began under, so a later touch on the same
+   * band can tell an old preview from its own drag. Optional for retained Fast Refresh state.
+   */
+  activeTouchSequence?: SharedValue<number>;
   active: SharedValue<boolean>;
   startPrice: SharedValue<number>;
   pricePerPixel: SharedValue<number>;

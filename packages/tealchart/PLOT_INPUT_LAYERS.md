@@ -18,7 +18,7 @@ the one target the resolver returns.
 | 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
 | 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
 | — | **Line bodies** (order, position and TP/SL dashes) | — | TP/SL band only | — | A line body is never a tap target. Only an editable TP/SL band takes a drag, just below the labels. |
-| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, the reset reveal strip is the canvas's own affordance there: it stops only the crosshair. |
+| 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, a canvas tap in the reset reveal strip shows the reset button instead of the crosshair; the reset gesture itself takes only presses on the visible button. |
 
 **Layer selection** (`tradeLinesInFront`) moves the candles above the labels and the drawings. That
 is where both platforms paint raised candles: web on the series canvas, which sits above Konva and

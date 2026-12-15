@@ -45,7 +45,6 @@ import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuG
 import {
   isNativeResetViewButtonTap,
   isNativeResetViewRevealTap,
-  isNativeResetViewTapWithinTolerance,
   NATIVE_RESET_VIEW_HIT_SIZE,
   resolveNativeResetViewButtonLayout,
 } from './nativeResetViewButton';
@@ -75,6 +74,8 @@ export interface NativeCanvasTapGestureInput {
   barSlotGrid: BarSlotGrid;
   /** A plain chart click over the price pane - the native `mouse_down`/`mouse_up`. */
   onCanvasClick: (time: number, price: number) => void;
+  /** A canvas tap in the reset button's reveal strip, which shows the button. */
+  onResetViewReveal: () => void;
   onContextMenuTap: (time: number, price: number, anchorX: number, anchorY: number) => void;
   onDrawingPlacementTap: (x: number, y: number) => void;
   /** Whether a select-tool tap here belongs to the drawings layer (`userDrawingsClaimTapAtPoint`). */
@@ -150,7 +151,11 @@ export function createNativeCanvasTapGesture({
     'worklet';
     const band = tradeLineTapBand.value;
     const state = bracketDragState;
-    return band !== '' && `${state.activeObjectType.value}|${state.activeObjectId.value}|${state.activeBracketType.value}` === band;
+    if (band === '' || `${state.activeObjectType.value}|${state.activeObjectId.value}|${state.activeBracketType.value}` !== band) {
+      return false;
+    }
+    // A preview left by an earlier touch's drag is not this touch's: a still tap on it is a tap.
+    return !state.activeTouchSequence || !state.touchSequence || state.activeTouchSequence.value === state.touchSequence.value;
   };
   const bandDragOwnsLift = () => {
     'worklet';
@@ -478,9 +483,6 @@ export function createNativePaneMaximizeTapGesture({
 
 export interface NativeResetViewTapGestureState {
   blockedByContextMenuButton: SharedValue<boolean>;
-  maxTravel: SharedValue<number>;
-  startX: SharedValue<number>;
-  startY: SharedValue<number>;
   startedOnButton: SharedValue<boolean>;
 }
 
@@ -510,20 +512,16 @@ export function createNativeResetViewTapGesture({
   if (!frame) return Gesture.Tap().enabled(false);
   return (
     Gesture.Tap()
-      // Visibility is a shared value, and `maxDistance` is gesture config that
-      // cannot read one, so the permissive bound is always in force and the
-      // travel a hidden button demands is enforced in the handlers instead.
+      // The visible button only. A tap in the hidden button's reveal strip is the canvas tap's, which
+      // reveals it after every layer above has declined (PLOT_INPUT_LAYERS.md).
       .maxDistance(NATIVE_RESET_VIEW_HIT_SIZE / 2)
       .onTouchesDown((event) => {
         const touch = event.changedTouches?.[0] ?? event.allTouches?.[0];
-        resetTapGestureState.maxTravel.value = 0;
         if (!touch) {
           resetTapGestureState.blockedByContextMenuButton.value = false;
           resetTapGestureState.startedOnButton.value = false;
           return;
         }
-        resetTapGestureState.startX.value = touch.x;
-        resetTapGestureState.startY.value = touch.y;
         const buttonVisible = resetViewVisible?.value === true;
         // The button's own circle is resolved from the frame by the gestures that
         // must yield to it, so this gesture only has to check foreign zones.
@@ -549,36 +547,10 @@ export function createNativeResetViewTapGesture({
           buttonVisible &&
           isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), touch.x, touch.y);
       })
-      // `maxDistance` used to enforce this continuously. It measures travel, not
-      // displacement, so without it a flick that returns to where it started
-      // would read as a tap and reveal the button.
-      .onTouchesMove((event) => {
-        const touch = event.changedTouches?.[0] ?? event.allTouches?.[0];
-        if (!touch) return;
-        const dx = touch.x - resetTapGestureState.startX.value;
-        const dy = touch.y - resetTapGestureState.startY.value;
-        resetTapGestureState.maxTravel.value = Math.max(
-          resetTapGestureState.maxTravel.value,
-          Math.sqrt(dx * dx + dy * dy),
-        );
-      })
       .onEnd((event, success) => {
         if (!success) return;
-        if (resetTapGestureState.blockedByContextMenuButton.value) return;
-        if (resetTapGestureState.startedOnButton.value) {
-          if (!isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), event.x, event.y)) return;
-        } else if (
-          resetTapGestureState.maxTravel.value > NATIVE_TAP_MAX_DISTANCE ||
-          !isNativeResetViewTapWithinTolerance(
-            resetTapGestureState.startX.value,
-            resetTapGestureState.startY.value,
-            event.x,
-            event.y,
-            NATIVE_TAP_MAX_DISTANCE,
-          )
-        ) {
-          return;
-        }
+        if (resetTapGestureState.blockedByContextMenuButton.value || !resetTapGestureState.startedOnButton.value) return;
+        if (!isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), event.x, event.y)) return;
         runOnJS(onResetViewTap)(event.x, event.y);
       })
   );

@@ -113,7 +113,6 @@ import {
   ORDER_LINE_CONTEXT_MENU_LABEL,
   POSITION_LINE_CONTEXT_MENU_LABEL,
 } from './interaction/orderLineContextMenu';
-import { isNativeGestureControlPoint } from './mobile/interaction/nativeGestureControlZones';
 import { publishNativePriceAxisTagSources } from './mobile/interaction/nativeInteractionSharedValues';
 import {
   createNativePaneGeometrySignature,
@@ -125,13 +124,7 @@ import {
 import {
   NATIVE_RESET_VIEW_DISMISS_MS,
   resolveNativeResetViewButtonLayout,
-  resolveNativeResetViewTapTarget,
 } from './mobile/interaction/nativeResetViewButton';
-import {
-  findNativeOrderDragZone,
-  findNativeTradeLineActionZone,
-  findNativeTradeLineRow,
-} from './mobile/interaction/nativeTradeLineHitTest';
 import { resolveNativeUserDrawingEditDragZones } from './mobile/interaction/nativeUserDrawingEditDragZones';
 import { useNativeChartGestureRuntime } from './mobile/interaction/useNativeChartGestureRuntime';
 import { useNativeCrossHairEvents } from './mobile/interaction/useNativeCrossHairEvents';
@@ -1442,10 +1435,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   // used to re-render the whole chart and, because visibility was a control-zone
   // dependency, rebuild every gesture with it.
   const nativeResetViewButtonVisible = useSharedValue(false);
-  const nativeResetViewButtonVisibleRef = useRef(false);
   const setNativeResetViewButtonVisible = useCallback(
     (visible: boolean) => {
-      nativeResetViewButtonVisibleRef.current = visible;
       nativeResetViewButtonVisible.value = visible;
     },
     [nativeResetViewButtonVisible],
@@ -2366,43 +2357,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   );
   const nativeCountdownNowMs = useNativeCountdownClock(nativeCountdownEnabled);
 
-  const isNativeTradeLineTouchTarget = useCallback(
-    (x: number, y: number) => {
-      if (!frame) return false;
-      return Boolean(
-        findNativeTradeLineActionZone({
-          zones: tradeLineActionZones.value,
-          rows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout.value,
-          x,
-          y,
-          sharedViewport,
-          frame,
-          tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        }) ||
-        findNativeOrderDragZone({
-          zones: orderDragZones.value,
-          rows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout.value,
-          x,
-          y,
-          sharedViewport,
-          frame,
-          tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        }) ||
-        findNativeTradeLineRow({
-          rows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout.value,
-          x,
-          y,
-          sharedViewport,
-          frame,
-          tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        }),
-      );
-    },
-    [frame, orderDragZones, tradeLabelLayout, sharedViewport, tradeLineActionZones, tradeLineRows],
-  );
   const nativeResetViewButtonLayout = useMemo(
     () => (frame ? resolveNativeResetViewButtonLayout(frame) : null),
     [frame],
@@ -2583,35 +2537,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     hideNativeResetViewButton();
   }, [hasDataViewport, hideNativeResetViewButton, resetNativeViewport]);
 
-  const handleNativeResetViewTap = useCallback(
-    (x: number, y: number) => {
-      if (!frame || !hasDataViewport) return;
-      const target = resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: nativeResetViewButtonVisibleRef.current,
-        x,
-        y,
-        isControlTarget: isNativeGestureControlPoint(nativeGestureControlZones, x, y),
-        isTradeLineTarget: isNativeTradeLineTouchTarget(x, y),
-      });
-      if (!target) return;
-      if (target === 'button') {
-        resetNativeViewport();
-        hideNativeResetViewButton();
-        return;
-      }
-      showNativeResetViewButton();
-    },
-    [
-      frame,
-      hasDataViewport,
-      hideNativeResetViewButton,
-      isNativeTradeLineTouchTarget,
-      nativeGestureControlZones,
-      resetNativeViewport,
-      showNativeResetViewButton,
-    ],
-  );
+  // The reset gesture fires only on the visible button; the reveal strip is the canvas tap's.
+  const handleNativeResetViewTap = useCallback(() => {
+    if (!hasDataViewport) return;
+    resetNativeViewport();
+    hideNativeResetViewButton();
+  }, [hasDataViewport, hideNativeResetViewButton, resetNativeViewport]);
 
   // The crosshair lands first so a click consumer reads the tapped price, as
   // web's mouse_up does after its crosshair move.
@@ -2699,6 +2630,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onSelectedDrawingActionPopoverGroupChange: setNativeSelectedActionPopoverGroupId,
     onPriceAxisResetTap: handleNativePriceAxisResetTap,
     onResetViewTap: handleNativeResetViewTap,
+    onResetViewReveal: showNativeResetViewButton,
     panActive,
     pinchActive,
     pricePrecision: nativePricePrecision,

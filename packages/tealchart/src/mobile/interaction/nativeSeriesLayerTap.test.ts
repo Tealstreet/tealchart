@@ -130,6 +130,7 @@ function chart(
     frame,
     hasContextMenu: false,
     onCanvasClick,
+    onResetViewReveal: vi.fn(),
     onContextMenuTap: () => {},
     onClearTradeLineSelection: () => {},
     onDrawingPlacementTap: () => {},

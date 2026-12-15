@@ -30,6 +30,7 @@ import { memo } from 'react';
 import { Canvas, Group, Skia } from '@shopify/react-native-skia';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { createNativeRaisedSeriesClip } from './nativePrimitiveClip';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
 import { NativeChartChromeLayer } from './NativeChartChromeLayer';
 import { NativeChartPrimitiveLayer } from './NativeChartPrimitiveLayer';
@@ -300,7 +301,9 @@ export function NativeChartCanvasLayersImpl({
           />
 
           {!tradeLinesInFront && (
-            <Group clip={raisedSeriesClip}>
+            // A held projection draws its candles on the commit channel, so its clip is a plain rect
+            // from the same frame; live candles ride the derived clip (One commit, two channels).
+            <Group clip={staticProjection ? createNativeRaisedSeriesClip(frame) : raisedSeriesClip}>
               <NativeCandleVolumeLayer
                 totalBarCount={indicatorTotalBarCount}
                 barColorPlots={indicatorPlots.filter((plot) => plot.type === 'barcolor')}
