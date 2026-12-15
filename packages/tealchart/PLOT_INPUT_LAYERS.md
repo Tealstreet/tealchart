@@ -70,13 +70,24 @@ you are drawing, every plot press is part of the drawing.
 
 ## Drags and long-presses
 
-Drags and long-presses follow the same table. Candles claim neither, so a label they cover still
-drags and still opens its menu, and a TP/SL band only drags. Routing drag starts and long-presses
-through the resolver is the stacked follow-up PR. It closes three gaps:
+A drag start is resolved once too, by `resolvePlotDragStart`. The drag stack, top first, is: an armed
+drawing tool, then trade labels and tags, then the editable TP/SL line band, then drawings. Nothing
+claimed means the chart pans. Candles claim no drag, so a label they cover still drags. The band is
+the one line body in this stack, because it is the one line body that drags.
 
-- On native, one touch can start both a drawing-edit drag and an order drag.
-- On web, a press on a non-editable label's body falls through to pan.
-- The reset button's hover zone takes presses meant for the chart beneath it.
+- **Native:** the drawing-edit drag fails its touch-down unless the resolver returns `drawing`. A
+  selected drawing under an order label or a TP/SL band yields, so one touch never edits the drawing
+  and drags the order or bracket at once (`nativeGestureActivation.test.ts`).
+- **Web:** `ChartCore.holdsPlotPress` asks the resolver. A label that Konva does not drag (no
+  `onMove`, or a passive piece) and a TP/SL band hold the press: `EventManager` starts no pan from
+  it, and runs its release as a plot tap only if it never travelled 3 px.
+- **Chrome is DOM:** the reset button carries `CHART_CHROME_ATTR` (`interaction/chartChrome.ts`), and
+  `EventManager` ignores a press that starts on it. It is revealed by hover geometry
+  (`RESET_BUTTON_REVEAL_RADIUS`) and hidden on leave, not by a hover-zone element, which took the
+  presses meant for the labels and candles under it (`ChartCore.plotDrags.test.ts`).
+
+Long-presses keep their own geometry, which already matches the table: the order menu opens from a
+label or axis tag only, and never from a candle or a bare line.
 
 ## Inventory before the cutover (2026-12-16)
 

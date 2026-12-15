@@ -715,6 +715,7 @@ export class ChartCore {
         if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
+      onPlotLeave: () => this.hideResetButtonFn(),
       holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
       isOverPriceAxisScaleTarget: (x, y) =>

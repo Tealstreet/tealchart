@@ -63,6 +63,8 @@ export interface EventManagerCallbacks {
   onPlotTap?: (x: number, y: number, source: 'mouse' | 'touch', options?: DrawingInputEventOptions) => PlotTapResult;
   /** The pointer moved over the plot: hover is the only thing it changes. */
   onPlotHover?: (x: number, y: number) => void;
+  /** The pointer left the chart. */
+  onPlotLeave?: () => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -1276,6 +1278,7 @@ export class EventManager {
   }
 
   private processMouseLeave(): void {
+    this.callbacks.onPlotLeave?.();
     if (this.crosshairPinned) return;
     if (!this.state.isDragging) {
       const wasVisible = this.crosshair.visible;

@@ -2460,3 +2460,9 @@ The editable TP/SL band is the one draggable line body:
 - **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it and runs its release
   as a plot tap only if the press never travelled `BRACKET_LINE_DRAG_DISTANCE` (3 px), where Konva
   starts the band's drag.
+
+Drag starts go through `resolvePlotDragStart` (TEAL-690): drawing tool, labels, the TP/SL band,
+drawings, else pan. A native drawing-edit drag yields to a label or band under it, a web press on a
+label Konva does not drag holds the press instead of panning, and DOM chrome over the plot carries
+`CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
+geometry, never by an element over the plot.
