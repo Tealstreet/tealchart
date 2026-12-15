@@ -1652,8 +1652,9 @@ one label's text then found the neighbour and its ✕ cancelled that order, and 
 long-press on the lower label found no label. Do not re-hit-test at the
 activation point: those 2 pt can cross onto an overlapping neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
 the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
-and acts on lift only when the same order and action resolve there. The TP/SL
-drag claims at touch-down too, so that target ignores the claim. At lift the
+and acts on lift only when the same order and action resolve there. A TP/SL
+chip's drag claims at touch-down too (a TP/SL line band claims at activation,
+TEAL-667), so that target ignores the claim. At lift the
 tap presses nothing while a TP/SL drag that moved past its commit distance holds
 the touch (`hasNativeBracketDragPassedCommit`), or while a committed one still
 previews that same line (`isNativeBracketPreviewOf`). A press retires the touch's

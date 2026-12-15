@@ -147,9 +147,9 @@ export function createNativeCanvasTapGesture({
     runOnJS(onCanvasClick)(time, price);
   };
 
-  // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
-  // first), so the target ignores it. At lift a TP/SL drag that moved past its commit distance
-  // owns the touch, and the button under it does not also press.
+  // At touch-down a bracket claim is this same touch's (a TP/SL chip's drag claims in onBegin,
+  // maybe first), so the target ignores it. At lift a TP/SL drag that moved past its commit
+  // distance owns the touch: neither the button under it nor the canvas hears the lift.
   const resolveAt = (x: number, y: number, atTouchDown = false) => {
     'worklet';
     const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
