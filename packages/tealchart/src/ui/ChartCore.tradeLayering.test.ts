@@ -339,3 +339,117 @@ describe('a tap on a bare trade line is a canvas tap', () => {
     });
   });
 });
+
+// TEAL-752: the hover cursor is the click routing at the point (PLOT_INPUT_LAYERS.md), resolved once a
+// frame. The layer table's cursors are pinned in plotInputLayers.parity.test.ts; these are the pieces
+// it does not mount.
+describe('hover cursor', () => {
+  const hoverAt = (target: Element, x: number, y: number) => {
+    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y }));
+    vi.advanceTimersByTime(20);
+  };
+  const centre = (rect: { x: number; y: number; width: number; height: number }) => ({
+    x: rect.x + rect.width / 2,
+    y: rect.y + rect.height / 2,
+  });
+
+  it.each(['order', 'position'] as const)('shows the pointer over a %s label and its action button', async (kind) => {
+    const { probe, labelGroup, actionButton, emptyPlot } = await harness(kind, { linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const refs = labelGroup().getAttr('contentRefs') as { segmentRects: Konva.Rect[] };
+    // A position's body is no Konva target, yet a click there selects it.
+    const body = centre(refs.segmentRects[0].getClientRect({ skipStroke: true }));
+    hoverAt(target, body.x, body.y);
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+    hoverAt(target, emptyPlot.x, emptyPlot.y);
+    expect(probe.chartContainer.style.cursor).toBe('crosshair');
+    const button = centre(actionButton());
+    hoverAt(target, button.x, button.y);
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+  });
+
+  it('keeps the pointer over an order label after a click on it ends its eager drag', async () => {
+    const { probe, tap, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const refs = labelGroup().getAttr('contentRefs') as { segmentRects: Konva.Rect[] };
+    const body = centre(refs.segmentRects[0].getClientRect({ skipStroke: true }));
+    const dragEnds = vi.fn();
+    labelGroup().find((node: Konva.Node) => node.draggable()).forEach((node) => node.on('dragend', dragEnds));
+    hoverAt(target, body.x, body.y);
+    tap(body.x, body.y);
+    expect(dragEnds).toHaveBeenCalled();
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+  });
+
+  it('shows the pointer over a TP/SL chip and an editable TP/SL band', async () => {
+    const { probe } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const orderGroup = [...probe.priceLineManager.cachedLineGroups.values()].find(
+      (group) => (group.getAttr('contentRefs') as { buttonRects?: Konva.Rect[] } | undefined)?.buttonRects?.length === 3,
+    )!;
+    const chip = centre((orderGroup.getAttr('contentRefs') as { buttonRects: Konva.Rect[] }).buttonRects[1].getClientRect({ skipStroke: true }));
+    hoverAt(target, chip.x, chip.y);
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+    const band = [...probe.priceLineManager.cachedLineGroups.values()]
+      .map((group) => group.findOne((node: Konva.Node) => node.getAttr('tealchartDragOnly') === true) as Konva.Rect | undefined)
+      .find(Boolean)!
+      .getClientRect({ skipStroke: true });
+    hoverAt(target, 30, band.y + band.height / 2);
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+    hoverAt(target, 30, band.y + band.height / 2 + 40);
+    expect(probe.chartContainer.style.cursor).toBe('crosshair');
+  });
+
+  it('keeps the price axis its resize cursor, a trade tag there included', async () => {
+    const { probe, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    hoverAt(target, 350, labelGroup().getAttr('lineY') as number);
+    expect(probe.chartContainer.style.cursor).toBe('ns-resize');
+  });
+
+  it('runs one Konva hit test a frame however many moves arrive', async () => {
+    const { probe, actionButton, emptyPlot } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const intersections = vi.spyOn(probe.stage, 'getIntersection');
+    const candleHits = vi.spyOn(core as unknown as { isCandleAtPoint(x: number, y: number): boolean }, 'isCandleAtPoint');
+    const button = centre(actionButton());
+    for (const point of [emptyPlot, button]) {
+      intersections.mockClear();
+      candleHits.mockClear();
+      // Straight to the chart container: Konva's own content listener is not the hover path.
+      for (let move = 0; move < 5; move += 1) {
+        probe.chartContainer.dispatchEvent(
+          new MouseEvent('mousemove', { bubbles: true, clientX: point.x + move * 0.1, clientY: point.y }),
+        );
+      }
+      vi.advanceTimersByTime(20);
+      expect(intersections).toHaveBeenCalledTimes(1);
+      expect(candleHits).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('writes style.cursor only when the cursor changes', async () => {
+    const { probe, actionButton, emptyPlot } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const writes: string[] = [];
+    for (const style of [probe.chartContainer.style, probe.stage.container().style]) {
+      let value = style.cursor;
+      Object.defineProperty(style, 'cursor', {
+        configurable: true,
+        get: () => value,
+        set: (next: string) => {
+          writes.push(next);
+          value = next;
+        },
+      });
+    }
+    const button = centre(actionButton());
+    for (const point of [emptyPlot, emptyPlot, button, button, button, emptyPlot, emptyPlot]) hoverAt(target, point.x, point.y);
+    // Two elements carry the cursor, so each change is two writes.
+    expect(writes).toEqual(['pointer', 'pointer', 'crosshair', 'crosshair']);
+  });
+});

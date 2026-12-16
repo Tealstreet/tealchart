@@ -600,17 +600,19 @@ export class TealchartRenderer {
     pane.yMin = viewport.priceMin;
     pane.yMax = viewport.priceMax;
     const bodyWidth = this.candleBodyWidth(bars, viewport);
-    return bars.some(
-      (bar) =>
-        bar.time >= viewport.startTime &&
-        bar.time <= viewport.endTime &&
-        isPointOnCandle(x, y, {
-          centerX: this.barCentreX(bar.time, viewport),
-          bodyWidth,
-          highY: this.valueToY(bar.high, pane),
-          lowY: this.valueToY(bar.low, pane),
-        }),
-    );
+    // Bars are sorted by time and x rises with it, so only the columns near x are tested: hover
+    // asks this every frame (TEAL-752). The pixel of margin keeps the edge to `isPointOnCandle`.
+    const reach = bodyWidth / 2 + 1;
+    let index = lowerBoundBarCentre(bars, x - reach, (time) => this.barCentreX(time, viewport));
+    for (; index < bars.length; index += 1) {
+      const bar = bars[index];
+      const centerX = this.barCentreX(bar.time, viewport);
+      if (centerX > x + reach) return false;
+      if (bar.time < viewport.startTime || bar.time > viewport.endTime) continue;
+      const lowY = this.valueToY(bar.low, pane);
+      if (isPointOnCandle(x, y, { centerX, bodyWidth, highY: this.valueToY(bar.high, pane), lowY })) return true;
+    }
+    return false;
   }
 
   renderWithLayoutPasses({
@@ -6471,4 +6473,16 @@ export class TealchartRenderer {
       priceMax: snappedPriceMax,
     };
   }
+}
+
+/** The first bar whose centre is at or right of `minX`; bars are in time order and x rises with time. */
+function lowerBoundBarCentre(bars: Bar[], minX: number, centreX: (time: number) => number): number {
+  let low = 0;
+  let high = bars.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (centreX(bars[mid].time) < minX) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
