@@ -1555,6 +1555,23 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
       expect(onViewportChangeInternal).not.toHaveBeenCalled();
     });
 
+    it('settles an existing pan after a second finger takes a Konva control', () => {
+      const { container, touch, flush, onViewportChange, onViewportChangeInternal } = setup({ isOverInteractiveElement: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(160, 100)]);
+      flush();
+      expect(manager.getIsDragging()).toBe(true);
+      dispatchTouchEvent(container, 'touchstart', [touch(160, 100), touch(80, 100, 2)], [touch(80, 100, 2)]);
+      onViewportChangeInternal.mockClear();
+      dispatchTouchEvent(container, 'touchmove', [touch(180, 100), touch(60, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+      dispatchTouchEvent(container, 'touchend', [], [touch(180, 100), touch(60, 100, 2)]);
+      expect(manager.getIsDragging()).toBe(false);
+      expect(manager.isViewportGestureActive()).toBe(false);
+      expect(onViewportChange).toHaveBeenCalledOnce();
+    });
+
     it('clears the double-tap record when a held touch travels', () => {
       const onPaneDoubleClick = vi.fn();
       const { container, touch } = setup({ holdsPlotPress: onLabel, onPaneDoubleClick });
@@ -1650,6 +1667,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
         onDrawingDragPending: () => mode === 'pendingDrawing',
         onDrawingDragStart: () => mode === 'drawing',
         onDrawingDragMove,
+        isOverInteractiveElement: (x) => x > 150,
       });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       const secondStart = dispatchTouchEvent(

@@ -1425,7 +1425,10 @@ export class EventManager {
 
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
-    this.konvaTouchOwned ||= Array.from(e.touches).some((touch) => {
+    const chartOwnsTouch = this.touchStart !== null &&
+      (this.state.dragMode === 'drawing' || this.state.dragMode === 'pendingDrawing' ||
+        this.state.dragMode === 'priceAxisZoom' || this.touchPanIntent === 'page');
+    this.konvaTouchOwned ||= !chartOwnsTouch && Array.from(e.touches).some((touch) => {
       const tx = touch.clientX - rect.left;
       const ty = touch.clientY - rect.top;
       return (
@@ -1434,11 +1437,7 @@ export class EventManager {
       );
     });
     const konvaOwned = this.konvaTouchOwned;
-    if (konvaOwned) {
-      this.clearLongPressTimer();
-      this.touchStart = null;
-      this.pinchStartViewport = null;
-    }
+    if (konvaOwned) this.clearLongPressTimer();
     if (held && e.touches.length === 1) {
       this.heldTouchStart = { x, y, time: Date.now(), maxTravel: 0 };
       // A held label still opens its menu on a long press, as it did before it held the press.
@@ -1754,6 +1753,7 @@ export class EventManager {
         !this.isTouchDragging &&
         e.type === 'touchend' &&
         duration < TOUCH_TAP_TIMEOUT &&
+        !this.konvaTouchOwned &&
         endDistance <= TOUCH_TAP_THRESHOLD
       ) {
         // This was a tap, not a drag
