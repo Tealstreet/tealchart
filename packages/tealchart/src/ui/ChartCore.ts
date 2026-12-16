@@ -456,6 +456,8 @@ export class ChartCore {
   private resetButtonTimer: ReturnType<typeof setTimeout> | null = null;
   private cursor = 'crosshair';
   private requestedCursor = 'crosshair';
+  /** The pointer's last hover point on the plot, while it is over the chart. */
+  private hoverPoint: { x: number; y: number } | null = null;
 
   // Bracket drag preview state (TP/SL drag visualization on crosshair canvas)
   private _bracketDragState: BracketDragPreviewState | null = null;
@@ -661,7 +663,8 @@ export class ChartCore {
           },
           fontFamily: this.renderer.font,
           chartLabelMinX: this.getChartLabelMinX(),
-          onCursorChange: (cursor) => this.applyCursor(cursor),
+          // A drag or button press ends asking for the crosshair; the pointer may still be on a target.
+          onCursorChange: (cursor) => this.applyCursor(cursor === 'crosshair' ? this.hoverCursorAtPointer() : cursor),
         });
       }
     }
@@ -713,12 +716,16 @@ export class ChartCore {
       // and this is what keeps a click on it from starting a pan.
       isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
       onPlotHover: (x, y) => {
+        this.hoverPoint = { x, y };
         this.updateResetButtonReveal(x, y);
         // A Konva line drag is not EventManager's, so its own state is checked here.
         if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
-      onPlotLeave: () => this.hideResetButtonFn(),
+      onPlotLeave: () => {
+        this.hoverPoint = null;
+        this.hideResetButtonFn();
+      },
       holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       resolvePlotHover: (x, y) => this.resolvePlotHoverAt(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
@@ -1316,6 +1323,10 @@ export class ChartCore {
       const scene = layer.getCanvas();
       if (scene.getPixelRatio() !== ratio) scene.setPixelRatio(ratio);
     });
+  }
+
+  private hoverCursorAtPointer(): string {
+    return this.hoverPoint ? this.resolvePlotHoverAt(this.hoverPoint.x, this.hoverPoint.y).cursor : 'crosshair';
   }
 
   private isOverKonvaInteractiveElement(x: number, y: number): boolean {

@@ -369,6 +369,20 @@ describe('hover cursor', () => {
     expect(probe.chartContainer.style.cursor).toBe('pointer');
   });
 
+  it('keeps the pointer over an order label after a click on it ends its eager drag', async () => {
+    const { probe, tap, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const refs = labelGroup().getAttr('contentRefs') as { segmentRects: Konva.Rect[] };
+    const body = centre(refs.segmentRects[0].getClientRect({ skipStroke: true }));
+    const dragEnds = vi.fn();
+    labelGroup().find((node: Konva.Node) => node.draggable()).forEach((node) => node.on('dragend', dragEnds));
+    hoverAt(target, body.x, body.y);
+    tap(body.x, body.y);
+    expect(dragEnds).toHaveBeenCalled();
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+  });
+
   it('shows the pointer over a TP/SL chip and an editable TP/SL band', async () => {
     const { probe } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
     probe.stage.getLayers().forEach((layer) => layer.draw());

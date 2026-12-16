@@ -82,8 +82,10 @@ which show the crosshair anyway.
 `EventManager` asks once per animation frame (`resolvePlotHover`) and uses the answer twice: the
 cursor, and whether the crosshair stands down. The crosshair stands down exactly where the pointer
 shows. `ChartCore.applyResolvedCursor` writes `style.cursor` only when it changes. Konva nodes set
-no cursor on enter or leave. The per-layer cursors are a column of the parity table, and
-`ChartCore.tradeLayering.test.ts` pins one Konva read and one candle test per frame.
+no cursor on enter or leave; a Konva drag or button press that ends asking for the crosshair is
+re-resolved at the last hover point. The per-layer cursors are a column of the parity table, and
+`ChartCore.tradeLayering.test.ts` pins ChartCore's one Konva read and one candle test per hover
+frame (Konva's own stage listener reads its hit canvas per native event, as it always has).
 
 ## Why drawings rank between labels and candles
 

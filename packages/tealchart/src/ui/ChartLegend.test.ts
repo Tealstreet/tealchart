@@ -207,9 +207,11 @@ describe('ChartLegend layout', () => {
     const toggle = Array.from(main.getElement().children).find((child) =>
       child.textContent?.includes('1 indicator'),
     ) as HTMLElement;
-    const buttons = [...main.getElement().querySelectorAll('button'), ...pane.getElement().querySelectorAll('button')];
-    expect(buttons.length).toBeGreaterThan(0);
-    for (const control of [toggle, ...buttons]) expect(control.style.cursor).toBe('pointer');
+    const mainButtons = [...main.getElement().querySelectorAll('button')];
+    const paneButtons = [...pane.getElement().querySelectorAll('button')];
+    expect(mainButtons.length).toBeGreaterThan(0);
+    expect(paneButtons.length).toBeGreaterThan(0);
+    for (const control of [toggle, ...mainButtons, ...paneButtons]) expect(control.style.cursor).toBe('pointer');
 
     main.unmount();
     pane.unmount();

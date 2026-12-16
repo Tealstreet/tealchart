@@ -624,9 +624,12 @@ describe('plot input layers: web and native parity', () => {
   // crosshair stays wherever the click reaches the canvas, an armed tool or the candles.
   it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))('%s: hover cursor on web', async (_name, fixture) => {
     const { container, probe, point, target } = await mountWeb(fixture);
+    const chartContainer = container.firstElementChild as HTMLElement;
+    // A cursor neither outcome writes: a crosshair result must come from this hover.
+    chartContainer.style.cursor = 'wait';
+    probe.stage.container().style.cursor = 'wait';
     target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: point.x, clientY: point.y }));
     vi.advanceTimersByTime(20);
-    const chartContainer = container.firstElementChild as HTMLElement;
     expect(chartContainer.style.cursor).toBe(fixture.hoverCursor);
     expect(probe.stage.container().style.cursor).toBe(fixture.hoverCursor);
   });
