@@ -581,6 +581,7 @@ describe('a destructive touch while the held/live switch is mid-transition', () 
       pricePrecision: 0.1,
       tradeLineTapTarget: shared(''),
       tradeLineTapBand: shared(''),
+    tradeLineTapBandStartSequence: shared(-1),
       bracketDragState: freshBracketDrag(),
     } as never) as unknown as { handlers: Record<string, (...args: unknown[]) => void> };
     tap.handlers.onTouchesDown({ changedTouches: [{ x: 190, y: upperY }], allTouches: [{ x: 190, y: upperY }] });

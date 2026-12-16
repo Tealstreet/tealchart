@@ -80,13 +80,19 @@ the one line body in this stack, because it is the one line body that drags.
   and drags the order or bracket at once (`nativeGestureActivation.test.ts`).
 - **Web:** `ChartCore.holdsPlotPress` asks the resolver. A label that Konva does not drag (no
   `onMove`, or a passive piece) and a TP/SL band hold the press: `EventManager` starts no pan from
-  it, and runs its release as a plot tap only if it never travelled 3 px. A held press that travelled is not
-  half of a pane double click either. A held label touch keeps its long-press menu, and a second
-  finger joining it pinches; a finger joining a TP/SL band drag does not.
+  it, and runs its release as a plot tap only if it never travelled 3 px. A held press that travelled
+  is not half of a pane double click either. A held label touch keeps its long-press menu, and a second
+  finger joining it pinches; a finger joining a TP/SL band drag does not. Konva ownership lasts
+  until all fingers lift, even if the original finger moves away from its label.
 - **Chrome is DOM:** the reset button carries `CHART_CHROME_ATTR` (`interaction/chartChrome.ts`), and
   `EventManager` ignores a press that starts on it. It is revealed by hover geometry
-  (`RESET_BUTTON_REVEAL_RADIUS`) and hidden on leave, not by a hover-zone element, which took the
-  presses meant for the labels and candles under it (`ChartCore.plotDrags.test.ts`).
+  (`RESET_BUTTON_REVEAL_RADIUS`) or a canvas touch tap there, and hidden on leave. The former
+  hover-zone element took presses meant for the labels and candles under it (`ChartCore.plotDrags.test.ts`).
+
+Native reset reveal geometry ends before `timeAxisTop`; the time axis never reveals the button.
+A press on the visible reset button keeps ownership through lift even if dismissal hides it.
+A band tap records the preview identity present at touch-down. Only a new drag of that touch owns
+its lift; a refused touch leaves an earlier released edit's commit lease and preview handoff intact.
 
 Long-presses keep their own geometry, which already matches the table: the order menu opens from a
 label or axis tag only, and never from a candle or a bare line.
