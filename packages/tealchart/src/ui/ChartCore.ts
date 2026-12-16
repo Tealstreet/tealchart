@@ -28,6 +28,7 @@ import type {
   DrawingInputEventOptions,
   CrosshairState as EventCrosshairState,
   PaneDividerInfo,
+  PlotHover,
   PlotTapResult,
 } from '../interaction/EventManager';
 import type { BracketDragPreviewState } from '../rendering/bracketDragPreview';
@@ -47,7 +48,6 @@ import {
 } from '../constants';
 import {
   getUserDrawingPlacementMode,
-  hitTestUserDrawings,
   isUserDrawingPathFamilyTool,
   renderUserDrawingLayer,
   resolveUserDrawingInputPointFromChart,
@@ -67,7 +67,13 @@ import {
 } from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
-import { resolvePlotDragStart, resolvePlotTap, type PlotTap } from '../interaction/plotInputLayers';
+import {
+  plotHoverShowsPointer,
+  resolvePlotDragStart,
+  resolvePlotTap,
+  type PlotTap,
+  type PlotTapHits,
+} from '../interaction/plotInputLayers';
 import { computePaneGeometry, computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
 import { drawBracketDragPreview } from '../rendering/bracketDragPreview';
 import { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
@@ -472,13 +478,10 @@ export class ChartCore {
 
   private resolveCursor(): string {
     // Cursor priority is centralized here: active gestures lock the cursor,
-    // then price-line drags, then passive hover intent.
+    // then price-line drags, then hover intent (`resolvePlotHoverAt`).
     const activeGestureCursor = this.eventManager?.getActiveCursor();
     if (activeGestureCursor) return activeGestureCursor;
     if (this.priceLineManager?.isDragging()) return 'grabbing';
-    if (this.requestedCursor === 'pointer' || this.requestedCursor === 'crosshair') {
-      return this.getKonvaCursorAt(this.crosshair.x, this.crosshair.y) ?? this.requestedCursor;
-    }
     return this.requestedCursor;
   }
 
@@ -717,6 +720,7 @@ export class ChartCore {
       },
       onPlotLeave: () => this.hideResetButtonFn(),
       holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
+      resolvePlotHover: (x, y) => this.resolvePlotHoverAt(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
       isOverPriceAxisScaleTarget: (x, y) =>
         x >= this.options.width - this.margins.right && x <= this.options.width && this.getPaneAtY(y) !== null,
@@ -726,7 +730,6 @@ export class ChartCore {
         if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
-      isOverUnlockedUserDrawing: (x, y) => this.isOverUnlockedUserDrawing(x, y),
       onAutoScaleDisabled: (paneId: string) => this.options.onAutoScaleDisabled?.(paneId),
       isAutoScale: (paneId: string) => this.options.isAutoScale?.(paneId) ?? true,
       onViewportChange: (vp) => {
@@ -794,11 +797,10 @@ export class ChartCore {
         // Price label is drawn on canvas — zero DOM mutations.
         this.renderCrosshairOverlay();
         if (this.eventManager.getIsDragging()) return;
-        // Pointer cursor over canvas-drawn + button
+        // The + button moves with the crosshair, so this frame's bounds decide its pointer. The
+        // crosshair shows only where the plot hover found no pointer layer.
         if (this._plusButtonBounds) {
-          const overPlus = this.isOverCrosshairPlusButton(this.crosshair.x, this.crosshair.y);
-          const wantCursor =
-            overPlus || this.isOverUnlockedUserDrawing(this.crosshair.x, this.crosshair.y) ? 'pointer' : 'crosshair';
+          const wantCursor = this.isOverCrosshairPlusButton(this.crosshair.x, this.crosshair.y) ? 'pointer' : 'crosshair';
           if (this.cursor !== wantCursor) {
             this.applyCursor(wantCursor);
           }
@@ -1184,16 +1186,32 @@ export class ChartCore {
     konvaLabel = false,
     options: DrawingInputEventOptions = {},
   ): PlotTap {
+    return resolvePlotTap(this.plotTapHitsAt(x, y, konvaLabel, options), this.tradeLinesInFront);
+  }
+
+  private plotTapHitsAt(x: number, y: number, konvaLabel: boolean, options: DrawingInputEventOptions): PlotTapHits {
     const state = this.userDrawingState;
-    return resolvePlotTap(
-      {
-        drawingTool: !!state && state.activeTool !== 'select',
-        label: konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false),
-        drawing: this.userDrawingsClaimTapAt(x, y, options),
-        candle: this.isCandleAtPoint(x, y),
-      },
-      this.tradeLinesInFront,
-    );
+    return {
+      drawingTool: !!state && state.activeTool !== 'select',
+      label: konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false),
+      drawing: this.userDrawingsClaimTapAt(x, y, options),
+      candle: this.isCandleAtPoint(x, y),
+    };
+  }
+
+  /**
+   * The hover cursor (PLOT_INPUT_LAYERS.md): the click routing at the point, from one Konva read and
+   * the hits a click resolves with. EventManager calls this once per hover frame. The drawing hit is
+   * additive, the drawing under the point only: dismissing a selection is the canvas's click.
+   */
+  private resolvePlotHoverAt(x: number, y: number): PlotHover {
+    const node = this.konvaListeningNodeAt(x, y);
+    const dragOnly = node !== null && this.hasKonvaAncestorAttr(node, 'tealchartDragOnly');
+    const hits = this.plotTapHitsAt(x, y, node !== null && !dragOnly, { additiveSelection: true });
+    const tap = resolvePlotTap(hits, this.tradeLinesInFront);
+    const drag = resolvePlotDragStart({ drawingTool: hits.drawingTool, label: hits.label, lineBody: dragOnly, drawing: false });
+    if (!plotHoverShowsPointer(tap.target, drag)) return { pointer: false, cursor: 'crosshair' };
+    return { pointer: true, cursor: (node && this.konvaCursorOf(node)) ?? 'pointer' };
   }
 
   private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {
@@ -1301,16 +1319,16 @@ export class ChartCore {
   }
 
   private isOverKonvaInteractiveElement(x: number, y: number): boolean {
-    if (!this.stage) return false;
-    const hit = this.stage.getIntersection({ x, y });
-    return hit !== null && hit.listening() && !this.isPassiveCrosshairHit(hit);
+    return this.konvaListeningNodeAt(x, y) !== null;
   }
 
-  private getKonvaCursorAt(x: number, y: number): string | null {
-    if (!this.stage) return null;
-    const hit = this.stage.getIntersection({ x, y });
-    if (hit === null || !hit.listening() || this.isPassiveCrosshairHit(hit)) return null;
+  /** The Konva node a press at the point goes to; passive hover rows take none. */
+  private konvaListeningNodeAt(x: number, y: number): Konva.Node | null {
+    const hit = this.stage?.getIntersection({ x, y }) ?? null;
+    return hit !== null && hit.listening() && !this.isPassiveCrosshairHit(hit) ? hit : null;
+  }
 
+  private konvaCursorOf(hit: Konva.Node): string | null {
     let node: Konva.Node | null = hit;
     while (node && node !== this.stage) {
       const cursor = node.getAttr('tealchartCursor');
@@ -1356,7 +1374,6 @@ export class ChartCore {
     return false;
   }
 
-  /** True when hovering a grabbable (unlocked) drawing in select mode — for the cursor. */
   /** The + button is click chrome, but not crosshair-suppressing chrome. */
   private isOverCrosshairPlusButton(x: number, y: number): boolean {
     const bounds = this._plusButtonBounds;
@@ -1367,15 +1384,6 @@ export class ChartCore {
     const dx = x - bounds.x;
     const dy = y - bounds.y;
     return dx * dx + dy * dy <= bounds.r * bounds.r;
-  }
-
-  private isOverUnlockedUserDrawing(x: number, y: number): boolean {
-    const state = this.userDrawingState;
-    if (!state || state.activeTool !== 'select' || !this.viewport) return false;
-    const drawings = state.drawings;
-    if (!drawings || drawings.length === 0) return false;
-    const hit = hitTestUserDrawings(drawings, { x, y }, this.getUserDrawingSpaces(this.viewport), this.userDrawingHitTest);
-    return hit !== null && !hit.drawing.locked;
   }
 
   private handleOrderMove(id: string, price: number): void {

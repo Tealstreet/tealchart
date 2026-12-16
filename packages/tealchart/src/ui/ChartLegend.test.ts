@@ -189,6 +189,32 @@ describe('ChartLegend layout', () => {
     legend.unmount();
   });
 
+  // TEAL-752: legend controls are DOM chrome above the plot, so their own cursor shows over it.
+  it('shows the pointer over every legend control, main and pane', () => {
+    const main = new ChartLegend({ symbol: 'BTCUSDT', interval: '60' });
+    main.mount(document.body);
+    main.setIndicators(
+      [{ id: 'study_1', inputs: { length: 20 }, isVisible: true, name: 'SMA' }],
+      { study_1: { overlay: true } },
+    );
+    const pane = new IndicatorPaneLegend({ paneId: 'pane_1', top: 120 });
+    pane.mount(document.body);
+    pane.setIndicators(
+      [{ id: 'study_2', inputs: { fast: 12, slow: 26, signal: 9 }, isVisible: true, name: 'MACD' }],
+      { study_2: { overlay: false } },
+    );
+
+    const toggle = Array.from(main.getElement().children).find((child) =>
+      child.textContent?.includes('1 indicator'),
+    ) as HTMLElement;
+    const buttons = [...main.getElement().querySelectorAll('button'), ...pane.getElement().querySelectorAll('button')];
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const control of [toggle, ...buttons]) expect(control.style.cursor).toBe('pointer');
+
+    main.unmount();
+    pane.unmount();
+  });
+
   it('moves indicator pane legends right when left drawing tools are present', () => {
     const legend = new IndicatorPaneLegend({
       paneId: 'pane_1',

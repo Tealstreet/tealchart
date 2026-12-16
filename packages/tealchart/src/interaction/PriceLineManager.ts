@@ -1564,25 +1564,10 @@ export class PriceLineManager {
     return node.getStage()?.getPointerPosition() ?? null;
   }
 
-  private bindLineSelectAndHover(
-    node: Konva.Node,
-    lineId: string,
-    options?: { passive?: boolean; selectOnPress?: boolean },
-  ): void {
-    if (!options?.passive && options?.selectOnPress !== false) {
-      node.on('mousedown touchstart', () => {
-        this.selectLine(lineId);
-      });
-    }
-    node.on('mouseenter', () => {
-      if (!options?.passive) {
-        this.options.onCursorChange?.('pointer');
-      }
-    });
-    node.on('mouseleave', () => {
-      if (!this.activeDrag && !options?.passive) {
-        this.options.onCursorChange?.('crosshair');
-      }
+  // The hover cursor is ChartCore's plot hover, so a target binds only its press.
+  private bindLineSelectOnPress(node: Konva.Node, lineId: string): void {
+    node.on('mousedown touchstart', () => {
+      this.selectLine(lineId);
     });
   }
 
@@ -1778,7 +1763,6 @@ export class PriceLineManager {
       this.options.onCursorChange?.('crosshair');
     });
 
-    this.bindLineSelectAndHover(hitRect, bracketOf.lineId, { selectOnPress: false });
     group.add(hitRect);
   }
 
@@ -2028,7 +2012,6 @@ export class PriceLineManager {
       });
       lineHitRect.setAttr('tealchartPassiveCrosshairHit', true);
       this.yieldLineHitToOtherLabels(lineHitRect, bound.lineId);
-      this.bindLineSelectAndHover(lineHitRect, bound.lineId, { passive: true });
       group.add(lineHitRect);
     }
 
@@ -2166,7 +2149,7 @@ export class PriceLineManager {
         this.options.onCursorChange?.('crosshair');
       });
 
-      this.bindLineSelectAndHover(dragRect, bound.lineId);
+      this.bindLineSelectOnPress(dragRect, bound.lineId);
 
       labelGroup.add(dragRect);
     }
@@ -2470,7 +2453,7 @@ export class PriceLineManager {
             this.options.onCursorChange?.('crosshair');
           });
 
-          this.bindLineSelectAndHover(hitRect, bound.lineId);
+          this.bindLineSelectOnPress(hitRect, bound.lineId);
 
           buttonGroup.add(hitRect);
           refs.buttonIcons.push(undefined);
@@ -2511,7 +2494,7 @@ export class PriceLineManager {
             }
             this.options.onCursorChange?.('crosshair');
           });
-          this.bindLineSelectAndHover(hitRect, bound.lineId);
+          this.bindLineSelectOnPress(hitRect, bound.lineId);
           buttonGroup.add(hitRect);
         } else if (button.type === 'reverse') {
           const icons = createReverseIcon(currentX, lineY, buttonWidth, button.iconColor);
@@ -2540,7 +2523,7 @@ export class PriceLineManager {
             this.options.onPositionReverse?.(currentBound.lineId);
             this.options.onCursorChange?.('crosshair');
           });
-          this.bindLineSelectAndHover(hitRect, bound.lineId);
+          this.bindLineSelectOnPress(hitRect, bound.lineId);
           buttonGroup.add(hitRect);
         } else {
           refs.buttonTexts.push(undefined);
