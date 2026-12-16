@@ -91,7 +91,8 @@ the one line body in this stack, because it is the one line body that drags.
 
 Native reset reveal geometry ends before `timeAxisTop`; the time axis never reveals the button.
 A press on the visible reset button keeps ownership through lift even if dismissal hides it.
-A refused native band drag still advances touch identity so its stale preview cannot swallow a tap.
+A band tap records the preview identity present at touch-down. Only a new drag of that touch owns
+its lift; a refused touch leaves an earlier released edit's commit lease and preview handoff intact.
 
 Long-presses keep their own geometry, which already matches the table: the order menu opens from a
 label or axis tag only, and never from a candle or a bare line.

@@ -379,20 +379,17 @@ export function createNativeBracketDragGesture({
       });
       if (
         !zone ||
+        isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision) ||
         !hasNativeBracketTouchState(bracketDragInteractionState) ||
         bracketDragInteractionState.touchSequence.value >= Number.MAX_SAFE_INTEGER
       ) {
         stateManager.fail();
         return;
       }
-      // Every band touch advances identity, even when layout settling refuses its drag.
-      // Otherwise an older preview can mistake this tap for its own lift.
+      // Issued here, at the admitted touch, like an order drag's: the commit is
+      // leased to this touch alone.
       bracketDragInteractionState.touchSequence.value += 1;
       bracketDragInteractionState.touchStartedAt.value = Date.now();
-      if (isNativeTradeLineMoveRefused(tradeLabelLayout, drawnTradeLabelLayoutRevision)) {
-        stateManager.fail();
-        return;
-      }
       if (bracketDragInteractionState.touchLineDragKey) {
         bracketDragInteractionState.touchLineDragKey.value = zone.lineDrag ? bracketZoneKey(zone) : '';
       }

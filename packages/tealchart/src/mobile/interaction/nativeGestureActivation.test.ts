@@ -276,6 +276,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineRows: shared([]),
     tradeLineTapTarget: shared(''),
     tradeLineTapBand: shared(''),
+    tradeLineTapBandStartSequence: shared(-1),
     drawingsClaimTapAt: () => false,
     onResetViewReveal: vi.fn(),
     bracketDragState: createBracketDragState(),
@@ -716,6 +717,29 @@ describe('native gesture activation', () => {
     for (const gesture of order === 'canvasFirst' ? [tap, reset] : [reset, tap]) gesture.handlers.onEnd(point, true);
     expect(onResetViewTap).toHaveBeenCalledOnce();
     expect(onResetViewReveal).not.toHaveBeenCalled();
+  });
+
+  it('keeps an overlapping crosshair menu press when reset expires', () => {
+    const resetLayout = resolveNativeResetViewButtonLayout(frame);
+    const crosshair = createCrosshair(true);
+    crosshair.y.value = resetLayout.centerY;
+    const viewport = sharedViewport(viewportValue);
+    const menu = resolveNativeCrosshairContextMenuButtonLayout(frame, crosshair.y.value, 2);
+    const point = { x: menu.centerX - 5, y: menu.centerY };
+    expect(Math.hypot(point.x - resetLayout.centerX, point.y - resetLayout.centerY)).toBeLessThan(resetLayout.hitRadius);
+    const resetViewVisible = shared(true);
+    const onContextMenuTap = vi.fn();
+    const onResetViewTap = vi.fn();
+    const tap = createNativeCanvasTapGesture(canvasTapInput({ frame, crosshair, sharedViewport: viewport, resetViewVisible, hasContextMenu: true, onContextMenuTap })) as any;
+    const reset = createNativeResetViewTapGesture({ frame, crosshair, sharedViewport: viewport, resetViewVisible, hasContextMenu: true, onResetViewTap, resetTapGestureState: resetTapState() }) as any;
+    const down = { changedTouches: [point], allTouches: [point] };
+    tap.handlers.onTouchesDown(down);
+    reset.handlers.onTouchesDown(down);
+    resetViewVisible.value = false;
+    reset.handlers.onEnd(point, true);
+    tap.handlers.onEnd(point, true);
+    expect(onContextMenuTap).toHaveBeenCalledOnce();
+    expect(onResetViewTap).not.toHaveBeenCalled();
   });
 
   it('makes the visible button forgiving, and a hidden one never fires', () => {
@@ -3628,9 +3652,14 @@ describe('trade line bodies start drags but claim no tap', () => {
       } };
       const down = { changedTouches: [touch], allTouches: [touch] };
       const manager = mockStateManager();
+      const releasedSequence = g.state.touchSequence.value;
+      const releasedStartedAt = g.state.touchStartedAt.value;
       g.tap.handlers.onTouchesDown(down, mockStateManager());
       g.bracket.handlers.onTouchesDown(down, manager);
       expect(manager.failed).toBe(true);
+      expect(g.state.touchSequence.value).toBe(releasedSequence);
+      expect(g.state.touchStartedAt.value).toBe(releasedStartedAt);
+      expect(g.state.activeObjectId.value).toBe('order-1');
       tapEnd(g, 0);
       expect(g.onCanvasClick).toHaveBeenCalledOnce();
       expect(g.commitBracketMove).toHaveBeenCalledTimes(1);

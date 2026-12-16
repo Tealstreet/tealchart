@@ -98,6 +98,8 @@ export interface NativeCanvasTapGestureInput {
   tradeLineTapTarget: SharedValue<string>;
   /** The TP/SL line band (`objectType|objectId|tp`) under the finger when this tap went down, '' when none. */
   tradeLineTapBand: SharedValue<string>;
+  /** The preview sequence already present at this tap's touch-down. */
+  tradeLineTapBandStartSequence: SharedValue<number>;
   bracketDragState: NativeBracketDragInteractionState;
 }
 
@@ -136,6 +138,7 @@ export function createNativeCanvasTapGesture({
   drawnTradeLabelLayoutRevision,
   tradeLineTapTarget,
   tradeLineTapBand,
+  tradeLineTapBandStartSequence,
   bracketDragState,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
@@ -155,7 +158,7 @@ export function createNativeCanvasTapGesture({
       return false;
     }
     // A preview left by an earlier touch's drag is not this touch's: a still tap on it is a tap.
-    return !state.activeTouchSequence || !state.touchSequence || state.activeTouchSequence.value === state.touchSequence.value;
+    return !state.activeTouchSequence || state.activeTouchSequence.value !== tradeLineTapBandStartSequence.value;
   };
   const bandDragOwnsLift = () => {
     'worklet';
@@ -202,10 +205,15 @@ export function createNativeCanvasTapGesture({
     .onTouchesDown((event) => {
       const touch = event.allTouches[0];
       const single = event.allTouches.length === 1 && !!touch;
+      tradeLineTapBandStartSequence.value = bracketDragState.activeTouchSequence?.value ?? -1;
       // The label's own geometry at touch-down, so a control the drag's lift brings under the finger
       // is not mistaken for the one pressed. The layers are resolved once, at lift.
       const resetButtonOwnsTouch = single && resetViewVisible?.value === true &&
-        isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), touch.x, touch.y);
+        isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), touch.x, touch.y) &&
+        !(chartInteractionEnabled && hasContextMenu && crosshair.visible.value &&
+          isNativeCrosshairContextMenuButtonTap({
+            frame, crosshairY: crosshair.y.value, pricePrecision, sharedViewport, x: touch.x, y: touch.y,
+          }));
       tradeLineTapTarget.value = resetButtonOwnsTouch
         ? 'resetView'
         : single ? tradeLineActionKey(resolveNativeLabelTapAction(touch, contextAt(true))) : '';
