@@ -1237,6 +1237,7 @@ export class ChartCore {
       case 'candle':
         return { target: tap.target, allowPaneDoubleClick: true };
       case 'canvas':
+        if (source === 'touch') this.updateResetButtonReveal(x, y);
         this.priceLineManager?.clearSelectedLine();
         return { target: tap.target, allowPaneDoubleClick: true };
     }
