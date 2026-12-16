@@ -127,9 +127,19 @@ describe('inferred shared Pine stroke recipe extensions, no new native facet cre
           const plot = testPlot({ type, lineStyle, linewidth, price: levels[i], values: replay.bars.map(() => levels[i]) });
           let dash: number[] = [], measured: number[] | undefined;
           const canvas = createCanvas(1280, 400), ctx = canvas.getContext('2d');
+          ctx.save();
+          ctx.strokeStyle = '#12345680';
+          const expectedStrokeStyle = ctx.strokeStyle;
+          ctx.restore();
           const adapter = new Proxy(ctx, { get(target, key) {
             if (key === 'setLineDash') return (v: number[]) => { dash = [...v]; target.setLineDash(v); };
-            if (key === 'stroke') return () => { if (String(target.strokeStyle).toLowerCase() === '#12345680') { expect(target.lineWidth).toBe(linewidth); measured = [...dash]; } target.stroke(); };
+            if (key === 'stroke') return () => {
+              if (target.strokeStyle === expectedStrokeStyle) {
+                expect(target.lineWidth).toBe(linewidth);
+                measured = [...dash];
+              }
+              target.stroke();
+            };
             const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value;
           }, set(target, key, value) { return Reflect.set(target, key, value, target); } });
           const renderer = new TealchartRenderer(adapter as unknown as CanvasContext, { width: 1280, height: 400, showVolume: false }, { left: 0, right: 0, top: 0, bottom: 0 });
