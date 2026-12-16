@@ -94,7 +94,7 @@ export interface NativeCanvasTapGestureInput {
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
   drawnTradeLabelLayoutRevision?: SharedValue<number>;
-  /** The trade-line control under the finger when this tap went down, '' when none. */
+  /** The trade-line control at touch-down, 'resetView' for the visible reset button, '' otherwise. */
   tradeLineTapTarget: SharedValue<string>;
   /** The TP/SL line band (`objectType|objectId|tp`) under the finger when this tap went down, '' when none. */
   tradeLineTapBand: SharedValue<string>;
@@ -204,7 +204,11 @@ export function createNativeCanvasTapGesture({
       const single = event.allTouches.length === 1 && !!touch;
       // The label's own geometry at touch-down, so a control the drag's lift brings under the finger
       // is not mistaken for the one pressed. The layers are resolved once, at lift.
-      tradeLineTapTarget.value = single ? tradeLineActionKey(resolveNativeLabelTapAction(touch, contextAt(true))) : '';
+      const resetButtonOwnsTouch = single && resetViewVisible?.value === true &&
+        isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), touch.x, touch.y);
+      tradeLineTapTarget.value = resetButtonOwnsTouch
+        ? 'resetView'
+        : single ? tradeLineActionKey(resolveNativeLabelTapAction(touch, contextAt(true))) : '';
       const band = single
         ? findNativeBracketDragZone({
             zones: tradeLineActionZones.value,
@@ -220,7 +224,7 @@ export function createNativeCanvasTapGesture({
       tradeLineTapBand.value = band?.lineDrag ? `${band.objectType}|${band.objectId}|${band.actionType}` : '';
     })
     .onEnd((event, success) => {
-      if (!success) return;
+      if (!success || tradeLineTapTarget.value === 'resetView') return;
       const outcome = resolveAt(event.x, event.y);
 
       if (outcome.kind === 'none') return;

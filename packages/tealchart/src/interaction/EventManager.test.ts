@@ -1516,6 +1516,58 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
       expect(viewport.endTime - viewport.startTime).toBeLessThan(100);
     });
 
+    it('cancels a passive held touch so the browser cannot synthesize a mouse tap', () => {
+      const { container, touch, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      expect(dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]).defaultPrevented).toBe(true);
+      dispatchTouchEvent(container, 'touchend', [], [touch(80, 100)]);
+      expect(onPlotTap).toHaveBeenCalledOnce();
+    });
+
+    it.each([false, true])('keeps Konva ownership after moving off the label (%s)', (moveOff) => {
+      const { container, touch, flush, onViewportChangeInternal, onContextMenu } = setup({
+        holdsPlotPress: onLabel,
+        isOverInteractiveElement: onLabel,
+      });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).not.toHaveBeenCalled();
+      const x = moveOff ? 140 : 80;
+      dispatchTouchEvent(container, 'touchmove', [touch(x, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(x, 100), touch(200, 100, 2)], [touch(200, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(x - 20, 100), touch(220, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+      expect(onContextMenu).not.toHaveBeenCalled();
+      dispatchTouchEvent(container, 'touchend', [], [touch(x, 100), touch(220, 100, 2)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100), touch(240, 100, 2)], [touch(240, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(130, 100), touch(250, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).toHaveBeenCalledOnce();
+    });
+
+    it('does not pinch when the second finger lands on a Konva control', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ isOverInteractiveElement: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100), touch(80, 100, 2)], [touch(80, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(160, 100), touch(60, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+    });
+
+    it('clears the double-tap record when a held touch travels', () => {
+      const onPaneDoubleClick = vi.fn();
+      const { container, touch } = setup({ holdsPlotPress: onLabel, onPaneDoubleClick });
+      dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(84, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(84, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
+      expect(onPaneDoubleClick).not.toHaveBeenCalled();
+    });
+
     it('still pans nothing on one finger', () => {
       const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);

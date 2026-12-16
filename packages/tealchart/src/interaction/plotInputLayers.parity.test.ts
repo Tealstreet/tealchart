@@ -58,6 +58,7 @@ interface Fixture {
   /** The drawing on the chart: a trend line, or a text label whose measured text runs far right. */
   drawing?: 'trend' | 'text';
   expected: Effects;
+  nativeCanvasClicks: number;
 }
 
 interface Effects {
@@ -86,6 +87,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: "a press in a control's touch reach acts, beyond its painted box",
@@ -93,6 +95,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'a label behind the candles is raised, without acting',
@@ -100,6 +103,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: false,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'a line body over a candle passes the tap to the candle',
@@ -107,6 +111,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'acrossCandles',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'a line body over empty canvas passes the tap to the canvas',
@@ -114,6 +119,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'canvas', tradeLinesInFront: true, canvas: true }),
+    nativeCanvasClicks: 1,
   },
   {
     name: 'a candle alone raises the candles and consumes the tap',
@@ -121,6 +127,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'an overlap with the label on top: the label acts, order kept',
@@ -128,6 +135,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'acrossCandles',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'an overlap with the candles on top: the candles keep it, order kept',
@@ -135,6 +143,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: false,
     line: 'acrossCandles',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'a drawing body selects the drawing',
@@ -142,6 +151,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: "a selected drawing's handle stays with the drawing",
@@ -150,6 +160,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     drawingSelected: true,
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: "a text label's measured text takes the tap, past a 6 px-per-character guess",
@@ -158,6 +169,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     drawing: 'text',
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'an empty-canvas tap with a drawing selected only dismisses it',
@@ -166,6 +178,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     drawingSelected: true,
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'an armed drawing tool takes a tap on a label',
@@ -174,6 +187,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     tool: 'trendLine',
     expected: effects({ target: 'drawingTool', tradeLinesInFront: true, drawingPlaced: true }),
+    nativeCanvasClicks: 0,
   },
   {
     name: 'empty canvas toggles the crosshair',
@@ -181,6 +195,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'canvas', tradeLinesInFront: true, canvas: true }),
+    nativeCanvasClicks: 1,
   },
 ];
 
@@ -535,8 +550,9 @@ function runNative(fixture: Fixture): Effects {
   gesture.handlers.onTouchesDown({ allTouches: [point] });
   gesture.handlers.onEnd(point, true);
   const raised = onTradeLayerTap.mock.calls.at(-1)?.[0] as boolean | undefined;
-  // The crosshair and the host click are one canvas effect: a tap that reaches one reaches both.
-  expect(onCanvasClick).toHaveBeenCalledTimes(crosshair.visible.value ? 1 : 0);
+  // Click delivery and crosshair visibility have independent fixture expectations.
+  expect(onCanvasClick).toHaveBeenCalledTimes(fixture.nativeCanvasClicks);
+  expect(crosshair.visible.value).toBe(fixture.expected.canvas);
   expect(commitTradeLineAction.mock.calls.length).toBeLessThanOrEqual(1);
   return observe(resolvePlotTap, {
     tradeLinesInFront: raised ?? fixture.tradeLinesInFront,

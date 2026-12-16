@@ -333,6 +333,7 @@ export class EventManager {
   private heldTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
   /** How far a held mouse press has travelled from its start, at most. */
   private heldPressMaxTravel = 0;
+  private konvaTouchOwned = false;
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
   private isTouchDragging = false;
@@ -1198,7 +1199,9 @@ export class EventManager {
   }
 
   private handleMouseLeave(_e: MouseEvent): void {
-    if (!this.state.isDragging) {
+    if (this.state.isDragging) {
+      this.callbacks.onPlotLeave?.();
+    } else {
       this._pendingEventType = 'leave';
       this.scheduleInputProcessing();
     }
@@ -1422,12 +1425,26 @@ export class EventManager {
 
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
-    const konvaOwned = !axisTarget && (this.callbacks.isOverInteractiveElement?.(x, y) ?? false);
+    this.konvaTouchOwned ||= Array.from(e.touches).some((touch) => {
+      const tx = touch.clientX - rect.left;
+      const ty = touch.clientY - rect.top;
+      return (
+        !this.callbacks.isOverPriceAxisScaleTarget?.(tx, ty) &&
+        (this.callbacks.isOverInteractiveElement?.(tx, ty) ?? false)
+      );
+    });
+    const konvaOwned = this.konvaTouchOwned;
+    if (konvaOwned) {
+      this.clearLongPressTimer();
+      this.touchStart = null;
+      this.pinchStartViewport = null;
+    }
     if (held && e.touches.length === 1) {
       this.heldTouchStart = { x, y, time: Date.now(), maxTravel: 0 };
       // A held label still opens its menu on a long press, as it did before it held the press.
       this.clearLongPressTimer();
       if (!konvaOwned) {
+        if (e.cancelable) e.preventDefault();
         this.longPressTimer = setTimeout(() => {
           const heldTouch = this.heldTouchStart;
           if (!heldTouch || heldTouch.maxTravel >= TOUCH_TAP_THRESHOLD) return;
@@ -1576,7 +1593,7 @@ export class EventManager {
   }
 
   private processTouchMove(e: TouchEvent): void {
-    if (this.touchPanIntent === 'page') return;
+    if (this.konvaTouchOwned || this.touchPanIntent === 'page') return;
     const rect = this.container.getBoundingClientRect();
 
     if (e.touches.length === 1 && this.touchStart) {
@@ -1681,11 +1698,12 @@ export class EventManager {
       const rect = this.container.getBoundingClientRect();
       const endX = changedTouch ? changedTouch.clientX - rect.left : heldTouchStart.x;
       const endY = changedTouch ? changedTouch.clientY - rect.top : heldTouchStart.y;
-      if (
-        Date.now() - heldTouchStart.time < TOUCH_TAP_TIMEOUT &&
-        Math.max(heldTouchStart.maxTravel, Math.hypot(endX - heldTouchStart.x, endY - heldTouchStart.y)) <
-          HELD_PRESS_TAP_MAX_TRAVEL
-      ) {
+      const travelled = Math.max(heldTouchStart.maxTravel, Math.hypot(endX - heldTouchStart.x, endY - heldTouchStart.y));
+      if (travelled >= HELD_PRESS_TAP_MAX_TRAVEL) {
+        this._lastClickTime = 0;
+        this._lastClickPaneId = null;
+      }
+      if (Date.now() - heldTouchStart.time < TOUCH_TAP_TIMEOUT && travelled < HELD_PRESS_TAP_MAX_TRAVEL) {
         this.handleTap(heldTouchStart.x, heldTouchStart.y);
       }
     }
@@ -1803,6 +1821,7 @@ export class EventManager {
     }
 
     if (e.touches.length === 0) {
+      this.konvaTouchOwned = false;
       this.touchPanIntent = 'pending';
       this.pinchStartDistance = 0;
       this.pinchStartViewport = null;

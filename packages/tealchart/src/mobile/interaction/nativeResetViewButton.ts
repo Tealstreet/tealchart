@@ -38,7 +38,7 @@ export function isNativeResetViewRevealTap(frame: NativeChartFrame, x: number, y
     x >= layout.centerX - layout.hitRadius &&
     x <= layout.centerX + layout.hitRadius &&
     y >= resolveNativeResetViewRevealTopY(frame) &&
-    y <= frame.dimensions.height
+    y < frame.timeAxisTop
   );
 }
 
