@@ -2356,7 +2356,8 @@ the venue list alone left the custom-interval dialog nothing it could add.
 - The live bucket keeps its base bars by open time and recomputes the candle from them;
   nothing is folded, so nothing double counts. History seeds it by request order: an
   older bucket or a superseded response for the same bucket is ignored. A newer one is
-  the repair a missed bar asked for: its bars replace their own timestamps, live bars it
+  the repair a missed bar asked for: its bars replace their own timestamps (unless the
+  held copy has more volume, which only grows, so is newer), live bars it
   has not caught up with (REST lagging by any number of bars) stay, and the reconciled
   candle is what the reload hands back. One reset per subscription covers a missed bar
   and the feed's own reset; a window answered twice is reported once.

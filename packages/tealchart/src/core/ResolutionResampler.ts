@@ -342,8 +342,9 @@ export class ResolutionResampler {
   /**
    * History seeds the live bucket by request order: an older bucket (a history page) or
    * a superseded response for the same bucket is ignored. A newer response for the same
-   * bucket is the repair a missed bar asked for: its bars replace their own timestamps,
-   * and live bars it has not caught up with stay. Returns the reconciled candle.
+   * bucket is the repair a missed bar asked for: its bars replace their own timestamps
+   * (unless the held copy has more volume, so is newer), and live bars it has not caught
+   * up with stay. Returns the reconciled candle.
    */
   private seed(key: string, seq: number, state: BucketState | null): DatafeedBar | null {
     if (!state) return null;
@@ -352,7 +353,13 @@ export class ResolutionResampler {
     if (held && state.bucket < held.bucket) return null;
     if (held && state.bucket === held.bucket) {
       if (seq < (this.seededSeq.get(key) ?? 0)) return null;
-      next = { bucket: state.bucket, bars: new Map([...held.bars, ...state.bars]) };
+      const bars = new Map(held.bars);
+      for (const [time, bar] of state.bars) {
+        const heldBar = bars.get(time);
+        // A base bar's volume only grows: a REST copy with less is older than the live one.
+        if (!heldBar || (bar.volume ?? 0) >= (heldBar.volume ?? 0)) bars.set(time, bar);
+      }
+      next = { bucket: state.bucket, bars };
     }
     this.buckets.set(key, next);
     this.seededSeq.set(key, seq);

@@ -537,6 +537,36 @@ describe('ResolutionResampler', () => {
     expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 14, 9, 13, 4));
   });
 
+  // Review r6 of #1661: pins that the reload's copy of a bar replaces the live one...
+  it("takes the reload's copy of a bar the feed also delivered", () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 11, 9, 10, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 10, 12, 10, 11, 2));
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 3 * HOUR, 12, 13, 11, 13, 8));
+    const reload = history(resampler, getBars, '240', [
+      bar(fourHours, 10, 11, 9, 10, 1),
+      bar(fourHours + HOUR, 10, 20, 10, 11, 5),
+      bar(fourHours + 2 * HOUR, 11, 12, 10, 12, 4),
+    ]);
+    expect(reload.at(-1)).toEqual(bar(fourHours, 10, 20, 9, 13, 18));
+  });
+
+  // ...unless the live copy has more volume: a base bar's volume only grows.
+  it('keeps the live copy of a bar a stale reload has less of', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 11, 9, 10, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 3 * HOUR, 12, 13, 11, 13, 8));
+    const reload = history(resampler, getBars, '240', [
+      bar(fourHours, 10, 11, 9, 10, 1),
+      bar(fourHours + HOUR, 10, 12, 10, 11, 2),
+      bar(fourHours + 2 * HOUR, 11, 12, 10, 12, 4),
+      bar(fourHours + 3 * HOUR, 12, 12.5, 11, 12, 3),
+    ]);
+    expect(reload.at(-1)).toEqual(bar(fourHours, 10, 13, 9, 13, 15));
+  });
+
   it('reports a window once when the feed answers it twice', () => {
     const { getBars, resampler } = setup(['1', '60']);
     const onResult = vi.fn();
