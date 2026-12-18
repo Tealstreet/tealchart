@@ -1864,6 +1864,25 @@ describe('EventManager trading-line context menu', () => {
     expect(onContextMenu).toHaveBeenCalledTimes(1);
     manager.dispose();
   });
+
+  it('passes the raw menu anchor and keeps snapped time and price', () => {
+    const container = createContainer();
+    const onContextMenu = vi.fn();
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        onContextMenu,
+        snapCrosshairPoint: () => ({ x: 175, y: 225 }),
+        getTimeFromX: (x) => x * 100,
+        getPriceFromY: (y) => y / 10,
+      }),
+    );
+
+    rightClick(container, 120, 240);
+
+    expect(onContextMenu).toHaveBeenCalledWith(120, 240, 22.5, 17500, { x: 120, y: 240 });
+    manager.dispose();
+  });
 });
 
 describe('EventManager time-axis scale drag (TEAL-849)', () => {

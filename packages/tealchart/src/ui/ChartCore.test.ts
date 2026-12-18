@@ -6,6 +6,7 @@ import type {
   UserDrawingState,
   UserDrawingTool,
 } from '../drawings';
+import type { EventManagerCallbacks } from '../interaction/EventManager';
 import type { Bar, OrderLineRenderData, PositionLineRenderData, PriceLine, PriceLineLabelBounds, Viewport } from '../types';
 
 import Konva from 'konva';
@@ -34,7 +35,7 @@ interface EventManagerCallbackProbe {
   isOverInteractiveElement?: (x: number, y: number) => boolean;
   isOverCrosshairChrome?: (x: number, y: number) => boolean;
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
-  onContextMenu?: (x: number, y: number, price: number, time: number) => void;
+  onContextMenu?: EventManagerCallbacks['onContextMenu'];
 }
 
 const eventManagerInstances = vi.hoisted(
@@ -707,8 +708,6 @@ describe('ChartCore viewport management', () => {
     core.dispose();
   });
 
-  // TEAL-853: the right-click point is container-local, and the menu is position: fixed,
-  // so a chart that was not at the page's top-left opened its menu that far away.
   it('opens the right-click menu at the cursor wherever the chart sits on the page', async () => {
     const { ChartCore } = await import('./ChartCore');
     const onUserDrawingContextMenu = vi.fn(() => []);
@@ -731,7 +730,7 @@ describe('ChartCore viewport management', () => {
     const chartContainer = (core as unknown as { chartContainer: HTMLElement }).chartContainer;
     vi.spyOn(chartContainer, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 800, 600));
 
-    eventManagerInstances.at(-1)!.callbacks.onContextMenu!(50, 60, 10, 20);
+    eventManagerInstances.at(-1)!.callbacks.onContextMenu!(50, 60, 10, 20, { x: 350, y: 260 });
 
     const menu = [...document.body.querySelectorAll<HTMLElement>('body > div')].find(
       (el) => el.textContent === 'Chart action',
