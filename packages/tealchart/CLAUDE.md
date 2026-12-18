@@ -2351,11 +2351,13 @@ the venue list alone left the custom-interval dialog nothing it could add.
   Only the subscribed market's state is kept.
 - Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
   as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
-  from/to and ignores countBack. A capped window with no bars walks back through the
-  rest of the requested range before reporting no history.
-- History seeds the live bucket only when fresher than the state held, or as fresh and
-  from a newer request, so a superseded response landing late cannot replace it. One
-  reset per subscription covers both a missed bar and the feed's own reset.
+  from/to and ignores countBack. A capped window with no bars walks back (in a loop,
+  not recursion) through the rest of the requested range before reporting no history.
+- History seeds the live bucket by request order: an older bucket or a superseded
+  response for the same bucket is ignored. A newer one is the repair a missed bar asked
+  for, even when REST lags the feed by a bar: its bars become the closed part and the
+  live bar stays current. One reset per subscription covers a missed bar and the feed's
+  own reset.
 
 Native (`ChartWidgetCore`) still offers native resolutions only.
 

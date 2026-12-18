@@ -287,7 +287,19 @@ export class ResolutionResampler {
     const seq = ++this.historySeq;
     const requestedFrom = Math.floor(resampleBucketStart(params.from * 1000, plan.target) / 1000);
     // The cap can cut a window with no bars out of a range that has some further back:
-    // walk back through it rather than report the history exhausted.
+    // walk back through it rather than report the history exhausted. A loop, not
+    // recursion, so a feed answering synchronously cannot overflow the stack.
+    let nextTo: number | null = params.to;
+    let walking = false;
+    const walk = () => {
+      walking = true;
+      while (nextTo !== null) {
+        const to = nextTo;
+        nextTo = null;
+        fetchWindow(to);
+      }
+      walking = false;
+    };
     const fetchWindow = (to: number) => {
       const windowParams = this.baseParams({ ...params, to }, plan.base, plan.target);
       this.datafeed.getBars(
@@ -297,7 +309,8 @@ export class ResolutionResampler {
         (raw, meta) => {
           const { bars, native } = this.resample(raw, plan.base, plan.target);
           if (bars.length === 0 && windowParams.from > requestedFrom) {
-            fetchWindow(windowParams.from);
+            nextTo = windowParams.from;
+            if (!walking) walk();
             return;
           }
           this.seed(key, seq, bucketStateFrom(native, plan.target));
@@ -306,23 +319,31 @@ export class ResolutionResampler {
         onError,
       );
     };
-    fetchWindow(params.to);
+    walk();
   }
 
   /**
-   * History seeds the live bucket only when it is fresher than the state held, or as
-   * fresh and from a newer request: a superseded response landing late must not
-   * replace newer state for the same bucket.
+   * History seeds the live bucket by request order: an older bucket (a history page) or
+   * a superseded response for the same bucket is ignored. A newer response is the repair
+   * a missed bar asked for, even when REST lags the feed by a bar: its bars become the
+   * closed part and the live bar stays current.
    */
   private seed(key: string, seq: number, state: BucketState | null): void {
     if (!state) return;
     const held = this.buckets.get(key);
-    const stateTime = state.current?.time ?? -Infinity;
-    const heldTime = held?.current?.time ?? -Infinity;
-    const fresher = !held || state.bucket > held.bucket || (state.bucket === held.bucket && stateTime > heldTime);
-    const asFresh = held !== undefined && state.bucket === held.bucket && stateTime === heldTime;
-    if (!fresher && !(asFresh && seq > (this.seededSeq.get(key) ?? 0))) return;
-    this.buckets.set(key, state);
+    let next = state;
+    if (held && state.bucket < held.bucket) return;
+    if (held && state.bucket === held.bucket) {
+      if (seq < (this.seededSeq.get(key) ?? 0)) return;
+      if (held.current && state.current && state.current.time < held.current.time) {
+        next = {
+          bucket: state.bucket,
+          closed: mergeBar(state.closed, state.current, state.bucket),
+          current: held.current,
+        };
+      }
+    }
+    this.buckets.set(key, next);
     this.seededSeq.set(key, seq);
   }
 

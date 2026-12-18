@@ -458,19 +458,61 @@ describe('ResolutionResampler', () => {
     expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 13, 9, 12, 61));
   });
 
-  it('does not let older history replace a fresher live bucket', () => {
+  // Re-review r4 of #1661: the reload a missed bar asks for often lags the feed by a
+  // bar, and a freshness rule dropped it, keeping the broken candle until rollover.
+  it('repairs the live bucket from a newer reload that lags the feed by a bar', () => {
     const { getBars, subscribeBars, resampler } = setup(['1', '60']);
     history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
     const onTick = vi.fn();
     resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'first', vi.fn());
     subscribeBars.mock.calls[0]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 2));
-    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1), bar(fourHours + HOUR, 11, 12, 10, 11, 5)]);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1), bar(fourHours + HOUR, 11, 20, 10, 11, 5)]);
     resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', vi.fn());
     subscribeBars.mock.calls[1]![2](bar(fourHours + 2 * HOUR, 11, 14, 10, 13, 3));
-    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 14, 9, 13, 4));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 20, 9, 13, 9));
   });
 
-  // F15: the feed's own reset and a missed bar each called the widget's reset.
+  it('keeps the live bar a lagging reload has not caught up with', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 2));
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1), bar(fourHours + HOUR, 11, 20, 10, 11, 5)]);
+    const onTick = vi.fn();
+    const onReset = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', onReset);
+    subscribeBars.mock.calls[1]![2](bar(fourHours + 3 * HOUR, 12, 13, 11, 12, 3));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 20, 9, 12, 11));
+    expect(onReset).not.toHaveBeenCalled();
+  });
+
+  it('takes a newer reload that is current with the feed as it is', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 2));
+    history(resampler, getBars, '240', [
+      bar(fourHours, 10, 12, 9, 11, 1),
+      bar(fourHours + HOUR, 11, 20, 10, 11, 5),
+      bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 2),
+    ]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', vi.fn());
+    subscribeBars.mock.calls[1]![2](bar(fourHours + 2 * HOUR, 11, 14, 10, 13, 3));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 20, 9, 13, 9));
+  });
+
+  it('walks back a long empty range answered synchronously without overflowing the stack', () => {
+    const getBars = vi.fn((_s, _r, _p, onResult: (bars: DatafeedBar[], meta: object) => void) => onResult([], {}));
+    const datafeed = { getBars, subscribeBars: vi.fn(), unsubscribeBars: vi.fn() } as unknown as IBasicDataFeed;
+    const resampler = new ResolutionResampler(datafeed, () => ['1']);
+    const onResult = vi.fn();
+    const to = utc(2026, 12, 18) / 1000;
+    resampler.getBars(symbolInfo, '720' as ResolutionString, { from: 0, to }, onResult, vi.fn());
+    expect(onResult).toHaveBeenCalledTimes(1);
+    expect(getBars.mock.calls.length).toBeGreaterThan(1081);
+  });
+
   it("shares one reset between a missed bar and the feed's own reset", () => {
     const { getBars, subscribeBars, resampler } = setup(['1', '60']);
     history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
