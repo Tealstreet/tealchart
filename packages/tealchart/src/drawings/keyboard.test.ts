@@ -18,6 +18,7 @@ const coveredUserDrawingKeyboardActionTypes = [
   'clearSelection',
   'deleteSelected',
   'cancelDraft',
+  'exitMeasure',
   'selectTool',
 ] as const satisfies readonly UserDrawingKeyboardActionType[];
 type MissingUserDrawingKeyboardActionType = Exclude<
@@ -72,6 +73,7 @@ describe('user drawing keyboard actions', () => {
       'clearSelection',
       'deleteSelected',
       'cancelDraft',
+      'exitMeasure',
       'selectTool',
     ]);
   });
@@ -204,5 +206,14 @@ describe('user drawing keyboard actions', () => {
     });
     expect(resolveUserDrawingKeyboardAction(withDraft(), { key: 'Escape', shiftKey: true })).toBeNull();
     expect(resolveUserDrawingKeyboardAction(createUserDrawingState(), { key: 'Escape' })).toBeNull();
+  });
+
+  it('maps bare escape to leaving measure mode, ahead of the selection', () => {
+    const measuring = { ...withSelection(), measureMode: 'on' as const };
+    expect(resolveUserDrawingKeyboardAction(measuring, { key: 'Escape' })).toEqual({
+      type: 'exitMeasure',
+      preventDefault: true,
+    });
+    expect(resolveUserDrawingKeyboardAction(measuring, { key: 'Escape', shiftKey: true })).toBeNull();
   });
 });

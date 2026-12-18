@@ -2051,6 +2051,7 @@ export function getUserDrawingToolbarStateKey(state: UserDrawingState): string {
   return [
     state.activeTool,
     state.magnetMode ?? 'off',
+    state.measureMode ?? 'off',
     state.stayInDrawingMode === true ? 'stay' : '',
     (state.favoriteTools ?? []).join(','),
     state.selection?.drawingId ?? '',

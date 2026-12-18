@@ -105,6 +105,13 @@ candles outran the pointer on a vertical pan, and a click on a drawing under the
 top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
 the real `EventManager` for both, with and without the top bar and with an
 indicator pane.
+**Web time-axis drag scales bars (TEAL-849).** A press on the time axis (below the
+panes, left of the price axis) starts `EventManager`'s `timeAxisZoom`, mouse or one
+finger, with an `ew-resize` cursor. Bars scale about `endTime`, which the time axis
+projects to the container's right edge, and the time under the press stays under the
+pointer. So dragging RIGHT compresses and LEFT stretches, as in TradingView,
+lightweight-charts' `scaleTo` and native's `scaleViewportTime`. A double-click there
+resets the view, as on the price axis. `ChartCore.timeAxisScale.test.ts` pins it.
 The analysis selection frame ends at the painted main-pane bottom and the
 price-line visibility gate uses the same origin (TEAL-419); with `margins.top`
 the highlight overshot the divider and a chart under 62 px tall hid its price
@@ -2492,3 +2499,24 @@ drawings, else pan. A native drawing-edit drag yields to a label or band under i
 label Konva does not drag holds the press instead of panning, and DOM chrome over the plot carries
 `CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
 geometry, never by an element over the plot.
+
+## Web ruler and drawing rail state (TEAL-855)
+
+`TealchartWidgetUI` re-renders the top bar and rail only when `getUserDrawingToolbarStateKey` changes,
+so every field a rail button shows must be in that key (`measureMode` was missing: the ruler never
+looked pressed), and rail click handlers read `this.options.userDrawingState` at click time rather
+than the render's `state`. Measure mode is an armed tool in the plot stack (`isPlotDrawingInputArmed`
+in `ChartCore`). A drag measures and a release leaves the measurement `finished` on screen; a click
+starts one, hover (`onPlotHover`, unsnapped) moves its end, a second click finishes it, and a further
+click or Escape leaves measure mode (`tapUserDrawingMeasure`, keyboard `exitMeasure`). `ChartCore`
+keeps its drag-local `userDrawingMeasureLastPoint` until the state has no measure: clearing it on every
+state push froze a drag measurement at its first move. A release applies its own point when the last move
+is still waiting for its frame (`applyQueuedDrawingDragAt`, mouse, pen and touch), or the measurement froze
+one move behind. Selecting any tool, the Cursor included, leaves measure mode; reselecting the armed tool
+keeps its selection. While measuring only the ruler reads pressed, on the rail and the favourites bar. The
+measure, price range and date-and-price range labels are signed from the first anchor to the second, bar
+count included (100 -> 90 reads `-10.00 (-10.00%)`), as in TradingView. The bar count is shared, so a
+standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A zero or negative base
+(indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
+layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
+drives the real widget, rail and `EventManager`.
