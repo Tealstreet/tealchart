@@ -1171,7 +1171,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     // The DIRTY.BARS mark below drives the single render for this tick.
     this._ui?.updateBar(bar, this._bars);
 
-    this._followLiveEdge();
+    if (this._bars.length === 1 && !this._isLoadingBars && this._barsAreForRequestedMarket()) {
+      this._placeFirstLiveBar();
+    } else {
+      this._followLiveEdge();
+    }
 
     // Single render for this tick: BARS repaints the candle, LINES refreshes
     // the last-trade / order / position lines. The worker's PLOTS callback (if
@@ -1194,6 +1198,19 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._reportDatafeedRecovery('repair-start', gapEvent.reason);
       this._loadBars(false, this._barGapRepair);
     }
+  }
+
+  /**
+   * A market whose history came back empty (seconds on a fresh load, TEAL-847) is
+   * placed by its first live bar, as a history page would be. Until then the window
+   * on screen is the previous market's, and the next switch would measure it.
+   */
+  private _placeFirstLiveBar(): void {
+    const placed = this._viewportController.handleBarsLoaded(this._bars, intervalToMs(this._interval));
+    this._viewport = placed;
+    this._liveEdgeBarTime = this._bars.at(-1)?.time;
+    this._pushViewportToUi();
+    this._scheduler.markDirty(DIRTY.VIEWPORT);
   }
 
   private _captureMarketSwitchPlacement(): MarketSwitchPlacement | null {

@@ -11,7 +11,7 @@ import {
   rect,
   WEB_CHART_CHROME_METRICS,
 } from '../layout/chartGeometry';
-import { formatPriceWithPrecision } from '../state/chartState';
+import { formatPriceWithPrecision, getResolutionLabel } from '../state/chartState';
 import { DEFAULT_MARGINS } from '../types';
 import { formatPriceByMagnitude } from '../utils/priceFormatters';
 import { safeToFixed } from '../utils/safeNumber';
@@ -542,7 +542,7 @@ export class ChartLegend extends Component<ChartLegendState> {
     const symbolSection = div({ style: styles.symbolInfo });
     symbolSection.appendChild(span({ text: this.options.symbol }));
     symbolSection.appendChild(span({ text: '·', style: { color: 'var(--tc-text3, #5d606b)' } }));
-    symbolSection.appendChild(span({ text: this.formatInterval(this.options.interval) }));
+    symbolSection.appendChild(span({ text: getResolutionLabel(this.options.interval) }));
 
     if (this.options.exchangeName) {
       symbolSection.appendChild(span({ text: '·', style: { color: 'var(--tc-text3, #5d606b)' } }));
@@ -843,17 +843,6 @@ export class ChartLegend extends Component<ChartLegendState> {
   private formatChange(change: number, changePercent: number): string {
     const sign = change < 0 ? '-' : '+';
     return `${sign}${this.formatPrice(Math.abs(change))} (${safeToFixed(changePercent, 2)}%)`;
-  }
-
-  private formatInterval(interval: ResolutionString): string {
-    if (interval === '1D' || interval === 'D') return '1D';
-    if (interval === '1W' || interval === 'W') return '1W';
-    const num = parseInt(interval, 10);
-    if (!isNaN(num)) {
-      if (num >= 60) return `${num / 60}h`;
-      return `${num}m`;
-    }
-    return interval;
   }
 
   private formatInput(value: unknown): string {

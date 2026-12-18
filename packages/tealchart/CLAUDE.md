@@ -1141,6 +1141,9 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   bars on screen.
 - **Native** measures the settled window, never the overscanned render candidate,
   which carried a wider zoom.
+- **Empty history** (web, TEAL-847): seconds on a fresh load return no bars, so the
+  first live bar places the window (`_placeFirstLiveBar`). Left in place, the previous
+  interval's window drew 30s bars days wide and the next switch measured it.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`

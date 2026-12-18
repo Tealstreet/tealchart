@@ -5059,6 +5059,52 @@ describe('TealchartWidget', () => {
       expect((viewport.endTime - hours.at(-1)!.time) / HOUR).toBeCloseTo(10, 6);
     });
 
+    // TEAL-847: Bybit's seconds history is empty on a fresh load, so the seconds chart
+    // kept the 1h window, drew its live bars into it, and handed it to the next switch.
+    describe('a timeframe whose history is empty', () => {
+      const SECOND = 1000;
+      const liveEdgeView = (bars: Bar[], intervalMs: number): Viewport => ({
+        startTime: bars.at(-1)!.time - 50 * intervalMs,
+        endTime: bars.at(-1)!.time + 10 * intervalMs,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      function switchToEmptySeconds() {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, hours);
+        widgetUiOptionsCalls.at(-1)!.onViewportChange!(liveEdgeView(hours, HOUR));
+        widget.chart().setResolution('30S' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.([], { noData: true });
+        return { datafeed, widget, internals: widget as unknown as Internals };
+      }
+
+      it('frames its first live bars at the bar width that was on screen', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        datafeed._subscribeCb?.({ time: NOW + 30 * SECOND, open: 2, high: 3, low: 2, close: 3, volume: 1 });
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / (30 * SECOND)).toBeCloseTo(60, 6);
+        expect((viewport.endTime - (NOW + 30 * SECOND)) / (30 * SECOND)).toBeCloseTo(10, 6);
+        widget.remove();
+      });
+
+      it('hands the next switch the bar width, not the previous interval window', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(minutes, {});
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+    });
+
     // A quieter market's newest bar is older: an offset counted from it moves the window.
     const quietMinutes = makeBars(700, NOW - 30 * MINUTE - 699 * MINUTE, MINUTE);
 

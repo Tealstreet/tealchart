@@ -55,6 +55,23 @@ describe('ChartLegend layout', () => {
     legend.unmount();
   });
 
+  // TEAL-847: every leading number was read as minutes, so 1s and 1M both said "1m".
+  it.each([
+    ['1S', '1s'],
+    ['30S', '30s'],
+    ['1M', '1M'],
+    ['3D', '3D'],
+    ['1W', '1W'],
+    ['45', '45m'],
+  ])('labels interval %s as %s', (interval, label) => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const legend = new ChartLegend({ symbol: 'BTCUSDT', interval });
+    legend.mount(host);
+    expect(legend.getElement().firstElementChild?.firstElementChild?.textContent).toBe(`BTCUSDT·${label}`);
+    legend.unmount();
+  });
+
   it.each([320, 375, 1024])('lets OHLC pairs wrap within a %ipx chart without changing their values', (width) => {
     const host = document.createElement('div');
     host.style.position = 'relative';
