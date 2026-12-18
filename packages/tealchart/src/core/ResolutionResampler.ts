@@ -112,6 +112,16 @@ function mondayOnOrBefore(timeMs: number): number {
   return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
 }
 
+/** The first bucket open at or after `timeMs`. Buckets are at most twice their nominal length. */
+function bucketStartAtOrAfter(timeMs: number, resolution: ParsedResolution): number {
+  const start = resampleBucketStart(timeMs, resolution);
+  if (start === timeMs) return start;
+  const unitMs = { S: SECOND_MS, m: MINUTE_MS, D: DAY_MS, W: WEEK_MS, M: 31 * DAY_MS }[resolution.unit];
+  const nominal = resolution.count * unitMs;
+  const next = resampleBucketStart(start + nominal, resolution);
+  return next > start ? next : resampleBucketStart(start + 2 * nominal, resolution);
+}
+
 /** The year's first Monday on or after Jan 1: TradingView's first full week. */
 function firstFullWeek(year: number): number {
   const jan1 = Date.UTC(year, 0, 1);
@@ -199,6 +209,8 @@ function bucketStateFrom(bars: readonly Bar[], target: ParsedResolution): Bucket
 
 export class ResolutionResampler {
   private readonly buckets = new Map<string, BucketState>();
+  private readonly seededSeq = new Map<string, number>();
+  private historySeq = 0;
 
   constructor(
     private readonly datafeed: IBasicDataFeed,
@@ -216,12 +228,18 @@ export class ResolutionResampler {
     return base && target ? { base, target } : null;
   }
 
+  /**
+   * The native request for `params`: from a bucket boundary, so the oldest bar is not built
+   * from part of its base bars, and no further back than the native bar cap (aligned
+   * forward, so the cap holds): feeds that page by range ignore countBack.
+   */
   private baseParams(params: PeriodParams, base: ResolutionString, target: ParsedResolution): PeriodParams {
     const factor = target.count / (parseResolution(base)?.count ?? target.count);
-    // Start on a bucket boundary, so the oldest bar is not built from part of its base bars,
-    // and no further back than the native bar cap: feeds that page by range ignore countBack.
+    const requestedFrom = resampleBucketStart(params.from * 1000, target);
     const earliest = params.to * 1000 - MAX_RESAMPLED_BASE_BARS * intervalToMs(base);
-    const from = Math.floor(resampleBucketStart(Math.max(params.from * 1000, earliest), target) / 1000);
+    const from = Math.floor(
+      (earliest <= requestedFrom ? requestedFrom : bucketStartAtOrAfter(earliest, target)) / 1000,
+    );
     return {
       ...params,
       from,
@@ -266,19 +284,46 @@ export class ResolutionResampler {
       return;
     }
     const key = marketKey(symbolInfo, resolution);
-    this.datafeed.getBars(
-      symbolInfo,
-      plan.base,
-      this.baseParams(params, plan.base, plan.target),
-      (raw, meta) => {
-        const { bars, native } = this.resample(raw, plan.base, plan.target);
-        const state = bucketStateFrom(native, plan.target);
-        const held = this.buckets.get(key);
-        if (state && (!held || held.bucket <= state.bucket)) this.buckets.set(key, state);
-        onResult(bars, meta);
-      },
-      onError,
-    );
+    const seq = ++this.historySeq;
+    const requestedFrom = Math.floor(resampleBucketStart(params.from * 1000, plan.target) / 1000);
+    // The cap can cut a window with no bars out of a range that has some further back:
+    // walk back through it rather than report the history exhausted.
+    const fetchWindow = (to: number) => {
+      const windowParams = this.baseParams({ ...params, to }, plan.base, plan.target);
+      this.datafeed.getBars(
+        symbolInfo,
+        plan.base,
+        windowParams,
+        (raw, meta) => {
+          const { bars, native } = this.resample(raw, plan.base, plan.target);
+          if (bars.length === 0 && windowParams.from > requestedFrom) {
+            fetchWindow(windowParams.from);
+            return;
+          }
+          this.seed(key, seq, bucketStateFrom(native, plan.target));
+          onResult(bars, meta);
+        },
+        onError,
+      );
+    };
+    fetchWindow(params.to);
+  }
+
+  /**
+   * History seeds the live bucket only when it is fresher than the state held, or as
+   * fresh and from a newer request: a superseded response landing late must not
+   * replace newer state for the same bucket.
+   */
+  private seed(key: string, seq: number, state: BucketState | null): void {
+    if (!state) return;
+    const held = this.buckets.get(key);
+    const stateTime = state.current?.time ?? -Infinity;
+    const heldTime = held?.current?.time ?? -Infinity;
+    const fresher = !held || state.bucket > held.bucket || (state.bucket === held.bucket && stateTime > heldTime);
+    const asFresh = held !== undefined && state.bucket === held.bucket && stateTime === heldTime;
+    if (!fresher && !(asFresh && seq > (this.seededSeq.get(key) ?? 0))) return;
+    this.buckets.set(key, state);
+    this.seededSeq.set(key, seq);
   }
 
   getCachedBars(symbol: string, resolution: ResolutionString, params: PeriodParams): DatafeedBar[] | undefined {
@@ -308,7 +353,14 @@ export class ResolutionResampler {
     const key = marketKey(symbolInfo, resolution);
     // One chart, one market: another market's state is never resumed.
     for (const held of [...this.buckets.keys()]) if (held !== key) this.buckets.delete(held);
-    let repairRequested = false;
+    for (const held of [...this.seededSeq.keys()]) if (held !== key) this.seededSeq.delete(held);
+    // One reset per subscription, whether a missed bar or the feed itself asks for it.
+    let resetRequested = false;
+    const resetOnce = () => {
+      if (resetRequested) return;
+      resetRequested = true;
+      onResetCacheNeeded();
+    };
     this.datafeed.subscribeBars(
       symbolInfo,
       plan.base,
@@ -326,13 +378,10 @@ export class ResolutionResampler {
         live.current = bar;
         this.buckets.set(key, live);
         onTick(mergeBar(live.closed, bar, bucket));
-        if (missedConstituent && !repairRequested) {
-          repairRequested = true;
-          onResetCacheNeeded();
-        }
+        if (missedConstituent) resetOnce();
       },
       listenerGuid,
-      onResetCacheNeeded,
+      resetOnce,
     );
   }
 

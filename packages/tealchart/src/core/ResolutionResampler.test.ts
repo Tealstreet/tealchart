@@ -323,9 +323,9 @@ describe('ResolutionResampler', () => {
   });
 
   // F11: DefaultDatafeed pages by from/to and ignores countBack, so the cap must bound the range.
-  it('bounds the native history range, not only countBack', () => {
+  it('bounds the native history range, not only countBack, aligned forward', () => {
     const { getBars, resampler } = setup(['1']);
-    const to = utc(2026, 12, 18) / 1000;
+    const to = utc(2026, 12, 18, 13) / 1000;
     resampler.getBars(
       symbolInfo,
       '1440' as ResolutionString,
@@ -334,7 +334,7 @@ describe('ResolutionResampler', () => {
       vi.fn(),
     );
     const params = getBars.mock.calls[0]![2] as PeriodParams;
-    expect(params.to - params.from).toBeLessThanOrEqual(MAX_RESAMPLED_BASE_BARS * 60 + 86_400);
+    expect(params.to - params.from).toBeLessThanOrEqual(MAX_RESAMPLED_BASE_BARS * 60);
     expect((params.from * 1000) % DAY).toBe(0);
   });
 
@@ -342,11 +342,12 @@ describe('ResolutionResampler', () => {
     const { getBars, resampler } = setup(['1D']);
     const okxMidnight = (day: number) => day - 8 * HOUR;
     const bars = history(resampler, getBars, '3D', [
-      bar(okxMidnight(utc(2026, 1, 2)), 1, 2, 1, 2),
-      bar(okxMidnight(utc(2026, 1, 3)), 2, 3, 2, 3),
-      bar(okxMidnight(utc(2026, 1, 5)), 3, 4, 3, 4),
+      bar(okxMidnight(utc(2026, 1, 2)), 1, 2, 1, 2, 1),
+      bar(okxMidnight(utc(2026, 1, 3)), 2, 5, 2, 3, 2),
+      bar(okxMidnight(utc(2026, 1, 4)), 3, 4, 0.5, 4, 3),
+      bar(okxMidnight(utc(2026, 1, 5)), 4, 6, 4, 5, 4),
     ]);
-    expect(bars.map((b) => b.time)).toEqual([utc(2026, 1, 1), utc(2026, 1, 4)]);
+    expect(bars).toEqual([bar(utc(2026, 1, 1), 1, 5, 0.5, 4, 6), bar(utc(2026, 1, 4), 4, 6, 4, 5, 4)]);
   });
 
   it('normalizes live base bars before bucketing them', () => {
@@ -401,6 +402,83 @@ describe('ResolutionResampler', () => {
     resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'btc-again', vi.fn());
     subscribeBars.mock.calls[2]![2](bar(fourHours + HOUR, 11, 13, 10, 12, 2));
     expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 11, 13, 10, 12, 2));
+  });
+
+  // Re-review r3 of #1661 (F13): a capped window with no bars ended paging, though the
+  // requested range held a candle further back.
+  it('walks back through empty capped windows before reporting no history', () => {
+    const { getBars, resampler } = setup(['1']);
+    const to = utc(2026, 12, 18) / 1000;
+    const onResult = vi.fn();
+    resampler.getBars(
+      symbolInfo,
+      '1440' as ResolutionString,
+      { from: to - 30 * 86_400, to, countBack: 30 },
+      onResult,
+      vi.fn(),
+    );
+    getBars.mock.calls[0]![3]([], { noData: true });
+    expect(onResult).not.toHaveBeenCalled();
+    const second = getBars.mock.calls[1]![2] as PeriodParams;
+    expect(second.to).toBe((getBars.mock.calls[0]![2] as PeriodParams).from);
+    const fiveDaysBack = utc(2026, 12, 13);
+    getBars.mock.calls[1]![3]([bar(fiveDaysBack, 1, 2, 1, 2)], {});
+    expect(onResult).toHaveBeenCalledWith([bar(fiveDaysBack, 1, 2, 1, 2)], {});
+  });
+
+  it('reports no history once the whole requested range came back empty', () => {
+    const { getBars, resampler } = setup(['1']);
+    const to = utc(2026, 12, 18) / 1000;
+    const onResult = vi.fn();
+    resampler.getBars(
+      symbolInfo,
+      '1440' as ResolutionString,
+      { from: to - 10 * 86_400, to, countBack: 10 },
+      onResult,
+      vi.fn(),
+    );
+    for (let call = 0; call < 10 && onResult.mock.calls.length === 0; call++) {
+      getBars.mock.calls[call]![3]([], { noData: true });
+    }
+    expect(onResult).toHaveBeenCalledWith([], { noData: true });
+    expect(getBars.mock.calls.at(-1)![2].from).toBe(to - 10 * 86_400);
+  });
+
+  // F14: a superseded response landing late replaced newer state for the same bucket.
+  it("keeps the newer request's bucket when an overlapping older one completes last", () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    const params = { from: 0, to: fourHours / 1000 + 86_400 };
+    resampler.getBars(symbolInfo, '240' as ResolutionString, params, vi.fn(), vi.fn());
+    resampler.getBars(symbolInfo, '240' as ResolutionString, params, vi.fn(), vi.fn());
+    getBars.mock.calls[1]![3]([bar(fourHours, 10, 12, 9, 11, 40), bar(fourHours + HOUR, 11, 13, 10, 12, 20)], {});
+    getBars.mock.calls[0]![3]([bar(fourHours, 10, 12, 9, 11, 25), bar(fourHours + HOUR, 11, 13, 10, 12, 20)], {});
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'guid', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 11, 13, 10, 12, 21));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 13, 9, 12, 61));
+  });
+
+  it('does not let older history replace a fresher live bucket', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 2));
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1), bar(fourHours + HOUR, 11, 12, 10, 11, 5)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', vi.fn());
+    subscribeBars.mock.calls[1]![2](bar(fourHours + 2 * HOUR, 11, 14, 10, 13, 3));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 14, 9, 13, 4));
+  });
+
+  // F15: the feed's own reset and a missed bar each called the widget's reset.
+  it("shares one reset between a missed bar and the feed's own reset", () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onReset = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'guid', onReset);
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 1));
+    subscribeBars.mock.calls[0]![4]();
+    expect(onReset).toHaveBeenCalledTimes(1);
   });
 
   it('unsubscribes the base subscription under the same guid', () => {
