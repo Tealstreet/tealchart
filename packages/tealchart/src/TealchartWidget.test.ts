@@ -548,6 +548,65 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    // Review of #1658 (F3): the market key dropped the exchange prefix, so a failed
+    // Bybit -> Binance switch at the same interval kept the Bybit candles unfaded.
+    it('treats another exchange of the same symbol as another market', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT', interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.setSymbol('BINANCE:BTCUSDT');
+      datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BINANCE:BTCUSDT' });
+      datafeed._getBarsErrCb?.('history refused');
+
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      widget.remove();
+    });
+
+    // F4: after a failed BTC -> ETH resolve, a retry preferred the retained BTC metadata
+    // and could load BTC bars under the ETH label.
+    it('retries the requested symbol, not the metadata of the one before it', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.setSymbol('ETHUSDT');
+      datafeed._resolveSymbolErrCb?.('cold exchange');
+      widget.chart().setResolution('5' as ResolutionString);
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('ETHUSDT');
+      widget.activeChart().resetData();
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('ETHUSDT');
+      widget.remove();
+    });
+
+    // F5: a history page started while ETH resolved ran on BTC metadata, outlived ETH's
+    // failure and refilled the emptied chart with BTC bars.
+    it('pages no history for bars that are not the requested market', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.setSymbol('ETHUSDT');
+      const calls = datafeed._getBarsCalls.length;
+      (widget as unknown as { _loadMoreBars(direction: 'left'): void })._loadMoreBars('left');
+      expect(datafeed._getBarsCalls).toHaveLength(calls);
+      widget.remove();
+    });
+
+    it('discards a history page that was in flight when the bars were dropped', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      const internals = widget as unknown as { _isLoadingBars: boolean; _barsMarketKey: string; _loadMoreBars(direction: 'left'): void };
+      // A page for the 3D market itself, still in flight when its own history read fails.
+      internals._isLoadingBars = false;
+      const page = datafeed._getBarsCb;
+      datafeed._getBarsErrCb?.('3d candles refused');
+      page?.(makeBars(5, 0, 3 * 86_400_000), {});
+
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      widget.remove();
+    });
+
     it('clears the notice when the next load lands', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
@@ -5171,7 +5230,7 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
-    it('re-measures from the bars still on screen after a switch whose load failed', () => {
+    it('measures a pan made after a switch whose load failed', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
       completeInit(datafeed, minutes);
@@ -5187,6 +5246,27 @@ describe('TealchartWidget', () => {
       datafeed._getBarsCb?.(hours, {});
 
       expect((widget as unknown as Internals)._viewport!.endTime).toBe(moved);
+      widget.remove();
+    });
+
+    // Review of #1658 (F6): the emptied window of a failed load was always captured as an
+    // absolute time, so a live-edge view opened hours in the future after the next switch.
+    it('keeps the live-edge placement through a failed switch nobody panned after', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hours);
+      const newest = hours.at(-1)!.time;
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: newest - 50 * HOUR, endTime: newest + 10 * HOUR, priceMin: 1, priceMax: 2 });
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('3d candles refused');
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+
+      const viewport = (widget as unknown as Internals)._viewport!;
+      expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+      expect((viewport.endTime - minutes.at(-1)!.time) / MINUTE).toBeCloseTo(10, 6);
       widget.remove();
     });
 

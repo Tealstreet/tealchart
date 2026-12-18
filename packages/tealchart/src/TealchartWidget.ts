@@ -262,6 +262,15 @@ export class TealchartWidget implements ITealchartWebWidget {
   // Chart state
   private _symbol: string;
   private _initialResolveSymbol: string;
+  /**
+   * The symbol the chart was last asked for, exchange prefix included. It names the
+   * market (`_currentMarketKey`), and `_symbolInfo` is reused only when it resolved
+   * for it: after a failed BTC -> ETH resolve, a retry must not load BTC as ETH.
+   */
+  private _requestedSymbol: string;
+  private _symbolInfoRequest: string | null = null;
+  /** The user panned or zoomed the emptied window of a failed load (TEAL-848). */
+  private _placedAfterFailedLoad = false;
   private _interval: ResolutionString;
   private _symbolInfo: LibrarySymbolInfo | null = null;
   private _bars: Bar[] = [];
@@ -432,6 +441,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._datafeed = options.datafeed;
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
+    this._requestedSymbol = options.symbol;
 
     const providedInterval = normalizeResolution(options.interval, '');
     // Track if interval was explicitly provided (for controlled vs uncontrolled behavior)
@@ -772,6 +782,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
+        this._symbolInfoRequest = this._requestedSymbol;
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
         // Extract price precision from pricescale (e.g., 100 -> 0.01, 100000 -> 0.00001)
@@ -839,7 +850,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private static readonly INITIAL_BAR_COUNT = DEFAULT_HISTORY_BACKFILL_BAR_COUNT;
 
   private _currentMarketKey(): string {
-    return `${this._symbol}\n${this._interval}`;
+    return `${this._requestedSymbol}\n${this._interval}`;
   }
 
   private _barsAreForRequestedMarket(): boolean {
@@ -926,6 +937,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!repair) {
       this._isLoadingBars = true;
       this._loadFailed = false;
+      this._placedAfterFailedLoad = false;
     }
     this._scheduler.markDirty(DIRTY.CROSSHAIR); // Re-render to show faded/loading state
 
@@ -1217,7 +1229,12 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._bars = [];
       this._plots = [];
       this._drawings = [];
+      this._barsMarketKey = this._currentMarketKey();
       this._liveEdgeBarTime = undefined;
+      // A history page still in flight for the dropped bars must not refill the chart.
+      this._loadBarsRequestId += 1;
+      this._isLoadingMoreBars = false;
+      this._clearQueuedLeftHistoryBackfill();
       this._scheduler.markDirty(DIRTY.DATA_LOAD);
     }
     this._scheduler.markDirty(DIRTY.FULL);
@@ -1226,8 +1243,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _captureMarketSwitchPlacement(): MarketSwitchPlacement | null {
     if (!this._viewport || !this._barsInterval) return null;
     const intervalMs = intervalToMs(this._barsInterval);
-    // A failed load dropped the bars (TEAL-848), but the window, panned or not, is still on their scale.
-    if (this._bars.length === 0 && this._loadFailed) {
+    // A failed load dropped the bars (TEAL-848). Untouched, the switch that failed keeps its
+    // placement; a pan or zoom since is measured on the dropped bars' scale, which it still is.
+    if (this._bars.length === 0 && this._placedAfterFailedLoad) {
       const { startTime, endTime } = this._viewport;
       return { rightEdge: { kind: 'time', time: endTime }, visibleBarCount: (endTime - startTime) / intervalMs };
     }
@@ -1271,7 +1289,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _loadMoreBars(direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint): void {
     // Only support loading older data (left) for now
     if (direction !== 'left') return;
-    if (!this._symbolInfo) return;
+    // Never page another market's bars, or into a chart a failed load emptied (TEAL-848).
+    if (!this._symbolInfo || !this._barsAreForRequestedMarket()) return;
     if (this._isLoadingMoreBars) {
       this._queueLeftHistoryBackfill(hint);
       return;
@@ -1766,6 +1785,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         // The user placed this window against the bars on screen now (AGT-416).
         this._liveEdgeBarTime = this._bars.at(-1)?.time;
         this._viewportController.handleUserPlacement();
+        if (this._loadFailed && this._bars.length === 0) this._placedAfterFailedLoad = true;
         if (fitted.priceMin !== viewport.priceMin || fitted.priceMax !== viewport.priceMax) {
           this._ui?.setViewport(fitted);
         }
@@ -2960,6 +2980,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
     this._loadFailed = false;
+    this._placedAfterFailedLoad = false;
     this._hasMoreHistoricalData = true;
     this._isLoadingMoreBars = false;
     this._clearQueuedLeftHistoryBackfill();
@@ -2967,6 +2988,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Update symbol if changed
     if (options.newSymbol !== undefined) {
       this._symbol = options.newSymbol;
+      this._requestedSymbol = options.resolveSymbolName ?? options.newSymbol;
       this._ui?.setSymbol(options.newSymbol);
       this._chartStore?.settings.setKey('symbol', options.newSymbol);
     }
@@ -2984,11 +3006,12 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Increment to invalidate any in-flight resolveSymbol callbacks
     const resolveRequestId = ++this._resolveSymbolRequestId;
+    const symbolInfoIsRequested = this._symbolInfoRequest === this._requestedSymbol;
     const symbolToResolve =
       (isNonEmptyString(options.resolveSymbolName) ? options.resolveSymbolName : null) ??
       getResolveSymbolName(
-        this._symbolInfo as (LibrarySymbolInfo & { symbol?: string }) | null,
-        this._symbol,
+        symbolInfoIsRequested ? (this._symbolInfo as (LibrarySymbolInfo & { symbol?: string }) | null) : null,
+        symbolInfoIsRequested ? this._symbol : this._requestedSymbol,
         this._initialResolveSymbol,
       );
 
@@ -3016,6 +3039,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
+        this._symbolInfoRequest = this._requestedSymbol;
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
         // Update price precision from symbol's pricescale
