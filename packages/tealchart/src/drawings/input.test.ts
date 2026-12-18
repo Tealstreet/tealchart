@@ -35,6 +35,7 @@ import {
   setUserDrawingImageSource,
   setUserDrawingLocked,
   setUserDrawingMeasureMode,
+  tapUserDrawingMeasure,
   setUserDrawingDefaultStyleByKind,
   setUserDrawingStayInDrawingMode,
   setUserDrawingTableCell,
@@ -3362,10 +3363,32 @@ describe('user drawing input controller', () => {
     expect(ignoredDifferentPane).toBe(moved);
 
     const ended = endUserDrawingMeasure(moved);
-    expect(ended.measure).toBeNull();
+    expect(ended.measure).toMatchObject({ anchors: [anchorA, anchorB], finished: true });
+    expect(endUserDrawingMeasure(ended)).toBe(ended);
+    expect(updateUserDrawingMeasure(ended, { paneId: 'main', anchor: anchorC })).toBe(ended);
     expect(ended.measureMode).toBe('on');
     expect(ended.activeTool).toBe('rectangle');
     expect(ended.selection).toEqual({ drawingId: 'old' });
+    expect(ended.drawings).toEqual([]);
+  });
+
+  it('starts, finishes and then ends a measurement on successive taps', () => {
+    const armed = setUserDrawingMeasureMode(createUserDrawingState(), 'on');
+    expect(tapUserDrawingMeasure(createUserDrawingState(), { paneId: 'main', anchor: anchorA })).toEqual(
+      createUserDrawingState(),
+    );
+
+    const started = tapUserDrawingMeasure(armed, { paneId: 'main', anchor: anchorA }, { now: () => 10, style });
+    expect(started.measure).toMatchObject({ anchors: [anchorA, anchorA], startedAt: 10 });
+    expect(started.measure?.finished).toBeUndefined();
+
+    const finished = tapUserDrawingMeasure(started, { paneId: 'main', anchor: anchorB });
+    expect(finished.measure).toMatchObject({ anchors: [anchorA, anchorB], finished: true });
+    expect(finished.measureMode).toBe('on');
+
+    const ended = tapUserDrawingMeasure(finished, { paneId: 'main', anchor: anchorC });
+    expect(ended.measure).toBeNull();
+    expect(ended.measureMode).toBe('off');
     expect(ended.drawings).toEqual([]);
   });
 

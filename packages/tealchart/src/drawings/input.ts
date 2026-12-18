@@ -1045,7 +1045,14 @@ export function beginUserDrawingMeasure(
 }
 
 export function updateUserDrawingMeasure(state: UserDrawingState, point: UserDrawingInputPoint): UserDrawingState {
-  if ((state.measureMode ?? 'off') !== 'on' || !state.measure || state.measure.paneId !== point.paneId) return state;
+  if (
+    (state.measureMode ?? 'off') !== 'on' ||
+    !state.measure ||
+    state.measure.finished ||
+    state.measure.paneId !== point.paneId
+  ) {
+    return state;
+  }
   const startAnchor = state.measure.anchors[0];
   const nextAnchors: readonly [UserDrawingAnchor, UserDrawingAnchor] = [startAnchor, point.anchor];
   return {
@@ -1058,11 +1065,23 @@ export function updateUserDrawingMeasure(state: UserDrawingState, point: UserDra
 }
 
 export function endUserDrawingMeasure(state: UserDrawingState): UserDrawingState {
-  if (!state.measure) return state;
+  if (!state.measure || state.measure.finished) return state;
   return {
     ...state,
-    measure: null,
+    measure: { ...state.measure, finished: true },
   };
+}
+
+/** TradingView's ruler click: the first starts, the second finishes, a further one ends measuring. */
+export function tapUserDrawingMeasure(
+  state: UserDrawingState,
+  point: UserDrawingInputPoint,
+  options: UserDrawingMeasureStartOptions = {},
+): UserDrawingState {
+  if ((state.measureMode ?? 'off') !== 'on') return state;
+  if (!state.measure) return beginUserDrawingMeasure(state, point, options);
+  if (state.measure.finished) return setUserDrawingMeasureMode(state, 'off');
+  return endUserDrawingMeasure(updateUserDrawingMeasure(state, point));
 }
 
 // New drawings inherit the saved per-kind default style when one exists,

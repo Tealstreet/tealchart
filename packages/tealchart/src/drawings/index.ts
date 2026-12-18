@@ -310,6 +310,7 @@ export {
   setUserDrawingTrendLineExtend,
   setUserDrawingTool,
   setUserDrawingVisibility,
+  tapUserDrawingMeasure,
   updateUserDrawingMeasure,
   updateUserDrawingStyle,
   updateUserDrawingTextEdit,

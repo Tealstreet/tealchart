@@ -2467,3 +2467,16 @@ drawings, else pan. A native drawing-edit drag yields to a label or band under i
 label Konva does not drag holds the press instead of panning, and DOM chrome over the plot carries
 `CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
 geometry, never by an element over the plot.
+
+## Web ruler and drawing rail state (TEAL-855)
+
+`TealchartWidgetUI` re-renders the top bar and rail only when `getUserDrawingToolbarStateKey` changes,
+so every field a rail button shows must be in that key (`measureMode` was missing: the ruler never
+looked pressed), and rail click handlers read `this.options.userDrawingState` at click time rather
+than the render's `state`. Measure mode is an armed tool in the plot stack (`isPlotDrawingInputArmed`
+in `ChartCore`). A drag measures and a release leaves the measurement `finished` on screen; a click
+starts one, hover (`onPlotHover`, unsnapped) moves its end, a second click finishes it, and a further
+click or Escape leaves measure mode (`tapUserDrawingMeasure`, keyboard `exitMeasure`). `ChartCore`
+keeps its drag-local `userDrawingMeasureLastPoint` until the state has no measure: clearing it on every
+state push froze a drag measurement at its first move. Native has no ruler. `TealchartWidget.measureTool.test.ts`
+drives the real widget, rail and `EventManager`.

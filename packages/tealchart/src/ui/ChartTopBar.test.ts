@@ -94,6 +94,59 @@ describe('ChartTopBar drawing toolbar', () => {
     inertTopBar.unmount();
   });
 
+  it('acts on the live drawing state when a state change skipped the rail render (TEAL-855)', () => {
+    const onMeasure = vi.fn();
+    const onMagnet = vi.fn();
+    const onStay = vi.fn();
+    const onLocked = vi.fn();
+    const onVisibility = vi.fn();
+    const line = {
+      id: 'line',
+      kind: 'horizontalLine' as const,
+      paneId: 'main',
+      visible: true,
+      locked: false,
+      createdAt: 1,
+      updatedAt: 1,
+      style: { lineColor: '#fff', lineWidth: 1, lineStyle: 'solid' as const },
+      price: 10,
+    };
+    const topBar = new ChartTopBar({
+      chartKey: 'topbar-rail-live-state',
+      symbol: 'BTCUSDT',
+      userDrawingState: { ...baseDrawingState, drawings: [line] },
+      onUserDrawingMeasureModeChange: onMeasure,
+      onUserDrawingMagnetModeChange: onMagnet,
+      onUserDrawingStayInDrawingModeChange: onStay,
+      onUserDrawingLockedChange: onLocked,
+      onUserDrawingVisibilityChange: onVisibility,
+    });
+    topBar.mount(document.body);
+    topBar.setUserDrawingState(
+      {
+        ...baseDrawingState,
+        measureMode: 'on',
+        magnetMode: 'strong',
+        stayInDrawingMode: true,
+        drawings: [{ ...line, locked: true, visible: false }],
+      },
+      { render: false },
+    );
+
+    const click = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
+    click('Measure date and price range');
+    click('Magnet snap off');
+    click('Keep drawing mode off');
+    click('Lock all drawings');
+    click('Hide all drawings');
+    expect(onMeasure).toHaveBeenCalledWith(false);
+    expect(onMagnet).toHaveBeenCalledWith('off');
+    expect(onStay).toHaveBeenCalledWith(false);
+    expect(onLocked).toHaveBeenCalledWith(false, { drawingIds: ['line'], includeLocked: true });
+    expect(onVisibility).toHaveBeenCalledWith(true, { drawingIds: ['line'], includeLocked: true });
+    topBar.unmount();
+  });
+
   it('keeps the layout selector readable instead of shrinking in the overflow row', () => {
     const topBar = new ChartTopBar({
       chartKey: 'topbar-layout-selector-overflow',

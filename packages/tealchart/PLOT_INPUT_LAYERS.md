@@ -13,7 +13,7 @@ the one target the resolver returns.
 | Rank | Layer | Tap / click | Drag | Long-press, double-tap | What a claim does |
 |---|---|---|---|---|---|
 | — | **Chrome**: DOM and React Native controls, reserved control zones, the price- and time-axis bands (an axis tag still claims as a label), pane dividers, the crosshair "+" | its own handler | its own handler | its own handler | Resolved before the plot. The plot resolver never sees the press. |
-| 1 | **Armed drawing tool** (any tool except select) | claims | claims | — | Places a point or draws. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
+| 1 | **Armed drawing tool** (any tool except select, or the web ruler's measure mode) | claims | claims | — | Places a point, draws or measures. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
 | 2 | **Trade labels and tags** (order, position and TP/SL labels, their controls, axis tags, "+N") | claims | claims (order body, TP/SL chip) | claims (order menu) | If the labels are behind and nothing else is hit, the tap raises them and does nothing else. Otherwise the label acts or selects. |
 | 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
 | 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
