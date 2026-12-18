@@ -269,6 +269,8 @@ export class TealchartWidget implements ITealchartWebWidget {
    */
   private _requestedSymbol: string;
   private _symbolInfoRequest: string | null = null;
+  /** Exchange-qualified names requests resolved to: a bare `BTCUSDT` that resolved as `BYBITV5:BTCUSDT` is that market. */
+  private _resolvedSymbolNames = new Map<string, string>();
   /** The user panned or zoomed the emptied window of a failed load (TEAL-848). */
   private _placedAfterFailedLoad = false;
   private _interval: ResolutionString;
@@ -782,7 +784,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
-        this._symbolInfoRequest = this._requestedSymbol;
+        this._rememberResolvedSymbol(symbolInfo);
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
         // Extract price precision from pricescale (e.g., 100 -> 0.01, 100000 -> 0.00001)
@@ -851,7 +853,27 @@ export class TealchartWidget implements ITealchartWebWidget {
   private static readonly INITIAL_BAR_COUNT = DEFAULT_HISTORY_BACKFILL_BAR_COUNT;
 
   private _currentMarketKey(): string {
-    return `${this._requestedSymbol}\n${this._interval}`;
+    return `${this._canonicalSymbol(this._requestedSymbol)}\n${this._interval}`;
+  }
+
+  private _canonicalSymbol(requested: string): string {
+    return this._resolvedSymbolNames.get(requested) ?? requested;
+  }
+
+  /** Whether `_symbolInfo` resolved for the market requested now (TEAL-848). */
+  private _symbolInfoIsRequested(): boolean {
+    return (
+      this._symbolInfoRequest !== null &&
+      this._canonicalSymbol(this._symbolInfoRequest) === this._canonicalSymbol(this._requestedSymbol)
+    );
+  }
+
+  private _rememberResolvedSymbol(symbolInfo: LibrarySymbolInfo): void {
+    this._symbolInfoRequest = this._requestedSymbol;
+    // Only an exchange-qualified name identifies a market: feeds that resolve every
+    // exchange to a bare ticker would otherwise make Bybit and Binance one market.
+    const resolved = symbolInfo.full_name || symbolInfo.ticker;
+    if (resolved?.includes(':')) this._resolvedSymbolNames.set(this._requestedSymbol, resolved);
   }
 
   private _barsAreForRequestedMarket(): boolean {
@@ -1234,6 +1256,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._drawings = [];
       this._barsMarketKey = this._currentMarketKey();
       this._liveEdgeBarTime = undefined;
+      // Restarts the study workers too, so none computes on the dropped market's history.
+      this._tealScriptManager?.setBars([]);
       // A history page still in flight for the dropped bars must not refill the chart.
       this._loadBarsRequestId += 1;
       this._isLoadingMoreBars = false;
@@ -1293,7 +1317,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Only support loading older data (left) for now
     if (direction !== 'left') return;
     // Never page another market's bars, or into a chart a failed load emptied (TEAL-848).
-    if (!this._symbolInfo || !this._barsAreForRequestedMarket()) return;
+    if (!this._symbolInfo || !this._barsAreForRequestedMarket() || !this._symbolInfoIsRequested()) return;
     if (this._isLoadingMoreBars) {
       this._queueLeftHistoryBackfill(hint);
       return;
@@ -3009,7 +3033,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Increment to invalidate any in-flight resolveSymbol callbacks
     const resolveRequestId = ++this._resolveSymbolRequestId;
-    const symbolInfoIsRequested = this._symbolInfoRequest === this._requestedSymbol;
+    const symbolInfoIsRequested = this._symbolInfoIsRequested();
     const symbolToResolve =
       (isNonEmptyString(options.resolveSymbolName) ? options.resolveSymbolName : null) ??
       getResolveSymbolName(
@@ -3042,7 +3066,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
-        this._symbolInfoRequest = this._requestedSymbol;
+        this._rememberResolvedSymbol(symbolInfo);
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
         // Update price precision from symbol's pricescale
@@ -3111,7 +3135,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // symbols are BTCUSDT, and the retained `_symbolInfo` is still Bybit's.
     if (
       (this._symbolInfoSymbol !== null && this._symbolInfoSymbol !== this._symbol) ||
-      this._symbolInfoRequest !== this._requestedSymbol
+      !this._symbolInfoIsRequested()
     ) {
       this._logger?.warn(LogCategory.Datafeed, 'Reset failed while a symbol change was in flight; not re-subscribing', {
         resolvedFor: this._symbolInfoSymbol,
@@ -3131,10 +3155,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     const cleanSymbol = getCleanSymbol(symbol) ?? '';
     const requestedFullSymbol = parts.length > 1 ? symbol : null;
     // Metadata from another request is no evidence of what is loaded (TEAL-848).
-    const currentFullSymbol =
-      this._symbolInfoRequest === this._requestedSymbol
-        ? (this._symbolInfo?.full_name ?? this._symbolInfo?.ticker ?? null)
-        : null;
+    const currentFullSymbol = this._symbolInfoIsRequested()
+      ? (this._symbolInfo?.full_name ?? this._symbolInfo?.ticker ?? null)
+      : null;
 
     // Skip if symbol hasn't actually changed — prevents reload on click. A failed load
     // is retried: switching back after a failed switch must load again.

@@ -668,6 +668,81 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    // Round 3 of #1658 (F9): switching back while Binance's history was pending, then a
+    // failed Bybit resolve, kept the Bybit bars with Binance metadata, and paging
+    // prepended Binance candles to them.
+    it('pages no history with metadata resolved for another request', () => {
+      const datafeed = createMockDatafeed();
+      const bybit = { ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' };
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT', interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars, bybit);
+      widget.setSymbol('BINANCE:BTCUSDT');
+      datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BINANCE:BTCUSDT' });
+      widget.setSymbol('BYBITV5:BTCUSDT');
+      datafeed._resolveSymbolErrCb?.('bybit unavailable');
+      expect(setBarsCalls.at(-1)).toHaveLength(10);
+
+      const calls = datafeed._getBarsCalls.length;
+      (widget as unknown as { _loadMoreBars(direction: 'left'): void })._loadMoreBars('left');
+      expect(datafeed._getBarsCalls).toHaveLength(calls);
+      widget.remove();
+    });
+
+    // F10: the study workers kept the dropped market's history and took the new one's ticks.
+    it("restarts the studies on empty history when it drops another market's bars", () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, {
+        interval: '60' as ResolutionString,
+        createTealscriptWorker: () => new TealscriptTestWorker() as unknown as Worker,
+      });
+      completeInit(datafeed, hourBars);
+      const manager = (widget as unknown as { _tealScriptManager: { setBars(bars: Bar[]): void } })._tealScriptManager;
+      const setBars = vi.spyOn(manager, 'setBars');
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('3d candles refused');
+
+      expect(setBars).toHaveBeenLastCalledWith([]);
+      widget.remove();
+    });
+
+    // F11: a bare symbol that resolved as an exchange-qualified one is that market, so a
+    // failed retry under the qualified name keeps its bars, as on master.
+    it('treats a bare symbol and the qualified name it resolved to as one market', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BTCUSDT', interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars, { ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolErrCb?.('reconnect');
+      widget.setSymbol('BYBITV5:BTCUSDT');
+      datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      datafeed._getBarsErrCb?.('history unavailable');
+
+      expect(setBarsCalls.at(-1)).toHaveLength(10);
+      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      widget.remove();
+    });
+
+    it('marks an already empty chart as the requested market when its load fails', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('3d candles refused');
+      widget.chart().setResolution('1D' as ResolutionString);
+      datafeed._resolveSymbolErrCb?.('1d resolve failed');
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('reconnect read failed');
+      const tick = Date.UTC(2026, 0, 1);
+      datafeed._subscribeCb?.({ time: tick, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+
+      const internals = widget as unknown as { _barsMarketKey: string; _currentMarketKey(): string };
+      expect(internals._barsMarketKey).toBe(internals._currentMarketKey());
+      widget.remove();
+    });
+
     it('clears the notice when the next load lands', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });

@@ -1020,7 +1020,11 @@ and read as the new interval's candles (a refused 3D read showed 1h candles unde
 "3D"). A failed reset of the same market keeps its bars.
 
 - A market is the requested symbol with its exchange prefix (`_requestedSymbol`) and
-  interval, so a failed Bybit -> Binance switch of the same symbol drops too.
+  interval, so a failed Bybit -> Binance switch of the same symbol drops too. A request
+  that resolved to an exchange-qualified name is that market (`_canonicalSymbol`): bare
+  `BTCUSDT` resolved as `BYBITV5:BTCUSDT` is `BYBITV5:BTCUSDT`. Bare tickers never alias,
+  or a feed that names every exchange's market `BTCUSDT` would merge them.
+- Dropping bars restarts the studies on empty history (`TealscriptManager.setBars([])`).
 - `_symbolInfo` is reused only if it resolved for that request (`_symbolInfoRequest`):
   after a failed BTC -> ETH resolve, a retry resolves ETH, never loads BTC as ETH; a
   failed reset re-subscribes only that request's market; and a symbol switch skips as
@@ -1028,7 +1032,7 @@ and read as the new interval's candles (a refused 3D read showed 1h candles unde
 - An emptied chart belongs to the requested market (`_barsMarketKey`), so live bars a
   reset subscribes afterwards are that market's. A failed first resolve shows the notice.
 - Dropping supersedes in-flight history pages, and no page runs for bars that are
-  not the requested market's.
+  not the requested market's, or with metadata resolved for another request.
 - The switch that failed keeps its pending placement. Only a pan or zoom on the
   emptied window is captured, as a time placement on the dropped bars' scale.
 
