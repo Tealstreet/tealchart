@@ -12,8 +12,7 @@ import { clearChartStoreCache } from '../state/chartState';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
 import { ChartCore } from './ChartCore';
 
-// TEAL-852: a right-click on the price axis opened the plot's chart menu.
-describe('web price-axis context menu', () => {
+describe('web chart context menus', () => {
   const cores: ChartCore[] = [];
   const apis: TealchartApi[] = [];
 
@@ -56,15 +55,19 @@ describe('web price-axis context menu', () => {
     settings = true,
     offset = { left: 0, top: 0 },
     layout,
+    plotMenuSize,
   }: {
     autoScale?: boolean;
     settings?: boolean;
     offset?: { left: number; top: number };
     layout?: UnifiedPaneLayout;
+    plotMenuSize?: { width: number; height: number };
   } = {}) {
     const container = document.createElement('div');
-    // Every chart layer sits at the container's page offset; the menu itself is not measured.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (plotMenuSize && this.parentElement === document.body && this.textContent === 'Add alert') {
+        return new DOMRect(0, 0, plotMenuSize.width, plotMenuSize.height);
+      }
       if (!container.contains(this)) return new DOMRect();
       return new DOMRect(offset.left, offset.top, 800, 600);
     });
@@ -114,6 +117,8 @@ describe('web price-axis context menu', () => {
     };
     const axisX = 800 - core.getPriceAxisWidth() / 2;
     const scaleMenu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Price scale"]');
+    const plotMenu = () =>
+      [...document.querySelectorAll<HTMLElement>('body > div')].find((element) => element.textContent === 'Add alert');
     const item = (text: string) =>
       Array.from(scaleMenu()?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []).find(
         (candidate) => candidate.textContent === text,
@@ -127,6 +132,7 @@ describe('web price-axis context menu', () => {
       mouse,
       axisX,
       scaleMenu,
+      plotMenu,
       item,
       onAutoScaleDisabled,
       onAutoScaleEnabled,
@@ -208,6 +214,42 @@ describe('web price-axis context menu', () => {
     expect(onContextMenu).toHaveBeenCalledOnce();
     expect(document.body.textContent).toContain('Add alert');
     expect(scaleMenu()).toBeNull();
+  });
+
+  it.each([
+    { clientX: 300, clientY: 250, left: 300, top: 250 },
+    { clientX: 3, clientY: 250, left: 8, top: 250 },
+    { clientX: 495, clientY: 250, left: 332, top: 250 },
+    { clientX: 300, clientY: 3, left: 300, top: 8 },
+    { clientX: 300, clientY: 395, left: 300, top: 272 },
+  ])('anchors the chart menu at ($clientX, $clientY) and keeps it in the viewport', ({ clientX, clientY, left, top }) => {
+    vi.stubGlobal('innerWidth', 500);
+    vi.stubGlobal('innerHeight', 400);
+    const { rightClick, onContextMenu, plotMenu } = harness({
+      offset: { left: -20, top: -30 },
+      plotMenuSize: { width: 160, height: 120 },
+    });
+
+    rightClick(clientX, clientY);
+
+    expect(onContextMenu).toHaveBeenCalledOnce();
+    expect(plotMenu()?.style.left).toBe(`${left}px`);
+    expect(plotMenu()?.style.top).toBe(`${top}px`);
+  });
+
+  it('constrains a chart menu to a viewport smaller than its content', () => {
+    vi.stubGlobal('innerWidth', 140);
+    vi.stubGlobal('innerHeight', 100);
+    const { rightClick, plotMenu } = harness();
+
+    rightClick(50, 50);
+
+    const style = plotMenu()?.style;
+    expect(style?.boxSizing).toBe('border-box');
+    expect(style?.minWidth).toBe('124px');
+    expect(style?.maxWidth).toBe('124px');
+    expect(style?.maxHeight).toBe('84px');
+    expect(style?.overflowY).toBe('auto');
   });
 
   it('keeps the order menu first on an order axis tag', async () => {

@@ -97,6 +97,9 @@ its lift; a refused touch leaves an earlier released edit's commit lease and pre
 Long-presses keep their own geometry, which already matches the table: the order menu opens from a
 label or axis tag only, and never from a candle or a bare line.
 
+Web plot menus open at the pointer, clamped to the viewport. Drawing hits use the raw chart point,
+while menu actions receive the snapped time and price.
+
 ## Inventory before the cutover (2026-12-16)
 
 This is what decided plot input before the engine existed, at master 753684e7 with #1645 on top.

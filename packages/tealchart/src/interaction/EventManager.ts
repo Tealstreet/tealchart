@@ -48,8 +48,8 @@ export interface EventManagerCallbacks {
   onMouseDown?: () => void;
   /** Called on mouse up (for hotkey integration) */
   onMouseUp?: () => void;
-  /** Called on context menu (right-click or long-press) */
-  onContextMenu?: (x: number, y: number, price: number, time: number) => void;
+  /** Raw chart and client points for the menu, with snapped price and time for its actions. */
+  onContextMenu?: (x: number, y: number, price: number, time: number, client: { x: number; y: number }) => void;
   /**
    * Offered a right-click first, at the raw (unsnapped) container point plus
    * its client point. Returning true claims it and suppresses `onContextMenu`.
@@ -2012,15 +2012,11 @@ export class EventManager {
     const dims = this.callbacks.getDimensions();
     if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, clientX, clientY))
       return;
-    this.emitContextMenuForPoint(x, y);
-  }
-
-  private emitContextMenuForPoint(x: number, y: number): void {
     const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
     const price = this.callbacks.getPriceFromY?.(point.y) ?? 0;
     const time = this.callbacks.getTimeFromX?.(point.x) ?? 0;
 
-    this.callbacks.onContextMenu?.(point.x, point.y, price, time);
+    this.callbacks.onContextMenu?.(x, y, price, time, { x: clientX, y: clientY });
   }
 
   // ============================================================================

@@ -109,7 +109,12 @@ import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
 import { readDevicePixelRatio, watchDevicePixelRatio } from './devicePixelRatio';
 import { button, div, icons } from './dom';
-import { mountWebFloatingElement, positionFixedFloatingElement, resolveFixedFloatingPosition } from './FloatingLayer';
+import {
+  getWebFloatingViewport,
+  mountWebFloatingElement,
+  positionFixedFloatingElement,
+  resolveFixedFloatingPosition,
+} from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayEnvironment, type WebOverlayHost, type WebOverlayHostFactory } from './OverlayHost';
 
 // ============================================================================
@@ -798,11 +803,8 @@ export class ChartCore {
       onMouseDown: () => this.options.onMouseDown?.(),
       onMouseUp: () => this.options.onMouseUp?.(),
       onPlotTap: (x, y, source, options) => this.handlePlotTap(x, y, source, options),
-      // EventManager reports container-local points; the menu is position: fixed (TEAL-853).
-      onContextMenu: (x, y, price, time) => {
-        const rect = this.chartContainer.getBoundingClientRect();
-        this.handleContextMenu(rect.left + x, rect.top + y, price, time);
-      },
+      onContextMenu: (x, y, price, time, client) =>
+        this.handleContextMenu(client.x, client.y, price, time, 'default', { x, y }),
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
       onPriceAxisContextMenu: (_x, y, clientX, clientY) => this.handlePriceAxisContextMenu(y, clientX, clientY),
       onRender: () => this.scheduleRender(),
@@ -1705,12 +1707,13 @@ export class ChartCore {
     price: number,
     time: number,
     placement: 'default' | 'crosshairButton' = 'default',
+    drawingPoint?: { x: number; y: number },
   ): void {
     const rect = this.chartContainer.getBoundingClientRect();
     const drawingItems =
       this.viewport && this.userDrawingState?.activeTool === 'select'
         ? this.options.onUserDrawingContextMenu?.(
-            { x: screenX - rect.left, y: screenY - rect.top },
+            drawingPoint ?? { x: screenX - rect.left, y: screenY - rect.top },
             this.getUserDrawingSpaces(this.viewport),
           )
         : undefined;
@@ -1750,7 +1753,9 @@ export class ChartCore {
             borderRadius: '4px',
             padding: '4px 0',
             zIndex: '1000',
-            minWidth: '150px',
+            boxSizing: 'border-box',
+            overflowY: 'auto',
+            overflowWrap: 'anywhere',
             boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
           },
     });
@@ -1976,18 +1981,30 @@ export class ChartCore {
 
   private positionContextMenu(screenX: number, screenY: number, placement: 'default' | 'crosshairButton'): void {
     if (!this.contextMenu) return;
+    const environment = this.contextMenuEnvironment;
+    const viewport = environment
+      ? { width: environment.sourceWindow.innerWidth, height: environment.sourceWindow.innerHeight }
+      : getWebFloatingViewport();
+    const margin = 8;
+    const maxWidth = Math.max(0, viewport.width - 2 * margin);
+    const minWidth = Math.min(150, maxWidth);
+    if (!this.contextMenuIsCustom) {
+      this.contextMenu.style.minWidth = `${minWidth}px`;
+      this.contextMenu.style.maxWidth = `${maxWidth}px`;
+      this.contextMenu.style.maxHeight = `${Math.max(0, viewport.height - 2 * margin)}px`;
+    }
     const rect = this.contextMenu.getBoundingClientRect();
-    const menuWidth = rect.width || 150;
+    const menuWidth = rect.width || (this.contextMenuIsCustom ? 150 : minWidth);
     const menuHeight = rect.height || this.contextMenu.offsetHeight || 0;
     const gap = 6;
     const anchor = this.contextMenuHost?.sourcePoint({ clientX: screenX, clientY: screenY }) ?? { x: screenX, y: screenY };
     const desiredLeft = placement === 'crosshairButton' ? anchor.x - menuWidth - gap : anchor.x;
     const desiredTop = placement === 'crosshairButton' ? anchor.y + gap : anchor.y;
 
-    if (this.contextMenuEnvironment) {
-      const environment = this.contextMenuEnvironment;
-      const position = resolveFixedFloatingPosition({ desiredLeft, desiredTop, width: menuWidth, height: menuHeight,
-        viewport: { width: environment.sourceWindow.innerWidth, height: environment.sourceWindow.innerHeight } });
+    if (environment) {
+      const position = resolveFixedFloatingPosition({
+        desiredLeft, desiredTop, width: menuWidth, height: menuHeight, viewport, margin,
+      });
       const target = environment.targetPoint({ x: position.left, y: position.top });
       this.contextMenu.style.left = `${target.x}px`;
       this.contextMenu.style.top = `${target.y}px`;
@@ -1999,7 +2016,8 @@ export class ChartCore {
       desiredTop,
       fallbackWidth: menuWidth,
       fallbackHeight: menuHeight,
-      margin: 8,
+      viewport,
+      margin,
     });
   }
 
