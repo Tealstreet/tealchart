@@ -360,6 +360,35 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
+  // TEAL-854: each star adds or removes a top-bar button before the chevron, and the
+  // re-render re-anchored the open menu to the chevron's new place.
+  it('keeps the open interval menu still while timeframes are starred', () => {
+    const topBar = new ChartTopBar({ chartKey: 'topbar-interval-menu-anchor', symbol: 'BTCUSDT' });
+    topBar.mount(document.body);
+    // Laid out like the real bar: the chevron sits after every button before it.
+    const buttonsBefore = (el: HTMLElement) => [...topBar.getElement().querySelectorAll('button')].indexOf(el as HTMLButtonElement);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const left = this.getAttribute('aria-label') === 'Select interval' ? 30 * buttonsBefore(this) : 0;
+      return new DOMRect(left, 40, 24, 24);
+    });
+    const menuLeft = () => document.querySelector<HTMLElement>('[role="menu"]')?.style.left;
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    const opened = menuLeft();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Add 6 hours favorite"]')?.click();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Add 12 hours favorite"]')?.click();
+    expect(menuLeft()).toBe(opened);
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    expect(menuLeft()).not.toBe(opened);
+
+    rect.mockRestore();
+    topBar.unmount();
+  });
+
   it('persists interval favorites in chart UI preferences', () => {
     const topBar = new ChartTopBar({
       chartKey: 'topbar-timeframe-favorites',
