@@ -106,6 +106,12 @@ describe('web price-axis context menu', () => {
       const touches = type === 'touchend' ? [] : [point];
       target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, changedTouches: [point] }));
     };
+    const mouse = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }),
+      );
+      vi.advanceTimersByTime(20);
+    };
     const axisX = 800 - core.getPriceAxisWidth() / 2;
     const scaleMenu = () => document.querySelector<HTMLElement>('[role="menu"][aria-label="Price scale"]');
     const item = (text: string) =>
@@ -118,6 +124,7 @@ describe('web price-axis context menu', () => {
       target,
       rightClick,
       touch,
+      mouse,
       axisX,
       scaleMenu,
       item,
@@ -231,18 +238,48 @@ describe('web price-axis context menu', () => {
     expect(onContextMenu).not.toHaveBeenCalled();
   });
 
+  // Main pane above y ≈ 400, pane_1 below: a page-space y would pick the wrong pane near the divider.
+  const indicatorLayout: UnifiedPaneLayout = {
+    panes: [
+      { id: 'main', type: 'main', heightRatio: 0.7, yMin: 0, yMax: 0, fixedRange: false },
+      { id: 'pane_1', type: 'indicator', heightRatio: 0.3, yMin: 0, yMax: 100, fixedRange: true },
+    ],
+    timeAxisHeight: 28,
+  };
+
   it('reads the pointer in chart coordinates when the chart is offset in the page', () => {
     const offset = { left: 120, top: 40 };
-    const { rightClick, axisX, scaleMenu, onContextMenu } = harness({ offset });
+    const { rightClick, axisX, scaleMenu, item, onContextMenu, onAutoScaleDisabled } = harness({
+      offset,
+      layout: indicatorLayout,
+    });
     // Unshifted, the axis position lands on the plot.
     rightClick(axisX, 300);
     expect(scaleMenu()).toBeNull();
     expect(onContextMenu).toHaveBeenCalledOnce();
 
-    rightClick(offset.left + axisX, offset.top + 300);
+    rightClick(offset.left + axisX, offset.top + 380);
     expect(scaleMenu()).not.toBeNull();
     expect(onContextMenu).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain('Add alert');
+    item('Auto (fits data to screen)')!.click();
+    expect(onAutoScaleDisabled).toHaveBeenCalledWith('main');
+  });
+
+  it('anchors a long-press menu at the touch in page coordinates when the chart is offset', () => {
+    vi.stubGlobal('innerWidth', 2000);
+    vi.stubGlobal('innerHeight', 2000);
+    const offset = { left: 120, top: 40 };
+    const { touch, axisX, scaleMenu, item, onAutoScaleDisabled } = harness({ offset, layout: indicatorLayout });
+    touch('touchstart', offset.left + axisX, offset.top + 380);
+    vi.advanceTimersByTime(520);
+    const menu = scaleMenu()!;
+    expect(menu).not.toBeNull();
+    expect(menu.style.left).toBe(`${offset.left + axisX}px`);
+    expect(menu.style.top).toBe(`${offset.top + 380}px`);
+    item('Auto (fits data to screen)')!.click();
+    expect(onAutoScaleDisabled).toHaveBeenCalledWith('main');
+    touch('touchend', offset.left + axisX, offset.top + 380);
   });
 
   it('leaves the time-axis corner under the price axis to the chart menu', () => {
@@ -284,6 +321,44 @@ describe('web price-axis context menu', () => {
     // A market switch drops the pin with the auto-scale flags (TealchartWidget).
     core.clearPaneYOverrides();
     expect(indicatorRange()).toEqual({ yMin: -5000, yMax: 5000 });
+  });
+
+  it('releases a pinned indicator range when Auto is turned back on for that pane', () => {
+    const { core, rightClick, axisX, item, onAutoScaleEnabled } = harness({ layout: indicatorLayout });
+    const indicatorRange = () => {
+      const pane = (core as unknown as { getUnifiedLayout(): UnifiedPaneLayout })
+        .getUnifiedLayout()
+        .panes.find((candidate) => candidate.id === 'pane_1')!;
+      return { yMin: pane.yMin, yMax: pane.yMax };
+    };
+    core.setPaneYRanges(new Map([['pane_1', { yMin: 10, yMax: 20 }]]));
+    rightClick(axisX, 500);
+    item('Auto (fits data to screen)')!.click();
+    core.setPaneYRanges(new Map([['pane_1', { yMin: 30, yMax: 40 }]]));
+    expect(indicatorRange()).toEqual({ yMin: 10, yMax: 20 });
+
+    rightClick(axisX, 500);
+    item('Auto (fits data to screen)')!.click();
+    expect(onAutoScaleEnabled).toHaveBeenCalledWith('pane_1');
+    core.setPaneYRanges(new Map([['pane_1', { yMin: 30, yMax: 40 }]]));
+    expect(indicatorRange()).toEqual({ yMin: 30, yMax: 40 });
+  });
+
+  it('leaves Auto on after a bare click on the axis, and turns it off on a drag', () => {
+    const { mouse, rightClick, axisX, item, onAutoScaleDisabled } = harness();
+    mouse('mousedown', axisX, 300);
+    mouse('mouseup', axisX, 300);
+    expect(onAutoScaleDisabled).not.toHaveBeenCalled();
+    rightClick(axisX, 300);
+    expect(item('Auto (fits data to screen)')!.getAttribute('aria-checked')).toBe('true');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    mouse('mousedown', axisX, 300);
+    mouse('mousemove', axisX, 340);
+    mouse('mouseup', axisX, 340);
+    expect(onAutoScaleDisabled).toHaveBeenCalledExactlyOnceWith('main');
+    rightClick(axisX, 300);
+    expect(item('Auto (fits data to screen)')!.getAttribute('aria-checked')).toBe('false');
   });
 
   it('closes on an outside click, on Escape and with the chart', () => {
@@ -335,6 +410,29 @@ describe('web price-axis context menu', () => {
     expect(scaleMenu()).not.toBeNull();
     expect(onContextMenu).not.toHaveBeenCalled();
     touch('touchend', axisX, 300);
+  });
+
+  it('opens the chart menu once when the browser reports a plot hold before the long-press timer', () => {
+    const { target, touch, onContextMenu } = harness();
+    touch('touchstart', 300, 300);
+    vi.advanceTimersByTime(300);
+    target.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }),
+    );
+    vi.advanceTimersByTime(400);
+    expect(onContextMenu).toHaveBeenCalledOnce();
+    touch('touchend', 300, 300);
+  });
+
+  it('closes the price-scale menu when the plot is long-pressed', () => {
+    const { rightClick, touch, axisX, scaleMenu, onContextMenu } = harness();
+    rightClick(axisX, 300);
+    expect(scaleMenu()).not.toBeNull();
+    touch('touchstart', 300, 300);
+    vi.advanceTimersByTime(520);
+    expect(onContextMenu).toHaveBeenCalledOnce();
+    expect(scaleMenu()).toBeNull();
+    touch('touchend', 300, 300);
   });
 
   it('opens no menu when the axis hold turns into a scale drag', () => {

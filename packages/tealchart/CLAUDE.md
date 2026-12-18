@@ -1401,6 +1401,7 @@ menu. `ChartCore` shows a `ContextMenu` for the pane under the pointer: Auto (a
 indicator pane's current range), Reset price scale (auto back on for every pane,
 time range kept; `resetViewport` also resets time), and Settings… (`onOpenScaleSettings`,
 chart settings on its Scales tab; omitted without a settings modal). Native unchanged.
+A mouse press on the axis turns Auto off only once it moves 5 px vertically, so a bare click saves nothing.
 A touch long-press takes the same axis routing, and a browser `contextmenu` for that
 hold replaces its menu rather than opening a second. The widget copies the main pane's
 controller state into the saved `autoScale` (`_syncAutoScaleSetting`); a layout load sets

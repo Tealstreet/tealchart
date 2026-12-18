@@ -6559,6 +6559,15 @@ describe('price-scale auto toggle persistence', () => {
     widget.remove();
   });
 
+  it('leaves the layout clean when Auto is turned on for panes already auto, as Reset price scale does', () => {
+    const { widget, ui, state } = mount();
+    state._chartStore.isDirty.set(false);
+    ui.onAutoScaleEnabled!('main');
+    ui.onAutoScaleEnabled!('pane_1');
+    expect(state._chartStore.isDirty.get()).toBe(false);
+    widget.remove();
+  });
+
   it('drops a manual indicator range with its auto-scale flag on a market switch', () => {
     const { datafeed, widget, ui, state } = mount();
     ui.onAutoScaleDisabled!('main');

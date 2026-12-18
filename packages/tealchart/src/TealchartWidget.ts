@@ -1748,8 +1748,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         this._viewportController.enableAutoScale(paneId);
         // Indicator pane ranges are refitted only on a viewport-dirty frame.
         this._scheduler.markDirty(DIRTY.VIEWPORT);
-        this._syncAutoScaleSetting();
-        this._markDirty();
+        if (this._syncAutoScaleSetting()) this._markDirty();
       },
       onResetViewport: () => {
         this._viewportController.handleReset(this._bars, intervalToMs(this._interval));
