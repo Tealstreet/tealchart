@@ -319,6 +319,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _isLoadingBars = false;
   /** The latest history load failed; with no bars left, the chart says so. */
   private _loadFailed = false;
+  /** A first live bar into empty history arrived while a load was in flight (TEAL-847). */
+  private _liveBarPlacementOwed = false;
   // The market `_bars` were loaded for. The fade means "these candles are not
   // the market you asked for", not "a request is in flight" — cached history
   // for the requested market is real data and must render at full strength.
@@ -1006,6 +1008,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (repair) this._followLiveEdge();
 
         this._isLoadingBars = false;
+        if (!repair) this._liveBarPlacementOwed = false;
         // Single dirty flag triggers atomic render of viewport + bars + empty plots
         this._scheduler.markDirty(DIRTY.DATA_LOAD);
         this._chartApi.emitDataLoaded();
@@ -1194,6 +1197,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // The DIRTY.BARS mark below drives the single render for this tick.
     this._ui?.updateBar(bar, this._bars);
 
+    if (historyWasEmpty && this._isLoadingBars) this._liveBarPlacementOwed = true;
     if (historyWasEmpty && !this._isLoadingBars && this._barsAreForRequestedMarket()) {
       this._placeFirstLiveBar();
     } else {
@@ -1231,6 +1235,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _settleFailedLoad(): void {
     this._isLoadingBars = false;
     this._loadFailed = true;
+    const placementOwed = this._liveBarPlacementOwed;
+    this._liveBarPlacementOwed = false;
     if (this._bars.length === 0) {
       this._barsMarketKey = this._currentMarketKey();
     } else if (!this._barsAreForRequestedMarket()) {
@@ -1244,6 +1250,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._isLoadingMoreBars = false;
       this._clearQueuedLeftHistoryBackfill();
       this._scheduler.markDirty(DIRTY.DATA_LOAD);
+    } else if (placementOwed) {
+      // Live bars that arrived during the failed load are the market's only bars.
+      this._placeFirstLiveBar();
     }
     this._scheduler.markDirty(DIRTY.FULL);
   }
@@ -1300,9 +1309,12 @@ export class TealchartWidget implements ITealchartWebWidget {
    * on screen is the previous market's, and the next switch would measure it.
    */
   private _placeFirstLiveBar(): void {
+    this._liveBarPlacementOwed = false;
     this._viewport = this._viewportController.handleBarsLoaded(this._bars, intervalToMs(this._interval), {
       withoutHistory: true,
     });
+    // The window is now on these bars' scale, which the next switch measures.
+    this._barsInterval = this._interval;
     this._liveEdgeBarTime = this._bars.at(-1)?.time;
     this._scheduler.markDirty(DIRTY.VIEWPORT);
   }

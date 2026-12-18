@@ -828,7 +828,8 @@ export function getResolutionLabel(resolution: ResolutionString): string {
   if (option) return option.shortLabel;
   const minutes = /^\d+$/.test(resolution) ? Number(resolution) : 0;
   if (minutes > 0) return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
-  const suffixed = resolution.match(/^(\d*)([SDWM])$/);
+  // A bare unit is TradingView's day/week/month shorthand only; `intervalToMs` reads no bare `S`.
+  const suffixed = resolution.match(/^(\d+)([SDWM])$/) ?? resolution.match(/^()([DWM])$/);
   if (!suffixed || suffixed[1] === '0') return resolution;
   const unit = suffixed[2] === 'S' ? 's' : suffixed[2];
   return `${suffixed[1] || '1'}${unit}`;

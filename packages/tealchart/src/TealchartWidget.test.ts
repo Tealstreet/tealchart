@@ -5353,6 +5353,41 @@ describe('TealchartWidget', () => {
         widget.remove();
       });
 
+      // Re-review of #1656 (c): a live bar that arrived while a cache reset was loading was
+      // appended without placement, and once the reset failed nothing ever placed it.
+      it('places live bars that arrived during a load that then failed', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._resetCb?.();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        datafeed._getBarsErrCb?.('reconnect read failed');
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / (30 * SECOND)).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+
+      // (b): after a failed reset dropped the hourly bars, the window placed on 30s bars
+      // was measured by the next switch with the hourly interval: 60 bars became 0.5.
+      it('measures the next switch on the placed bars, after a failed reset dropped the old ones', () => {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, hours);
+        widgetUiOptionsCalls.at(-1)!.onViewportChange!(liveEdgeView(hours, HOUR));
+        widget.chart().setResolution('30S' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        widget.activeChart().resetData();
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsErrCb?.('reconnect read failed');
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(minutes, {});
+
+        const viewport = (widget as unknown as Internals)._viewport!;
+        expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+
       it('hands the next switch the bar width, not the previous interval window', () => {
         const { datafeed, widget, internals } = switchToEmptySeconds();
         datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });

@@ -114,6 +114,7 @@ describe('chartState', () => {
 
     it('returns raw resolution for unrecognised values', () => {
       expect(getResolutionLabel('unknown' as ResolutionString)).toBe('unknown');
+      expect(getResolutionLabel('S' as ResolutionString)).toBe('S');
     });
   });
 
