@@ -2344,6 +2344,47 @@ widget. Analysis readers and imperative handlers share this liveness predicate.
 Replacing a native `ChartWidgetCore` rebinds its analysis reader and advances the
 public analysis revision even when market and per-core request counters repeat.
 
+## Resolutions the datafeed lacks are resampled on web (TEAL-850)
+
+`TealchartWidget` reads and subscribes bars through `core/ResolutionResampler`. A
+resolution missing from the datafeed's `supported_resolutions` is built from the
+largest native one of the same unit that divides it (3D from 1D, 8h from 4h, 10S
+from 5S), for history and live ticks, as TradingView's multipliers do. The web top
+bar offers those derived timeframes and accepts derivable custom intervals (at most
+59S, 1440 minutes, 365D, 52W, 12M), and keeps added custom intervals as menu options;
+the venue list alone left the custom-interval dialog nothing it could add.
+
+- Native list: the symbol's `supported_resolutions`, else the datafeed config's. A
+  config that arrives after the first load and changes whether the interval is
+  resampled reloads it.
+- Anchors (TradingView's): intraday buckets are epoch multiples, as
+  `normalizeDatafeedBars` keys them. Multi-day and -month counts restart each calendar
+  year (3D opens Jan 1, 4, 7, …). Multi-week counts start at the year's first full week
+  (its first Monday on or after Jan 1); the days before it belong to the previous
+  year's last bar. Every anchor is idempotent (`start(start(t)) === start(t)`).
+- Native bars are normalized and deduplicated on the native resolution before
+  aggregating. A leading bucket whose first bar opens a whole base bar after the bucket
+  is partial and dropped, so paging fetches it whole; a lone one (a new listing) is
+  kept. Venues stamping daily bars at their own midnight (OKX 16:00 UTC) are not partial.
+- Live: the newest bucket's state carries from history into ticks and across
+  resubscribes. A base bar missed anywhere, across a rollover too, asks for one cache
+  reset per subscription; the next base open is `barCloseTimeMs`, so months are no gap.
+  Only the subscribed market's state is kept.
+- Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
+  as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
+  from/to and ignores countBack. A capped window with no bars walks back (in a loop,
+  not recursion) through the rest of the requested range before reporting no history.
+- The live bucket keeps its base bars by open time and recomputes the candle from them;
+  nothing is folded, so nothing double counts. History seeds it by request order: an
+  older bucket or a superseded response for the same bucket is ignored. A newer one is
+  the repair a missed bar asked for: its bars replace their own timestamps (unless the
+  held copy has more volume, which only grows, so is newer), live bars it
+  has not caught up with (REST lagging by any number of bars) stay, and the reconciled
+  candle is what the reload hands back. One reset per subscription covers a missed bar
+  and the feed's own reset; a window answered twice is reported once.
+
+Native (`ChartWidgetCore`) still offers native resolutions only.
+
 ## `intervalToMs`: uppercase `M` is months
 
 `utils/intervalMs.ts` reads TradingView resolutions. An UPPERCASE `M` (`1M`,

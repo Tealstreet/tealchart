@@ -507,6 +507,79 @@ describe('TealchartWidget', () => {
     });
   });
 
+  // Review of #1661 (F5): a restored 4h chart asked the datafeed for 4h directly when
+  // its symbol resolved before an async onReady told the widget 4h was not native.
+  it('reloads through the resampler when a late config makes the interval derived', () => {
+    const datafeed = createMockDatafeed();
+    let ready: ((config: DatafeedConfiguration) => void) | null = null;
+    datafeed.onReady = (cb) => {
+      ready = cb;
+    };
+    const widget = createWidget(datafeed, { interval: '240' as ResolutionString });
+    datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('240');
+
+    ready!({ supported_resolutions: ['1', '60'] as ResolutionString[] });
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+    widget.remove();
+  });
+
+  it("prefers the symbol's own resolution list to the datafeed config", () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '240' as ResolutionString });
+    datafeed._resolveSymbolCb?.({
+      ...defaultSymbolInfo,
+      supported_resolutions: ['1', '60', '240'] as ResolutionString[],
+    });
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('240');
+    widget.remove();
+  });
+
+  // Re-review r5 of #1661: a missed hour reset in a 4h bar's last hour; the reload lagged the
+  // feed, and the widget kept that incomplete candle after the next bar opened.
+  it('keeps the repaired resampled candle across a rollover after a reset in its last hour', () => {
+    const HOUR = 3_600_000;
+    const start = 4 * HOUR * 120_000;
+    const hourBar = (hour: number, high: number, close: number, volume: number) => ({
+      time: start + hour * HOUR,
+      open: 10,
+      high,
+      low: 9,
+      close,
+      volume,
+    });
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '240' as ResolutionString });
+    completeInit(datafeed, [hourBar(0, 11, 11, 1), hourBar(1, 12, 11, 2)]);
+    datafeed._subscribeCb?.(hourBar(3, 13, 13, 8));
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+    datafeed._getBarsCb?.([hourBar(0, 11, 11, 1), hourBar(1, 12, 11, 2), hourBar(2, 12, 12, 4)], {});
+    datafeed._subscribeCb?.(hourBar(4, 10, 10, 1));
+
+    const bars = (widget as unknown as { _bars: Bar[] })._bars;
+    expect(bars.find((bar) => bar.time === start)).toMatchObject({ high: 13, close: 13, volume: 15 });
+    widget.remove();
+  });
+
+  // TEAL-850: a resolution the datafeed lacks is built from a native one, history and live.
+  it('builds a 4h chart from the 1h bars of a feed that serves only 1h', () => {
+    const HOUR = 3_600_000;
+    const start = 4 * HOUR * 100_000;
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+    completeInit(datafeed, makeBars(10, start, HOUR));
+    widget.chart().setResolution('240' as ResolutionString);
+    datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+    datafeed._getBarsCb?.(makeBars(8, start, HOUR), {});
+    expect(setBarsCalls.at(-1)?.map((bar) => bar.time)).toEqual([start, start + 4 * HOUR]);
+
+    datafeed._subscribeCb?.({ time: start + 7 * HOUR, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+    expect(updateBarCalls.at(-1)?.bar.time).toBe(start + 4 * HOUR);
+    widget.remove();
+  });
+
   describe('loaded analysis ownership', () => {
     it('does not arm analysis selection without a host callback or after retirement', () => {
       const datafeed = createMockDatafeed();

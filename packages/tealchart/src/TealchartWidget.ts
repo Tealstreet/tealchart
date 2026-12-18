@@ -89,6 +89,7 @@ import {
   resolveWarmupHistoryStartTime,
   trimBarsToHistoryAnchor,
 } from './core/historyWarmup';
+import { ResolutionResampler, resolveOfferedResolutions } from './core/ResolutionResampler';
 import {
   isTealchartIndicatorAuditEnabled,
   isTealchartPlotDebugEnabled,
@@ -252,6 +253,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _container: HTMLElement;
   private _options: TealchartWidgetOptions;
   private _datafeed: IBasicDataFeed;
+  /** Bar reads and subscriptions; builds resolutions the datafeed lacks (TEAL-850). */
+  private _barSource: ResolutionResampler;
   private _chartApi: TealchartApi;
   private _eventEmitter: EventEmitter;
   private _ui: TealchartWidgetUI | null = null;
@@ -428,6 +431,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._options = resolveDefaultLayoutPersistence(options);
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
     this._datafeed = options.datafeed;
+    this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
 
@@ -742,16 +746,19 @@ export class TealchartWidget implements ITealchartWebWidget {
   // ============================================================================
 
   private _initialize(): void {
-    // The config only filters the timeframe selector, and nothing in the
-    // resolve or load path reads it, so the first bar load runs in parallel
-    // rather than queueing behind this callback. A datafeed's onReady is
+    // The config filters the timeframe selector and tells the resampler which
+    // resolutions are native (TEAL-850), but the first bar load still runs in
+    // parallel rather than queueing behind this callback: a symbol's own list wins,
+    // and a late config reloads only a load it changes. A datafeed's onReady is
     // typically a setTimeout(0) returning a literal, and that hop cost 0.7-1.1s
     // on a mobile warm start, where the main thread is saturated by account
     // restore at exactly the moment the chart mounts.
     this._datafeed.onReady((config) => {
       if (this._disposed) return;
+      const wasResampled = this._barSource.isResampled(this._interval);
       this._supportedResolutions = config.supported_resolutions ?? null;
-      this._ui?.setSupportedResolutions(this._supportedResolutions);
+      this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
+      if (this._symbolInfo && this._barSource.isResampled(this._interval) !== wasResampled) this._loadBars();
     });
 
     this._paintCachedBars();
@@ -777,6 +784,9 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._mergeRenderOptions({ pricePrecision: 1 / symbolInfo.pricescale });
         }
         this._ui?.setRenderOptions(this._renderOptions);
+        if (symbolInfo.supported_resolutions?.length) {
+          this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
+        }
         // Start loading bars immediately (don't wait for layout)
         this._loadBars();
         // Load active layout from adapter async (races with bar load)
@@ -836,6 +846,12 @@ export class TealchartWidget implements ITealchartWebWidget {
   // Number of bars to request initially - enough to fill viewport with buffer
   private static readonly INITIAL_BAR_COUNT = DEFAULT_HISTORY_BACKFILL_BAR_COUNT;
 
+  /** The symbol's own list when it declares one, else the datafeed config's. */
+  private _nativeResolutions(): ResolutionString[] | null {
+    const symbolResolutions = this._symbolInfo?.supported_resolutions;
+    return symbolResolutions?.length ? symbolResolutions : this._supportedResolutions;
+  }
+
   private _currentMarketKey(): string {
     return `${this._symbol}\n${this._interval}`;
   }
@@ -863,9 +879,9 @@ export class TealchartWidget implements ITealchartWebWidget {
    * replaces them.
    */
   private _paintCachedBars(): void {
-    if (!this._datafeed.getCachedBars) return;
+    if (!this._barSource.hasCachedBars()) return;
 
-    const cached = this._datafeed.getCachedBars(
+    const cached = this._barSource.getCachedBars(
       this._symbol,
       this._interval as ResolutionString,
       this._buildInitialPeriodParams(),
@@ -942,7 +958,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       firstDataRequest: true,
     };
 
-    this._datafeed.getBars(
+    this._barSource.getBars(
       this._symbolInfo,
       this._interval,
       periodParams,
@@ -1074,7 +1090,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from previous subscription
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
     }
 
     this._barSubscriptionGuid = `custom_chart_${this._symbol}_${this._interval}_${Date.now()}`;
@@ -1095,7 +1111,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // is replaced before the datafeed fully unsubscribes, late ticks are discarded.
     const subscriptionGuid = this._barSubscriptionGuid;
 
-    this._datafeed.subscribeBars(
+    this._barSource.subscribeBars(
       this._symbolInfo,
       this._interval,
       (bar) => {
@@ -1276,7 +1292,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._isLoadingMoreBars = true;
     this._leftHistoryRequestSeq += 1;
 
-    this._datafeed.getBars(
+    this._barSource.getBars(
       this._symbolInfo,
       this._interval,
       {
@@ -1472,7 +1488,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from real-time updates
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
       this._barSubscriptionGuid = null;
     }
 
@@ -2939,7 +2955,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from old bars
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
       this._barSubscriptionGuid = null;
     }
 
@@ -3018,7 +3034,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._ui?.setRenderOptions(this._renderOptions);
         // Push supported resolutions to UI (may have changed on exchange switch)
-        this._ui?.setSupportedResolutions(this._supportedResolutions);
+        this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
         // `reset` is the host's reconnect path, and it arrives here having already
         // nulled `_barSubscriptionGuid` — so a failed load would leave the chart
         // with NO subscription: no reset disposer, no kline listener, and no
@@ -3215,7 +3231,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from bars
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
     }
 
     // Clean up keyboard event listeners (document-level)

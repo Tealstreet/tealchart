@@ -400,9 +400,9 @@ describe('ChartTopBar drawing toolbar', () => {
       'topbar-custom-timeframe-unsupported',
       ['1', '60'],
     );
-    await submit('4h');
+    await submit('1D');
 
-    expect(error()?.textContent).toBe('4 hours is not supported for this market.');
+    expect(error()?.textContent).toBe('1 day is not supported for this market.');
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
@@ -410,6 +410,53 @@ describe('ChartTopBar drawing toolbar', () => {
     await submit('1');
     expect(onIntervalChange).toHaveBeenLastCalledWith('1');
 
+    topBar.unmount();
+  });
+
+  // TEAL-850: every interval the venue lacked was refused, so nothing could be added.
+  it('accepts a custom interval the chart can build from a native one', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-derived', [
+      '1',
+      '60',
+    ]);
+    await submit('4h');
+
+    expect(error()?.textContent ?? '').toBe('');
+    expect(onIntervalChange).toHaveBeenLastCalledWith('240');
+
+    topBar.unmount();
+  });
+
+  // Review of #1661 (F6): an added 45 switched the chart, but no menu offered it again.
+  it('keeps an added custom interval selectable after a remount', async () => {
+    const first = openCustomIntervalDialog('topbar-custom-timeframe-kept', ['1', '60']);
+    await first.submit('45');
+    expect(first.onIntervalChange).toHaveBeenLastCalledWith('45');
+    first.topBar.unmount();
+
+    const onIntervalChange = vi.fn();
+    const topBar = new ChartTopBar({ chartKey: 'topbar-custom-timeframe-kept', symbol: 'BTCUSDT', onIntervalChange });
+    topBar.mount(document.body);
+    topBar.setSupportedResolutions(['1', '60']);
+    expect(topBar.getElement().textContent).toContain('45m');
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.startsWith('45 minutes'),
+    );
+    expect(item).toBeDefined();
+    expect(document.querySelector('button[aria-label="Remove 45 minutes favorite"]')).not.toBeNull();
+    topBar.unmount();
+  });
+
+  // F8: 1000000000D was accepted and asked the venue for 301 billion daily bars.
+  it('refuses custom intervals beyond a day of minutes, a year of days, or 12 months', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-bounded', [
+      '1',
+      '1D',
+    ]);
+    await submit('1000000000D');
+    expect(error()?.textContent).toBe('Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.');
+    expect(onIntervalChange).not.toHaveBeenCalled();
     topBar.unmount();
   });
 
