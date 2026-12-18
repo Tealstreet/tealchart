@@ -73,7 +73,7 @@ interface ChartLegendState {
   isExpanded: boolean;
   hoveredIndicatorId: string | null;
   /** A failed history load left nothing to draw (TEAL-848). */
-  dataUnavailable: boolean;
+  dataUnavailable: string | null;
 }
 
 // Cached OHLC element references for fast updates (avoid DOM rebuild)
@@ -301,7 +301,7 @@ export class ChartLegend extends Component<ChartLegendState> {
     super('div', {
       latestBar: null,
       previousBar: null,
-      dataUnavailable: false,
+      dataUnavailable: null,
       activeIndicators: [],
       indicatorPaneInfo: {},
       isExpanded: true,
@@ -367,9 +367,9 @@ export class ChartLegend extends Component<ChartLegendState> {
   }
 
   /** Part of the legend's render, which rebuilds its element: an appended note would detach. */
-  setDataUnavailable(unavailable: boolean): void {
-    if (this.state.dataUnavailable === unavailable) return;
-    this.state.dataUnavailable = unavailable;
+  setDataUnavailable(reason: string | null): void {
+    if (this.state.dataUnavailable === reason) return;
+    this.state.dataUnavailable = reason;
     this.render();
   }
 
@@ -640,7 +640,7 @@ export class ChartLegend extends Component<ChartLegendState> {
     if (this.state.dataUnavailable) {
       this.el.appendChild(
         div({
-          text: 'Chart data unavailable',
+          text: `Chart data unavailable. ${this.state.dataUnavailable}`,
           attrs: { role: 'status' },
           style: { fontSize: '12px', color: 'var(--tc-text2, #787b86)', padding: '2px 0 0 4px' },
         }),

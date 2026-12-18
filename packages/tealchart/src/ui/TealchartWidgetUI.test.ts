@@ -326,7 +326,7 @@ describe('TealchartWidgetUI failed-load legend', () => {
       showTopBar: false,
     });
     const notice = () =>
-      [...container.querySelectorAll('[role="status"]')].find((el) => el.textContent === 'Chart data unavailable');
+      [...container.querySelectorAll('[role="status"]')].find((el) => el.textContent === 'Chart data unavailable. Could not load candle history.');
     const bar: Bar = { time: 60_000, open: 101, high: 105, low: 99, close: 104, volume: 1 };
     try {
       ui.setBars([bar]);
@@ -334,14 +334,14 @@ describe('TealchartWidgetUI failed-load legend', () => {
 
       ui.setInterval('3D' as ResolutionString);
       ui.setBars([]);
-      ui.setDataUnavailable(true);
+      ui.setDataUnavailable('Could not load candle history.');
       expect(notice()).toBeDefined();
       expect(container.textContent).not.toContain('104');
 
       ui.setSymbol('ETHUSDT');
       expect(notice()).toBeDefined();
 
-      ui.setDataUnavailable(false);
+      ui.setDataUnavailable(null);
       ui.setBars([bar]);
       expect(notice()).toBeUndefined();
     } finally {
@@ -468,6 +468,38 @@ describe('TealchartWidgetUI legend layout', () => {
     expect(gear!.style.borderTop).toBe('1px solid var(--tc-border, rgba(255, 255, 255, 0.08))');
     expect(gear!.querySelector('svg')).not.toBeNull();
 
+  });
+
+  it('opens chart settings on the Scales tab from the price-scale menu', () => {
+    stubCanvasContext();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ui = new TealchartWidgetUI({
+      container,
+      chartKey: 'price-scale-menu-ui',
+      symbol: 'BTCUSDT',
+      interval: '60',
+      showTopBar: false,
+      chartSettingsContext: {
+        getSettings: () => DEFAULT_CHART_SETTINGS,
+        setSetting: () => undefined,
+        setChartProperties: () => undefined,
+        markLayoutDirty: () => undefined,
+      },
+    });
+
+    expect(events.callbacks?.onPriceAxisContextMenu?.(790, 200, 790, 200)).toBe(true);
+    const settings = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (item) => item.textContent === 'Settings…',
+    );
+    settings!.click();
+
+    const modal = (ui as unknown as { chartSettingsModal: { isOpen(): boolean; getActiveTab(): string | undefined } })
+      .chartSettingsModal;
+    expect(modal.isOpen()).toBe(true);
+    expect(modal.getActiveTab()).toBe('scales');
+    expect(container.textContent).toContain('Indicator Name Label');
+    ui.dispose();
   });
 });
 

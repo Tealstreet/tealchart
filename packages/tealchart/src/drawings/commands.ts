@@ -85,6 +85,7 @@ import {
   setUserDrawingTool,
   setUserDrawingTrendLineExtend,
   setUserDrawingVisibility,
+  tapUserDrawingMeasure,
   toggleUserDrawingFavoriteTool,
   updateUserDrawingMeasure,
   updateUserDrawingStyle,
@@ -175,6 +176,11 @@ export type UserDrawingCommand =
     })
   | (UserDrawingCommandBase & { type: 'updateMeasure'; point: UserDrawingInputPoint })
   | (UserDrawingCommandBase & { type: 'endMeasure' })
+  | (UserDrawingCommandBase & {
+      type: 'tapMeasure';
+      point: UserDrawingInputPoint;
+      options?: UserDrawingMeasureStartOptions;
+    })
   | (UserDrawingCommandBase & {
       type: 'beginPathDrag';
       point: UserDrawingInputPoint;
@@ -472,6 +478,8 @@ export function reduceUserDrawingCommand(state: UserDrawingState, command: UserD
       return updateUserDrawingMeasure(state, command.point);
     case 'endMeasure':
       return endUserDrawingMeasure(state);
+    case 'tapMeasure':
+      return tapUserDrawingMeasure(state, command.point, command.options);
     case 'beginPathDrag':
       return beginUserDrawingPathDrag(state, command.point, command.options);
     case 'appendPathDragPoint':

@@ -71,6 +71,7 @@ const transientUserDrawingHistoryCommandTypes = [
   'beginMeasure',
   'updateMeasure',
   'endMeasure',
+  'tapMeasure',
   'beginPathDrag',
   'appendPathDragPoint',
   'beginTextEdit',
@@ -839,6 +840,15 @@ describe('user drawing command history', () => {
     }));
 
     expect(state.measureMode).toBe('on');
+    expect(state.measure?.finished).toBe(true);
+
+    ({ state, history } = dispatchUserDrawingCommandWithHistory(state, history, {
+      type: 'tapMeasure',
+      point: { paneId: 'main', anchor: anchorA },
+      meta: { source: 'pointer' },
+    }));
+
+    expect(state.measureMode).toBe('off');
     expect(state.measure).toBeNull();
     expect(state.drawings).toEqual([]);
     expect(history.undoStack).toHaveLength(0);

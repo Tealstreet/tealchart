@@ -89,6 +89,7 @@ import {
   resolveWarmupHistoryStartTime,
   trimBarsToHistoryAnchor,
 } from './core/historyWarmup';
+import { ResolutionResampler, resolveOfferedResolutions } from './core/ResolutionResampler';
 import {
   isTealchartIndicatorAuditEnabled,
   isTealchartPlotDebugEnabled,
@@ -252,6 +253,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _container: HTMLElement;
   private _options: TealchartWidgetOptions;
   private _datafeed: IBasicDataFeed;
+  /** Bar reads and subscriptions; builds resolutions the datafeed lacks (TEAL-850). */
+  private _barSource: ResolutionResampler;
   private _chartApi: TealchartApi;
   private _eventEmitter: EventEmitter;
   private _ui: TealchartWidgetUI | null = null;
@@ -271,8 +274,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _symbolInfoRequest: string | null = null;
   /** Exchange-qualified names requests resolved to: a bare `BTCUSDT` that resolved as `BYBITV5:BTCUSDT` is that market. */
   private _resolvedSymbolNames = new Map<string, string>();
-  /** The user panned or zoomed the emptied window of a failed load (TEAL-848). */
-  private _placedAfterFailedLoad = false;
+  /** The user panned or zoomed an empty chart with a retained viewport. */
+  private _placedEmptyViewport = false;
   private _interval: ResolutionString;
   private _symbolInfo: LibrarySymbolInfo | null = null;
   private _bars: Bar[] = [];
@@ -319,15 +322,14 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Loading state for timeframe changes
   private _isLoadingBars = false;
-  /** The latest history load failed; with no bars left, the chart says so. */
-  private _loadFailed = false;
+  private _loadFailure: string | null = null;
   /** A first live bar into empty history arrived while a load was in flight (TEAL-847). */
   private _liveBarPlacementOwed = false;
   // The market `_bars` were loaded for. The fade means "these candles are not
   // the market you asked for", not "a request is in flight" — cached history
   // for the requested market is real data and must render at full strength.
   private _barsMarketKey: string | null = null;
-  /** The interval of the bars on screen, whichever market is requested (AGT-416). */
+  /** The interval of the bars that framed the viewport (AGT-416). */
   private _barsInterval: ResolutionString | null = null;
   private _wasLoadingBars = false;
   /** The value `_symbol` had when `_symbolInfo` was resolved. `ChartWidgetCore`
@@ -443,6 +445,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._options = resolveDefaultLayoutPersistence(options);
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
     this._datafeed = options.datafeed;
+    this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
     this._requestedSymbol = options.symbol;
@@ -758,16 +761,19 @@ export class TealchartWidget implements ITealchartWebWidget {
   // ============================================================================
 
   private _initialize(): void {
-    // The config only filters the timeframe selector, and nothing in the
-    // resolve or load path reads it, so the first bar load runs in parallel
-    // rather than queueing behind this callback. A datafeed's onReady is
+    // The config filters the timeframe selector and tells the resampler which
+    // resolutions are native (TEAL-850), but the first bar load still runs in
+    // parallel rather than queueing behind this callback: a symbol's own list wins,
+    // and a late config reloads only a load it changes. A datafeed's onReady is
     // typically a setTimeout(0) returning a literal, and that hop cost 0.7-1.1s
     // on a mobile warm start, where the main thread is saturated by account
     // restore at exactly the moment the chart mounts.
     this._datafeed.onReady((config) => {
       if (this._disposed) return;
+      const wasResampled = this._barSource.isResampled(this._interval);
       this._supportedResolutions = config.supported_resolutions ?? null;
-      this._ui?.setSupportedResolutions(this._supportedResolutions);
+      this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
+      if (this._symbolInfo && this._barSource.isResampled(this._interval) !== wasResampled) this._loadBars();
     });
 
     this._paintCachedBars();
@@ -794,6 +800,9 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._mergeRenderOptions({ pricePrecision: 1 / symbolInfo.pricescale });
         }
         this._ui?.setRenderOptions(this._renderOptions);
+        if (symbolInfo.supported_resolutions?.length) {
+          this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
+        }
         // Start loading bars immediately (don't wait for layout)
         this._loadBars();
         // Load active layout from adapter async (races with bar load)
@@ -804,7 +813,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           return;
         }
         this._logger?.error(LogCategory.Datafeed, 'Failed to resolve symbol', error);
-        this._settleFailedLoad();
+        this._settleFailedLoad('Could not resolve the symbol.');
         this._setReady();
       },
     );
@@ -854,6 +863,12 @@ export class TealchartWidget implements ITealchartWebWidget {
   // Number of bars to request initially - enough to fill viewport with buffer
   private static readonly INITIAL_BAR_COUNT = DEFAULT_HISTORY_BACKFILL_BAR_COUNT;
 
+  /** The symbol's own list when it declares one, else the datafeed config's. */
+  private _nativeResolutions(): ResolutionString[] | null {
+    const symbolResolutions = this._symbolInfo?.supported_resolutions;
+    return symbolResolutions?.length ? symbolResolutions : this._supportedResolutions;
+  }
+
   private _currentMarketKey(): string {
     return `${this._canonicalSymbol(this._requestedSymbol)}\n${this._interval}`;
   }
@@ -889,6 +904,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     return this._bars.length > 0 && this._barsMarketKey === this._currentMarketKey();
   }
 
+  private _displayedInterval(): ResolutionString {
+    return (this._bars.length > 0 ? this._barsInterval : null) ?? this._interval;
+  }
+
   private _buildInitialPeriodParams(): PeriodParams {
     const now = Date.now();
     const fromTime = now - TealchartWidget.INITIAL_BAR_COUNT * intervalToMs(this._interval);
@@ -908,9 +927,9 @@ export class TealchartWidget implements ITealchartWebWidget {
    * replaces them.
    */
   private _paintCachedBars(): void {
-    if (!this._datafeed.getCachedBars) return;
+    if (!this._barSource.hasCachedBars()) return;
 
-    const cached = this._datafeed.getCachedBars(
+    const cached = this._barSource.getCachedBars(
       this._symbol,
       this._interval as ResolutionString,
       this._buildInitialPeriodParams(),
@@ -923,6 +942,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._bars = normalizedBars;
     this._barsMarketKey = this._currentMarketKey();
     this._barsInterval = this._interval;
+    this._placedEmptyViewport = false;
     this._plots = [];
     this._drawings = [];
     this._viewport = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval), {
@@ -968,8 +988,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._hasMoreHistoricalData = true;
     if (!repair) {
       this._isLoadingBars = true;
-      this._loadFailed = false;
-      this._placedAfterFailedLoad = false;
+      this._loadFailure = null;
     }
     this._scheduler.markDirty(DIRTY.CROSSHAIR); // Re-render to show faded/loading state
 
@@ -991,7 +1010,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       firstDataRequest: true,
     };
 
-    this._datafeed.getBars(
+    this._barSource.getBars(
       this._symbolInfo,
       this._interval,
       periodParams,
@@ -1020,7 +1039,6 @@ export class TealchartWidget implements ITealchartWebWidget {
         // Atomic data transition: set all state before markDirty so it renders in one frame
         this._bars = normalizedBars;
         this._barsMarketKey = this._currentMarketKey();
-        this._barsInterval = this._interval;
 
         // Clear old plots — they belong to the old symbol/interval.
         // New visual outputs will arrive async via Tealscript callbacks.
@@ -1029,6 +1047,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
         // Restore viewport from viewScale or calculate default (first load)
         if (!repair && normalizedBars.length > 0) {
+          this._barsInterval = this._interval;
+          this._placedEmptyViewport = false;
           const vp = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval));
           this._viewport = vp;
           this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
@@ -1075,7 +1095,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._isLoadingBars = false;
           this._scheduler.markDirty(DIRTY.FULL); // Re-render to hide loading state
         } else {
-          this._settleFailedLoad();
+          this._settleFailedLoad('Could not load candle history.');
         }
         this._setReady();
 
@@ -1128,7 +1148,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from previous subscription
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
     }
 
     this._barSubscriptionGuid = `custom_chart_${this._symbol}_${this._interval}_${Date.now()}`;
@@ -1149,7 +1169,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // is replaced before the datafeed fully unsubscribes, late ticks are discarded.
     const subscriptionGuid = this._barSubscriptionGuid;
 
-    this._datafeed.subscribeBars(
+    this._barSource.subscribeBars(
       this._symbolInfo,
       this._interval,
       (bar) => {
@@ -1187,6 +1207,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     if (this._bars.length === 0) {
       this._bars.push(bar);
+      this._barsInterval = this._interval;
+      this._placedEmptyViewport = false;
     } else {
       const lastBar = this._bars[this._bars.length - 1];
       if (bar.time === lastBar.time) {
@@ -1261,9 +1283,9 @@ export class TealchartWidget implements ITealchartWebWidget {
    * they are the previous market's, and unfaded they read as the new interval's
    * candles. A failed reset of the same market keeps its bars.
    */
-  private _settleFailedLoad(): void {
+  private _settleFailedLoad(reason: string): void {
     this._isLoadingBars = false;
-    this._loadFailed = true;
+    this._loadFailure = reason;
     const placementOwed = this._liveBarPlacementOwed;
     this._liveBarPlacementOwed = false;
     if (this._bars.length === 0) {
@@ -1293,7 +1315,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const intervalMs = intervalToMs(this._barsInterval);
     // A failed load dropped the bars (TEAL-848). Untouched, the switch that failed keeps its
     // placement; a pan or zoom since is measured on the dropped bars' scale, which it still is.
-    if (this._bars.length === 0 && this._placedAfterFailedLoad) {
+    if (this._bars.length === 0 && this._placedEmptyViewport) {
       const { startTime, endTime } = this._viewport;
       return { rightEdge: { kind: 'time', time: endTime }, visibleBarCount: (endTime - startTime) / intervalMs };
     }
@@ -1392,7 +1414,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._isLoadingMoreBars = true;
     this._leftHistoryRequestSeq += 1;
 
-    this._datafeed.getBars(
+    this._barSource.getBars(
       this._symbolInfo,
       this._interval,
       {
@@ -1588,7 +1610,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from real-time updates
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
       this._barSubscriptionGuid = null;
     }
 
@@ -1652,6 +1674,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._indicatorConfigMap.clear();
     this._indicatorDeclarationMap.clear();
     this._paneManager.reset();
+    // The replacement panes reuse the old pane ids, so their manual ranges must not carry over.
+    this._viewportController.resetIndicatorPaneAutoScale();
+    this._ui?.clearPaneYOverrides();
     this._plots = [];
     this._drawings = [];
   }
@@ -1849,16 +1874,24 @@ export class TealchartWidget implements ITealchartWebWidget {
         // The user placed this window against the bars on screen now (AGT-416).
         this._liveEdgeBarTime = this._bars.at(-1)?.time;
         this._viewportController.handleUserPlacement();
-        if (this._loadFailed && this._bars.length === 0) this._placedAfterFailedLoad = true;
+        if (this._bars.length === 0 && this._barsInterval !== null) this._placedEmptyViewport = true;
         if (fitted.priceMin !== viewport.priceMin || fitted.priceMax !== viewport.priceMax) {
           this._ui?.setViewport(fitted);
         }
       },
       onAutoScaleDisabled: (paneId: string) => {
         this._viewportController.disableAutoScale(paneId);
+        if (this._syncAutoScaleSetting()) this._markDirty();
+      },
+      onAutoScaleEnabled: (paneId: string) => {
+        this._viewportController.enableAutoScale(paneId);
+        // Indicator pane ranges are refitted only on a viewport-dirty frame.
+        this._scheduler.markDirty(DIRTY.VIEWPORT);
+        if (this._syncAutoScaleSetting()) this._markDirty();
       },
       onResetViewport: () => {
         this._viewportController.handleReset(this._bars, intervalToMs(this._interval));
+        if (this._syncAutoScaleSetting()) this._markDirty();
       },
       isAutoScale: (paneId: string) => this._viewportController.isAutoScale(paneId),
       onRequestMoreBars: (direction, hint) => {
@@ -1898,6 +1931,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       onUserDrawingMeasureStart: (point) => this._handleUserDrawingMeasureStart(point),
       onUserDrawingMeasureMove: (point) => this._handleUserDrawingMeasureMove(point),
       onUserDrawingMeasureEnd: () => this._handleUserDrawingMeasureEnd(),
+      onUserDrawingMeasureTap: (point) => this._handleUserDrawingMeasureTap(point),
       onUserDrawingPathDragStart: (point) => this._handleUserDrawingPathDragStart(point),
       onUserDrawingPathDragMove: (point) => this._handleUserDrawingPathDragMove(point),
       onUserDrawingPathDragEnd: () => this._handleUserDrawingPathDragEnd(),
@@ -2094,7 +2128,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (dirty & DIRTY.OPTIONS) {
       this._ui.setRenderOptions(this._renderOptions);
       this._ui.setSymbol(this._symbol);
-      this._ui.setInterval(this._interval);
+      this._ui.setInterval(this._interval, this._displayedInterval());
       // Portaled panels can't inherit the root's live var changes — re-theme them.
       this._userDrawingObjectTreePanel?.setRenderOptions(this._renderOptions);
     }
@@ -2102,7 +2136,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Always update opacity + loading dots
     const showFaded = this._isLoadingBars && !this._barsAreForRequestedMarket();
     this._ui.setCanvasOpacity(showFaded ? LOADING_OPACITY : 1, this._bars.length > 0);
-    this._ui.setDataUnavailable(this._loadFailed && this._bars.length === 0);
+    this._ui.setDataUnavailable(this._bars.length === 0 ? this._loadFailure : null);
 
     // Compute indicator pane Y ranges when plots have data
     if (dirty & (DIRTY.PLOTS | DIRTY.VIEWPORT | DIRTY.BARS | DIRTY.DATA_LOAD) && this._plots.length > 0) {
@@ -2347,18 +2381,15 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _updateLastTradeLine(): void {
     if (!this._ui) return;
     const latestBar = this._bars.length > 0 ? this._bars[this._bars.length - 1] : null;
-    if (latestBar) {
-      const lastTradeLine = buildLastTradePriceLine({
-        latestBar,
-        interval: this._interval,
-        pricePrecision: this._renderOptions?.pricePrecision,
-        upColor: this._renderOptions?.upColor,
-        downColor: this._renderOptions?.downColor,
-        renderLineOnCanvas: true,
-      });
-      if (!lastTradeLine) return;
-      this._ui.setPriceLines([lastTradeLine]);
-    }
+    const lastTradeLine = buildLastTradePriceLine({
+      latestBar,
+      interval: this._displayedInterval(),
+      pricePrecision: this._renderOptions?.pricePrecision,
+      upColor: this._renderOptions?.upColor,
+      downColor: this._renderOptions?.downColor,
+      renderLineOnCanvas: true,
+    });
+    this._ui.setPriceLines(lastTradeLine ? [lastTradeLine] : []);
   }
 
   /**
@@ -2538,6 +2569,17 @@ export class TealchartWidget implements ITealchartWebWidget {
       showIndicatorOutputAxisLabelTitles: false,
       ...mergeChartThemeRenderOptions(this._options.theme, this._options.renderOptions),
     };
+  }
+
+  /**
+   * The layout saves the main pane's auto scale from the store; the viewport controller
+   * is what the chart does. Copies the controller's state over, true when it changed.
+   */
+  private _syncAutoScaleSetting(): boolean {
+    const autoScale = this._viewportController.isAutoScale('main');
+    if (!this._chartStore || this._chartStore.settings.get().autoScale === autoScale) return false;
+    this._chartStore.settings.setKey('autoScale', autoScale);
+    return true;
   }
 
   private _markDirty(): void {
@@ -3034,17 +3076,22 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from old bars
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
       this._barSubscriptionGuid = null;
     }
 
     // Measured on the bars still on screen, before the market changes under them (AGT-416).
-    if (options.reason !== 'reset') this._viewportController.handleMarketSwitch(this._captureMarketSwitchPlacement());
+    if (options.reason !== 'reset') {
+      this._viewportController.handleMarketSwitch(this._captureMarketSwitchPlacement());
+      this._placedEmptyViewport = false;
+      // A hand-set indicator range belongs to the market it was set on, like the auto-scale flags.
+      this._ui?.clearPaneYOverrides();
+      this._syncAutoScaleSetting();
+    }
 
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
-    this._loadFailed = false;
-    this._placedAfterFailedLoad = false;
+    this._loadFailure = null;
     this._hasMoreHistoricalData = true;
     this._isLoadingMoreBars = false;
     this._clearQueuedLeftHistoryBackfill();
@@ -3060,7 +3107,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Update interval if changed
     if (options.newInterval !== undefined) {
       this._interval = options.newInterval;
-      this._ui?.setInterval(options.newInterval);
+      this._ui?.setInterval(options.newInterval, this._displayedInterval());
       // Sync interval to in-memory store (for auto-save via _getCurrentSettings)
       this._chartStore?.settings.setKey('interval', options.newInterval);
     }
@@ -3085,7 +3132,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         initialResolveSymbol: this._initialResolveSymbol,
         symbolInfo: this._symbolInfo,
       });
-      this._settleFailedLoad();
+      this._settleFailedLoad('Could not resolve the symbol.');
       this._restoreSubscriptionAfterFailedReset(options.reason);
       return;
     }
@@ -3112,7 +3159,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._ui?.setRenderOptions(this._renderOptions);
         // Push supported resolutions to UI (may have changed on exchange switch)
-        this._ui?.setSupportedResolutions(this._supportedResolutions);
+        this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
         // `reset` is the host's reconnect path, and it arrives here having already
         // nulled `_barSubscriptionGuid` — so a failed load would leave the chart
         // with NO subscription: no reset disposer, no kline listener, and no
@@ -3127,7 +3174,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           return;
         }
         this._logger?.error(LogCategory.Datafeed, `Failed to resolve symbol (${options.reason})`, error);
-        this._settleFailedLoad();
+        this._settleFailedLoad('Could not resolve the symbol.');
         this._restoreSubscriptionAfterFailedReset(options.reason);
       },
     );
@@ -3199,7 +3246,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Skip if symbol hasn't actually changed — prevents reload on click. A failed load
     // is retried: switching back after a failed switch must load again.
     if (
-      !this._loadFailed &&
+      !this._loadFailure &&
       this._symbol === cleanSymbol &&
       (!requestedFullSymbol || currentFullSymbol === requestedFullSymbol)
     ) {
@@ -3321,7 +3368,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Unsubscribe from bars
     if (this._barSubscriptionGuid) {
-      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSource.unsubscribeBars(this._barSubscriptionGuid);
     }
 
     // Clean up keyboard event listeners (document-level)
@@ -3640,6 +3687,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
     if (action.type === 'deleteSelected')
       return this.dispatchUserDrawingCommand({ type: 'delete', meta: { source: 'keyboard' } });
+    if (action.type === 'exitMeasure') {
+      return this.dispatchUserDrawingCommand({ type: 'setMeasureMode', measureMode: 'off', meta: { source: 'keyboard' } });
+    }
     if (action.type === 'selectTool') {
       if (!action.tool) return false;
       return this.dispatchUserDrawingCommand({
@@ -4024,7 +4074,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommandWithHistory(previousState, this._userDrawingHistory, command);
     this._userDrawingHistory = result.history;
-    this.setUserDrawingState(result.state, { preserveHistory: true });
+    // A measurement is never saved, and its per-frame moves skip the layout comparison's serialization.
+    this.setUserDrawingState(result.state, {
+      preserveHistory: true,
+      markLayoutDirty: command.type !== 'updateMeasure',
+    });
     this._emitUserDrawingCommandEvent(previousState, result);
     return result;
   }
@@ -4129,6 +4183,14 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleUserDrawingMeasureEnd(): void {
     this.dispatchUserDrawingCommand({
       type: 'endMeasure',
+      meta: { source: 'pointer' },
+    });
+  }
+
+  private _handleUserDrawingMeasureTap(point: UserDrawingInputPoint): boolean {
+    return this.dispatchUserDrawingCommand({
+      type: 'tapMeasure',
+      point,
       meta: { source: 'pointer' },
     });
   }
@@ -4862,9 +4924,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       source: 'layout',
     });
 
-    if (!settings.autoScale) {
-      this._viewportController.disableAutoScale('main');
-    }
+    // Both ways: the chart may be on the other setting from before this layout.
+    if (settings.autoScale) this._viewportController.enableAutoScale('main');
+    else this._viewportController.disableAutoScale('main');
 
     // AGT-416: a startup restore keeps only the saved zoom and opens at the newest
     // bar, as native does (AGT-148). The auto-saved window is absolute, so a reload

@@ -55,6 +55,11 @@ export interface EventManagerCallbacks {
    * its client point. Returning true claims it and suppresses `onContextMenu`.
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
+  /**
+   * Offered an unclaimed right-click over the price axis, before `onContextMenu`.
+   * Returning true claims it (the price-scale menu, TEAL-852).
+   */
+  onPriceAxisContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
   /**
    * A click or tap on the plot that no element took: the plot input layer engine
@@ -117,6 +122,8 @@ export interface EventManagerCallbacks {
   getTimeFromX?: (x: number) => number;
   /** Called on double-click/double-tap on a pane */
   onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }) => void;
+  /** Called on a double-click on the time axis */
+  onTimeAxisDoubleClick?: () => void;
   /** Called before drag starts when drawing mode may need to preserve click input */
   onDrawingDragPending?: (
     x: number,
@@ -211,6 +218,8 @@ export type DragMode =
   | 'none'
   | 'pan'
   | 'priceAxisZoom'
+  /** A press on the time axis: a horizontal drag scales bars about the right edge. */
+  | 'timeAxisZoom'
   | 'paneDivider'
   | 'drawing'
   | 'pendingDrawing'
@@ -265,6 +274,7 @@ export interface CrosshairState {
 // Constants
 // ============================================================================
 
+const PRICE_AXIS_MOUSE_DRAG_THRESHOLD = 5; // Vertical pixels before a mouse press on the axis scales it
 const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be considered a tap
 /**
  * A held press never pans. Konva starts a TP/SL band's drag past 3 px (`BRACKET_LINE_DRAG_DISTANCE`),
@@ -273,6 +283,8 @@ const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be cons
 const HELD_PRESS_TAP_MAX_TRAVEL = 3;
 const TOUCH_TAP_TIMEOUT = 300; // Max duration in ms for a touch to be considered a tap
 const LONG_PRESS_DURATION = 500; // Duration for long-press context menu
+/** The time axis has no pane, so its double-click is recorded under this id. */
+const TIME_AXIS_CLICK_ID = '__timeAxis';
 
 // Wheel-zoom inertia — tune for feel. Wheel input adds velocity (in log range-units)
 // that decays each frame, so a scroll flick starts fast and then eases out, and
@@ -292,6 +304,8 @@ export class EventManager {
   private priceAxisTagDrag: 'none' | 'pending' | 'active' = 'none';
   private priceAxisTagStartClientY = 0;
   private priceAxisTagPassedThreshold = false;
+  /** A plain mouse press on the price axis that has not yet moved far enough to scale it. */
+  private priceAxisMouseZoomPending = false;
   private readonly boundCancelledAxisTagRelease = (event: MouseEvent): void => {
     this.clearCancelledAxisTagRelease();
     event.stopPropagation();
@@ -469,6 +483,8 @@ export class EventManager {
       case 'priceAxisZoom':
       case 'paneDivider':
         return 'ns-resize';
+      case 'timeAxisZoom':
+        return 'ew-resize';
       default:
         return null;
     }
@@ -479,6 +495,11 @@ export class EventManager {
     if (cursor) {
       this.callbacks.onCursorChange?.(cursor);
     }
+  }
+
+  /** The time-axis band below the panes, left of the price axis. */
+  private isOverTimeAxis(x: number, y: number, dims = this.callbacks.getDimensions()): boolean {
+    return x < dims.width - dims.priceAxisWidth && y > dims.height - dims.timeAxisHeight;
   }
 
   private resolveCrosshairHitState(
@@ -682,6 +703,19 @@ export class EventManager {
       return;
     }
 
+    // The time axis is chrome: it is resolved before drawings, and it has no pane to pan.
+    if (!axisTag && this.isOverTimeAxis(x, y, dims)) {
+      this.state.isDragging = true;
+      this.state.dragMode = 'timeAxisZoom';
+      this.state.dragStartX = x;
+      this.state.dragStartY = y;
+      this.state.dragStartViewport = { ...this.callbacks.getViewport() };
+      this.applyActiveDragCursor();
+      this.attachWindowDragListeners();
+      e.preventDefault();
+      return;
+    }
+
     const drawingDragOptions = getMouseDrawingDragOptions(e);
     if (
       !axisTag &&
@@ -741,10 +775,8 @@ export class EventManager {
       }
     }
 
-    // Notify that auto-scale should be disabled when user zooms the price axis
-    if (isOverPriceAxis && this.priceAxisTagDrag === 'none') {
-      this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
-    }
+    // Auto scale turns off once the press moves (handlePriceAxisZoom): a bare click must not save it off.
+    this.priceAxisMouseZoomPending = isOverPriceAxis && this.priceAxisTagDrag === 'none';
 
     // Add window listeners for off-canvas drag
     this.attachWindowDragListeners();
@@ -905,6 +937,8 @@ export class EventManager {
         this.callbacks.onCursorChange?.('ns-resize');
       } else if (this.state.isOverPriceAxis) {
         this.callbacks.onCursorChange?.('ns-resize');
+      } else if (this.isOverTimeAxis(x, y, dims)) {
+        this.callbacks.onCursorChange?.('ew-resize');
       } else if (this.state.isOverInteractive) {
         this.callbacks.onCursorChange?.('pointer');
       } else {
@@ -934,6 +968,23 @@ export class EventManager {
     this._pendingMouseDrawingDragOptions = getMouseDrawingDragOptions(e);
     this._pendingEventType = 'drag';
     this.scheduleInputProcessing();
+  }
+
+  /**
+   * A release can arrive before the frame that applies its last move, which would end the
+   * drawing drag (or measurement) one move behind. Apply the release point in its place.
+   */
+  private applyQueuedDrawingDragAt(
+    x: number,
+    y: number,
+    source: 'mouse' | 'touch',
+    options: DrawingDragEventOptions | undefined,
+  ): void {
+    if (this.state.dragMode !== 'drawing') return;
+    if (this._pendingEventType !== (source === 'touch' ? 'touchmove' : 'drag')) return;
+    this._pendingEventType = 'none';
+    this._pendingTouchEvent = null;
+    invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, x, y, source, options);
   }
 
   private processDrag(): void {
@@ -995,8 +1046,11 @@ export class EventManager {
     } else if (this.state.dragMode === 'priceAxisZoom') {
       this.applyActiveDragCursor();
       this.handlePriceAxisZoom(dy);
+    } else if (this.state.dragMode === 'timeAxisZoom') {
+      this.applyActiveDragCursor();
+      this.handleTimeAxisZoom(x);
     }
-    // handlePan/handlePriceAxisZoom call onViewportChange(Internal) which schedules render
+    // handlePan/handlePriceAxisZoom/handleTimeAxisZoom call onViewportChange(Internal) which schedules render
   }
 
   private handleMouseUp(e: MouseEvent): void {
@@ -1025,6 +1079,7 @@ export class EventManager {
     const drawingDragOptions = getPointerDrawingDragOptions(e);
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
+    this.applyQueuedDrawingDragAt(pointerX, pointerY, 'mouse', drawingDragOptions);
     if (!wasClick && this.state.dragMode === 'pendingDrawing') {
       wasDrawingDrag = invokeDrawingDragCallback(
         this.callbacks.onDrawingDragStart,
@@ -1108,9 +1163,12 @@ export class EventManager {
     const wasClick = dx < 5 && dy < 5;
     if (this.state.dragMode === 'priceAxisZoom') {
       this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
+    } else if (this.state.dragMode === 'timeAxisZoom') {
+      this.handleTimeAxisZoom(mouseX);
     }
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
+    this.applyQueuedDrawingDragAt(mouseX, mouseY, 'mouse', getMouseDrawingDragOptions(e));
     if (!wasClick && this.state.dragMode === 'pendingDrawing') {
       const drawingDragOptions = getMouseDrawingDragOptions(e);
       wasDrawingDrag = invokeDrawingDragCallback(
@@ -1135,7 +1193,15 @@ export class EventManager {
           })
         : null;
 
-    if (
+    if (this.state.dragMode === 'timeAxisZoom') {
+      const now = Date.now();
+      const leftClick = wasClick && e.button === 0;
+      const doubleClick =
+        leftClick && this._lastClickPaneId === TIME_AXIS_CLICK_ID && now - this._lastClickTime < 300;
+      if (doubleClick) this.callbacks.onTimeAxisDoubleClick?.();
+      this._lastClickTime = leftClick && !doubleClick ? now : 0;
+      this._lastClickPaneId = leftClick && !doubleClick ? TIME_AXIS_CLICK_ID : null;
+    } else if (
       wasClick &&
       !heldPressDragged &&
       (plotTap?.allowPaneDoubleClick ?? true) &&
@@ -1189,6 +1255,7 @@ export class EventManager {
     this.state.dragStartPaneHeight = 0;
     this.state.dragStartAnchorPrice = null;
     this.state.draggedDivider = null;
+    this.priceAxisMouseZoomPending = false;
     this._pendingMouseDrawingDragOptions = undefined;
     this._pendingMouseDrawingDragStartOptions = undefined;
 
@@ -1241,6 +1308,7 @@ export class EventManager {
     }
     this.priceAxisTagDrag = 'none';
     this.priceAxisTagPassedThreshold = false;
+    this.priceAxisMouseZoomPending = false;
     this.state.isDragging = false;
     this.state.dragMode = 'none';
     this.state.dragStartViewport = null;
@@ -1268,7 +1336,11 @@ export class EventManager {
 
     if (this.state.dragMode === 'drawing') {
       this.callbacks.onDrawingDragCancel?.('mouse');
-    } else if (this.state.dragMode === 'pan' || this.state.dragMode === 'priceAxisZoom') {
+    } else if (
+      this.state.dragMode === 'pan' ||
+      this.state.dragMode === 'priceAxisZoom' ||
+      this.state.dragMode === 'timeAxisZoom'
+    ) {
       this.callbacks.onViewportChange?.(this.callbacks.getViewport());
     } else if (this.state.dragMode === 'paneDivider') {
       this.callbacks.onPaneDividerHover?.(null);
@@ -1427,7 +1499,8 @@ export class EventManager {
     const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
     const chartOwnsTouch = this.touchStart !== null &&
       (this.state.dragMode === 'drawing' || this.state.dragMode === 'pendingDrawing' ||
-        this.state.dragMode === 'priceAxisZoom' || this.touchPanIntent === 'page');
+        this.state.dragMode === 'priceAxisZoom' || this.state.dragMode === 'timeAxisZoom' ||
+        this.touchPanIntent === 'page');
     this.konvaTouchOwned ||= !chartOwnsTouch && Array.from(e.touches).some((touch) => {
       const tx = touch.clientX - rect.left;
       const ty = touch.clientY - rect.top;
@@ -1448,7 +1521,7 @@ export class EventManager {
           const heldTouch = this.heldTouchStart;
           if (!heldTouch || heldTouch.maxTravel >= TOUCH_TAP_THRESHOLD) return;
           this.heldTouchStart = null;
-          this.emitContextMenuForPoint(heldTouch.x, heldTouch.y);
+          this.openTouchHoldMenu(heldTouch.x, heldTouch.y);
         }, LONG_PRESS_DURATION);
       }
       return;
@@ -1469,12 +1542,15 @@ export class EventManager {
 
       const dims = this.callbacks.getDimensions();
       const isOverPriceAxis = x >= dims.width - dims.priceAxisWidth;
+      const overTimeAxis = !axisTarget && this.isOverTimeAxis(x, y, dims);
 
       const drawingDragPending =
         !axisTarget &&
+        !overTimeAxis &&
         invokeDrawingDragCallback(this.callbacks.onDrawingDragPending, x, y, 'touch', drawingDragOptions);
       const drawingDragStarted =
         !axisTarget &&
+        !overTimeAxis &&
         !drawingDragPending &&
         invokeDrawingDragCallback(this.callbacks.onDrawingDragStart, x, y, 'touch', drawingDragOptions);
 
@@ -1488,7 +1564,9 @@ export class EventManager {
           ? 'drawing'
           : isOverPriceAxis
             ? 'priceAxisZoom'
-            : 'pan';
+            : overTimeAxis
+              ? 'timeAxisZoom'
+              : 'pan';
       // Hit-tested drawing and axis gestures already have an explicit owner.
       if (this.state.dragMode !== 'pan') this.touchPanIntent = 'chart';
       // Save crosshair position at touch start for tracking during drag
@@ -1517,7 +1595,7 @@ export class EventManager {
       if (!drawingDragStarted) {
         this.longPressTimer = setTimeout(() => {
           if (!this.isTouchDragging && this.touchStart) {
-            this.emitContextMenuForPoint(x, y);
+            this.openTouchHoldMenu(x, y);
           }
         }, LONG_PRESS_DURATION);
       }
@@ -1637,6 +1715,8 @@ export class EventManager {
           this.scheduleRender();
         } else if (this.state.dragMode === 'priceAxisZoom') {
           this.handlePriceAxisZoom(dy);
+        } else if (this.state.dragMode === 'timeAxisZoom') {
+          this.handleTimeAxisZoom(x);
         } else if (this.touchCrosshairLocked) {
           // Move crosshair proportionally
           const rawX = this.touchCrosshairPosition.x + dx;
@@ -1729,6 +1809,8 @@ export class EventManager {
         // Konva synthesizes tap from touchend even after movement on a non-draggable tag.
         e.stopPropagation();
       }
+
+      if (e.type === 'touchend' && changedTouch) this.applyQueuedDrawingDragAt(endX, endY, 'touch', drawingDragOptions);
 
       if (
         !this.isTouchDragging &&
@@ -1914,7 +1996,22 @@ export class EventManager {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
+    // A touch hold the browser reports itself: this menu replaces the long-press timer's.
+    if (this.activeTouches.size > 0) this.clearLongPressTimer();
     if (this.callbacks.onTradingLineContextMenu?.(x, y, e.clientX, e.clientY)) return;
+    this.openContextMenuAt(x, y, e.clientX, e.clientY);
+  }
+
+  private openTouchHoldMenu(x: number, y: number): void {
+    const rect = this.container.getBoundingClientRect();
+    this.openContextMenuAt(x, y, rect.left + x, rect.top + y);
+  }
+
+  /** Right-click and long-press share this: the price axis gets its scale menu (TEAL-852). */
+  private openContextMenuAt(x: number, y: number, clientX: number, clientY: number): void {
+    const dims = this.callbacks.getDimensions();
+    if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, clientX, clientY))
+      return;
     this.emitContextMenuForPoint(x, y);
   }
 
@@ -2033,6 +2130,11 @@ export class EventManager {
       this.priceAxisTagDrag = 'active';
       this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId);
     }
+    if (this.priceAxisMouseZoomPending) {
+      if (Math.abs(dy) < PRICE_AXIS_MOUSE_DRAG_THRESHOLD) return;
+      this.priceAxisMouseZoomPending = false;
+      this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId);
+    }
 
     const { yMin: startPriceMin, yMax: startPriceMax } = this.state.dragStartPaneYRange;
     const scaledViewport = scaleViewportPricesFromAxisDrag(
@@ -2065,6 +2167,40 @@ export class EventManager {
       // Update pane Y overrides for indicator panes
       this.callbacks.onPaneYRangeChange?.(this.state.draggedPaneId, newPriceMin, newPriceMax);
     }
+  }
+
+  /**
+   * Scales bars about the right edge, where `endTime` sits: the time axis runs under the price
+   * axis, so that is the container's right edge. The time under the press stays under the pointer,
+   * as in TradingView, so dragging right compresses bars and dragging left stretches them.
+   */
+  private handleTimeAxisZoom(x: number): void {
+    const startViewport = this.state.dragStartViewport;
+    if (!startViewport) return;
+
+    const dims = this.callbacks.getDimensions();
+    const contentWidth = dims.width - dims.leftMargin;
+    const startDistance = Math.min(contentWidth, dims.width - this.state.dragStartX);
+    const distance = Math.min(contentWidth, dims.width - x);
+    if (startDistance <= 0 || distance <= 0) return;
+
+    const timeRange = ((startViewport.endTime - startViewport.startTime) * startDistance) / distance;
+    const nextViewport = this.clampZoomTimeRange(
+      {
+        ...this.callbacks.getViewport(),
+        startTime: startViewport.endTime - timeRange,
+        endTime: startViewport.endTime,
+      },
+      dims.width,
+      'right',
+    );
+
+    if (nextViewport.startTime < startViewport.startTime) {
+      this.callbacks.onRequestMoreBars?.('left', { viewport: nextViewport });
+    }
+
+    const updateViewport = this.callbacks.onViewportChangeInternal ?? this.callbacks.onViewportChange;
+    updateViewport?.(nextViewport);
   }
 
   private handlePaneDividerDrag(y: number): void {

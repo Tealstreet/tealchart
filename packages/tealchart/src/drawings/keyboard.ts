@@ -25,6 +25,7 @@ export type UserDrawingKeyboardActionType =
   | 'clearSelection'
   | 'deleteSelected'
   | 'cancelDraft'
+  | 'exitMeasure'
   | 'selectTool';
 
 export interface UserDrawingKeyboardAction {
@@ -110,6 +111,10 @@ export function resolveUserDrawingKeyboardAction(
 
   if ((input.key === 'Delete' || input.key === 'Backspace') && !hasAnyModifier(input) && state.selection) {
     return { type: 'deleteSelected', preventDefault: true };
+  }
+
+  if (input.key === 'Escape' && !hasAnyModifier(input) && (state.measureMode ?? 'off') === 'on') {
+    return { type: 'exitMeasure', preventDefault: true };
   }
 
   if (input.key === 'Escape' && !hasAnyModifier(input) && state.draft) {

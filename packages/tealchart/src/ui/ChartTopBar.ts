@@ -18,6 +18,7 @@ import type { RenderOptions, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 import type { LayoutSelectorCallbacks } from './LayoutSelector';
 
+import { createCustomTimeframeOption, parseResolution, resolveResampleBase } from '../core/ResolutionResampler';
 import {
   getUserDrawingAllDrawingsUpdateOptions,
   getUserDrawingFavoriteTools,
@@ -38,6 +39,7 @@ import {
   USER_DRAWING_TOOL_HOTKEYS,
   USER_DRAWING_TOOLBAR_ACTION_DESCRIPTORS,
 } from '../drawings';
+import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import {
   computeLeftToolRailAvoidanceInset,
   computeTopLeftLegendRect,
@@ -55,6 +57,7 @@ import {
   TIMEFRAME_GROUPS,
 } from '../state/chartState';
 import { TIME_AXIS_HEIGHT } from '../types';
+import { intervalToMs } from '../utils/intervalMs';
 import { applyChromeThemeVars } from './chromeTheme';
 import { Component } from './Component';
 import { renderDrawingIcon } from './dom';
@@ -75,6 +78,24 @@ import { IndicatorTemplateSelector, type IndicatorTemplateCallbacks } from './In
 const DRAWING_TOOL_HOTKEY_LABEL: ReadonlyMap<UserDrawingTool, string> = new Map(
   Object.entries(USER_DRAWING_TOOL_HOTKEYS).map(([code, tool]) => [tool, `Alt+${code.replace('Key', '')}`]),
 );
+
+function resolveDrawingRailAllDrawingsState(state: UserDrawingState | undefined) {
+  const drawings = state?.drawings ?? [];
+  const hasDrawings = drawings.length > 0;
+  const someUnlocked = drawings.some((drawing) => !drawing.locked);
+  const someVisible = drawings.some((drawing) => drawing.visible !== false);
+  return {
+    hasDrawings,
+    someUnlocked,
+    someVisible,
+    allLocked: hasDrawings && !someUnlocked,
+    allHidden: hasDrawings && !someVisible,
+    allOptions: state ? getUserDrawingAllDrawingsUpdateOptions(state) : { drawingIds: [] },
+    allOptionsIncludingLocked: state
+      ? getUserDrawingAllDrawingsUpdateOptions(state, { includeLocked: true })
+      : { drawingIds: [], includeLocked: true },
+  };
+}
 
 function drawingToolTitleWithHotkey(tool: UserDrawingTool, label: string): string {
   const hotkey = DRAWING_TOOL_HOTKEY_LABEL.get(tool);
@@ -706,6 +727,8 @@ const styles = {
   drawingFavoritesBar: {
     position: 'absolute',
     zIndex: '7',
+    // The overlay root it mounts in is pointer-events: none (TEAL-851).
+    pointerEvents: 'auto',
     display: 'flex',
     alignItems: 'center',
     gap: '2px',
@@ -879,6 +902,12 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private drawingFavoritesBarEl: HTMLElement | null = null;
   private drawingFavoritesBarCleanup: Array<() => void> = [];
   private intervalDropdownEl: HTMLElement | null = null;
+  /**
+   * Starring a timeframe re-renders the bar and moves the chevron the open menu hangs
+   * from (TEAL-854). The menu cancels that shift, and still follows scroll and resize.
+   */
+  private intervalDropdownShiftX = 0;
+  private intervalChevronLeftBeforeRender: number | null = null;
   private intervalDropdownOutsideHandler: ((event: PointerEvent) => void) | null = null;
   private intervalDropdownHost?: WebOverlayHost;
   private intervalDropdownEnvironment?: WebOverlayEnvironment;
@@ -947,6 +976,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   // ============================================================================
 
   protected render(): void {
+    this.intervalChevronLeftBeforeRender =
+      this.state.intervalDropdownOpen && this.intervalDropdownEl
+        ? (this.el.querySelector('[aria-label="Select interval"]')?.getBoundingClientRect().left ?? null)
+        : null;
+    if (!this.state.intervalDropdownOpen) this.intervalDropdownShiftX = 0;
     this.el.innerHTML = '';
     this.removeDrawingToolRail();
     this.removeDrawingFavoritesBar();
@@ -1206,6 +1240,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (this.drawingRailTooltipEl) this.drawingRailTooltipEl.style.display = 'none';
   }
 
+  // Click handlers read the state live: the rail re-renders only when the toolbar key changes.
   private renderDrawingRailToggles(railBody: HTMLElement, state?: UserDrawingState): void {
     const toggles = this.createElement('div', { style: styles.drawingRailToggleGroup });
 
@@ -1221,7 +1256,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         'ruler',
         'Measure date and price range',
         measureActive,
-        () => this.options.onUserDrawingMeasureModeChange?.(state?.measureMode !== 'on'),
+        () => this.options.onUserDrawingMeasureModeChange?.(this.options.userDrawingState?.measureMode !== 'on'),
         measureEnabled,
       ),
     );
@@ -1248,7 +1283,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         'magnet',
         magnetActive ? 'Magnet snap on' : 'Magnet snap off',
         magnetActive,
-        () => this.options.onUserDrawingMagnetModeChange?.(magnetActive ? 'off' : 'strong'),
+        () =>
+          this.options.onUserDrawingMagnetModeChange?.(
+            (this.options.userDrawingState?.magnetMode ?? 'off') !== 'off' ? 'off' : 'strong',
+          ),
         true,
         true,
       ),
@@ -1260,7 +1298,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         'drawLock',
         stayActive ? 'Keep drawing mode on' : 'Keep drawing mode off',
         stayActive,
-        () => this.options.onUserDrawingStayInDrawingModeChange?.(!stayActive),
+        () =>
+          this.options.onUserDrawingStayInDrawingModeChange?.(this.options.userDrawingState?.stayInDrawingMode !== true),
         true,
         true,
       ),
@@ -1272,16 +1311,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   }
 
   private appendDrawingRailActionButtons(toggles: HTMLElement, state?: UserDrawingState): void {
-    const drawings = state?.drawings ?? [];
-    const hasDrawings = drawings.length > 0;
-    const someUnlocked = drawings.some((drawing) => !drawing.locked);
-    const allLocked = hasDrawings && !someUnlocked;
-    const someVisible = drawings.some((drawing) => drawing.visible !== false);
-    const allHidden = hasDrawings && !someVisible;
-    const allOptions = state ? getUserDrawingAllDrawingsUpdateOptions(state) : { drawingIds: [] };
-    const allOptionsIncludingLocked = state
-      ? getUserDrawingAllDrawingsUpdateOptions(state, { includeLocked: true })
-      : { drawingIds: [], includeLocked: true };
+    const { hasDrawings, allLocked, allHidden } = resolveDrawingRailAllDrawingsState(state);
 
     // magnet + draw-mode + lock + eye form one TradingView-style utility group.
     toggles.appendChild(
@@ -1289,8 +1319,13 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         allLocked ? 'lock' : 'unlock',
         allLocked ? 'Unlock all drawings' : 'Lock all drawings',
         allLocked,
-        () =>
-          this.options.onUserDrawingLockedChange?.(someUnlocked, someUnlocked ? allOptions : allOptionsIncludingLocked),
+        () => {
+          const live = resolveDrawingRailAllDrawingsState(this.options.userDrawingState);
+          this.options.onUserDrawingLockedChange?.(
+            live.someUnlocked,
+            live.someUnlocked ? live.allOptions : live.allOptionsIncludingLocked,
+          );
+        },
         hasDrawings,
       ),
     );
@@ -1300,7 +1335,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         allHidden ? 'eyeOff' : 'eye',
         allHidden ? 'Show all drawings' : 'Hide all drawings',
         allHidden,
-        () => this.options.onUserDrawingVisibilityChange?.(!someVisible, allOptionsIncludingLocked),
+        () => {
+          const live = resolveDrawingRailAllDrawingsState(this.options.userDrawingState);
+          this.options.onUserDrawingVisibilityChange?.(!live.someVisible, live.allOptionsIncludingLocked);
+        },
         hasDrawings,
       ),
     );
@@ -1382,10 +1420,12 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (favoriteTools.length === 0) return;
 
     const activeTool = state?.activeTool ?? 'select';
+    // While measuring, the ruler is the pressed tool here too, as on the rail.
+    const measuring = state?.measureMode === 'on';
     const parent = this.options.drawingOverlayParent ?? this.el.parentElement ?? this.el;
     const bar = this.createElement('div', {
       style: styles.drawingFavoritesBar,
-      attributes: { 'aria-label': 'Favorite drawing tools' },
+      attributes: { 'aria-label': 'Favorite drawing tools', [CHART_CHROME_ATTR]: 'true' },
     });
 
     const handle = this.createElement('div', {
@@ -1397,7 +1437,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
     for (const tool of favoriteTools) {
       const descriptor = getUserDrawingToolDescriptor(tool);
-      const isActive = activeTool === tool;
+      const isActive = !measuring && activeTool === tool;
       const btn = this.createElement('button', {
         style: {
           ...styles.drawingFavoritesBarButton,
@@ -1884,9 +1924,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       activeFlyout = null;
     };
 
+    // While measuring, the ruler is the pressed tool, as in TradingView.
+    const measuring = drawingState?.measureMode === 'on';
     for (const category of USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS) {
-      const activeCategory = category.tools.includes(activeTool);
-      if (activeCategory) {
+      const activeCategory = !measuring && category.tools.includes(activeTool);
+      if (category.tools.includes(activeTool)) {
         this.recentDrawingToolsByCategory[category.id] = activeTool;
       }
       const categoryTool = resolveUserDrawingToolCategoryButtonTool(
@@ -1914,10 +1956,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         },
       });
       categoryButton.addEventListener('mouseenter', () => {
-        if (!category.tools.includes(activeTool)) Object.assign(categoryButton.style, styles.drawingButtonHover);
+        if (!activeCategory) Object.assign(categoryButton.style, styles.drawingButtonHover);
       });
       categoryButton.addEventListener('mouseleave', () => {
-        if (!category.tools.includes(activeTool)) {
+        if (!activeCategory) {
           categoryButton.style.backgroundColor = 'transparent';
           categoryButton.style.color = 'var(--tc-text2, #b2b5be)';
         }
@@ -2026,7 +2068,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
       for (const tool of category.tools) {
         const descriptor = getUserDrawingToolDescriptor(tool);
-        const isActive = activeTool === descriptor.tool;
+        const isActive = !measuring && activeTool === descriptor.tool;
         const row = this.createElement('div', { style: styles.drawingToolFlyoutRow });
         const btn = this.createElement('button', {
           style: {
@@ -2196,8 +2238,27 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   // Timeframe Selector
   // ============================================================================
 
+  /** Standard timeframes the market offers, plus custom ones that were added or are active (TEAL-850). */
   private getSupportedTimeframes(): TimeframeOption[] {
-    return filterTimeframesBySupportedResolutions(this.supportedResolutions);
+    const standard = filterTimeframesBySupportedResolutions(this.supportedResolutions);
+    const known = new Set<string>(AVAILABLE_TIMEFRAMES.map((timeframe) => timeframe.value));
+    const candidates = [...this.chartStore.uiPreferences.get().favoriteTimeframeValues, this.state.interval];
+    const custom = candidates
+      .filter(
+        (value, index) => !known.has(value) && candidates.indexOf(value) === index && this.isIntervalOffered(value),
+      )
+      .map((value) => createCustomTimeframeOption(value))
+      .filter((option): option is TimeframeOption => option !== null);
+    if (custom.length === 0) return standard;
+    return [...standard, ...custom].sort((a, b) => intervalToMs(a.value) - intervalToMs(b.value));
+  }
+
+  private isIntervalOffered(interval: ResolutionString): boolean {
+    return (
+      !this.supportedResolutions?.length ||
+      this.supportedResolutions.includes(interval) ||
+      resolveResampleBase(interval, this.supportedResolutions) !== null
+    );
   }
 
   private getFavoriteTimeframeValues(timeframes: readonly TimeframeOption[]): ResolutionString[] {
@@ -2259,6 +2320,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   private renderIntervalDropdown(anchorEl: HTMLElement, timeframes: readonly TimeframeOption[]): void {
     this.removeIntervalDropdown({ keepOutsideHandler: true });
+    const chevronLeftBefore = this.intervalChevronLeftBeforeRender;
+    this.intervalChevronLeftBeforeRender = null;
+    if (chevronLeftBefore !== null)
+      this.intervalDropdownShiftX -= anchorEl.getBoundingClientRect().left - chevronLeftBefore;
 
     const dropdown = this.createElement('div', {
       style: styles.timeframeDropdown,
@@ -2403,7 +2468,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     const anchorRect = anchorEl.getBoundingClientRect();
     const dropdownWidth = dropdown.offsetWidth || 260;
     const dropdownHeight = dropdown.offsetHeight || 0;
-    const anchor = this.intervalDropdownHost?.sourcePoint({ clientX: anchorRect.left, clientY: anchorRect.bottom }) ?? { x: anchorRect.left, y: anchorRect.bottom };
+    const anchorLeft = anchorRect.left + this.intervalDropdownShiftX;
+    const anchor = this.intervalDropdownHost?.sourcePoint({ clientX: anchorLeft, clientY: anchorRect.bottom }) ?? { x: anchorLeft, y: anchorRect.bottom };
 
     const position = positionFixedFloatingElement(dropdown, {
       desiredLeft: anchor.x,
@@ -2461,7 +2527,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private validateCustomInterval(raw: string): string | null {
     const interval = this.normalizeCustomInterval(raw);
     if (!interval) return 'Enter a number with an optional unit: s, m, h, D, W or M.';
-    if (this.supportedResolutions?.length && !this.supportedResolutions.includes(interval)) {
+    if (!parseResolution(interval)) {
+      return 'Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.';
+    }
+    if (!this.isIntervalOffered(interval)) {
       return `${this.getIntervalLabel(interval)} is not supported for this market.`;
     }
     return null;
@@ -2493,7 +2562,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   private getIntervalLabel(interval: ResolutionString): string {
     const option = AVAILABLE_TIMEFRAMES.find((timeframe) => timeframe.value === interval);
-    return option?.label ?? interval;
+    return option?.label ?? createCustomTimeframeOption(interval)?.label ?? interval;
   }
 
   private addFavoriteTimeframeValue(value: ResolutionString): void {

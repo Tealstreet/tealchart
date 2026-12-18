@@ -171,6 +171,20 @@ export class ViewportController {
   }
 
   /**
+   * Re-enable auto-scale for one pane (the price-scale menu's Auto toggle).
+   */
+  enableAutoScale(paneId: string): void {
+    this._autoScaleManager.enableAutoScale(paneId);
+  }
+
+  /**
+   * Re-enable auto-scale for every indicator pane (the indicator panes were replaced).
+   */
+  resetIndicatorPaneAutoScale(): void {
+    this._autoScaleManager.resetIndicatorPanes();
+  }
+
+  /**
    * Check if any pane has had auto-scale disabled (for reset button visibility).
    */
   hasDisabledAutoScale(): boolean {
