@@ -786,7 +786,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
-        this._rememberResolvedSymbol(symbolInfo);
+        this._adoptResolvedSymbolInfo(symbolInfo);
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
         // Extract price precision from pricescale (e.g., 100 -> 0.01, 100000 -> 0.00001)
@@ -870,12 +870,19 @@ export class TealchartWidget implements ITealchartWebWidget {
     );
   }
 
-  private _rememberResolvedSymbol(symbolInfo: LibrarySymbolInfo): void {
-    this._symbolInfoRequest = this._requestedSymbol;
+  /** Records which request `symbolInfo` resolved for, and the market name it resolved to. */
+  private _adoptResolvedSymbolInfo(symbolInfo: LibrarySymbolInfo): void {
+    const request = this._requestedSymbol;
+    this._symbolInfoRequest = request;
     // Only an exchange-qualified name identifies a market: feeds that resolve every
     // exchange to a bare ticker would otherwise make Bybit and Binance one market.
     const resolved = symbolInfo.full_name || symbolInfo.ticker;
-    if (resolved?.includes(':')) this._resolvedSymbolNames.set(this._requestedSymbol, resolved);
+    if (!resolved?.includes(':')) return;
+    const keyedBeforeAlias = `${request}\n${this._interval}`;
+    this._resolvedSymbolNames.set(request, resolved);
+    // Bars keyed by the bare request before it resolved (a cached preview) are that
+    // market's. Bars keyed by an earlier alias are another venue's and still drop.
+    if (this._barsMarketKey === keyedBeforeAlias) this._barsMarketKey = this._currentMarketKey();
   }
 
   private _barsAreForRequestedMarket(): boolean {
@@ -3096,7 +3103,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
-        this._rememberResolvedSymbol(symbolInfo);
+        this._adoptResolvedSymbolInfo(symbolInfo);
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
         // Update price precision from symbol's pricescale
