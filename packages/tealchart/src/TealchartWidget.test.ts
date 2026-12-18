@@ -594,16 +594,77 @@ describe('TealchartWidget', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
       completeInit(datafeed, hourBars);
+      (widget as unknown as { _loadMoreBars(direction: 'left'): void })._loadMoreBars('left');
+      const page = datafeed._getBarsCb!;
       widget.chart().setResolution('3D' as ResolutionString);
       datafeed._resolveSymbolCb?.(defaultSymbolInfo);
-      const internals = widget as unknown as { _isLoadingBars: boolean; _barsMarketKey: string; _loadMoreBars(direction: 'left'): void };
-      // A page for the 3D market itself, still in flight when its own history read fails.
-      internals._isLoadingBars = false;
-      const page = datafeed._getBarsCb;
       datafeed._getBarsErrCb?.('3d candles refused');
-      page?.(makeBars(5, 0, 3 * 86_400_000), {});
+      page(makeBars(5, 1_000_000 - 5 * 3_600_000, 3_600_000), {});
 
       expect(setBarsCalls.at(-1)).toEqual([]);
+      widget.remove();
+    });
+
+    // Re-review of #1658 (F7): the skip compared against the failed switch's retained
+    // metadata, so switching back to the exchange on screen before did nothing.
+    it.each(['BYBITV5:BTCUSDT', 'BTCUSDT'])('loads again when switching back to %s after a failed switch', (symbol) => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT', interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars, { ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      widget.setSymbol('BINANCE:BTCUSDT');
+      datafeed._resolveSymbolErrCb?.('binance unavailable');
+      const resolves = datafeed._resolveSymbolCalls.length;
+      widget.setSymbol(symbol);
+      expect(datafeed._resolveSymbolCalls).toHaveLength(resolves + 1);
+      datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      datafeed._getBarsCb?.(hourBars, {});
+      expect(setBarsCalls.at(-1)).toHaveLength(10);
+      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      widget.remove();
+    });
+
+    // F8: a failed reset after a failed exchange switch re-subscribed with the retained
+    // Bybit metadata, and Bybit ticks filled the chart as Binance.
+    it('does not re-subscribe another exchange after a failed reset', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT', interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars, { ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      widget.setSymbol('BINANCE:BTCUSDT');
+      datafeed._resolveSymbolErrCb?.('binance unavailable');
+      const subscriptions = datafeed._subscribeCalls.length;
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolErrCb?.('binance still unavailable');
+
+      expect(datafeed._subscribeCalls).toHaveLength(subscriptions);
+      widget.remove();
+    });
+
+    // The emptied chart belongs to the requested market, so a reset that re-subscribes
+    // after the drop fills it with that market's bars.
+    it('counts live bars after a dropped reset as the requested market', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('reconnect read failed');
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      const tick = Date.UTC(2026, 0, 1);
+      datafeed._subscribeCb?.({ time: tick, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+
+      const internals = widget as unknown as { _bars: Bar[]; _barsAreForRequestedMarket(): boolean };
+      expect(internals._bars.map((bar) => bar.time)).toEqual([tick]);
+      expect(internals._barsAreForRequestedMarket()).toBe(true);
+      widget.remove();
+    });
+
+    it('says the data is unavailable when the first resolve fails', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      datafeed._resolveSymbolErrCb?.('unknown symbol');
+      expect(dataUnavailableCalls.at(-1)).toBe(true);
       widget.remove();
     });
 

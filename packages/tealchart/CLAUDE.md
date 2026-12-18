@@ -1021,8 +1021,12 @@ and read as the new interval's candles (a refused 3D read showed 1h candles unde
 
 - A market is the requested symbol with its exchange prefix (`_requestedSymbol`) and
   interval, so a failed Bybit -> Binance switch of the same symbol drops too.
-- `_symbolInfo` is reused for a retry only if it resolved for that request: after a
-  failed BTC -> ETH resolve, a retry resolves ETH, never loads BTC as ETH.
+- `_symbolInfo` is reused only if it resolved for that request (`_symbolInfoRequest`):
+  after a failed BTC -> ETH resolve, a retry resolves ETH, never loads BTC as ETH; a
+  failed reset re-subscribes only that request's market; and a symbol switch skips as
+  unchanged only against it, so switching back after a failed switch loads again.
+- An emptied chart belongs to the requested market (`_barsMarketKey`), so live bars a
+  reset subscribes afterwards are that market's. A failed first resolve shows the notice.
 - Dropping supersedes in-flight history pages, and no page runs for bars that are
   not the requested market's.
 - The switch that failed keeps its pending placement. Only a pan or zoom on the

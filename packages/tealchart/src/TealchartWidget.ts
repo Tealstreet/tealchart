@@ -800,6 +800,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           return;
         }
         this._logger?.error(LogCategory.Datafeed, 'Failed to resolve symbol', error);
+        this._settleFailedLoad();
         this._setReady();
       },
     );
@@ -1225,7 +1226,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _settleFailedLoad(): void {
     this._isLoadingBars = false;
     this._loadFailed = true;
-    if (this._bars.length > 0 && !this._barsAreForRequestedMarket()) {
+    if (this._bars.length === 0) {
+      this._barsMarketKey = this._currentMarketKey();
+    } else if (!this._barsAreForRequestedMarket()) {
       this._bars = [];
       this._plots = [];
       this._drawings = [];
@@ -3104,7 +3107,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     // directions: `getCleanSymbol` returns `parts[1]`, so a three-part symbol yields the
     // middle segment while the ticker's clean form yields the last, and the guard then
     // refused on markets that had not changed at all.
-    if (this._symbolInfoSymbol !== null && this._symbolInfoSymbol !== this._symbol) {
+    // Same check by request (TEAL-848): after a failed Bybit -> Binance switch both clean
+    // symbols are BTCUSDT, and the retained `_symbolInfo` is still Bybit's.
+    if (
+      (this._symbolInfoSymbol !== null && this._symbolInfoSymbol !== this._symbol) ||
+      this._symbolInfoRequest !== this._requestedSymbol
+    ) {
       this._logger?.warn(LogCategory.Datafeed, 'Reset failed while a symbol change was in flight; not re-subscribing', {
         resolvedFor: this._symbolInfoSymbol,
         requested: this._symbol,
@@ -3122,10 +3130,19 @@ export class TealchartWidget implements ITealchartWebWidget {
     const parts = symbol.split(':');
     const cleanSymbol = getCleanSymbol(symbol) ?? '';
     const requestedFullSymbol = parts.length > 1 ? symbol : null;
-    const currentFullSymbol = this._symbolInfo?.full_name ?? this._symbolInfo?.ticker ?? null;
+    // Metadata from another request is no evidence of what is loaded (TEAL-848).
+    const currentFullSymbol =
+      this._symbolInfoRequest === this._requestedSymbol
+        ? (this._symbolInfo?.full_name ?? this._symbolInfo?.ticker ?? null)
+        : null;
 
-    // Skip if symbol hasn't actually changed — prevents reload on click
-    if (this._symbol === cleanSymbol && (!requestedFullSymbol || currentFullSymbol === requestedFullSymbol)) {
+    // Skip if symbol hasn't actually changed — prevents reload on click. A failed load
+    // is retried: switching back after a failed switch must load again.
+    if (
+      !this._loadFailed &&
+      this._symbol === cleanSymbol &&
+      (!requestedFullSymbol || currentFullSymbol === requestedFullSymbol)
+    ) {
       return;
     }
 
