@@ -61,8 +61,11 @@ const widgetUiOptionsCalls: Array<{
   onUserDrawingRedo?: () => void;
   onViewportChange?: (viewport: Viewport) => void;
   onAutoScaleDisabled?: (paneId: string) => void;
+  onAutoScaleEnabled?: (paneId: string) => void;
+  onResetViewport?: () => void;
   isAutoScale?: (paneId: string) => boolean;
 }> = [];
+const clearPaneYOverridesCalls = { count: 0 };
 
 class TealscriptTestWorker {
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -129,6 +132,9 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     }
     setPaneLayout() {}
     setPaneYRanges() {}
+    clearPaneYOverrides() {
+      clearPaneYOverridesCalls.count++;
+    }
     setActiveIndicators() {}
     setViewport(viewport: Viewport) {
       setViewportCalls.push(viewport);
@@ -447,6 +453,7 @@ describe('TealchartWidget', () => {
     setExecutionLinesCalls.length = 0;
     setAvailableIndicatorsCalls.length = 0;
     widgetUiOptionsCalls.length = 0;
+    clearPaneYOverridesCalls.count = 0;
     // Return null so _renderRafId doesn't get stuck at 0 after
     // the callback synchronously sets it to null (assignment order issue).
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
@@ -6800,6 +6807,119 @@ describe('TealchartWidget indicator warm-up history', () => {
 
     expect(datafeed._getBarsCalls.at(-1)!.periodParams.countBack).toBeGreaterThan(801);
 
+    widget.remove();
+  });
+});
+
+// TEAL-852 review: the price-scale menu's Auto toggle changed the chart but not the saved layout.
+describe('price-scale auto toggle persistence', () => {
+  type State = {
+    _chartStore: import('./state/chartState').ChartStore;
+    _getCurrentSettings: () => ChartSettings;
+    _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+  };
+
+  beforeEach(() => {
+    widgetUiOptionsCalls.length = 0;
+    clearPaneYOverridesCalls.count = 0;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return null;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  });
+
+  afterEach(() => {
+    clearChartStoreCache();
+    vi.unstubAllGlobals();
+  });
+
+  function mount() {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed);
+    completeInit(datafeed);
+    const ui = widgetUiOptionsCalls.at(-1)!;
+    return { datafeed, widget, ui, state: widget as unknown as State };
+  }
+
+  it('saves Auto off and on, and restores either onto a chart on the other setting', async () => {
+    const { widget, ui, state } = mount();
+    let savedContent = '';
+    const adapter = {
+      saveChart: vi.fn(async (chart: { content: string }) => {
+        savedContent = chart.content;
+        return 'saved';
+      }),
+      getChartContent: async () => savedContent,
+      getAllCharts: async () => [],
+      removeChart: async () => undefined,
+    };
+
+    state._chartStore.isDirty.set(false);
+    ui.onAutoScaleDisabled!('main');
+    expect(state._chartStore.isDirty.get()).toBe(true);
+    await saveTealchartLayout(state._getCurrentSettings(), 'Manual', adapter);
+    const manual = await loadAsTealchart('saved', adapter);
+    expect(manual.data.autoScale).toBe(false);
+
+    state._chartStore.isDirty.set(false);
+    ui.onAutoScaleEnabled!('main');
+    expect(state._chartStore.isDirty.get()).toBe(true);
+    expect(state._getCurrentSettings().autoScale).toBe(true);
+
+    state._handleLoadLayout(manual.data, manual.warnings, 'saved', 'Manual');
+    expect(ui.isAutoScale!('main')).toBe(false);
+    // Auto turned back on after loading a manual layout saves true, not the loaded false.
+    ui.onAutoScaleEnabled!('main');
+    expect(state._getCurrentSettings().autoScale).toBe(true);
+
+    ui.onAutoScaleDisabled!('main');
+    state._handleLoadLayout({ ...manual.data, autoScale: true }, [], 'auto', 'Auto');
+    expect(ui.isAutoScale!('main')).toBe(true);
+    expect(state._getCurrentSettings().autoScale).toBe(true);
+
+    ui.onAutoScaleDisabled!('main');
+    state._chartStore.isDirty.set(false);
+    ui.onResetViewport!();
+    expect(state._getCurrentSettings().autoScale).toBe(true);
+    expect(state._chartStore.isDirty.get()).toBe(true);
+    widget.remove();
+  });
+
+  it('leaves the layout clean when Auto is turned on for panes already auto, as Reset price scale does', () => {
+    const { widget, ui, state } = mount();
+    state._chartStore.isDirty.set(false);
+    ui.onAutoScaleEnabled!('main');
+    ui.onAutoScaleEnabled!('pane_1');
+    expect(state._chartStore.isDirty.get()).toBe(false);
+    widget.remove();
+  });
+
+  it('drops a manual indicator range with its auto-scale flag on a market switch', () => {
+    const { datafeed, widget, ui, state } = mount();
+    ui.onAutoScaleDisabled!('main');
+    ui.onAutoScaleDisabled!('pane_1');
+    const cleared = clearPaneYOverridesCalls.count;
+
+    widget.chart().setResolution('5' as ResolutionString);
+    datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+
+    expect(ui.isAutoScale!('pane_1')).toBe(true);
+    expect(clearPaneYOverridesCalls.count).toBeGreaterThan(cleared);
+    expect(state._getCurrentSettings().autoScale).toBe(true);
+    widget.remove();
+  });
+
+  it('drops manual indicator ranges when a layout replaces the indicators, keeping its main-pane setting', () => {
+    const { widget, ui, state } = mount();
+    ui.onAutoScaleDisabled!('pane_1');
+    const cleared = clearPaneYOverridesCalls.count;
+
+    state._handleLoadLayout({ ...state._getCurrentSettings(), autoScale: false }, [], 'manual', 'Manual');
+
+    expect(ui.isAutoScale!('pane_1')).toBe(true);
+    expect(ui.isAutoScale!('main')).toBe(false);
+    expect(clearPaneYOverridesCalls.count).toBeGreaterThan(cleared);
     widget.remove();
   });
 });

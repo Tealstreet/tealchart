@@ -55,6 +55,11 @@ export interface EventManagerCallbacks {
    * its client point. Returning true claims it and suppresses `onContextMenu`.
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
+  /**
+   * Offered an unclaimed right-click over the price axis, before `onContextMenu`.
+   * Returning true claims it (the price-scale menu, TEAL-852).
+   */
+  onPriceAxisContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
   /**
    * A click or tap on the plot that no element took: the plot input layer engine
@@ -269,6 +274,7 @@ export interface CrosshairState {
 // Constants
 // ============================================================================
 
+const PRICE_AXIS_MOUSE_DRAG_THRESHOLD = 5; // Vertical pixels before a mouse press on the axis scales it
 const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be considered a tap
 /**
  * A held press never pans. Konva starts a TP/SL band's drag past 3 px (`BRACKET_LINE_DRAG_DISTANCE`),
@@ -298,6 +304,8 @@ export class EventManager {
   private priceAxisTagDrag: 'none' | 'pending' | 'active' = 'none';
   private priceAxisTagStartClientY = 0;
   private priceAxisTagPassedThreshold = false;
+  /** A plain mouse press on the price axis that has not yet moved far enough to scale it. */
+  private priceAxisMouseZoomPending = false;
   private readonly boundCancelledAxisTagRelease = (event: MouseEvent): void => {
     this.clearCancelledAxisTagRelease();
     event.stopPropagation();
@@ -767,10 +775,8 @@ export class EventManager {
       }
     }
 
-    // Notify that auto-scale should be disabled when user zooms the price axis
-    if (isOverPriceAxis && this.priceAxisTagDrag === 'none') {
-      this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId ?? 'main');
-    }
+    // Auto scale turns off once the press moves (handlePriceAxisZoom): a bare click must not save it off.
+    this.priceAxisMouseZoomPending = isOverPriceAxis && this.priceAxisTagDrag === 'none';
 
     // Add window listeners for off-canvas drag
     this.attachWindowDragListeners();
@@ -1249,6 +1255,7 @@ export class EventManager {
     this.state.dragStartPaneHeight = 0;
     this.state.dragStartAnchorPrice = null;
     this.state.draggedDivider = null;
+    this.priceAxisMouseZoomPending = false;
     this._pendingMouseDrawingDragOptions = undefined;
     this._pendingMouseDrawingDragStartOptions = undefined;
 
@@ -1301,6 +1308,7 @@ export class EventManager {
     }
     this.priceAxisTagDrag = 'none';
     this.priceAxisTagPassedThreshold = false;
+    this.priceAxisMouseZoomPending = false;
     this.state.isDragging = false;
     this.state.dragMode = 'none';
     this.state.dragStartViewport = null;
@@ -1513,7 +1521,7 @@ export class EventManager {
           const heldTouch = this.heldTouchStart;
           if (!heldTouch || heldTouch.maxTravel >= TOUCH_TAP_THRESHOLD) return;
           this.heldTouchStart = null;
-          this.emitContextMenuForPoint(heldTouch.x, heldTouch.y);
+          this.openTouchHoldMenu(heldTouch.x, heldTouch.y);
         }, LONG_PRESS_DURATION);
       }
       return;
@@ -1587,7 +1595,7 @@ export class EventManager {
       if (!drawingDragStarted) {
         this.longPressTimer = setTimeout(() => {
           if (!this.isTouchDragging && this.touchStart) {
-            this.emitContextMenuForPoint(x, y);
+            this.openTouchHoldMenu(x, y);
           }
         }, LONG_PRESS_DURATION);
       }
@@ -1988,7 +1996,22 @@ export class EventManager {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
+    // A touch hold the browser reports itself: this menu replaces the long-press timer's.
+    if (this.activeTouches.size > 0) this.clearLongPressTimer();
     if (this.callbacks.onTradingLineContextMenu?.(x, y, e.clientX, e.clientY)) return;
+    this.openContextMenuAt(x, y, e.clientX, e.clientY);
+  }
+
+  private openTouchHoldMenu(x: number, y: number): void {
+    const rect = this.container.getBoundingClientRect();
+    this.openContextMenuAt(x, y, rect.left + x, rect.top + y);
+  }
+
+  /** Right-click and long-press share this: the price axis gets its scale menu (TEAL-852). */
+  private openContextMenuAt(x: number, y: number, clientX: number, clientY: number): void {
+    const dims = this.callbacks.getDimensions();
+    if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, clientX, clientY))
+      return;
     this.emitContextMenuForPoint(x, y);
   }
 
@@ -2105,6 +2128,11 @@ export class EventManager {
     if (this.priceAxisTagDrag === 'pending') {
       if (!this.priceAxisTagPassedThreshold && Math.abs(dy) < 5) return;
       this.priceAxisTagDrag = 'active';
+      this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId);
+    }
+    if (this.priceAxisMouseZoomPending) {
+      if (Math.abs(dy) < PRICE_AXIS_MOUSE_DRAG_THRESHOLD) return;
+      this.priceAxisMouseZoomPending = false;
       this.callbacks.onAutoScaleDisabled?.(this.state.draggedPaneId);
     }
 

@@ -230,10 +230,14 @@ export interface ChartCoreOptions {
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
   onAutoScaleDisabled?: (paneId: string) => void;
+  /** Called when the price-scale menu turns auto-scale back on for a pane */
+  onAutoScaleEnabled?: (paneId: string) => void;
   /** Called when viewport is reset (re-enables auto-scale) */
   onResetViewport?: () => void;
   /** Returns whether auto-scale is active for a given pane */
   isAutoScale?: (paneId: string) => boolean;
+  /** Opens chart settings on its Scales tab; without it the price-scale menu has no Settings item */
+  onOpenScaleSettings?: () => void;
   /** Called on double-click/double-tap on a pane */
   onPaneDoubleClick?: (
     paneId: string,
@@ -397,6 +401,7 @@ export class ChartCore {
   private contextMenuEnvironment?: WebOverlayEnvironment;
   private contextMenuHostCleanup?: () => void;
   private orderLineContextMenu: { lineId: string; menu: ContextMenu } | null = null;
+  private priceAxisContextMenu: ContextMenu | null = null;
   // Bound handler for + button click — stored so it can be removed on dispose
   private plusButtonClickHandler: (e: MouseEvent) => void;
 
@@ -799,6 +804,7 @@ export class ChartCore {
         this.handleContextMenu(rect.left + x, rect.top + y, price, time);
       },
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
+      onPriceAxisContextMenu: (_x, y, clientX, clientY) => this.handlePriceAxisContextMenu(y, clientX, clientY),
       onRender: () => this.scheduleRender(),
       onCrosshairRender: () => {
         // Called from within RAF (EventManager defers mousemove to RAF).
@@ -1469,6 +1475,16 @@ export class ChartCore {
   }
 
   /**
+   * Drop every indicator pane's hand-set range. Called with each auto-scale reset that
+   * is not `resetViewport`'s: a market switch, or the indicator panes being replaced.
+   */
+  clearPaneYOverrides(): void {
+    if (this.paneYOverrides.size === 0) return;
+    this.paneYOverrides.clear();
+    this.scheduleRender();
+  }
+
+  /**
    * Set auto-scale computed Y ranges for indicator panes.
    * Called by TealchartWidget each render frame with ranges from AutoScaleManager.
    * These are used in getUnifiedLayout() for panes that don't have manual Y overrides.
@@ -1548,6 +1564,7 @@ export class ChartCore {
     this.chartContainer.removeEventListener('touchend', this.handleLayerRelease, true);
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
     this.priceLineManager?.dispose();
@@ -1717,6 +1734,7 @@ export class ChartCore {
     // anchored to has to survive the swap.
     this.closeContextMenu({ retainCrosshair: true });
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     if (!custom && items.length === 0) return;
 
     // Create menu
@@ -1823,6 +1841,7 @@ export class ChartCore {
 
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     this.priceLineManager?.selectLine(lineId);
     const items = buildOrderLineContextMenuItems(line, { anchorX: clientX, anchorY: clientY }, () =>
       this.findContextMenuLine(lineId),
@@ -1848,6 +1867,78 @@ export class ChartCore {
     const open = this.orderLineContextMenu;
     this.orderLineContextMenu = null;
     open?.menu.close();
+  }
+
+  /** Right-click on the price axis opens the scale menu for the pane under it (TEAL-852). */
+  private handlePriceAxisContextMenu(y: number, clientX: number, clientY: number): boolean {
+    const pane = this.getPaneAtY(y);
+    if (!pane) return false;
+
+    this.closeContextMenu();
+    this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
+    const { paneId } = pane;
+    const autoScale = this.options.isAutoScale?.(paneId) ?? true;
+    const items: ContextMenuItem[] = [
+      {
+        position: 'top',
+        text: 'Auto (fits data to screen)',
+        checked: autoScale,
+        click: () => this.setPaneAutoScale(paneId, !autoScale),
+      },
+      { position: 'top', text: 'Reset price scale', click: () => this.resetPriceScale() },
+    ];
+    const openSettings = this.options.onOpenScaleSettings;
+    if (openSettings) {
+      items.push({ position: 'bottom', text: '-', click: () => {} });
+      items.push({ position: 'bottom', text: 'Settings…', click: openSettings });
+    }
+    const menu = new ContextMenu({
+      items,
+      x: clientX,
+      y: clientY,
+      ariaLabel: 'Price scale',
+      autoFocus: true,
+      overlayHost: this.options.overlayHost,
+      renderOptions: this.options.renderOptions,
+      source: this.container,
+      onClose: () => {
+        if (this.priceAxisContextMenu === menu) this.priceAxisContextMenu = null;
+      },
+    });
+    this.priceAxisContextMenu = menu;
+    return true;
+  }
+
+  private setPaneAutoScale(paneId: string, enabled: boolean): void {
+    if (enabled) {
+      this.paneYOverrides.delete(paneId);
+      this.options.onAutoScaleEnabled?.(paneId);
+      if (paneId === 'main' && this.viewport) {
+        this.viewport = applyAutoScale(this.viewport, this.bars);
+        this.options.onViewportChange?.(this.viewport);
+      }
+    } else {
+      // Turning auto off keeps the range on screen, as an axis drag does. An indicator
+      // pane with no range of its own would otherwise go on fitting itself.
+      const pane = this.getUnifiedLayout().panes.find((candidate) => candidate.id === paneId);
+      if (paneId !== 'main' && pane && pane.yMax > pane.yMin) {
+        this.paneYOverrides.set(paneId, { yMin: pane.yMin, yMax: pane.yMax });
+      }
+      this.options.onAutoScaleDisabled?.(paneId);
+    }
+    this.scheduleRender();
+  }
+
+  /** Auto-scale back on for every pane; unlike `resetViewport`, the time range stays. */
+  private resetPriceScale(): void {
+    this.paneYOverrides.clear();
+    for (const pane of this.getUnifiedLayout().panes) this.options.onAutoScaleEnabled?.(pane.id);
+    if (this.viewport) {
+      this.viewport = applyAutoScale(this.viewport, this.bars);
+      this.options.onViewportChange?.(this.viewport);
+    }
+    this.scheduleRender();
   }
 
   private mountHostedContextMenu(menu: HTMLDivElement, x: number, y: number, placement: 'default' | 'crosshairButton'): void {

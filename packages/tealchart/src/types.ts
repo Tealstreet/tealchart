@@ -670,6 +670,8 @@ export interface ContextMenuItem {
   text: string;
   click: () => void;
   enabled?: boolean;
+  /** A toggle: set, the item is a checkbox shown with or without a check mark. */
+  checked?: boolean;
 }
 
 /**

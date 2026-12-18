@@ -169,10 +169,10 @@ describe('web price-axis drags over order labels', () => {
     const { core, touch, point, onMove } = await harness();
     const manager = (
       core as unknown as {
-        eventManager: { emitContextMenuForPoint: (x: number, y: number) => void };
+        eventManager: { openTouchHoldMenu: (x: number, y: number) => void };
       }
     ).eventManager;
-    const menu = vi.spyOn(manager, 'emitContextMenuForPoint').mockImplementation(() => {});
+    const menu = vi.spyOn(manager, 'openTouchHoldMenu').mockImplementation(() => {});
     const before = core.getViewport();
     touch('touchstart', point.x, point.y, false);
     vi.advanceTimersByTime(495);

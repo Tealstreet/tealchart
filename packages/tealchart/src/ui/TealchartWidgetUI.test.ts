@@ -469,6 +469,38 @@ describe('TealchartWidgetUI legend layout', () => {
     expect(gear!.querySelector('svg')).not.toBeNull();
 
   });
+
+  it('opens chart settings on the Scales tab from the price-scale menu', () => {
+    stubCanvasContext();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ui = new TealchartWidgetUI({
+      container,
+      chartKey: 'price-scale-menu-ui',
+      symbol: 'BTCUSDT',
+      interval: '60',
+      showTopBar: false,
+      chartSettingsContext: {
+        getSettings: () => DEFAULT_CHART_SETTINGS,
+        setSetting: () => undefined,
+        setChartProperties: () => undefined,
+        markLayoutDirty: () => undefined,
+      },
+    });
+
+    expect(events.callbacks?.onPriceAxisContextMenu?.(790, 200, 790, 200)).toBe(true);
+    const settings = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (item) => item.textContent === 'Settings…',
+    );
+    settings!.click();
+
+    const modal = (ui as unknown as { chartSettingsModal: { isOpen(): boolean; getActiveTab(): string | undefined } })
+      .chartSettingsModal;
+    expect(modal.isOpen()).toBe(true);
+    expect(modal.getActiveTab()).toBe('scales');
+    expect(container.textContent).toContain('Indicator Name Label');
+    ui.dispose();
+  });
 });
 
 
