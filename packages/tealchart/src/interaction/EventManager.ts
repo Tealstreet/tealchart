@@ -1993,13 +1993,15 @@ export class EventManager {
     e.stopPropagation();
 
     const rect = this.container.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const dims = this.callbacks.getDimensions();
+    // CSS scaling changes the client bounds, while pane and axis geometry stays in chart pixels.
+    const x = (e.clientX - rect.left) * (rect.width > 0 ? dims.width / rect.width : 1);
+    const y = (e.clientY - rect.top) * (rect.height > 0 ? dims.height / rect.height : 1);
 
     // A touch hold the browser reports itself: this menu replaces the long-press timer's.
     if (this.activeTouches.size > 0) this.clearLongPressTimer();
     if (this.callbacks.onTradingLineContextMenu?.(x, y, e.clientX, e.clientY)) return;
-    this.openContextMenuAt(x, y, e.clientX, e.clientY);
+    this.openContextMenuAt(x, y, e.clientX, e.clientY, dims);
   }
 
   private openTouchHoldMenu(x: number, y: number): void {
@@ -2008,10 +2010,20 @@ export class EventManager {
   }
 
   /** Right-click and long-press share this: the price axis gets its scale menu (TEAL-852). */
-  private openContextMenuAt(x: number, y: number, clientX: number, clientY: number): void {
-    const dims = this.callbacks.getDimensions();
-    if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, clientX, clientY))
+  private openContextMenuAt(
+    x: number,
+    y: number,
+    clientX: number,
+    clientY: number,
+    dims = this.callbacks.getDimensions(),
+  ): void {
+    if (
+      x >= dims.width - dims.priceAxisWidth &&
+      x <= dims.width &&
+      this.callbacks.onPriceAxisContextMenu?.(x, y, clientX, clientY)
+    ) {
       return;
+    }
     const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
     const price = this.callbacks.getPriceFromY?.(point.y) ?? 0;
     const time = this.callbacks.getTimeFromX?.(point.x) ?? 0;

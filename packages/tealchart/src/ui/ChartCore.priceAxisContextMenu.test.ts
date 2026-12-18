@@ -54,12 +54,14 @@ describe('web chart context menus', () => {
     autoScale = true,
     settings = true,
     offset = { left: 0, top: 0 },
+    scale = 1,
     layout,
     plotMenuSize,
   }: {
     autoScale?: boolean;
     settings?: boolean;
     offset?: { left: number; top: number };
+    scale?: number;
     layout?: UnifiedPaneLayout;
     plotMenuSize?: { width: number; height: number };
   } = {}) {
@@ -69,7 +71,7 @@ describe('web chart context menus', () => {
         return new DOMRect(0, 0, plotMenuSize.width, plotMenuSize.height);
       }
       if (!container.contains(this)) return new DOMRect();
-      return new DOMRect(offset.left, offset.top, 800, 600);
+      return new DOMRect(offset.left, offset.top, 800 * scale, 600 * scale);
     });
     document.body.appendChild(container);
     const autoScaleByPane = new Map<string, boolean>();
@@ -306,6 +308,31 @@ describe('web chart context menus', () => {
     expect(document.body.textContent).not.toContain('Add alert');
     item('Auto (fits data to screen)')!.click();
     expect(onAutoScaleDisabled).toHaveBeenCalledWith('main');
+  });
+
+  it.each([0.5, 1.5])('routes a right-click on the rendered price axis at scale %s', (scale) => {
+    vi.stubGlobal('innerWidth', 2000);
+    vi.stubGlobal('innerHeight', 2000);
+    const offset = { left: 120, top: 40 };
+    const { rightClick, axisX, scaleMenu, item, onContextMenu, onAutoScaleDisabled } = harness({
+      offset,
+      scale,
+      layout: indicatorLayout,
+    });
+    const clientX = offset.left + axisX * scale;
+    const clientY = offset.top + 450 * scale;
+
+    rightClick(clientX, clientY);
+
+    expect(scaleMenu()?.style.left).toBe(`${clientX}px`);
+    expect(scaleMenu()?.style.top).toBe(`${clientY}px`);
+    expect(onContextMenu).not.toHaveBeenCalled();
+    item('Auto (fits data to screen)')!.click();
+    expect(onAutoScaleDisabled).toHaveBeenCalledWith('pane_1');
+
+    rightClick(offset.left + 600 * scale, clientY);
+    expect(scaleMenu()).toBeNull();
+    expect(onContextMenu).toHaveBeenCalledOnce();
   });
 
   it('anchors a long-press menu at the touch in page coordinates when the chart is offset', () => {

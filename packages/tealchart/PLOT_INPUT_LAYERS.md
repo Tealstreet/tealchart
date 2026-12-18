@@ -99,6 +99,8 @@ label or axis tag only, and never from a candle or a bare line.
 
 Web plot menus open at the pointer, clamped to the viewport. Drawing hits use the raw chart point,
 while menu actions receive the snapped time and price.
+Web right-clicks use the chart's rendered bounds to hit-test scaled charts. An order tag with a
+menu takes priority, then a hit on the price axis opens settings for the pane under the pointer.
 
 ## Inventory before the cutover (2026-12-16)
 
