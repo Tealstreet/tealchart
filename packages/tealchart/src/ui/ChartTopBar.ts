@@ -38,6 +38,7 @@ import {
   USER_DRAWING_TOOL_HOTKEYS,
   USER_DRAWING_TOOLBAR_ACTION_DESCRIPTORS,
 } from '../drawings';
+import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import {
   computeLeftToolRailAvoidanceInset,
   computeTopLeftLegendRect,
@@ -706,6 +707,8 @@ const styles = {
   drawingFavoritesBar: {
     position: 'absolute',
     zIndex: '7',
+    // The overlay root it mounts in is pointer-events: none (TEAL-851).
+    pointerEvents: 'auto',
     display: 'flex',
     alignItems: 'center',
     gap: '2px',
@@ -1385,7 +1388,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     const parent = this.options.drawingOverlayParent ?? this.el.parentElement ?? this.el;
     const bar = this.createElement('div', {
       style: styles.drawingFavoritesBar,
-      attributes: { 'aria-label': 'Favorite drawing tools' },
+      attributes: { 'aria-label': 'Favorite drawing tools', [CHART_CHROME_ATTR]: 'true' },
     });
 
     const handle = this.createElement('div', {

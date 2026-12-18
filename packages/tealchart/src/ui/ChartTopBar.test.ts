@@ -5,6 +5,7 @@ import type { UserDrawingState, UserDrawingTool } from '../drawings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveDrawingToolIconName } from '../drawings';
+import { isChartChromeTarget } from '../interaction/chartChrome';
 import { clearChartStoreCache } from '../state/chartState';
 import { ChartTopBar } from './ChartTopBar';
 import { renderDrawingIcon } from './dom';
@@ -784,6 +785,11 @@ describe('ChartTopBar drawing toolbar', () => {
 
     const bar = overlayParent.querySelector<HTMLElement>('[aria-label="Favorite drawing tools"]');
     expect(bar).not.toBeNull();
+    // TEAL-851: the overlay root is pointer-events: none, so the bar has to opt back in,
+    // and chart input has to leave presses on it alone. jsdom does no hit testing.
+    overlayParent.style.pointerEvents = 'none';
+    expect(getComputedStyle(bar!).pointerEvents).toBe('auto');
+    expect(isChartChromeTarget(bar!.querySelector('button'))).toBe(true);
     const handle = bar?.querySelector<HTMLElement>('[aria-label="Drag favorites toolbar"]');
     expect(handle).not.toBeNull();
     const tools = Array.from(bar?.querySelectorAll('button[aria-label]') ?? []).map((b) =>
