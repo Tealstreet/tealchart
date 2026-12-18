@@ -1018,6 +1018,33 @@ terminal until the chart remounts, so do not read the web backstop as cover for
 both halves — and remember `packages/tealchart` is excluded from `yarn sync`, so
 a fix here reaches mobile only through Copybara into its `vendor/tealchart`.
 
+## Web drops another market's bars when its load fails (TEAL-848)
+
+A failed resolve or history read for a new symbol or interval (`_settleFailedLoad`)
+drops the previous market's bars and clears their legend values and last-trade tag.
+The legend shows "Chart data unavailable" and identifies the failed history read or
+symbol resolution. A failed reset of the same market keeps its bars.
+While a switch is pending, the faded preview keeps its own interval in the legend
+and axes. The toolbar shows the requested interval.
+
+- A market is the requested symbol with its exchange prefix (`_requestedSymbol`) and
+  interval, so a failed Bybit -> Binance switch of the same symbol drops too. A request
+  that resolved to an exchange-qualified name is that market (`_canonicalSymbol`): bare
+  `BTCUSDT` resolved as `BYBITV5:BTCUSDT` is `BYBITV5:BTCUSDT`. Bare tickers never alias,
+  or a feed that names every exchange's market `BTCUSDT` would merge them.
+- Dropping bars restarts the studies on empty history (`TealscriptManager.setBars([])`).
+- `_symbolInfo` is reused only if it resolved for that request (`_symbolInfoRequest`):
+  after a failed BTC -> ETH resolve, a retry resolves ETH, never loads BTC as ETH; a
+  failed reset re-subscribes only that request's market; and a symbol switch skips as
+  unchanged only against it, so switching back after a failed switch loads again.
+- An emptied chart belongs to the requested market (`_barsMarketKey`), so live bars a
+  reset subscribes afterwards are that market's. A failed first resolve shows the notice.
+- Dropping supersedes in-flight history pages, and no page runs for bars that are
+  not the requested market's, or with metadata resolved for another request.
+- The switch that failed keeps its pending placement. A pan or zoom on the empty
+  chart captures time placement on the retained viewport's scale, even while a
+  reset is pending.
+
 ## Native charts never draw another symbol's bars (AGT-127)
 
 `ChartWidgetCore.setSymbol` keeps the previous market's `_bars` until the new
