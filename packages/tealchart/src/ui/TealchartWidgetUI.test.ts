@@ -2,7 +2,7 @@
 
 import type { UserDrawingState } from '../drawings';
 import type { EventManagerCallbacks } from '../interaction/EventManager';
-import type { Bar, PaneLayout } from '../types';
+import type { Bar, PaneLayout, ResolutionString } from '../types';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -303,6 +303,50 @@ describe('TealchartWidgetUI user drawing text editor', () => {
     expect(editor?.style.left).not.toBe('');
     expect(editor?.style.top).not.toBe('');
     ui.dispose();
+  });
+});
+
+// TEAL-848 review: the notice was appended once to the legend, whose render rebuilds its
+// element, and clearing the bars left the previous market's OHLC under the new label.
+describe('TealchartWidgetUI failed-load legend', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    clearChartStoreCache();
+  });
+
+  it('keeps the unavailable notice through legend rebuilds and clears the old OHLC', () => {
+    stubCanvasContext();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ui = new TealchartWidgetUI({
+      container,
+      chartKey: 'legend-unavailable',
+      symbol: 'BTCUSDT',
+      interval: '60',
+      showTopBar: false,
+    });
+    const notice = () =>
+      [...container.querySelectorAll('[role="status"]')].find((el) => el.textContent === 'Chart data unavailable. Could not load candle history.');
+    const bar: Bar = { time: 60_000, open: 101, high: 105, low: 99, close: 104, volume: 1 };
+    try {
+      ui.setBars([bar]);
+      expect(container.textContent).toContain('104');
+
+      ui.setInterval('3D' as ResolutionString);
+      ui.setBars([]);
+      ui.setDataUnavailable('Could not load candle history.');
+      expect(notice()).toBeDefined();
+      expect(container.textContent).not.toContain('104');
+
+      ui.setSymbol('ETHUSDT');
+      expect(notice()).toBeDefined();
+
+      ui.setDataUnavailable(null);
+      ui.setBars([bar]);
+      expect(notice()).toBeUndefined();
+    } finally {
+      ui.dispose();
+    }
   });
 });
 

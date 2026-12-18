@@ -6,8 +6,8 @@ import type {
   UserDrawingState,
   UserDrawingTool,
 } from '../drawings';
-import type { Bar, OrderLineRenderData, PositionLineRenderData, PriceLineLabelBounds, Viewport } from '../types';
 import type { EventManagerCallbacks } from '../interaction/EventManager';
+import type { Bar, OrderLineRenderData, PositionLineRenderData, PriceLine, PriceLineLabelBounds, Viewport } from '../types';
 
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1720,6 +1720,39 @@ describe('ChartCore viewport management', () => {
     });
     expect(core.getViewport()).not.toBeNull();
     core.dispose();
+  });
+
+  it('removes the previous last-trade tag on an empty data load and rebuilds it on recovery', async () => {
+    const { ChartCore } = await import('./ChartCore');
+    const core = new ChartCore({ container, width: 800, height: 600 });
+    const bars = makeBars(5);
+    const lastTrade: PriceLine = {
+      id: 'last-trade',
+      price: bars.at(-1)!.close,
+      lineStyle: 'solid',
+      color: '#26a69a',
+      label: { primaryText: 'Last trade', backgroundColor: '#26a69a', textColor: '#ffffff' },
+    };
+    const { priceLineManager } = core as unknown as { priceLineManager: PriceLineManagerProbe };
+
+    try {
+      core.setBars(bars);
+      core.setPriceLines([lastTrade]);
+      core.paint(DIRTY.DATA_LOAD);
+      expect(priceLineManager.cachedLineGroups.has('last-trade')).toBe(true);
+
+      core.setBars([]);
+      core.setPriceLines([]);
+      core.paint(DIRTY.DATA_LOAD);
+      expect(priceLineManager.cachedLineGroups.has('last-trade')).toBe(false);
+
+      core.setBars(bars);
+      core.setPriceLines([lastTrade]);
+      core.paint(DIRTY.DATA_LOAD);
+      expect(priceLineManager.cachedLineGroups.has('last-trade')).toBe(true);
+    } finally {
+      core.dispose();
+    }
   });
 
   it('updates cached line countdown targets without forcing a rebuild', async () => {

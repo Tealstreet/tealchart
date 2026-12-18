@@ -2545,6 +2545,8 @@ export class ChartCore {
   private renderMainCanvas(): void {
     this.seriesCanvas.getContext('2d')?.clearRect(0, 0, this.options.width, this.options.height);
     if (this.bars.length === 0 || !this.viewport) {
+      this.labelBoundsCache = [];
+      this.lastCollisionKey = '';
       // Always clear the canvas to avoid stale content
       const ctx = this.canvas.getContext('2d');
       if (ctx) {

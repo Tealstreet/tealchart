@@ -726,12 +726,9 @@ export class TealchartWidgetUI {
   setBars(bars: Bar[]): void {
     this.chartCore?.setBars(bars);
 
-    // Update legend with latest bar
-    if (bars.length > 0) {
-      const latestBar = bars[bars.length - 1];
-      const previousBar = bars.length > 1 ? bars[bars.length - 2] : null;
-      this.legend?.setBars(latestBar, previousBar);
-    }
+    // Update legend with latest bar; no bars leaves no OHLC of another market behind.
+    const latestBar = bars.at(-1) ?? null;
+    this.legend?.setBars(latestBar, bars.length > 1 ? bars[bars.length - 2] : null);
     this.refreshIndicatorReadouts();
   }
 
@@ -1115,12 +1112,12 @@ export class TealchartWidgetUI {
   }
 
   /**
-   * Update interval display
+   * The toolbar shows the selection while the chart labels the bars in view.
    */
-  setInterval(interval: ResolutionString): void {
+  setInterval(interval: ResolutionString, displayedInterval = interval): void {
     this.topBar?.setInterval(interval);
-    this.legend?.setInterval(interval);
-    this.chartCore?.setInterval(interval);
+    this.legend?.setInterval(displayedInterval);
+    this.chartCore?.setInterval(displayedInterval);
     this.analysisSelector?.update();
   }
 
@@ -1169,6 +1166,11 @@ export class TealchartWidgetUI {
     if (this.loadingDots) {
       this.loadingDots.style.display = opacity < 1 && !hasBars ? 'block' : 'none';
     }
+  }
+
+  /** A failed history load left nothing to draw (TEAL-848). */
+  setDataUnavailable(reason: string | null): void {
+    this.legend?.setDataUnavailable(reason);
   }
 
   /**
