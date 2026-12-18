@@ -142,6 +142,7 @@ import { DIRTY, RenderScheduler } from './rendering/RenderScheduler';
 import { getChartStore, hasChartStore, setMapStoreKey } from './state/chartState';
 import { generateIndicatorId } from './state/indicatorActions';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi';
+import { TealchartRenderer } from './TealchartRenderer';
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
@@ -172,9 +173,10 @@ import { UserDrawingObjectTreePanel } from './ui/UserDrawingObjectTreePanel';
 import { UserDrawingPropertiesPanel } from './ui/UserDrawingPropertiesPanel';
 import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
+import { secondsResolutionToMs } from './utils/intervalMs';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
-import { captureMarketSwitchPlacement, createLayoutPlacement, followLiveEdge } from './viewport/liveEdge';
+import { captureMarketSwitchPlacement, createLayoutPlacement, createLiveEdgeViewScale, followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
 
@@ -266,6 +268,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _symbolInfo: LibrarySymbolInfo | null = null;
   private _bars: Bar[] = [];
   private _viewport: Viewport | null = null;
+  private _placementBeforeSeconds: MarketSwitchPlacement | null = null;
   private _isReady = false;
   private _readyCallbacks: Array<() => void> = [];
 
@@ -880,10 +883,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._barsInterval = this._interval;
     this._plots = [];
     this._drawings = [];
-    this._viewport = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval), {
-      cachedPreview: true,
-    });
-    this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
+    this._placeLoadedBars({ cachedPreview: true });
     this._scheduler.markDirty(DIRTY.DATA_LOAD);
     this._tealScriptManager?.setBars(normalizedBars);
   }
@@ -980,9 +980,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
         // Restore viewport from viewScale or calculate default (first load)
         if (!repair && normalizedBars.length > 0) {
-          const vp = this._viewportController.handleBarsLoaded(normalizedBars, intervalToMs(this._interval));
-          this._viewport = vp;
-          this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
+          this._placeLoadedBars();
         }
         // Repair history can run past the live bar; a following view moves with it.
         if (repair) this._followLiveEdge();
@@ -1127,7 +1125,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _handleNewBar(bar: Bar): void {
-    const gapEvent = this._bars.length > 0 ? this._gapDetectionManager?.checkBarGap(bar.time) : null;
+    const firstBar = this._bars.length === 0;
+    const gapEvent = firstBar ? null : this._gapDetectionManager?.checkBarGap(bar.time);
     const previousBarTime = this._bars.at(-1)?.time ?? 0;
 
     if (this._bars.length === 0) {
@@ -1153,6 +1152,13 @@ export class TealchartWidget implements ITealchartWebWidget {
         this._gapDetectionManager?.resetRetryState();
         return;
       }
+    }
+
+    if (firstBar && secondsResolutionToMs(this._interval) !== undefined) {
+      // Empty seconds history leaves placement queued until the stream gives us an anchor.
+      this._barsInterval = this._interval;
+      this._placeLoadedBars({ fromLiveOnly: true });
+      this._scheduler.markDirty(DIRTY.VIEWPORT);
     }
 
     // Record the bar time for gap detection and reset retry state on successful bar
@@ -1199,6 +1205,34 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _captureMarketSwitchPlacement(): MarketSwitchPlacement | null {
     if (!this._viewport || !this._barsInterval) return null;
     return captureMarketSwitchPlacement(this._viewport, this._bars, intervalToMs(this._barsInterval));
+  }
+
+  private _placeLoadedBars({ cachedPreview = false, fromLiveOnly = false } = {}): Viewport {
+    const viewport = this._viewportController.handleBarsLoaded(this._bars, intervalToMs(this._interval), {
+      cachedPreview,
+      fromLiveOnly,
+      seconds: secondsResolutionToMs(this._interval) !== undefined,
+    });
+    this._viewport = viewport;
+    this._liveEdgeBarTime = this._bars.at(-1)?.time;
+    return viewport;
+  }
+
+  private _placementForMarketSwitch(nextInterval: ResolutionString | undefined): MarketSwitchPlacement | null {
+    const placement = this._captureMarketSwitchPlacement();
+    if (nextInterval === undefined) return placement;
+
+    const fromSeconds = secondsResolutionToMs(this._interval) !== undefined;
+    const toSeconds = secondsResolutionToMs(nextInterval) !== undefined;
+    if (!fromSeconds && toSeconds && secondsResolutionToMs(this._barsInterval) === undefined) {
+      this._placementBeforeSeconds = placement;
+    }
+    if (fromSeconds && !toSeconds) {
+      if (this._placementBeforeSeconds) return this._placementBeforeSeconds;
+      const { visibleBarCount, rightOffsetBars } = createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS);
+      return { visibleBarCount, rightEdge: { kind: 'newest', offsetBars: rightOffsetBars } };
+    }
+    return placement;
   }
 
   /**
@@ -1751,7 +1785,11 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (this._syncAutoScaleSetting()) this._markDirty();
       },
       onResetViewport: () => {
-        this._viewportController.handleReset(this._bars, intervalToMs(this._interval));
+        this._viewportController.handleReset(
+          this._bars,
+          intervalToMs(this._interval),
+          secondsResolutionToMs(this._interval) !== undefined,
+        );
         if (this._syncAutoScaleSetting()) this._markDirty();
       },
       isAutoScale: (paneId: string) => this._viewportController.isAutoScale(paneId),
@@ -2945,7 +2983,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Measured on the bars still on screen, before the market changes under them (AGT-416).
     if (options.reason !== 'reset') {
-      this._viewportController.handleMarketSwitch(this._captureMarketSwitchPlacement());
+      this._viewportController.handleMarketSwitch(this._placementForMarketSwitch(options.newInterval));
       // A hand-set indicator range belongs to the market it was set on, like the auto-scale flags.
       this._ui?.clearPaneYOverrides();
       this._syncAutoScaleSetting();
@@ -4786,9 +4824,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       // Bars not loaded yet, or for an interval the layout just switched away from:
       // their load restores from the view scale.
       if (this._barsAreForRequestedMarket()) {
-        this._viewport = this._viewportController.handleBarsLoaded(this._bars, intervalToMs(this._interval));
-        this._liveEdgeBarTime = this._bars.at(-1)?.time;
-        this._ui?.setViewport(this._viewport);
+        const viewport = this._placeLoadedBars();
+        this._ui?.setViewport(viewport);
         this._requestHistoryForViewport();
       }
     } else if (settings.viewport) {

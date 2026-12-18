@@ -15,7 +15,8 @@
 import type { Bar, Viewport, ViewScaleState } from '../types';
 
 import { MAX_HISTORY_BACKFILL_BAR_COUNT } from '../core/historyBackfill';
-import { DEFAULT_VIEW_SCALE_PRICE_PADDING } from './viewScale';
+import { TealchartRenderer } from '../TealchartRenderer';
+import { DEFAULT_VIEW_SCALE_PRICE_PADDING, restoreViewport } from './viewScale';
 
 /** `TealchartRenderer.calculateViewport`'s empty space after the last candle, as a share of the bars' span. */
 export const LIVE_EDGE_RIGHT_PADDING = 0.15;
@@ -56,6 +57,12 @@ export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState
     pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
     pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
   };
+}
+
+/** Sparse seconds bars still occupy a fixed number of time slots at the live edge. */
+export function calculateDefaultViewport(bars: Bar[], secondsIntervalMs?: number): Viewport {
+  if (secondsIntervalMs === undefined || bars.length === 0) return TealchartRenderer.calculateViewport(bars);
+  return restoreViewport(createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS), bars, secondsIntervalMs);
 }
 
 /**

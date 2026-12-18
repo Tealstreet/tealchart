@@ -1187,6 +1187,13 @@ Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`
 -> "timeframe switch placement (AGT-416)".
 
+On web, seconds history can be empty until the live feed emits a candle (TEAL-847).
+The first tick then applies the queued placement at seconds scale and opens at the
+live edge if the carried historical window has no bars. Sparse seconds candles
+and volume always use the requested interval as their slot duration. Leaving a
+seconds interval restores the pre-seconds placement, or opens at the live edge
+with the default bar count when the chart started on seconds.
+
 ## Native first load centres the newest candle (AGT-104, AGT-148)
 
 A first load opens with the newest candle centred (`firstLoadViewport`: the
