@@ -17,13 +17,12 @@ function clampPriceScale(value: number, minScale: number, maxScale: number): num
   return Math.min(maxScale, Math.max(minScale, value));
 }
 
-export function resolvePriceAxisScaleFactor({
-  deltaY,
-  maxScale = DEFAULT_PRICE_SCALE_MAX,
-  minScale = DEFAULT_PRICE_SCALE_MIN,
-  sensitivity = DEFAULT_PRICE_SCALE_SENSITIVITY,
-}: PriceScaleTransform): number {
+export function resolvePriceAxisScaleFactor(transform: PriceScaleTransform): number {
   'worklet';
+  const { deltaY } = transform;
+  const maxScale = transform.maxScale ?? DEFAULT_PRICE_SCALE_MAX;
+  const minScale = transform.minScale ?? DEFAULT_PRICE_SCALE_MIN;
+  const sensitivity = transform.sensitivity ?? DEFAULT_PRICE_SCALE_SENSITIVITY;
   const scale = Math.exp(-deltaY * sensitivity);
   return clampPriceScale(scale, minScale, maxScale);
 }

@@ -6,7 +6,6 @@ import type {
   BrushDrawing,
   HighlighterDrawing,
   PathDrawing,
-  UserDrawingLineStyle,
   UserDrawingPathFamilyKind,
   UserDrawingState,
   TableDrawing,
@@ -17,12 +16,14 @@ import type {
 
 import { resolveDrawingArrowHead } from './arrowGeometry';
 import { resolveUserDrawingGeometry } from './coordinates';
+import { paintUserDrawingFibLevels, resolveUserDrawingFibLevelFont } from './fibLevelPaint';
 import { resolveUserDrawingVisualPriceRangeMetrics } from './priceRange';
 import {
   resolveUserDrawingHandlePoints,
   resolveUserDrawingPressureStrokeSegments,
   resolveUserDrawingRenderEntries,
 } from './renderModel';
+import { applyUserDrawingStrokeStyle, dashForUserDrawingLineStyle } from './strokeStyle';
 import {
   measureUserDrawingTextLines,
   resolveUserDrawingBalloonLayout,
@@ -77,25 +78,6 @@ export function primeUserDrawingImageCacheForTest(src: string, image: CanvasImag
   userDrawingImageCache.set(src, { status: 'loaded', image });
 }
 
-function dashForLineStyle(style: UserDrawingLineStyle): number[] {
-  switch (style) {
-    case 'dashed':
-      return [6, 4];
-    case 'dotted':
-      return [2, 4];
-    case 'solid':
-      return [];
-  }
-}
-
-function applyStrokeStyle(ctx: CanvasContext, drawing: UserDrawing): void {
-  ctx.strokeStyle = drawing.style.lineColor;
-  ctx.lineWidth = Math.max(1, drawing.style.lineWidth);
-  ctx.setLineDash(dashForLineStyle(drawing.style.lineStyle));
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-}
-
 function areUserDrawingLabelsVisible(drawing: UserDrawing): boolean {
   return drawing.style.labelsVisible !== false;
 }
@@ -120,7 +102,7 @@ function renderLineGeometry(
   ctx: CanvasContext,
   geometry: Extract<ResolvedUserDrawingGeometry, { segment: unknown }>,
 ): void {
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(geometry.segment.start.x, geometry.segment.start.y);
   ctx.lineTo(geometry.segment.end.x, geometry.segment.end.y);
@@ -145,7 +127,7 @@ function renderTrendAngleGeometry(
   geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'trendAngle' }>,
 ): void {
   if (geometry.drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, geometry.drawing);
+    applyUserDrawingStrokeStyle(ctx, geometry.drawing);
     ctx.beginPath();
     ctx.moveTo(geometry.angle.segment.start.x, geometry.angle.segment.start.y);
     ctx.lineTo(geometry.angle.segment.end.x, geometry.angle.segment.end.y);
@@ -167,7 +149,7 @@ function renderCrossLineGeometry(
   ctx: CanvasContext,
   geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'crossLine' }>,
 ): void {
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(geometry.crossLine.horizontal.start.x, geometry.crossLine.horizontal.start.y);
   ctx.lineTo(geometry.crossLine.horizontal.end.x, geometry.crossLine.horizontal.end.y);
@@ -183,7 +165,7 @@ function renderPathGeometry(
   const [firstPoint, ...remainingPoints] = geometry.polyline.points;
   if (!firstPoint) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   const pathDrawing = geometry.drawing as PathDrawing | BrushDrawing | HighlighterDrawing;
   const pressureSegments = resolveUserDrawingPressureStrokeSegments(
     pathDrawing.points,
@@ -217,7 +199,7 @@ function renderCurveGeometry(
   ctx: CanvasContext,
   geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'curve' }>,
 ): void {
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(geometry.curve.start.x, geometry.curve.start.y);
   ctx.quadraticCurveTo(geometry.curve.control.x, geometry.curve.control.y, geometry.curve.end.x, geometry.curve.end.y);
@@ -228,7 +210,7 @@ function renderDoubleCurveGeometry(
   ctx: CanvasContext,
   geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'doubleCurve' }>,
 ): void {
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(geometry.doubleCurve.start.x, geometry.doubleCurve.start.y);
   ctx.bezierCurveTo(
@@ -243,7 +225,7 @@ function renderDoubleCurveGeometry(
 }
 
 function renderArcGeometry(ctx: CanvasContext, geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'arc' }>): void {
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   if (geometry.arc.radius <= 0) {
     const [firstPoint, ...remainingPoints] = geometry.arc.points;
@@ -272,7 +254,7 @@ function renderAnchoredVwapGeometry(
   const [firstPoint, ...remainingPoints] = geometry.vwap.points;
   if (!firstPoint) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(firstPoint.x, firstPoint.y);
   for (const point of remainingPoints) {
@@ -297,7 +279,7 @@ function renderFixedRangeVolumeProfileGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(
       volumeProfile.bounds.x,
       volumeProfile.bounds.y,
@@ -313,7 +295,7 @@ function renderFixedRangeVolumeProfileGeometry(
         ctx.stroke();
       }
     }
-    ctx.setLineDash(dashForLineStyle(drawing.style.lineStyle));
+    ctx.setLineDash(dashForUserDrawingLineStyle(drawing.style.lineStyle));
   }
 }
 
@@ -372,7 +354,7 @@ function renderPolygonGeometry(
   }
 
   if (geometry.drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, geometry.drawing);
+    applyUserDrawingStrokeStyle(ctx, geometry.drawing);
     ctx.stroke();
 
     if (
@@ -411,7 +393,7 @@ function renderPitchforkGeometry(
 
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(geometry.pitchfork.median.start.x, geometry.pitchfork.median.start.y);
   ctx.lineTo(geometry.pitchfork.median.end.x, geometry.pitchfork.median.end.y);
@@ -447,7 +429,7 @@ function renderPitchfanGeometry(
 
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const ray of geometry.pitchfan.rays) {
     ctx.moveTo(ray.segment.start.x, ray.segment.start.y);
@@ -463,7 +445,7 @@ function renderFibFanGeometry(
   const { drawing } = geometry;
   if (drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, drawing);
+  applyUserDrawingStrokeStyle(ctx, drawing);
   const rays = geometry.kind === 'fibFan' ? geometry.fibFan.rays : geometry.fibSpeedResistanceFan.rays;
   ctx.beginPath();
   for (const ray of rays) {
@@ -491,7 +473,7 @@ function renderGannFanGeometry(
   const { drawing } = geometry;
   if (drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, drawing);
+  applyUserDrawingStrokeStyle(ctx, drawing);
   ctx.beginPath();
   for (const ray of geometry.gannFan.rays) {
     ctx.moveTo(ray.segment.start.x, ray.segment.start.y);
@@ -525,7 +507,7 @@ function renderGannBoxGeometry(
 
   if (drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, drawing);
+  applyUserDrawingStrokeStyle(ctx, drawing);
   ctx.beginPath();
   for (const level of gannBox.levels) {
     ctx.moveTo(level.horizontal.start.x, level.horizontal.start.y);
@@ -574,7 +556,7 @@ function renderFibChannelGeometry(
 
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const level of geometry.fibChannel.levels) {
     ctx.moveTo(level.segment.start.x, level.segment.start.y);
@@ -607,7 +589,7 @@ function renderFibTimeZoneGeometry(
       : geometry.kind === 'trendBasedFibTime'
         ? geometry.trendBasedFibTime.levels
         : geometry.cyclicLines.levels;
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const level of levels) {
     ctx.moveTo(level.segment.start.x, level.segment.start.y);
@@ -634,7 +616,7 @@ function renderTimeCyclesGeometry(
 ): void {
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const cycle of geometry.timeCycles.cycles) {
     ctx.moveTo(cycle.startBoundary.start.x, cycle.startBoundary.start.y);
@@ -672,7 +654,7 @@ function renderSineLineGeometry(
   const [first, ...rest] = geometry.sineLine.points;
   if (!first) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(first.x, first.y);
   for (const point of rest) {
@@ -713,7 +695,7 @@ function renderForecastGeometry(
 ): void {
   const { forecast, drawing } = geometry;
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.beginPath();
     ctx.moveTo(forecast.segment.start.x, forecast.segment.start.y);
     ctx.lineTo(forecast.segment.end.x, forecast.segment.end.y);
@@ -753,7 +735,7 @@ function renderProjectionGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.beginPath();
     ctx.moveTo(projection.baseSegment.start.x, projection.baseSegment.start.y);
     ctx.lineTo(projection.baseSegment.end.x, projection.baseSegment.end.y);
@@ -798,7 +780,7 @@ function renderSectorGeometry(ctx: CanvasContext, geometry: Extract<ResolvedUser
 
   if (drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, drawing);
+  applyUserDrawingStrokeStyle(ctx, drawing);
   ctx.beginPath();
   ctx.moveTo(sector.boundaries[0].start.x, sector.boundaries[0].start.y);
   ctx.lineTo(sector.boundaries[0].end.x, sector.boundaries[0].end.y);
@@ -834,7 +816,7 @@ function renderPatternGeometry(
   if (!firstPoint) return;
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.beginPath();
     ctx.moveTo(firstPoint.x, firstPoint.y);
     for (const point of remainingPoints) {
@@ -878,7 +860,7 @@ function renderTrianglePatternGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.beginPath();
     for (const boundary of pattern.boundaries) {
       ctx.moveTo(boundary.start.x, boundary.start.y);
@@ -909,7 +891,7 @@ function renderHeadShouldersPatternGeometry(
   if (!firstPoint) return;
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.beginPath();
     ctx.moveTo(firstPoint.x, firstPoint.y);
     for (const point of remainingPoints) {
@@ -946,7 +928,7 @@ function renderRectangleGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   }
 }
@@ -996,7 +978,7 @@ function renderImagePlaceholder(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
     ctx.beginPath();
     ctx.moveTo(rect.x, rect.y);
@@ -1029,7 +1011,7 @@ function renderImageGeometry(
     drawImage(image, rect.x, rect.y, rect.width, rect.height);
 
     if (drawing.style.lineVisible !== false) {
-      applyStrokeStyle(ctx, drawing);
+      applyUserDrawingStrokeStyle(ctx, drawing);
       ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
     }
     return;
@@ -1054,7 +1036,7 @@ function renderCircleGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.stroke();
   }
 }
@@ -1065,7 +1047,7 @@ function renderFibCirclesGeometry(
 ): void {
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const circle of geometry.fibCircles.circles) {
     ctx.moveTo(geometry.fibCircles.center.x + circle.radius, geometry.fibCircles.center.y);
@@ -1092,7 +1074,7 @@ function renderFibSpeedResistanceArcsGeometry(
 ): void {
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const arc of geometry.fibSpeedResistanceArcs.arcs) {
     ctx.arc(
@@ -1124,7 +1106,7 @@ function renderFibArcsGeometry(
 ): void {
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const arc of geometry.fibArcs.arcs) {
     ctx.arc(geometry.fibArcs.center.x, geometry.fibArcs.center.y, arc.radius, arc.startAngle, arc.endAngle);
@@ -1172,7 +1154,7 @@ function renderFibWedgeGeometry(
 
   if (geometry.drawing.style.lineVisible === false) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   for (const boundary of geometry.fibWedge.boundaries) {
     ctx.moveTo(boundary.start.x, boundary.start.y);
@@ -1209,7 +1191,7 @@ function renderFibSpiralGeometry(
   const [firstPoint, ...remainingPoints] = geometry.fibSpiral.points;
   if (!firstPoint) return;
 
-  applyStrokeStyle(ctx, geometry.drawing);
+  applyUserDrawingStrokeStyle(ctx, geometry.drawing);
   ctx.beginPath();
   ctx.moveTo(firstPoint.x, firstPoint.y);
   for (const point of remainingPoints) {
@@ -1250,7 +1232,7 @@ function renderEllipseGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.stroke();
   }
 }
@@ -1322,7 +1304,7 @@ function renderPriceRangeGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   }
 
@@ -1359,7 +1341,7 @@ function renderDateRangeGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   }
 
@@ -1396,7 +1378,7 @@ function renderDatePriceRangeGeometry(
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
   }
 
@@ -1450,7 +1432,7 @@ function renderRiskRewardPositionGeometry(
 
   if (drawing.style.lineVisible !== false) {
     ctx.lineWidth = Math.max(1, drawing.style.lineWidth);
-    ctx.setLineDash(dashForLineStyle(drawing.style.lineStyle));
+    ctx.setLineDash(dashForUserDrawingLineStyle(drawing.style.lineStyle));
     ctx.strokeStyle = RISK_REWARD_PROFIT_STROKE;
     ctx.strokeRect(position.profitRect.x, position.profitRect.y, position.profitRect.width, position.profitRect.height);
     ctx.strokeStyle = RISK_REWARD_RISK_STROKE;
@@ -1482,29 +1464,7 @@ function renderFibLevelGeometry(
     { kind: 'fibRetracement' | 'fibExtension' | 'trendBasedFibExtension' }
   >,
 ): void {
-  const { drawing, fib } = geometry;
-  const fontSize = normalizeUserDrawingFontSize(drawing.style.fontSize ?? 12);
-  const fontFamily = normalizeUserDrawingFontFamily(drawing.style.fontFamily ?? 'sans-serif');
-
-  if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
-    for (const level of fib.levels) {
-      ctx.beginPath();
-      ctx.moveTo(level.segment.start.x, level.segment.start.y);
-      ctx.lineTo(level.segment.end.x, level.segment.end.y);
-      ctx.stroke();
-    }
-  }
-
-  if (!areUserDrawingLabelsVisible(drawing)) return;
-
-  ctx.font = `${fontSize}px ${fontFamily}`;
-  ctx.fillStyle = drawing.style.textColor ?? drawing.style.lineColor;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'bottom';
-  for (const level of fib.levels) {
-    ctx.fillText(`${level.label} ${level.price.toFixed(2)}`, level.segment.start.x + 4, level.y - 2);
-  }
+  paintUserDrawingFibLevels(ctx, geometry.drawing, geometry.fib, resolveUserDrawingFibLevelFont(geometry.drawing));
 }
 
 function renderBarsPatternGeometry(
@@ -1517,7 +1477,7 @@ function renderBarsPatternGeometry(
 
   if (displayMode === 'line') {
     if (geometry.drawing.style.lineVisible === false || geometry.pattern.bars.length === 0) return;
-    applyStrokeStyle(ctx, geometry.drawing);
+    applyUserDrawingStrokeStyle(ctx, geometry.drawing);
     ctx.beginPath();
     geometry.pattern.bars.forEach((bar, index) => {
       if (index === 0) {
@@ -1656,7 +1616,7 @@ function renderTextLabelGeometry(
     });
 
   if (geometry.kind === 'callout' || geometry.kind === 'priceNote') {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.beginPath();
     ctx.moveTo(geometry.tip.x, geometry.tip.y);
     ctx.lineTo(point.x, point.y);
@@ -1682,7 +1642,7 @@ function renderTextLabelGeometry(
   }
 
   if (balloonLayout && drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(layout.box.x, layout.box.y, layout.box.width, layout.box.height);
     ctx.beginPath();
     ctx.moveTo(balloonLayout.tail.left.x, balloonLayout.tail.left.y);
@@ -1690,7 +1650,7 @@ function renderTextLabelGeometry(
     ctx.lineTo(balloonLayout.tail.right.x, balloonLayout.tail.right.y);
     ctx.stroke();
   } else if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     ctx.strokeRect(layout.box.x, layout.box.y, layout.box.width, layout.box.height);
   }
 
@@ -1738,7 +1698,7 @@ function renderTableGeometry(ctx: CanvasContext, geometry: Extract<ResolvedUserD
   }
 
   if (drawing.style.lineVisible !== false) {
-    applyStrokeStyle(ctx, drawing);
+    applyUserDrawingStrokeStyle(ctx, drawing);
     for (const cell of table.cells) {
       ctx.strokeRect(cell.rect.x, cell.rect.y, cell.rect.width, cell.rect.height);
     }
@@ -1779,7 +1739,7 @@ function renderPinGeometry(
   const stem = radius * 1.8;
   const { point, drawing } = geometry;
 
-  applyStrokeStyle(ctx, drawing);
+  applyUserDrawingStrokeStyle(ctx, drawing);
   ctx.fillStyle = drawing.style.fillColor ?? drawing.style.lineColor;
   ctx.beginPath();
   ctx.arc(point.x, point.y - stem, radius, 0, Math.PI * 2);

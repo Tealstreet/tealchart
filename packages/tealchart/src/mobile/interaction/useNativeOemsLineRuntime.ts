@@ -12,6 +12,9 @@ import type { NativeOrderMoveGesture } from './nativeOrderMoveLease';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
+import { useAnimatedReaction } from 'react-native-reanimated';
+import { runOnJS } from 'react-native-worklets';
+
 import { OemsActionManager } from '../../interaction/oemsActionManager';
 import { getTealchartApiLineRenderSnapshot } from '../../TealchartApi';
 import { reuseNativeRenderList } from '../utils/nativeLineSnapshotReuse';
@@ -21,6 +24,9 @@ import {
   clearNativeOrderDragState,
   hasNativeBracketTouchState,
   hasNativeOrderTouchState,
+  NATIVE_BRACKET_DRAG_BUSY,
+  NATIVE_ORDER_DRAG_BUSY,
+  resolveNativeDragBusyMask,
   shouldClearNativeBracketDragForSnapshot,
   shouldClearNativeOrderDragForSnapshot,
   shouldRetireActiveNativeBracketDrag,
@@ -37,6 +43,7 @@ import {
   confirmNativePositionLineSnapshots,
 } from './nativeOemsLineState';
 import { createNativeOrderMoveLease } from './nativeOrderMoveLease';
+import { useNativeCallback } from './useNativeCallback';
 
 /** Long enough that a normal venue round trip never hits it, short enough that a
  *  stranded preview is not left on the chart. */
@@ -295,6 +302,9 @@ export function useNativeOemsLineRuntime({
   } | null>(null);
   const orderHandoffSeqRef = useRef(0);
   const bracketHandoffSeqRef = useRef(0);
+  // `resolveNativeDragBusyMask` as the UI thread last reported it. Idle drags with no
+  // hand-off are skipped by the snapshot sync without reading their shared values.
+  const dragBusyMaskRef = useRef(0);
   const rawLineSnapshot = getTealchartApiLineRenderSnapshot(chartApi);
 
   useEffect(() => {
@@ -611,6 +621,7 @@ export function useNativeOemsLineRuntime({
   );
 
   const syncNativeOrderDragStateForSnapshot = useCallback(() => {
+    if ((dragBusyMaskRef.current & NATIVE_ORDER_DRAG_BUSY) === 0 && !orderHandoffRef.current) return;
     const release = shouldReleaseNativeOrderDragForSnapshot({
       dragActive: orderDragState.active.value,
       handoff: orderHandoffRef.current,
@@ -644,6 +655,7 @@ export function useNativeOemsLineRuntime({
    * may retire a drag the finger is still in.
    */
   onOemsActionSettledRef.current = (settlement) => {
+    if (!orderHandoffRef.current) return;
     const release = shouldReleaseNativeOrderDragOnSettle({
       dragActive: orderDragState.active.value,
       handoff: orderHandoffRef.current,
@@ -658,6 +670,7 @@ export function useNativeOemsLineRuntime({
   };
 
   const syncNativeBracketDragStateForSnapshot = useCallback(() => {
+    if ((dragBusyMaskRef.current & NATIVE_BRACKET_DRAG_BUSY) === 0 && !bracketHandoffRef.current) return;
     // Nothing retires a live gesture - see `shouldClearNativeOrderDragForSnapshot` -
     // except one whose own line has gone, see `shouldRetireActiveNativeBracketDrag`.
     if (bracketDragInteractionState.active.value) {
@@ -720,6 +733,21 @@ export function useNativeOemsLineRuntime({
     syncNativeOrderDragStateForSnapshot();
     syncNativeBracketDragStateForSnapshot();
   }, [syncNativeBracketDragStateForSnapshot, syncNativeOrderDragStateForSnapshot]);
+  const syncNativeOemsDragStateForSnapshotRef = useRef(syncNativeOemsDragStateForSnapshot);
+  syncNativeOemsDragStateForSnapshotRef.current = syncNativeOemsDragStateForSnapshot;
+  const onNativeDragBusyChange = useNativeCallback((busy: number) => {
+    const becameBusy = (busy & ~dragBusyMaskRef.current) !== 0;
+    dragBusyMaskRef.current = busy;
+    // A snapshot that landed before this news was skipped as idle; decide it now.
+    if (becameBusy) syncNativeOemsDragStateForSnapshotRef.current();
+  });
+  useAnimatedReaction(
+    () => resolveNativeDragBusyMask(orderDragState, bracketDragInteractionState),
+    (busy, previous) => {
+      if (busy !== previous) runOnJS(onNativeDragBusyChange)(busy);
+    },
+    [bracketDragInteractionState, onNativeDragBusyChange, orderDragState],
+  );
 
   return {
     beginBracketMove,

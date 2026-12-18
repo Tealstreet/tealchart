@@ -92,9 +92,9 @@ function assertPaint(channel: 'web' | 'native') {
       font: slot.font,
       align: 'center',
       baseline: 'middle',
-      color: '#FFFFFF',
       alpha: 1,
     });
+    expect(texts[0].color.toLowerCase()).toBe('#ffffff');
     expect(texts[0].x).toBeCloseTo(
       entry.regions.registration.anchorXPx + slot.delta * entry.regions.registration.pixelsPerOwnBar,
       6,

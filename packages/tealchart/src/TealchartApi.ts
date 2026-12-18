@@ -3,6 +3,8 @@
  * Provides access to chart-specific functionality like subscriptions, trading lines, etc.
  */
 import type {
+  AnalysisContextReader,
+  AnalysisContextReadOptions,
   AnalysisContextReadResult,
   AnalysisSnapshotRequest,
   AnalysisSnapshotResult,
@@ -446,7 +448,7 @@ export interface CreateMultipointShapeOptions<TOverrides extends object> {
 export type EntityId = string & { __entityId?: never };
 
 export class TealchartApi {
-  private _analysisContextReader?: () => AnalysisContextReadResult;
+  private _analysisContextReader?: AnalysisContextReader;
   private _analysisContextRevision = 0;
   private _analysisOwnerRevision?: number;
   private _analysisDisposed = false;
@@ -472,7 +474,8 @@ export class TealchartApi {
   private _positionLines: Map<string, InternalPositionLineAdapter> = new Map();
   private _executionLines: Map<string, InternalExecutionLineAdapter> = new Map();
   private _lineIdCounter = 0;
-  private _onLinesChanged?: () => void;
+  // Called with true when a line was added or dropped, which no label-only update can carry.
+  private _onLinesChanged?: (membershipChanged?: boolean) => void;
   private _lineChangeFrame: ReturnType<typeof requestAnimationFrame> | null = null;
   private _lineRemovalTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly _pendingLineRemovals = new Map<string, () => void>();
@@ -746,33 +749,33 @@ export class TealchartApi {
   }
 
   getAnalysisSnapshot(request: AnalysisSnapshotRequest = {}): AnalysisSnapshotResult {
-    const result = this._readAnalysisContext();
+    const result = this._readAnalysisContext({ includeVisibleRange: request.range === undefined });
     return result.status === 'unavailable' ? result : getLoadedAnalysisSnapshot(result.context, request);
   }
 
   /** @internal Reads owner readiness and identity without traversing loaded bars. */
   getAnalysisContextIdentity(): string | null {
-    const result = this._readAnalysisContext();
+    const result = this._readAnalysisContext({ includeVisibleRange: false });
     return result.status === 'ready'
       ? `${result.context.symbol}\n${result.context.interval}\n${result.context.contextRevision}`
       : null;
   }
 
   findSimilarPatterns(request: SimilarPatternsRequest): SimilarPatternsResult {
-    const result = this._readAnalysisContext();
+    const result = this._readAnalysisContext({ includeVisibleRange: false });
     return result.status === 'unavailable' ? result : findLoadedSimilarPatterns(result.context, request);
   }
 
   /** @internal Owners supply loaded data; this reader must never request history. */
-  setAnalysisContextReader(reader: (() => AnalysisContextReadResult) | undefined): void {
+  setAnalysisContextReader(reader: AnalysisContextReader | undefined): void {
     if (this._analysisContextReader !== reader) this._analysisContextRevision++;
     this._analysisContextReader = reader;
     this._analysisOwnerRevision = undefined;
   }
 
-  private _readAnalysisContext(): AnalysisContextReadResult {
+  private _readAnalysisContext(options: AnalysisContextReadOptions): AnalysisContextReadResult {
     if (this._analysisDisposed) return { status: 'unavailable', reason: 'disposed' };
-    const result = this._analysisContextReader?.() ?? { status: 'unavailable', reason: 'unsupported' };
+    const result = this._analysisContextReader?.(options) ?? { status: 'unavailable', reason: 'unsupported' };
     if (result.status === 'unavailable') return result;
     if (result.context.contextRevision !== this._analysisOwnerRevision) {
       this._analysisOwnerRevision = result.context.contextRevision;
@@ -844,7 +847,7 @@ export class TealchartApi {
     this._flushPendingLineRemovals();
     const adapter = this._createOrderLineAdapter(id, options);
     this._orderLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     // Return a sync promise - .then() executes immediately to match TradingView behavior
     return createSyncPromise(adapter);
   }
@@ -861,7 +864,7 @@ export class TealchartApi {
     const id = `position_${++this._lineIdCounter}`;
     const adapter = this._createPositionLineAdapter(id, options);
     this._positionLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     // Return a sync promise - .then() executes immediately to match TradingView behavior
     return createSyncPromise(adapter);
   }
@@ -874,7 +877,7 @@ export class TealchartApi {
     const id = `execution_${++this._lineIdCounter}`;
     const adapter = this._createExecutionLineAdapter(id);
     this._executionLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     return createSyncPromise(adapter);
   }
 
@@ -925,7 +928,7 @@ export class TealchartApi {
       .setArrowSpacing(0);
 
     this._executionLines.set(id, adapter);
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
     return createSyncPromise(id as EntityId);
   }
 
@@ -936,7 +939,7 @@ export class TealchartApi {
   removeEntity(entityId: EntityId): void {
     const id = String(entityId);
     if (this._executionLines.delete(id)) {
-      this._onLinesChanged?.();
+      this._onLinesChanged?.(true);
     }
   }
 
@@ -1012,7 +1015,10 @@ export class TealchartApi {
     const onOrderPriceChanged = () => this._onOrderPriceChanged;
     // Account risk refreshes reapply all setters; unchanged visuals need no frame.
     // Same-price callbacks still acknowledge external snapshots below.
+    // Every render-data write goes through here, so it also retires the cached snapshot.
+    let renderData: OrderLineRenderData | null = null;
     const notifyChange = () => {
+      renderData = null;
       this._notifyLinesChanged();
     };
     const deferRemoval = (key: string, drop: () => void, replacementArrived?: () => boolean) => {
@@ -1332,6 +1338,13 @@ export class TealchartApi {
         notifyChange();
         return this;
       },
+      setEdgeMarkerText(text: string | null) {
+        const next = text || undefined;
+        if (Object.is(data.edgeMarkerText, next)) return this;
+        data.edgeMarkerText = next;
+        notifyChange();
+        return this;
+      },
       setQuantityShort(quantity: string) {
         if (Object.is(data.quantityShort, quantity)) return this;
         data.quantityShort = quantity;
@@ -1449,9 +1462,12 @@ export class TealchartApi {
         return createdSeq;
       },
 
+      // One frozen object per change, not per read: the snapshot is read for every line on
+      // every line change, and an unchanged line keeps its identity downstream (TEAL-453).
       _getRenderData(): OrderLineRenderData {
+        if (renderData) return renderData;
         // editable should only be true if there's an onMove callback to handle the drag
-        return {
+        renderData = Object.freeze({
           ...data,
           editable: data.editable && !!_onMoveCallback,
           callbacks: {
@@ -1467,7 +1483,8 @@ export class TealchartApi {
             onCancel: _onCancelCallback ?? undefined,
             onContextMenuItemClick: _onContextMenuItemClick ?? undefined,
           },
-        };
+        });
+        return renderData;
       },
 
       // @internal: Get callbacks for interaction handling
@@ -1562,7 +1579,10 @@ export class TealchartApi {
     // Stable references for snapshot callbacks.
     const positionLines = this._positionLines;
     // Debounce notifyChange to batch multiple setter calls (e.g., during initial line setup)
+    // Every render-data write goes through here, so it also retires the cached snapshot.
+    let renderData: PositionLineRenderData | null = null;
     const notifyChange = () => {
+      renderData = null;
       this._notifyLinesChanged();
     };
 
@@ -1839,6 +1859,13 @@ export class TealchartApi {
         notifyChange();
         return this;
       },
+      setStopLossText(text: string | null) {
+        const next = text || undefined;
+        if (Object.is(data.stopLossText, next)) return this;
+        data.stopLossText = next;
+        notifyChange();
+        return this;
+      },
       setProfitState(state: ProfitState) {
         data.profitState = state;
         notifyChange();
@@ -1938,8 +1965,10 @@ export class TealchartApi {
       },
 
       // @internal: Get render data for canvas drawing
+      // Cached until the next change, as for order lines.
       _getRenderData(): PositionLineRenderData {
-        return {
+        if (renderData) return renderData;
+        renderData = Object.freeze({
           ...data,
           callbacks: {
             onTPClick: _onTPClick ?? undefined,
@@ -1952,7 +1981,8 @@ export class TealchartApi {
             onReverse: _onReverseCallback ?? undefined,
             onContextMenuItemClick: _onContextMenuItemClick ?? undefined,
           },
-        };
+        });
+        return renderData;
       },
 
       // @internal: Get callbacks for interaction handling
@@ -2332,7 +2362,7 @@ export class TealchartApi {
    */
   clearAllOrderLines(): void {
     this._orderLines.clear();
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
   }
 
   /**
@@ -2341,7 +2371,7 @@ export class TealchartApi {
    */
   clearAllPositionLines(): void {
     this._positionLines.clear();
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
   }
 
   /**
@@ -2349,7 +2379,7 @@ export class TealchartApi {
    */
   clearAllExecutionLines(): void {
     this._executionLines.clear();
-    this._onLinesChanged?.();
+    this._onLinesChanged?.(true);
   }
 
   /**
@@ -2432,13 +2462,12 @@ export class TealchartApi {
   }
 
   private _getOrderLinesRenderData(): OrderLineRenderData[] {
-    const allLines = Array.from(this._orderLines.values()).map((adapter) => adapter._getRenderData());
-
     // Deduplicate by orderId - keep last occurrence (Map overwrites earlier entries)
     const seenOrderIds = new Map<string, OrderLineRenderData>();
     const result: OrderLineRenderData[] = [];
 
-    for (const line of allLines) {
+    for (const adapter of this._orderLines.values()) {
+      const line = adapter._getRenderData();
       if (line.orderId) {
         // Has external orderId - dedupe by it
         seenOrderIds.set(line.orderId, line);
@@ -2449,18 +2478,17 @@ export class TealchartApi {
     }
 
     // Add deduplicated lines (last occurrence of each orderId)
-    result.push(...seenOrderIds.values());
+    for (const line of seenOrderIds.values()) result.push(line);
     return result;
   }
 
   private _getPositionLinesRenderData(): PositionLineRenderData[] {
-    const allLines = Array.from(this._positionLines.values()).map((adapter) => adapter._getRenderData());
-
     // Deduplicate by positionId - keep last occurrence (Map overwrites earlier entries)
     const seenPositionIds = new Map<string, PositionLineRenderData>();
     const result: PositionLineRenderData[] = [];
 
-    for (const line of allLines) {
+    for (const adapter of this._positionLines.values()) {
+      const line = adapter._getRenderData();
       if (line.positionId) {
         // Has external positionId - dedupe by it
         seenPositionIds.set(line.positionId, line);
@@ -2471,7 +2499,7 @@ export class TealchartApi {
     }
 
     // Add deduplicated lines (last occurrence of each positionId)
-    result.push(...seenPositionIds.values());
+    for (const line of seenPositionIds.values()) result.push(line);
     return result;
   }
 
@@ -2592,7 +2620,7 @@ export class TealchartApi {
   /**
    * @internal Set callback for when lines are changed (triggers re-render)
    */
-  setOnLinesChanged(callback: () => void): void {
+  setOnLinesChanged(callback: (membershipChanged?: boolean) => void): void {
     this._onLinesChanged = callback;
   }
 

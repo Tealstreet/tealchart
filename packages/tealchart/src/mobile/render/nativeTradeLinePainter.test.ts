@@ -1,6 +1,7 @@
 import type { SkCanvas } from '@shopify/react-native-skia';
 import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
+import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineGeometry } from '../utils/tradeLineLayout';
 import type { NativeTradeLinePaintConfig } from './nativeTradeLinePainter';
 
@@ -9,7 +10,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { resolveHeldNativePriceAxisTagCenters } from '../interaction/nativeTradeLineHitTest';
-import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
+import {
+  getNativePriceAxisSingleLineTextBaselineOffset,
+  indexNativeResolvedPriceAxisTags,
+} from '../utils/priceAxisTagLayout';
 import { createNativePriceAxisTagSources, getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 
@@ -295,13 +299,18 @@ function sceneOf(
 
 function live(
   line: ReturnType<typeof sceneOf>['lines'][number],
-  overrides: Partial<Parameters<typeof resolveLiveNativeTradeLinePlacement>[1]> = {},
+  {
+    axisTags = [],
+    ...overrides
+  }: Partial<Parameters<typeof resolveLiveNativeTradeLinePlacement>[1]> & {
+    axisTags?: readonly NativeResolvedPriceAxisTag[];
+  } = {},
 ) {
   return resolveLiveNativeTradeLinePlacement(line, {
     config,
     dragObjectId: '',
     dragPrice: 0,
-    resolvedPriceAxisTags: [],
+    axisTagsById: indexNativeResolvedPriceAxisTags(axisTags),
     sharedViewport,
     ...overrides,
   });
@@ -433,7 +442,7 @@ describe('where a live trade line draws', () => {
     const stacked = [
       { id: getNativeTradeLineTagId('position', 'position-btc'), originalY: 105, centerY: 140, height: 18 },
     ];
-    const placement = live(position, { resolvedPriceAxisTags: stacked });
+    const placement = live(position, { axisTags: stacked });
 
     expect(placement.lineY).toBeCloseTo(projectedY(63777));
     expect(placement.labelY).toBeCloseTo(projectedY(63777) - LABEL_HEIGHT / 2, 5);
@@ -444,7 +453,7 @@ describe('where a live trade line draws', () => {
   it('keeps the label on its price when only the axis tag stacks', () => {
     const tagId = getNativeTradeLineTagId('position', 'position-btc');
     const placement = live(position, {
-      resolvedPriceAxisTags: [{ id: tagId, originalY: projectedY(63777), centerY: projectedY(63777) + 26, height: 18 }],
+      axisTags: [{ id: tagId, originalY: projectedY(63777), centerY: projectedY(63777) + 26, height: 18 }],
     });
 
     expect(placement.labelY).toBeCloseTo(projectedY(63777) - LABEL_HEIGHT / 2, 5);
@@ -499,7 +508,7 @@ describe('the floating drag tag', () => {
     });
 
     expect(tag.width).toBe(140);
-    expect(tag.x + tag.width).toBe(order.priceLabelX + order.priceLabelWidth);
+    expect(tag.x + tag.width).toBe(order.body.priceLabelX + order.body.priceLabelWidth);
   });
 
   it('is absent when nothing is being dragged', () => {
@@ -519,14 +528,15 @@ describe('where a held trade line draws', () => {
     const placement = resolveHeldNativeTradeLinePlacement(position, {
       config,
       dragObjectId: '',
-      heldTradeLabelLayout,
+      heldPriceScale: heldTradeLabelLayout.staticPriceScale,
+      axisTagsById: indexNativeResolvedPriceAxisTags(heldTradeLabelLayout.axisTags),
       sharedViewport,
     });
 
     expect(placement.lineY).toBeCloseTo(heldY, 5);
     expect(placement.labelY).toBeCloseTo(heldY - LABEL_HEIGHT / 2, 5);
     expect(placement.tagY).toBe(200 - TAG_HEIGHT / 2);
-    expect(placement.rightLineEndX).toBe(position.rightLineEndX);
+    expect(placement.rightLineEndX).toBe(position.body.rightLineEndX);
   });
 });
 
@@ -558,12 +568,13 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     };
     for (const line of scene.lines) {
       const collapsed = line.objectId !== 'kept';
-      expect(live(line, { resolvedPriceAxisTags: axisTags })).toMatchObject({ visible: true, tagVisible: !collapsed });
+      expect(live(line, { axisTags })).toMatchObject({ visible: true, tagVisible: !collapsed });
       expect(
         resolveHeldNativeTradeLinePlacement(line, {
           config,
           dragObjectId: '',
-          heldTradeLabelLayout: held,
+          heldPriceScale: held.staticPriceScale,
+          axisTagsById: indexNativeResolvedPriceAxisTags(held.axisTags),
           sharedViewport,
         }).tagVisible,
       ).toBe(!collapsed);
@@ -575,13 +586,13 @@ describe('trade tags collapsed into a "+N" axis tag', () => {
     expect(overflows).toHaveLength(1);
     expect(overflows[0]).toMatchObject({ y: 379.5 - TAG_HEIGHT / 2, tag: { text: '+2' } });
     expect(overflows[0].colors).toEqual({
-      backgroundColor: scene.lines[1].tagBackgroundColor,
-      borderColor: scene.lines[1].tagBorderColor,
-      textColor: scene.lines[1].tagTextColor,
+      backgroundColor: scene.lines[1].body.tagBackgroundColor,
+      borderColor: scene.lines[1].body.tagBorderColor,
+      textColor: scene.lines[1].body.tagTextColor,
     });
 
     const assets = recordNativeTradeLineAssets(scene, fonts as never, config, false);
-    const placements = scene.lines.map((line) => live(line, { resolvedPriceAxisTags: axisTags }));
+    const placements = scene.lines.map((line) => live(line, { axisTags }));
     const { canvas, ops } = createRecordingCanvas();
     paintNativeTradeLines(canvas as unknown as SkCanvas, assets, placements, null, fonts as never, config, overflows);
     const drawn = texts(ops);
@@ -630,5 +641,107 @@ describe('liquidation-only overflow (TEAL-297)', () => {
       expect(box.x).toBeGreaterThanOrEqual(frame.priceAxisLeft);
       expect(box.x + box.width).toBeLessThanOrEqual(frame.priceAxisRight);
     }
+  });
+});
+
+describe('off-range edge markers (TEAL-632)', () => {
+  const STOP = { segments: [], buttons: [], edgeMarker: { text: 'Auto SL 93,414.0', width: 120 } };
+  const stopLine = { bodyBackgroundColor: '#20242a', bodyTextColor: '#12c48b', lineColor: '#12c48b' };
+  const markerTexts = (ops: DrawOp[]) => ops.filter((op) => op.op === 'text' && op.text.startsWith('Auto SL'));
+
+  it('pins a stop above the visible range to the top edge, right-aligned to the price axis', () => {
+    const ops = paintFrame(sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]));
+
+    const [text] = markerTexts(ops);
+    expect(text).toMatchObject({ text: 'Auto SL 93,414.0', y: frame.mainPane.top + 4 + 18 / 2 + 4 });
+    const box = ops.find((op) => op.op === 'rrect' && op.paint.style === 0)!;
+    expect(box).toMatchObject({ x: frame.priceAxisLeft - 4 - 120, y: frame.mainPane.top + 4, width: 120, height: 18 });
+    expect(box.paint.color).toBe('#20242a');
+    // The line, its label and its axis tag are still off the plot.
+    expect(ops.some((op) => op.op === 'line')).toBe(false);
+  });
+
+  it('pins a stop below the visible range to the bottom edge', () => {
+    const ops = paintFrame(sceneOf([{ type: 'order', id: 'sl', price: 40000, line: stopLine, geometry: STOP }]));
+
+    const box = ops.find((op) => op.op === 'rrect' && op.paint.style === 0)!;
+    expect(box.y).toBe(frame.mainPane.bottom - 4 - 18);
+  });
+
+  it('draws no marker while the stop is on the plot, and draws its line instead', () => {
+    const ops = paintFrame(sceneOf([{ type: 'order', id: 'sl', price: 63500, line: stopLine, geometry: STOP }]));
+
+    expect(markerTexts(ops)).toEqual([]);
+    expect(ops.some((op) => op.op === 'line' && op.y1 === projectedY(63500))).toBe(true);
+  });
+
+  it('draws no marker for an off-range line that asked for none', () => {
+    expect(
+      paintFrame(sceneOf([{ type: 'order', id: 'o', price: 93414, geometry: { segments: [], buttons: [] } }])),
+    ).toEqual([]);
+  });
+
+  it('stacks markers at one edge nearest-price first', () => {
+    const ops = paintFrame(
+      sceneOf([
+        {
+          type: 'order',
+          id: 'far',
+          price: 99000,
+          line: stopLine,
+          geometry: { ...STOP, edgeMarker: { text: 'Auto SL far', width: 90 } },
+        },
+        {
+          type: 'order',
+          id: 'near',
+          price: 70000,
+          line: stopLine,
+          geometry: { ...STOP, edgeMarker: { text: 'Auto SL near', width: 90 } },
+        },
+      ]),
+    );
+
+    const texts = markerTexts(ops);
+    expect(texts.map((op) => op.op === 'text' && op.text)).toEqual(['Auto SL near', 'Auto SL far']);
+    expect(texts[1].op === 'text' && texts[0].op === 'text' && texts[1].y - texts[0].y).toBe(18 + 2);
+  });
+
+  it('draws markers beneath in-range labels, so a marker never covers their buttons', () => {
+    const ops = paintFrame(
+      sceneOf([
+        { type: 'position', id: 'p', price: 63990 },
+        { type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP },
+      ]),
+    );
+    const marker = ops.findIndex((op) => op.op === 'text' && op.text === 'Auto SL 93,414.0');
+    const label = ops.findIndex((op) => op.op === 'text' && op.text === 'Long');
+
+    expect(marker).toBeGreaterThanOrEqual(0);
+    expect(label).toBeGreaterThan(marker);
+  });
+
+  it('places no marker for a line being dragged, or on a collapsed main pane', () => {
+    const [line] = sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]).lines;
+
+    expect(live(line).edge).toBe('above');
+    expect(live(line, { dragObjectId: 'sl', dragPrice: 93414 }).edge).toBeNull();
+    const collapsed = createNativeChartFrameFromPanes({
+      dimensions: { width: 390, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
+      panes: [{ id: 'main', type: 'main', top: 24, height: 0, yMin: 63000, yMax: 64000 }],
+    });
+    expect(live(line, { config: { ...config, frame: collapsed } }).edge).toBeNull();
+  });
+
+  it('places the marker on a held canvas from the held scale', () => {
+    const [line] = sceneOf([{ type: 'order', id: 'sl', price: 93414, line: stopLine, geometry: STOP }]).lines;
+    const placement = resolveHeldNativeTradeLinePlacement(line, {
+      config,
+      dragObjectId: '',
+      heldPriceScale: { top: frame.mainPane.top, height: frame.mainPane.height, priceMin: 63000, priceMax: 64000 },
+      axisTagsById: new Map(),
+      sharedViewport,
+    });
+
+    expect(placement).toMatchObject({ visible: false, edge: 'above' });
   });
 });

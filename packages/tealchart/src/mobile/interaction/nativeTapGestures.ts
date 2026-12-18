@@ -1,6 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { BarSlotGrid } from '../../interaction/crosshairSnap';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
+import type { NativeLiveTailSharedValue } from '../render/nativeLiveTail';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 import type {
@@ -10,6 +11,7 @@ import type {
   NativeTradeLineObjectType,
   NativeTradeLineRow,
 } from '../utils/tradeLineLayout';
+import type { NativeCandleHitBars } from './nativeCandleHitTest';
 import type { NativeCanvasTapCallbacks } from './nativeCanvasTapCallbacks';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
@@ -22,11 +24,10 @@ import { runOnJS } from 'react-native-worklets';
 import { snapPriceToTick } from '../../interaction/crosshairSnap';
 import { getNativePaneAtY } from '../render/nativeChartFrame';
 import { isNativeLeftToolRailToggleTap } from '../utils/leftToolRailLayout';
-import { resolveNativeCanvasTap } from './nativeCanvasTapResolver';
+import { resolveNativeCanvasTap, resolveNativeLabelTapAction, type NativeLabelTapAction } from './nativeCanvasTapResolver';
 import { hideNativeCrosshair } from './nativeCrosshair';
 import {
   isNativeCrosshairContextMenuButtonTap,
-  isNativeCrosshairOverMainPane,
   nativeCrosshairYToPrice,
   resolveNativeCrosshairContextMenuButtonLayout,
   resolveNativeCrosshairPriceLabelText,
@@ -43,15 +44,19 @@ import {
 import { findNativeOrderLineContextMenuRow } from './nativeOrderLineContextMenuGesture';
 import {
   isNativeResetViewButtonTap,
-  isNativeResetViewTapWithinTolerance,
+  isNativeResetViewRevealTap,
   NATIVE_RESET_VIEW_HIT_SIZE,
   resolveNativeResetViewButtonLayout,
 } from './nativeResetViewButton';
-import { isNativeTradeLabelLayoutSettling } from './nativeTradeLineHitTest';
+import { findNativeBracketDragZone, isNativeTradeLabelLayoutSettling } from './nativeTradeLineHitTest';
 import { canBeginNativePriceScaleGesture, getNativePriceScaleHitGeometry } from './nativeViewportGestureState';
 
 export interface NativeCanvasTapGestureInput {
   callbacks: NativeCanvasTapCallbacks;
+  tradeLinesInFront?: boolean;
+  onTradeLayerTap?: (inFront: boolean) => void;
+  candleHitBars?: SharedValue<NativeCandleHitBars>;
+  liveTail?: NativeLiveTailSharedValue;
   chartInteractionEnabled: boolean;
   commitTradeLineAction: (
     objectType: NativeTradeLineObjectType,
@@ -69,10 +74,14 @@ export interface NativeCanvasTapGestureInput {
   barSlotGrid: BarSlotGrid;
   /** A plain chart click over the price pane - the native `mouse_down`/`mouse_up`. */
   onCanvasClick: (time: number, price: number) => void;
+  /** A canvas tap in the reset button's reveal strip, which shows the button. */
+  onResetViewReveal: () => void;
   onContextMenuTap: (time: number, price: number, anchorX: number, anchorY: number) => void;
   onDrawingPlacementTap: (x: number, y: number) => void;
-  /** Calls `claim` when it takes the tap; otherwise the crosshair gets it. */
-  onDrawingSelectionTap: (x: number, y: number, claim: () => void) => void;
+  /** Whether a select-tool tap here belongs to the drawings layer (`userDrawingsClaimTapAtPoint`). */
+  drawingsClaimTapAt: (x: number, y: number) => boolean;
+  /** Selects the drawing under the point, or dismisses the selection. */
+  onDrawingSelectionTap: (x: number, y: number) => void;
   onSelectTradeLine: (objectType: NativeTradeLineObjectType, objectId: string) => void;
   onClearTradeLineSelection: () => void;
   /** A tap on a "+N" axis tag: the tag ids it collapses, and where to anchor their picker. */
@@ -85,8 +94,12 @@ export interface NativeCanvasTapGestureInput {
   tradeLineRows: SharedValue<NativeTradeLineRow[]>;
   tradeLabelLayout?: SharedValue<NativeTradeLabelLayout>;
   drawnTradeLabelLayoutRevision?: SharedValue<number>;
-  /** The trade-line control under the finger when this tap went down, '' when none. */
+  /** The trade-line control at touch-down, 'resetView' for the visible reset button, '' otherwise. */
   tradeLineTapTarget: SharedValue<string>;
+  /** The TP/SL line band (`objectType|objectId|tp`) under the finger when this tap went down, '' when none. */
+  tradeLineTapBand: SharedValue<string>;
+  /** The preview sequence already present at this tap's touch-down. */
+  tradeLineTapBandStartSequence: SharedValue<number>;
   bracketDragState: NativeBracketDragInteractionState;
 }
 
@@ -99,21 +112,21 @@ export interface NativeCanvasTapGestureInput {
  * rather than a competitor that has to be told to stand down.
  */
 export function createNativeCanvasTapGesture({
-  callbacks: { toggleCrosshairAt, offerToDrawings },
+  callbacks: { onPlotTap },
   chartInteractionEnabled,
+  tradeLinesInFront,
+  onTradeLayerTap,
+  candleHitBars,
+  liveTail,
   commitTradeLineAction,
   controlZones,
   resetViewVisible,
   crosshair,
-  drawingPlacementEnabled,
-  drawingSelectionEnabled,
   frame,
   hasContextMenu,
   barSlotGrid,
-  onCanvasClick,
   onContextMenuTap,
   onSelectTradeLine,
-  onClearTradeLineSelection,
   onTradeAxisTagOverflowTap,
   orderDragZones,
   pricePrecision,
@@ -124,89 +137,105 @@ export function createNativeCanvasTapGesture({
   tradeLabelLayout,
   drawnTradeLabelLayoutRevision,
   tradeLineTapTarget,
+  tradeLineTapBand,
+  tradeLineTapBandStartSequence,
   bracketDragState,
 }: NativeCanvasTapGestureInput) {
   if (!frame) return Gesture.Tap().enabled(false);
 
-  // Fires whether the tap shows or hides the crosshair: web emits on every click.
-  const clickAt = (x: number, y: number) => {
+  // At touch-down a bracket claim is this same touch's (a TP/SL chip's drag claims in onBegin,
+  // maybe first), so the target ignores it. At lift a TP/SL drag that moved past its commit
+  // distance owns the touch: neither the button under it nor the canvas hears the lift.
+  // A tap that went down on an editable TP/SL line band shares that touch with the band's drag
+  // (TEAL-667), and either gesture may hear the lift first: the pan's commit clears `active`
+  // in its own onEnd, and Android ends the active pan first. So the band's drag state for this
+  // touch decides: past its commit distance, or committed and previewing, the lift is the drag's.
+  const isTapBandDragged = () => {
     'worklet';
-    if (!isNativeCrosshairOverMainPane(frame, y)) return;
-    const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, barSlotGrid);
-    const price = snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision);
-    runOnJS(onCanvasClick)(time, price);
+    const band = tradeLineTapBand.value;
+    const state = bracketDragState;
+    if (band === '' || `${state.activeObjectType.value}|${state.activeObjectId.value}|${state.activeBracketType.value}` !== band) {
+      return false;
+    }
+    // A preview left by an earlier touch's drag is not this touch's: a still tap on it is a tap.
+    return !state.activeTouchSequence || state.activeTouchSequence.value !== tradeLineTapBandStartSequence.value;
   };
-
-  // At touch-down a bracket claim is this same touch's (the TP/SL drag claims in onBegin, maybe
-  // first), so the target ignores it. At lift a TP/SL drag that moved past its commit distance
-  // owns the touch, and the button under it does not also press.
-  const resolveAt = (x: number, y: number, atTouchDown = false) => {
+  const bandDragOwnsLift = () => {
+    'worklet';
+    return isTapBandDragged() && (!bracketDragState.active.value || hasNativeBracketDragPassedCommit(bracketDragState));
+  };
+  const contextAt = (atTouchDown: boolean) => {
     'worklet';
     const snappedCrosshairY = resolveNativeCrosshairSnappedY(frame, sharedViewport, crosshair.y.value, pricePrecision);
-    return resolveNativeCanvasTap(
-      { x, y },
-      {
-        bracketDragActive: atTouchDown ? false : hasNativeBracketDragPassedCommit(bracketDragState),
-        chartInteractionEnabled,
-        controlZones,
-        resetViewVisible,
-        crosshairVisible: crosshair.visible.value,
-        crosshairY: snappedCrosshairY,
-        drawingTapEnabled: drawingPlacementEnabled || drawingSelectionEnabled,
-        frame,
-        hasContextMenu,
-        orderDragZones: orderDragZones.value,
-        pricePrecision,
-        sharedViewport,
-        tradeLabelHeight,
-        tradeLineActionZones: tradeLineActionZones.value,
-        tradeLineRows: tradeLineRows.value,
-        tradeLabelLayout: tradeLabelLayout?.value,
-        tradeLabelLayoutSettling: isNativeTradeLabelLayoutSettling(
-          tradeLabelLayout?.value,
-          drawnTradeLabelLayoutRevision,
-        ),
-      },
-    );
+    return {
+      bracketDragActive: atTouchDown ? false : hasNativeBracketDragPassedCommit(bracketDragState) || bandDragOwnsLift(),
+      chartInteractionEnabled,
+      tradeLinesInFront,
+      candles: candleHitBars ? { ...candleHitBars.value, liveTail: liveTail?.value ?? null } : undefined,
+      controlZones,
+      resetViewVisible,
+      crosshairVisible: crosshair.visible.value,
+      crosshairY: snappedCrosshairY,
+      frame,
+      hasContextMenu,
+      orderDragZones: orderDragZones.value,
+      pricePrecision,
+      sharedViewport,
+      tradeLabelHeight,
+      tradeLineActionZones: tradeLineActionZones.value,
+      tradeLineRows: tradeLineRows.value,
+      tradeLabelLayout: tradeLabelLayout?.value,
+      tradeLabelLayoutSettling: isNativeTradeLabelLayoutSettling(
+        tradeLabelLayout?.value,
+        drawnTradeLabelLayoutRevision,
+      ),
+    };
   };
-  const tradeLineActionKey = (outcome: ReturnType<typeof resolveNativeCanvasTap>) => {
+  const resolveAt = (x: number, y: number) => {
     'worklet';
-    return outcome.kind === 'tradeLineAction' ? `${outcome.objectType}|${outcome.objectId}|${outcome.actionType}` : '';
+    return resolveNativeCanvasTap({ x, y }, contextAt(false));
+  };
+  const tradeLineActionKey = (action: NativeLabelTapAction) => {
+    'worklet';
+    return action.kind === 'tradeLineAction' ? `${action.objectType}|${action.objectId}|${action.actionType}` : '';
   };
 
   return Gesture.Tap()
     .maxDistance(NATIVE_TAP_MAX_DISTANCE)
     .onTouchesDown((event) => {
       const touch = event.allTouches[0];
-      tradeLineTapTarget.value =
-        event.allTouches.length === 1 && touch ? tradeLineActionKey(resolveAt(touch.x, touch.y, true)) : '';
+      const single = event.allTouches.length === 1 && !!touch;
+      tradeLineTapBandStartSequence.value = bracketDragState.activeTouchSequence?.value ?? -1;
+      // The label's own geometry at touch-down, so a control the drag's lift brings under the finger
+      // is not mistaken for the one pressed. The layers are resolved once, at lift.
+      const resetButtonOwnsTouch = single && resetViewVisible?.value === true &&
+        isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), touch.x, touch.y) &&
+        !(chartInteractionEnabled && hasContextMenu && crosshair.visible.value &&
+          isNativeCrosshairContextMenuButtonTap({
+            frame, crosshairY: crosshair.y.value, pricePrecision, sharedViewport, x: touch.x, y: touch.y,
+          }));
+      tradeLineTapTarget.value = resetButtonOwnsTouch
+        ? 'resetView'
+        : single ? tradeLineActionKey(resolveNativeLabelTapAction(touch, contextAt(true))) : '';
+      const band = single
+        ? findNativeBracketDragZone({
+            zones: tradeLineActionZones.value,
+            rows: tradeLineRows.value,
+            tradeLabelLayout: tradeLabelLayout?.value,
+            x: touch.x,
+            y: touch.y,
+            sharedViewport,
+            frame,
+            tradeLabelHeight,
+          })
+        : null;
+      tradeLineTapBand.value = band?.lineDrag ? `${band.objectType}|${band.objectId}|${band.actionType}` : '';
     })
     .onEnd((event, success) => {
-      if (!success) return;
+      if (!success || tradeLineTapTarget.value === 'resetView') return;
       const outcome = resolveAt(event.x, event.y);
 
       if (outcome.kind === 'none') return;
-      if (outcome.kind === 'tradeLineAction') {
-        // The pan claims an order 2 pt in and lifts its label out of the stack, inside the tap's
-        // own 8 pt: a control the lift brought under the finger is not the one it pressed.
-        if (tradeLineActionKey(outcome) !== tradeLineTapTarget.value) return;
-        // A drag that committed and released first still previews this line; its buttons wait.
-        if (isNativeBracketPreviewOf(bracketDragState, outcome.objectType, outcome.objectId)) return;
-        // The tap heard the lift first, so it owns the touch: Android's up event can carry the
-        // pan past its commit distance in onEnd alone, and the bracket must not move as well.
-        if (bracketDragState.active.value) clearNativeBracketDragState(bracketDragState);
-        runOnJS(onSelectTradeLine)(outcome.objectType, outcome.objectId);
-        runOnJS(commitTradeLineAction)(outcome.objectType, outcome.objectId, outcome.actionType);
-        return;
-      }
-      if (outcome.kind === 'tradeLineSelect') {
-        runOnJS(onSelectTradeLine)(outcome.objectType, outcome.objectId);
-        return;
-      }
-      if (outcome.kind === 'tradeAxisTagOverflow') {
-        runOnJS(onTradeAxisTagOverflowTap)(outcome.tagIds, frame.priceAxisLeft, outcome.centerY);
-        return;
-      }
       if (outcome.kind === 'crosshairContextMenu') {
         // The menu opens at the crosshair, not at the finger.
         const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, crosshair.x.value, barSlotGrid);
@@ -224,13 +253,38 @@ export function createNativeCanvasTapGesture({
         runOnJS(onContextMenuTap)(time, price, layout.centerX, layout.centerY);
         return;
       }
-      if (outcome.kind === 'drawingThenCrosshair') {
-        runOnJS(offerToDrawings)(event.x, event.y);
+      // The tap owns its touch from here. A band drag of this touch short of its commit is retired,
+      // so its own onEnd, which may follow, cannot commit as well.
+      if (bracketDragState.active.value && isTapBandDragged()) clearNativeBracketDragState(bracketDragState);
+      if (outcome.kind === 'plot') {
+        runOnJS(onPlotTap)(event.x, event.y, outcome.candle);
         return;
       }
-      runOnJS(onClearTradeLineSelection)();
-      runOnJS(toggleCrosshairAt)(event.x, event.y);
-      clickAt(event.x, event.y);
+
+      const { tap, action } = outcome;
+      if (onTradeLayerTap && tap.tradeLinesInFront !== (tradeLinesInFront !== false)) {
+        runOnJS(onTradeLayerTap)(tap.tradeLinesInFront);
+      }
+      if (action.kind === 'tradeLineAction') {
+        // The pan claims an order 2 pt in and lifts its label out of the stack, inside the tap's
+        // own 8 pt: a control the lift brought under the finger is not the one it pressed.
+        if (tradeLineActionKey(action) !== tradeLineTapTarget.value) return;
+        // A drag that committed and released first still previews this line; its buttons wait.
+        if (isNativeBracketPreviewOf(bracketDragState, action.objectType, action.objectId)) return;
+        // The tap heard the lift first, so it owns the touch: Android's up event can carry the
+        // pan past its commit distance in onEnd alone, and the bracket must not move as well.
+        if (bracketDragState.active.value) clearNativeBracketDragState(bracketDragState);
+        runOnJS(onSelectTradeLine)(action.objectType, action.objectId);
+        runOnJS(commitTradeLineAction)(action.objectType, action.objectId, action.actionType);
+        return;
+      }
+      if (action.kind === 'tradeLineSelect') {
+        runOnJS(onSelectTradeLine)(action.objectType, action.objectId);
+        return;
+      }
+      if (action.kind === 'tradeAxisTagOverflow') {
+        runOnJS(onTradeAxisTagOverflowTap)(action.tagIds, frame.priceAxisLeft, action.centerY);
+      }
     });
 }
 
@@ -303,7 +357,6 @@ export interface NativePaneMaximizeTapGestureInput {
   paneMaximizeCrosshairSnapshotVisible: SharedValue<boolean>;
   paneMaximizeCrosshairSnapshotX: SharedValue<number>;
   paneMaximizeCrosshairSnapshotY: SharedValue<number>;
-  drawingTapEnabled: boolean;
   hasContextMenu: boolean;
   orderDragZones: SharedValue<NativeOrderDragZone[]>;
   pricePrecision: number;
@@ -335,7 +388,6 @@ export function createNativePaneMaximizeTapGesture({
   paneMaximizeCrosshairSnapshotVisible,
   paneMaximizeCrosshairSnapshotX,
   paneMaximizeCrosshairSnapshotY,
-  drawingTapEnabled,
   hasContextMenu,
   orderDragZones,
   pricePrecision,
@@ -373,7 +425,6 @@ export function createNativePaneMaximizeTapGesture({
             resetViewVisible,
             crosshairVisible: crosshair.visible.value,
             crosshairY: crosshair.y.value,
-            drawingTapEnabled,
             frame,
             hasContextMenu,
             orderDragZones: orderDragZones.value,
@@ -385,10 +436,11 @@ export function createNativePaneMaximizeTapGesture({
             tradeLabelLayout: tradeLabelLayout?.value,
           },
         );
-        // `drawingThenCrosshair` still arms the double tap. If pane maximize wins,
-        // onEnd below briefly suppresses that JS-thread fallback so it cannot
-        // repaint the crosshair after the pane has been maximized.
-        if (outcome.kind !== 'crosshair' && outcome.kind !== 'drawingThenCrosshair') {
+        // A plot tap with no label under it arms the double tap. If pane maximize wins, onEnd
+        // below briefly suppresses the canvas tap's JS-thread crosshair so it cannot repaint
+        // the crosshair after the pane has been maximized.
+        // The reset reveal strip is the canvas's own affordance, so the double tap stays out of it.
+        if (outcome.kind !== 'plot' || isNativeResetViewRevealTap(frame, touch.x, touch.y)) {
           stateManager.fail();
           return;
         }
@@ -443,9 +495,6 @@ export function createNativePaneMaximizeTapGesture({
 
 export interface NativeResetViewTapGestureState {
   blockedByContextMenuButton: SharedValue<boolean>;
-  maxTravel: SharedValue<number>;
-  startX: SharedValue<number>;
-  startY: SharedValue<number>;
   startedOnButton: SharedValue<boolean>;
 }
 
@@ -475,20 +524,16 @@ export function createNativeResetViewTapGesture({
   if (!frame) return Gesture.Tap().enabled(false);
   return (
     Gesture.Tap()
-      // Visibility is a shared value, and `maxDistance` is gesture config that
-      // cannot read one, so the permissive bound is always in force and the
-      // travel a hidden button demands is enforced in the handlers instead.
+      // The visible button only. A tap in the hidden button's reveal strip is the canvas tap's, which
+      // reveals it after every layer above has declined (PLOT_INPUT_LAYERS.md).
       .maxDistance(NATIVE_RESET_VIEW_HIT_SIZE / 2)
       .onTouchesDown((event) => {
         const touch = event.changedTouches?.[0] ?? event.allTouches?.[0];
-        resetTapGestureState.maxTravel.value = 0;
         if (!touch) {
           resetTapGestureState.blockedByContextMenuButton.value = false;
           resetTapGestureState.startedOnButton.value = false;
           return;
         }
-        resetTapGestureState.startX.value = touch.x;
-        resetTapGestureState.startY.value = touch.y;
         const buttonVisible = resetViewVisible?.value === true;
         // The button's own circle is resolved from the frame by the gestures that
         // must yield to it, so this gesture only has to check foreign zones.
@@ -514,36 +559,10 @@ export function createNativeResetViewTapGesture({
           buttonVisible &&
           isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), touch.x, touch.y);
       })
-      // `maxDistance` used to enforce this continuously. It measures travel, not
-      // displacement, so without it a flick that returns to where it started
-      // would read as a tap and reveal the button.
-      .onTouchesMove((event) => {
-        const touch = event.changedTouches?.[0] ?? event.allTouches?.[0];
-        if (!touch) return;
-        const dx = touch.x - resetTapGestureState.startX.value;
-        const dy = touch.y - resetTapGestureState.startY.value;
-        resetTapGestureState.maxTravel.value = Math.max(
-          resetTapGestureState.maxTravel.value,
-          Math.sqrt(dx * dx + dy * dy),
-        );
-      })
       .onEnd((event, success) => {
         if (!success) return;
-        if (resetTapGestureState.blockedByContextMenuButton.value) return;
-        if (resetTapGestureState.startedOnButton.value) {
-          if (!isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), event.x, event.y)) return;
-        } else if (
-          resetTapGestureState.maxTravel.value > NATIVE_TAP_MAX_DISTANCE ||
-          !isNativeResetViewTapWithinTolerance(
-            resetTapGestureState.startX.value,
-            resetTapGestureState.startY.value,
-            event.x,
-            event.y,
-            NATIVE_TAP_MAX_DISTANCE,
-          )
-        ) {
-          return;
-        }
+        if (resetTapGestureState.blockedByContextMenuButton.value || !resetTapGestureState.startedOnButton.value) return;
+        if (!isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), event.x, event.y)) return;
         runOnJS(onResetViewTap)(event.x, event.y);
       })
   );

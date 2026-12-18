@@ -56,8 +56,10 @@ export function useNativeTealchartCoreRuntime({
   const [, forceUpdate] = useReducer((value: number) => value + 1, 0);
   const onLinesChangedRef = useRef(onLinesChanged);
   onLinesChangedRef.current = onLinesChanged;
-  const handleLinesChanged = useCallback(() => {
-    if (onLinesChangedRef.current?.() !== true) forceUpdate();
+  // A line added or dropped always renders, so it skips the direct label path, whose full
+  // snapshot read would only find the count changed (TEAL-453).
+  const handleLinesChanged = useCallback((membershipChanged?: boolean) => {
+    if (membershipChanged || onLinesChangedRef.current?.() !== true) forceUpdate();
   }, []);
   const chartApiRef = useRef<TealchartApi | null>(null);
   if (!chartApiRef.current) {

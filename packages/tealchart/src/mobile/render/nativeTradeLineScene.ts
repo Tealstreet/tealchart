@@ -41,6 +41,51 @@ export interface NativeTradeLineSceneButton {
 }
 
 /**
+ * What a trading line draws that a move of its price leaves alone: its stroke, label, tag colours
+ * and layout. A line split this way keeps this object's identity while it only moves, so Worklets,
+ * which serializes by identity, sends the line's price and text again and not this (TEAL-388).
+ */
+export interface NativeTradeLineSceneBody {
+  /** An awaiting-callback line draws at 0.55. */
+  opacity: number;
+  lineColor: string;
+  lineStrokeWidth: number;
+  dash: number[] | null;
+  leftLineStartX: number;
+  leftLineEndX: number;
+  rightLineStartX: number;
+  rightLineEndX: number;
+  priceLabelX: number;
+  priceLabelWidth: number;
+  tagBackgroundColor: string;
+  tagBorderColor: string;
+  tagTextColor: string;
+  connector: NativeTradeLineBracketConnector | null;
+  segments: NativeTradeLineSceneSegment[];
+  buttons: NativeTradeLineSceneButton[];
+  /** Drawn at the plot edge while the line is off it (TEAL-632); null when the host asked for none. */
+  edgeMarker: NativeTradeLineSceneEdgeMarker | null;
+}
+
+export interface NativeTradeLineSceneEdgeMarker {
+  text: string;
+  width: number;
+  backgroundColor: string;
+  borderColor: string;
+  textColor: string;
+}
+
+/** Where the price text sits in its tag: it changes only when the text's length does. */
+export interface NativeTradeLineScenePriceTag {
+  /** The held (committed) tag's text x, inside `priceLabelX`/`priceLabelWidth`. */
+  heldTextX: number;
+  /** The tag the live branch draws: grown to fit its text, right-aligned with the lane. */
+  liveX: number;
+  liveWidth: number;
+  liveTextX: number;
+}
+
+/**
  * Everything the trade-line painter draws for one line, as plain data. The
  * canvas reads the whole set through one shared value, so a line change is a
  * shared-value write rather than a React commit that re-records the chart
@@ -51,29 +96,9 @@ export interface NativeTradeLineSceneLine {
   objectId: string;
   tagId: string;
   price: number;
-  /** An awaiting-callback line draws at 0.55. */
-  opacity: number;
-  lineColor: string;
-  lineStrokeWidth: number;
-  dash: number[] | null;
-  leftLineStartX: number;
-  leftLineEndX: number;
-  rightLineStartX: number;
-  rightLineEndX: number;
   priceLabelText: string;
-  priceLabelX: number;
-  priceLabelWidth: number;
-  priceLabelTextX: number;
-  /** The tag the live branch draws: grown to fit its text, right-aligned with the lane. */
-  liveTagX: number;
-  liveTagWidth: number;
-  liveTagTextX: number;
-  tagBackgroundColor: string;
-  tagBorderColor: string;
-  tagTextColor: string;
-  connector: NativeTradeLineBracketConnector | null;
-  segments: NativeTradeLineSceneSegment[];
-  buttons: NativeTradeLineSceneButton[];
+  priceTag: NativeTradeLineScenePriceTag;
+  body: NativeTradeLineSceneBody;
 }
 
 export interface NativeTradeLineScene {
@@ -130,38 +155,86 @@ function toSceneLine(
     objectId: geometry.objectId,
     tagId: getNativeTradeLineTagId(geometry.objectType, geometry.objectId),
     price: line.price,
-    opacity: line.actionState?.isAwaitingCallback ? 0.55 : 1,
-    lineColor: line.lineColor,
-    lineStrokeWidth: Math.max(1, line.lineWidth),
-    dash: dash ? [...dash] : null,
-    leftLineStartX: geometry.leftLineStartX,
-    leftLineEndX: geometry.leftLineEndX,
-    rightLineStartX: geometry.rightLineStartX,
-    rightLineEndX: geometry.rightLineEndX,
     priceLabelText: geometry.priceLabelText,
-    priceLabelX: geometry.priceLabelX,
-    priceLabelWidth: geometry.priceLabelWidth,
-    priceLabelTextX: geometry.priceLabelTextX,
-    liveTagX,
-    liveTagWidth,
-    liveTagTextX: liveTagX + Math.max(0, (liveTagWidth - priceTextWidth) / 2),
-    tagBackgroundColor: tagStyle.backgroundColor,
-    tagBorderColor: tagStyle.borderColor,
-    tagTextColor: tagStyle.textColor,
-    connector: geometry.bracketConnector ? { ...geometry.bracketConnector } : null,
-    segments: geometry.segments.map((segment) => ({
-      x: segment.x,
-      width: segment.width,
-      textX: segment.textX,
-      displayText: segment.displayText,
-      backgroundColor: segment.backgroundColor,
-      borderColor: segment.borderColor,
-      textColor: segment.textColor,
-      accentColor: segment.accentColor ?? null,
-      corners: segment.corners,
-    })),
-    buttons: geometry.buttons.map((button) => toSceneButton(button, tradeLabelHeight)),
+    priceTag: {
+      heldTextX: geometry.priceLabelTextX,
+      liveX: liveTagX,
+      liveWidth: liveTagWidth,
+      liveTextX: liveTagX + Math.max(0, (liveTagWidth - priceTextWidth) / 2),
+    },
+    body: {
+      opacity: line.actionState?.isAwaitingCallback ? 0.55 : 1,
+      lineColor: line.lineColor,
+      lineStrokeWidth: Math.max(1, line.lineWidth),
+      dash: dash ? [...dash] : null,
+      leftLineStartX: geometry.leftLineStartX,
+      leftLineEndX: geometry.leftLineEndX,
+      rightLineStartX: geometry.rightLineStartX,
+      rightLineEndX: geometry.rightLineEndX,
+      priceLabelX: geometry.priceLabelX,
+      priceLabelWidth: geometry.priceLabelWidth,
+      tagBackgroundColor: tagStyle.backgroundColor,
+      tagBorderColor: tagStyle.borderColor,
+      tagTextColor: tagStyle.textColor,
+      connector: geometry.bracketConnector ? { ...geometry.bracketConnector } : null,
+      segments: geometry.segments.map((segment) => ({
+        x: segment.x,
+        width: segment.width,
+        textX: segment.textX,
+        displayText: segment.displayText,
+        backgroundColor: segment.backgroundColor,
+        borderColor: segment.borderColor,
+        textColor: segment.textColor,
+        accentColor: segment.accentColor ?? null,
+        corners: segment.corners,
+      })),
+      buttons: geometry.buttons.map((button) => toSceneButton(button, tradeLabelHeight)),
+      edgeMarker: geometry.edgeMarker
+        ? {
+            text: geometry.edgeMarker.text,
+            width: geometry.edgeMarker.width,
+            backgroundColor: line.bodyBackgroundColor,
+            borderColor: line.lineColor,
+            textColor: line.bodyTextColor,
+          }
+        : null,
+    },
   };
+}
+
+/**
+ * The scene line last built for a geometry. Geometry and render data keep their identity until
+ * their line changes, so an unchanged line reuses its scene line, which Worklets has already
+ * serialized and `shareEqualStructure` passes over at the identity check (TEAL-453).
+ */
+const sceneLineByGeometry = new WeakMap<
+  NativeTradeLineGeometry,
+  {
+    line: OrderLineRenderData | PositionLineRenderData;
+    priceCharacterWidth: number;
+    tradeLabelHeight: number;
+    sceneLine: NativeTradeLineSceneLine;
+  }
+>();
+
+function sceneLineFor(
+  geometry: NativeTradeLineGeometry,
+  line: OrderLineRenderData | PositionLineRenderData,
+  priceCharacterWidth: number,
+  tradeLabelHeight: number,
+): NativeTradeLineSceneLine {
+  const cached = sceneLineByGeometry.get(geometry);
+  if (
+    cached &&
+    cached.line === line &&
+    cached.priceCharacterWidth === priceCharacterWidth &&
+    cached.tradeLabelHeight === tradeLabelHeight
+  ) {
+    return cached.sceneLine;
+  }
+  const sceneLine = toSceneLine(geometry, line, priceCharacterWidth, tradeLabelHeight);
+  sceneLineByGeometry.set(geometry, { line, priceCharacterWidth, tradeLabelHeight, sceneLine });
+  return sceneLine;
 }
 
 function firstById<T>(lines: readonly T[], getId: (line: T) => string): Map<string, T> {
@@ -196,7 +269,7 @@ export function buildNativeTradeLineScene({
   const lines: NativeTradeLineSceneLine[] = [];
   for (const geometry of geometries) {
     const line = geometry.objectType === 'order' ? orders.get(geometry.objectId) : positions.get(geometry.objectId);
-    if (line) lines.push(toSceneLine(geometry, line, priceCharacterWidth, tradeLabelHeight));
+    if (line) lines.push(sceneLineFor(geometry, line, priceCharacterWidth, tradeLabelHeight));
   }
   return { lines };
 }
@@ -207,30 +280,54 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 /**
  * `next`, with every subtree equal to the one at the same place in `previous` replaced by
  * `previous`'s own object. Worklets caches a serialized value by object identity, so an
- * unchanged subtree costs nothing when the scene is written again (TEAL-388).
+ * unchanged subtree costs nothing when the scene is written again (TEAL-388). A copy is made
+ * only once a difference is found, so an equal subtree allocates nothing (TEAL-453).
  */
 export function shareEqualStructure<T>(previous: T, next: T): T {
   if (Object.is(previous, next)) return previous;
   if (Array.isArray(previous) && Array.isArray(next)) {
-    if (previous.length !== next.length) return next.map((value, i) => shareEqualStructure(previous[i], value)) as T;
-    let same = true;
-    const shared = next.map((value, i) => {
-      const result = shareEqualStructure(previous[i], value);
-      if (result !== previous[i]) same = false;
-      return result;
-    });
-    return (same ? previous : shared) as T;
+    let shared: unknown[] | null = previous.length === next.length ? null : new Array(next.length);
+    for (let i = 0; i < next.length; i++) {
+      const before = previous[i];
+      const value = next[i];
+      // Leaves are compared here rather than in a call per field: a scene line has hundreds.
+      const result =
+        typeof value === 'object' && value !== null
+          ? shareEqualStructure(before, value)
+          : Object.is(before, value)
+            ? before
+            : value;
+      if (!shared && result !== before) {
+        shared = new Array(next.length);
+        for (let j = 0; j < i; j++) shared[j] = previous[j];
+      }
+      if (shared) shared[i] = result;
+    }
+    return (shared ?? previous) as T;
   }
   if (isPlainObject(previous) && isPlainObject(next)) {
     const keys = Object.keys(next);
-    let same = keys.length === Object.keys(previous).length;
-    const shared: Record<string, unknown> = {};
-    for (const key of keys) {
-      const result = shareEqualStructure(previous[key], next[key]);
-      if (result !== previous[key] || !(key in previous)) same = false;
-      shared[key] = result;
+    let previousKeyCount = 0;
+    // Counted without Object.keys: no array per node.
+    for (const _key in previous) previousKeyCount++;
+    let shared: Record<string, unknown> | null = keys.length === previousKeyCount ? null : {};
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      const before = previous[key];
+      const value = next[key];
+      const result =
+        typeof value === 'object' && value !== null
+          ? shareEqualStructure(before, value)
+          : Object.is(before, value)
+            ? before
+            : value;
+      if (!shared && (result !== before || !(key in previous))) {
+        shared = {};
+        for (let j = 0; j < i; j++) shared[keys[j]!] = previous[keys[j]!];
+      }
+      if (shared) shared[key] = result;
     }
-    return (same ? previous : shared) as T;
+    return (shared ?? previous) as T;
   }
   return next;
 }
@@ -241,6 +338,9 @@ export function shareNativeTradeLineScene(
   next: NativeTradeLineScene,
 ): NativeTradeLineScene {
   if (!previous) return next;
+  if (previous.lines.length === next.lines.length && next.lines.every((line, i) => line === previous.lines[i])) {
+    return previous;
+  }
   const before = new Map(previous.lines.map((line) => [line.tagId, line]));
   let same = previous.lines.length === next.lines.length;
   const lines = next.lines.map((line, i) => {

@@ -42,7 +42,10 @@ function fixture(preview = true, strictMode = false) {
     forceUpdate: vi.fn(),
     pricePrecision: 0.1,
     orderDragState: state,
-    bracketDragInteractionState: {} as NativeOemsLineRuntimeInput['bracketDragInteractionState'],
+    bracketDragInteractionState: {
+      active: { value: false },
+      activeObjectId: { value: '' },
+    } as unknown as NativeOemsLineRuntimeInput['bracketDragInteractionState'],
   };
   const hook = renderHook((props: NativeOemsLineRuntimeInput) => useNativeOemsLineRuntime(props), {
     initialProps: input,

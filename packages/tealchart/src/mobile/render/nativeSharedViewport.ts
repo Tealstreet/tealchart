@@ -9,7 +9,29 @@ export interface NativeViewportSharedValues {
   priceMax: SharedValue<number>;
 }
 
-export function sharedPriceToNativeY(price: number, sharedViewport: NativeViewportSharedValues, frame: NativeChartFrame): number {
+/** Shared values, or a plain snapshot of them read once per worklet run. */
+export interface NativeViewportValues {
+  startTime: { readonly value: number };
+  endTime: { readonly value: number };
+  priceMin: { readonly value: number };
+  priceMax: { readonly value: number };
+}
+
+/**
+ * Reads the viewport once for a loop over bars. A derived value's first run is on the
+ * JS thread, where every `.value` is a synchronous UI-runtime call (TEAL-332).
+ */
+export function snapshotNativeViewport(viewport: NativeViewportValues): NativeViewportValues {
+  'worklet';
+  return {
+    startTime: { value: viewport.startTime.value },
+    endTime: { value: viewport.endTime.value },
+    priceMin: { value: viewport.priceMin.value },
+    priceMax: { value: viewport.priceMax.value },
+  };
+}
+
+export function sharedPriceToNativeY(price: number, sharedViewport: NativeViewportValues, frame: NativeChartFrame): number {
   'worklet';
   const range = sharedViewport.priceMax.value - sharedViewport.priceMin.value;
   if (range === 0) return frame.mainPane.top + frame.mainPane.height / 2;
@@ -17,7 +39,7 @@ export function sharedPriceToNativeY(price: number, sharedViewport: NativeViewpo
   return frame.mainPane.top + ratio * frame.mainPane.height;
 }
 
-export function sharedTimeToNativeX(time: number, sharedViewport: NativeViewportSharedValues, frame: NativeChartFrame): number {
+export function sharedTimeToNativeX(time: number, sharedViewport: NativeViewportValues, frame: NativeChartFrame): number {
   'worklet';
   const range = sharedViewport.endTime.value - sharedViewport.startTime.value;
   if (range === 0) return frame.contentLeft + frame.contentWidth / 2;

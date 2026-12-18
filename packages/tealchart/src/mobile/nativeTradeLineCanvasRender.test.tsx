@@ -133,7 +133,9 @@ it('changes an order line without re-rendering the chart canvas', async () => {
     lines[2].setText('Chase');
   });
   await settle();
-  expect(canvas.props!.tradeLineScene.value.lines[2].segments.map((segment) => segment.displayText)).toContain('Chase');
+  expect(canvas.props!.tradeLineScene.value.lines[2].body.segments.map((segment) => segment.displayText)).toContain(
+    'Chase',
+  );
 
   expect(canvas.renders).toBe(rendersWithLines);
 });

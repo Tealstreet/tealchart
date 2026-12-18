@@ -60,9 +60,10 @@ export function getNativePriceGridSpacing(
   priceMin: number,
   priceMax: number,
   priceHeight: number,
-  minLabelSpacing = NATIVE_PRICE_GRID_MIN_LABEL_SPACING,
+  labelSpacing?: number,
 ): number {
   'worklet';
+  const minLabelSpacing = labelSpacing ?? NATIVE_PRICE_GRID_MIN_LABEL_SPACING;
   const maxGaps = Math.max(2, priceHeight / minLabelSpacing);
   const priceRange = priceMax - priceMin;
   if (priceRange <= 0) return 0;

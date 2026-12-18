@@ -277,7 +277,7 @@ describe('web analysis controls', () => {
       }),
       onMouseDown: mouseDown,
       onMouseUp: mouseUp,
-      onChartSurfaceClick: onClick,
+      onPlotTap: onClick,
       onContextMenu,
     });
     window.addEventListener('keydown', financialKey);
@@ -368,14 +368,17 @@ describe('web analysis controls', () => {
   it('fades the controls in and out, dropping hidden controls from input and the tab order after the fade', () => {
     const { control, pointer } = fixture({ controlsLeftTransition: 'left 120ms ease' });
     const toolbar = control('Analyze chart').parentElement!;
+    const expected = document.createElement('div').style;
     expect(toolbar.style.display).toBe('flex');
     expect(toolbar.style.opacity).toBe('0');
     expect(toolbar.style.pointerEvents).toBe('none');
-    expect(toolbar.style.transition).toBe('left 120ms ease, opacity 160ms ease, visibility 0s linear 160ms');
+    expected.transition = 'left 120ms ease, opacity 160ms ease, visibility 0s linear 160ms';
+    expect(toolbar.style.transition).toBe(expected.transition);
     pointer(window, 'pointermove', 120);
     expect(toolbar.style.opacity).toBe('1');
     expect(toolbar.style.pointerEvents).toBe('auto');
-    expect(toolbar.style.transition).toBe('left 120ms ease, opacity 160ms ease, visibility 0s linear 0ms');
+    expected.transition = 'left 120ms ease, opacity 160ms ease, visibility 0s linear 0ms';
+    expect(toolbar.style.transition).toBe(expected.transition);
   });
 
   it('swaps visibility with no fade under reduced motion', () => {

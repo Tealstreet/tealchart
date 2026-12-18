@@ -7,6 +7,7 @@ import type {
   UpdateUserDrawingOptions,
   UserDrawingCommandAvailability,
   UserDrawingFavoriteToolbarPosition,
+  UserDrawingHitTestOptions,
   UserDrawingIconName,
   UserDrawingInputPoint,
   UserDrawingMagnetMode,
@@ -47,6 +48,7 @@ import type { CustomIndicatorEditorActions } from './IndicatorsModal';
 import type { IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
 import type { LayoutSelectorCallbacks } from './LayoutSelector';
 import type { WebOverlayHostFactory } from './OverlayHost';
+import type { TextInputRequest } from './TextInputDialog';
 
 import {
   LOADING_DOT_COUNT,
@@ -191,6 +193,8 @@ export interface TealchartWidgetUIOptions {
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
+  /** How the host's selection hit-tests drawings; see ChartCore's option of the same name. */
+  userDrawingHitTest?: UserDrawingHitTestOptions;
   /** Called when select-mode chart-surface input should select or clear a user drawing */
   onUserDrawingSelection?: (
     point: DrawingScreenPoint,
@@ -549,8 +553,15 @@ export class TealchartWidgetUI {
     this.topBar?.getLayoutSelector()?.mount(this.rootEl);
     this.topBar?.getIndicatorTemplateSelector()?.setOverlayHost(options.overlayHost);
     this.topBar?.getIndicatorTemplateSelector()?.mount(this.rootEl);
+    this.topBar?.getTextInputDialog().setOverlayHost(options.overlayHost);
+    this.topBar?.getTextInputDialog().mount(this.rootEl);
 
     // No loading overlay — empty canvas grid renders while bars load
+  }
+
+  /** Asks for text in the chart-contained dialog; null when cancelled or there is no top bar. */
+  requestText(request: TextInputRequest): Promise<string | null> {
+    return this.topBar?.getTextInputDialog().request(request) ?? Promise.resolve(null);
   }
 
   /**
@@ -649,6 +660,7 @@ export class TealchartWidgetUI {
       },
       onUserDrawingInput: this.options.onUserDrawingInput,
       onUserDrawingSelection: this.options.onUserDrawingSelection,
+      userDrawingHitTest: this.options.userDrawingHitTest,
       onUserDrawingEditStart: (point, spacesByPaneId, options) => {
         const started = this.options.onUserDrawingEditStart?.(point, spacesByPaneId, options) === true;
         this.setUserDrawingEditDragActive(started);

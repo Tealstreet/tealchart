@@ -47,6 +47,12 @@ import {
 } from '../../drawings';
 
 const EMPTY_NATIVE_USER_DRAWING_AFFECTED_IDS: readonly string[] = [];
+/** What a native select-tool tap hits: both whether drawings claim it and what it selects. */
+export const NATIVE_USER_DRAWING_SELECTION_HIT_TEST = {
+  handleTolerance: 12,
+  labelHeight: 20,
+  tolerance: 10,
+};
 export const NATIVE_USER_DRAWING_EDIT_DRAG_HIT_TEST = {
   handleTolerance: 16,
   labelHeight: 20,
@@ -525,11 +531,7 @@ export function useNativeUserDrawingRuntime({
         spacesByPaneId,
         options: {
           toggleSelected: true,
-          hitTest: {
-            handleTolerance: 12,
-            labelHeight: 20,
-            tolerance: 10,
-          },
+          hitTest: NATIVE_USER_DRAWING_SELECTION_HIT_TEST,
         },
         meta: { source: 'touch' },
       });

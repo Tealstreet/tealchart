@@ -123,6 +123,8 @@ const DRAG_THRESHOLD = 5;
 // A TP/SL line is grabbed along its dashes, so its band is thin: a full touch
 // target would swallow chart pans for 44px around every bracket.
 const BRACKET_LINE_HIT_HEIGHT = 12;
+/** Pointer travel before a TP/SL line band starts its drag; a shorter press is a chart click. */
+const BRACKET_LINE_DRAG_DISTANCE = 3;
 const SEGMENT_HORIZONTAL_PADDING = 14;
 const ACTION_ICON_STROKE_WIDTH = 2;
 
@@ -596,6 +598,11 @@ export class PriceLineManager {
     return lineId && this.labelBounds.some(
       (bound) => bound.lineId === lineId && (bound.type === 'order' || bound.type === 'position'),
     ) ? lineId : null;
+  }
+
+  /** Only a painted label or axis tag is a trade-layer tap target; a bare line is the canvas's (TEAL-667). */
+  isTradeLayerTargetAtPoint(x: number, y: number): boolean {
+    return this.getTradingLineIdAtPoint(x, y) !== null;
   }
 
   clearHover(): void {
@@ -1557,8 +1564,12 @@ export class PriceLineManager {
     return node.getStage()?.getPointerPosition() ?? null;
   }
 
-  private bindLineSelectAndHover(node: Konva.Node, lineId: string, options?: { passive?: boolean }): void {
-    if (!options?.passive) {
+  private bindLineSelectAndHover(
+    node: Konva.Node,
+    lineId: string,
+    options?: { passive?: boolean; selectOnPress?: boolean },
+  ): void {
+    if (!options?.passive && options?.selectOnPress !== false) {
       node.on('mousedown touchstart', () => {
         this.selectLine(lineId);
       });
@@ -1633,7 +1644,8 @@ export class PriceLineManager {
   /**
    * A TP/SL line its host declared editable drags like the tag's TP/SL handle:
    * the drag belongs to the parent line, resolved at gesture time, and previews
-   * and commits through the same options. There is no click; a line is not a button.
+   * and commits through the same options. There is no click; a line is not a button, so a
+   * click on it is the chart surface's (`tealchartDragOnly`) and selects nothing (TEAL-667).
    */
   private renderBracketLineDragHandle(
     group: Konva.Group,
@@ -1655,7 +1667,9 @@ export class PriceLineManager {
       listening: true,
     });
     hitRect.setAttr('tealchartCursor', 'pointer');
-    hitRect.dragDistance(0);
+    hitRect.setAttr('tealchartDragOnly', true);
+    // Konva starts the drag once the pointer moves, so a press in place claims nothing.
+    hitRect.dragDistance(BRACKET_LINE_DRAG_DISTANCE);
     // Hover can promote the bracket above the trade labels, so the tier alone does not keep it off them.
     this.yieldLineHitToOtherLabels(hitRect, bracketOf.lineId);
     const originalX = hitRect.x();
@@ -1671,13 +1685,10 @@ export class PriceLineManager {
     };
     const pointerY = () =>
       this.getStagePointerPosition(hitRect)?.y ?? hitRect.getAbsolutePosition().y + BRACKET_LINE_HIT_HEIGHT / 2;
-
-    hitRect.on('mousedown touchstart', (e) => {
-      if (isSecondaryMousePress(e.evt)) return;
-      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
-      if (!draggableParent()) return;
-      this.selectLine(bracketOf.lineId);
-      if (!this.activeDrag) hitRect.startDrag(e);
+    // Konva starts the drag 3 px in, so the drag measures from the press, not from where it started.
+    let pressPointer: { x: number; y: number } | null = null;
+    hitRect.on('mousedown touchstart', () => {
+      pressPointer = this.getStagePointerPosition(hitRect);
     });
 
     hitRect.on('dragstart', (e) => {
@@ -1688,7 +1699,13 @@ export class PriceLineManager {
         hitRect.stopDrag();
         return;
       }
-      const startPointer = this.getStagePointerPosition(hitRect);
+      if (this.activeDrag) {
+        hitRect.stopDrag();
+        return;
+      }
+      this.selectLine(bracketOf.lineId);
+      const startPointer = pressPointer ?? this.getStagePointerPosition(hitRect);
+      pressPointer = null;
       this.activeDrag = {
         node: hitRect,
         type: 'tpsl',
@@ -1735,6 +1752,8 @@ export class PriceLineManager {
       hitRect.x(originalX);
       if (!activeDrag || activeDrag.type !== 'tpsl' || activeDrag.node !== hitRect) {
         hitRect.y(originalY);
+        // A band stopped because another drag owns the pointer leaves that drag's state alone.
+        if (activeDrag) return;
         this.dragCancelled = false;
         this.options.onCursorChange?.('crosshair');
         return;
@@ -1759,7 +1778,7 @@ export class PriceLineManager {
       this.options.onCursorChange?.('crosshair');
     });
 
-    this.bindLineSelectAndHover(hitRect, bracketOf.lineId);
+    this.bindLineSelectAndHover(hitRect, bracketOf.lineId, { selectOnPress: false });
     group.add(hitRect);
   }
 

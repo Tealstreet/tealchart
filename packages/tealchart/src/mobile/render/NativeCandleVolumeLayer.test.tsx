@@ -299,6 +299,43 @@ describe('NativeCandleVolumeLayer', () => {
     expect(vi.mocked(downPath.close).mock.calls).toHaveLength(2);
   });
 
+  it('reads each viewport shared value once per path, however many bars it draws (TEAL-332)', () => {
+    // A derived value's first run is on the JS thread, where each read is a synchronous UI-runtime call.
+    let reads = 0;
+    const counted = (value: number) => ({
+      get value() {
+        reads += 1;
+        return value;
+      },
+    });
+    const countedViewport = {
+      startTime: counted(0),
+      endTime: counted(400_000),
+      priceMin: counted(63000),
+      priceMax: counted(64000),
+    };
+    const manyBars: NativeVisibleBar[] = Array.from({ length: 24 }, (_, index) => ({
+      ...bars[index % 2],
+      time: 15_000 * (index + 1),
+      sourceIndex: index,
+    }));
+
+    const candles = getNativeLiveCandlesPath({ bars: manyBars, frame, sharedViewport: countedViewport, side: 'up' });
+    expect(reads).toBe(4);
+    expect(vi.mocked(candles.close).mock.calls).toHaveLength(24);
+
+    reads = 0;
+    const volume = getNativeLiveVolumePath({
+      bars: manyBars,
+      frame,
+      sharedViewport: countedViewport,
+      side: 'up',
+      volumeHeight: 80,
+    });
+    expect(reads).toBe(4);
+    expect(vi.mocked(volume.close).mock.calls).toHaveLength(12);
+  });
+
   it('draws the last bar from a live tail of the same market without a new closure', () => {
     const market = 'BTCUSDT\n15S';
     const liveTail = { market, time: 30_000, open: 63600, high: 63800, low: 63350, close: 63750, volume: 900 };

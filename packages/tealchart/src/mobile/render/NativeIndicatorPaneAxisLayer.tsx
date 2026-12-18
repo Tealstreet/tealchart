@@ -1,6 +1,6 @@
 import type { Skia } from '@shopify/react-native-skia';
 import type { SharedValue } from 'react-native-reanimated';
-import type { NativeAxisGlyph } from './nativeAxisLabelGlyphs';
+import type { NativeAxisGlyph, NativeAxisGlyphMetric } from './nativeAxisLabelGlyphs';
 import type { NativeChartFrame, NativePaneFrame } from './nativeChartFrame';
 import type { NativePaneRange, NativePaneRangeOverrides } from './nativePaneRangeOverride';
 
@@ -9,10 +9,13 @@ import { memo, useMemo } from 'react';
 import { Glyphs, Skia as SkiaApi, Path as SkiaPath } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
-import { createNativeLeftAlignedAxisTextX, getNativeAxisTextCharacterCapacity } from '../utils/axisTickLayout';
+import { createNativeLeftAlignedAxisTextX } from '../utils/axisTickLayout';
 import { createNativePriceAxisLane } from '../utils/nativePriceAxisLane';
-import { appendNativeAxisLabelGlyphs, createNativeAxisGlyphMetrics } from './nativeAxisLabelGlyphs';
-import { fitNativeAxisTextToCharacterCountWorklet } from './nativeAxisTagLayout';
+import {
+  appendNativeAxisLabelGlyphs,
+  createNativeAxisGlyphMetrics,
+  fitNativeAxisTextToGlyphWidthWorklet,
+} from './nativeAxisLabelGlyphs';
 import {
   getNativePriceGridSlot,
   getNativePriceGridSlotCount,
@@ -20,7 +23,7 @@ import {
 } from './nativeGridSlots';
 import { resolveNativePaneRange } from './nativePaneRangeOverride';
 import { formatNativeIndicatorAxisTickWorklet } from './nativePriceFormat';
-import { measureNativeSkiaAxisCharacterWidth, NATIVE_ANIMATED_TEXT_CHARACTERS } from './nativeSkiaText';
+import { NATIVE_ANIMATED_TEXT_CHARACTERS } from './nativeSkiaText';
 
 export interface NativeIndicatorPaneAxisSlot {
   labelText: string;
@@ -35,9 +38,10 @@ export interface NativeIndicatorPaneAxisSlot {
 
 interface NativeIndicatorPaneAxisSlotInput {
   frame: NativeChartFrame;
+  glyphMetrics: Record<string, NativeAxisGlyphMetric>;
   index: number;
   labelLeft: number;
-  maxCharacters: number;
+  labelMaxWidth: number;
   pane: NativePaneFrame;
   range: NativePaneRange;
   /** Geometry-only callers skip the label formatting they would discard. */
@@ -52,9 +56,10 @@ interface NativeIndicatorPaneAxisSlotInput {
  */
 export function resolveNativeIndicatorPaneAxisSlot({
   frame,
+  glyphMetrics,
   index,
   labelLeft,
-  maxCharacters,
+  labelMaxWidth,
   pane,
   range,
   skipLabel,
@@ -73,9 +78,10 @@ export function resolveNativeIndicatorPaneAxisSlot({
   // away is per slot per frame on the UI thread.
   const labelText = skipLabel
     ? ''
-    : fitNativeAxisTextToCharacterCountWorklet(
+    : fitNativeAxisTextToGlyphWidthWorklet(
         formatNativeIndicatorAxisTickWorklet(slot.price, slot.spacing),
-        maxCharacters,
+        labelMaxWidth,
+        glyphMetrics,
       );
 
   return {
@@ -129,11 +135,9 @@ export function NativeIndicatorPaneAxisLayerImpl({
 }) {
   if (!showAxisLabels && !showGridLines) return null;
 
-  const characterWidth = measureNativeSkiaAxisCharacterWidth(axisFont);
   const priceAxisLane = createNativePriceAxisLane(frame);
   const labelLeft = priceAxisLane.left;
   const labelMaxWidth = priceAxisLane.width;
-  const maxCharacters = getNativeAxisTextCharacterCapacity(labelMaxWidth, characterWidth);
   const indicatorPanes = frame.panes.filter((pane) => pane.type === 'indicator');
   // getNativePriceGridSlotCount is not a worklet, so the bound is counted here
   // and handed to the path below rather than derived inside it.
@@ -164,7 +168,7 @@ export function NativeIndicatorPaneAxisLayerImpl({
           frame={frame}
           indicatorPanes={indicatorPanes}
           labelLeft={labelLeft}
-          maxCharacters={maxCharacters}
+          labelMaxWidth={labelMaxWidth}
           paneRangeOverrides={paneRangeOverrides}
           slotCounts={slotCounts}
           textColor={textColor}
@@ -204,8 +208,9 @@ function NativeIndicatorPaneAxisGridPath({
         const slot = resolveNativeIndicatorPaneAxisSlot({
           frame,
           index,
+          glyphMetrics: {},
           labelLeft: 0,
-          maxCharacters: 0,
+          labelMaxWidth: 0,
           pane,
           range,
           skipLabel: true,
@@ -227,7 +232,7 @@ function NativeIndicatorPaneAxisLabelGlyphs({
   frame,
   indicatorPanes,
   labelLeft,
-  maxCharacters,
+  labelMaxWidth,
   paneRangeOverrides,
   slotCounts,
   textColor,
@@ -236,7 +241,7 @@ function NativeIndicatorPaneAxisLabelGlyphs({
   frame: NativeChartFrame;
   indicatorPanes: readonly NativePaneFrame[];
   labelLeft: number;
-  maxCharacters: number;
+  labelMaxWidth: number;
   paneRangeOverrides?: SharedValue<NativePaneRangeOverrides>;
   slotCounts: readonly number[];
   textColor: string;
@@ -256,9 +261,10 @@ function NativeIndicatorPaneAxisLabelGlyphs({
       for (let index = 0; index < count; index += 1) {
         const slot = resolveNativeIndicatorPaneAxisSlot({
           frame,
+          glyphMetrics,
           index,
           labelLeft,
-          maxCharacters,
+          labelMaxWidth,
           pane,
           range,
         });

@@ -13,8 +13,6 @@ export interface NativeResetViewButtonLayout {
   hitRadius: number;
 }
 
-export type NativeResetViewTapTarget = 'button' | 'reveal';
-
 export function resolveNativeResetViewButtonLayout(
   frame: NativeChartFrame,
 ): NativeResetViewButtonLayout {
@@ -40,7 +38,7 @@ export function isNativeResetViewRevealTap(frame: NativeChartFrame, x: number, y
     x >= layout.centerX - layout.hitRadius &&
     x <= layout.centerX + layout.hitRadius &&
     y >= resolveNativeResetViewRevealTopY(frame) &&
-    y <= frame.dimensions.height
+    y < frame.timeAxisTop
   );
 }
 
@@ -70,43 +68,4 @@ export function isNativeResetViewControlPoint(
   'worklet';
   if (!visible || !frame) return false;
   return isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), x, y);
-}
-
-export function isNativeResetViewTapWithinTolerance(
-  startX: number,
-  startY: number,
-  x: number,
-  y: number,
-  tolerance: number,
-): boolean {
-  'worklet';
-  const dx = x - startX;
-  const dy = y - startY;
-  return dx * dx + dy * dy <= tolerance * tolerance;
-}
-
-export function resolveNativeResetViewTapTarget({
-  frame,
-  resetButtonVisible,
-  x,
-  y,
-  isTradeLineTarget,
-  isControlTarget = false,
-}: {
-  frame: NativeChartFrame;
-  resetButtonVisible: boolean;
-  x: number;
-  y: number;
-  isTradeLineTarget: boolean;
-  isControlTarget?: boolean;
-}): NativeResetViewTapTarget | null {
-  if (resetButtonVisible && isNativeResetViewButtonTap(resolveNativeResetViewButtonLayout(frame), x, y)) {
-    return 'button';
-  }
-
-  if (!isControlTarget && !isTradeLineTarget && isNativeResetViewRevealTap(frame, x, y)) {
-    return 'reveal';
-  }
-
-  return null;
 }

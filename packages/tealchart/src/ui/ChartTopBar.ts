@@ -61,6 +61,7 @@ import { renderDrawingIcon } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement } from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory, type WebOverlayEnvironment } from './OverlayHost';
 import { LayoutSelector } from './LayoutSelector';
+import { TextInputDialog } from './TextInputDialog';
 import { appendTouchHitArea, isCoarsePointer } from './touchHitArea';
 import { IndicatorTemplateSelector, type IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
 
@@ -869,6 +870,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private indicatorsBtn: HTMLButtonElement | null = null;
   private layoutSelector: LayoutSelector | null = null;
   private indicatorTemplateSelector: IndicatorTemplateSelector | null = null;
+  private textInputDialog = new TextInputDialog();
   private drawingToolRailEl: HTMLElement | null = null;
   private drawingToolRailCleanup: Array<() => void> = [];
   private drawingToolRailAnimationFrame: number | null = null;
@@ -937,6 +939,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     this.layoutSelector = null;
     this.indicatorTemplateSelector?.dispose();
     this.indicatorTemplateSelector = null;
+    this.textInputDialog.unmount();
   }
 
   // ============================================================================
@@ -2435,17 +2438,38 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   }
 
   private handleAddCustomInterval(): void {
-    const raw = window.prompt?.('Custom interval', this.state.interval);
+    this.closeIntervalDropdown();
+    // Hosts that never mounted the dialog (the vanilla chart) get it beside the bar.
+    if (!this.textInputDialog.isMounted())
+      this.textInputDialog.mount(this.el.parentElement ?? this.el.ownerDocument.body);
+    void this.textInputDialog
+      .request({
+        title: 'Custom interval',
+        defaultValue: this.state.interval,
+        placeholder: 'e.g. 5, 2h, 1D',
+        submitLabel: 'Add',
+        validate: (value) => this.validateCustomInterval(value),
+      })
+      .then((raw) => {
+        const interval = this.normalizeCustomInterval(raw);
+        if (!interval || !this.el.isConnected) return;
+        this.addFavoriteTimeframeValue(interval);
+        this.handleTimeframeClick(interval);
+      });
+  }
+
+  private validateCustomInterval(raw: string): string | null {
     const interval = this.normalizeCustomInterval(raw);
-    if (!interval) return;
-
+    if (!interval) return 'Enter a number with an optional unit: s, m, h, D, W or M.';
     if (this.supportedResolutions?.length && !this.supportedResolutions.includes(interval)) {
-      window.alert?.(`${this.getIntervalLabel(interval)} is not supported for this market.`);
-      return;
+      return `${this.getIntervalLabel(interval)} is not supported for this market.`;
     }
+    return null;
+  }
 
-    this.addFavoriteTimeframeValue(interval);
-    this.handleTimeframeClick(interval);
+  /** The custom-interval dialog renders over the chart root, beside the layout modal. */
+  getTextInputDialog(): TextInputDialog {
+    return this.textInputDialog;
   }
 
   private normalizeCustomInterval(raw: string | null | undefined): ResolutionString | null {

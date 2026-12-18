@@ -34,8 +34,14 @@ function runtimeInput(onOemsActionFailed: NativeOemsLineRuntimeInput['onOemsActi
     chartApi: {} as TealchartApi,
     forceUpdate: vi.fn(),
     pricePrecision: 0.1,
-    orderDragState: {} as NativeOemsLineRuntimeInput['orderDragState'],
-    bracketDragInteractionState: {} as NativeOemsLineRuntimeInput['bracketDragInteractionState'],
+    orderDragState: {
+      active: { value: false },
+      activeObjectId: { value: '' },
+    } as unknown as NativeOemsLineRuntimeInput['orderDragState'],
+    bracketDragInteractionState: {
+      active: { value: false },
+      activeObjectId: { value: '' },
+    } as unknown as NativeOemsLineRuntimeInput['bracketDragInteractionState'],
     onOemsActionFailed,
   };
 }

@@ -13,6 +13,14 @@ const capture = vi.hoisted(() => ({
   appState: null as null | ((next: string) => void),
   defer: false,
   jobs: [] as (() => void)[],
+  rects: [] as { x: { value: number }; width: { value: number } }[],
+}));
+vi.mock('@shopify/react-native-skia', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@shopify/react-native-skia')>()),
+  Rect: (props: { x: { value: number }; width: { value: number } }) => {
+    capture.rects.push(props);
+    return null;
+  },
 }));
 vi.mock('react-native-worklets', () => ({
   runOnJS:
@@ -64,11 +72,11 @@ afterEach(() => {
   cleanup();
   capture.defer = false;
   capture.jobs = [];
+  capture.rects = [];
 });
+// The viewport ranges come from the live shared values, read when a selection starts (TEAL-447).
 const frame = {
   identity: 'TEST:1:1',
-  timeRange: { from: 1000, to: 2000 },
-  priceRange: { from: 10, to: 20 },
   projectionLeft: 20,
   projectionRight: 1020,
   plot: { left: 20, top: 36, width: 940, height: 400 },
@@ -78,11 +86,24 @@ function fixture(initialHandler = true) {
   const handler = vi.fn();
   const onActiveChange = vi.fn();
   const zones = vi.fn();
+  const reads = { count: 0 };
+  const counted = (initial: number) => {
+    let current = initial;
+    return {
+      get value() {
+        reads.count += 1;
+        return current;
+      },
+      set value(next: number) {
+        current = next;
+      },
+    };
+  };
   const viewport = {
-    startTime: { value: 1000 },
-    endTime: { value: 2000 },
-    priceMin: { value: 10 },
-    priceMax: { value: 20 },
+    startTime: counted(1000),
+    endTime: counted(2000),
+    priceMin: counted(10),
+    priceMax: counted(20),
   };
   const props = {
     ref,
@@ -101,6 +122,7 @@ function fixture(initialHandler = true) {
     ref,
     handler,
     onActiveChange,
+    reads,
     viewport,
     zones,
     rerender: (next = frame) => result.rerender(<NativeAnalysisSelectorOverlay {...props} frame={next} />),
@@ -198,6 +220,48 @@ describe('native analysis selection', () => {
       capture.appState!('background');
     });
     expect(screen.getByText(/lost focus/)).toBeTruthy();
+  });
+
+  it('reads the live viewport when a selection starts, never per render', () => {
+    const { ref, reads, rerender } = fixture();
+    reads.count = 0;
+    for (let render = 0; render < 5; render++) rerender();
+    expect(reads.count).toBe(0);
+    act(() => {
+      ref.current!.start();
+    });
+    expect(reads.count).toBeGreaterThan(0);
+  });
+
+  it('freezes the viewport the chart shows when the selection starts', () => {
+    const { handler, viewport } = fixture();
+    // A pan moved the shared viewport without rendering the chart.
+    viewport.startTime.value = 3000;
+    viewport.endTime.value = 4000;
+    fireEvent.click(screen.getByLabelText('Select pattern'));
+    act(() => {
+      capture.gesture!.handlers.onBegin({ x: 100, y: 100 });
+      capture.gesture!.handlers.onEnd({ x: 500 }, true);
+      capture.gesture!.handlers.onFinalize();
+    });
+    fireEvent.click(screen.getByLabelText('Find similar TA'));
+    expect(handler).toHaveBeenLastCalledWith({ action: 'similar', range: { from: 3100, to: 3500 } });
+  });
+
+  it('keeps the completed range highlighted under the live viewport', () => {
+    const { viewport } = fixture();
+    fireEvent.click(screen.getByLabelText('Select pattern'));
+    act(() => {
+      capture.gesture!.handlers.onBegin({ x: 100, y: 100 });
+      capture.gesture!.handlers.onEnd({ x: 500 }, true);
+      capture.gesture!.handlers.onFinalize();
+    });
+    fireEvent.click(screen.getByLabelText('Find similar TA'));
+    const highlight = capture.rects.at(-1)!;
+    expect([highlight.x.value, highlight.width.value]).toEqual([100, 400]);
+    viewport.startTime.value = 1100;
+    viewport.endTime.value = 2100;
+    expect([highlight.x.value, highlight.width.value]).toEqual([0, 400]);
   });
 
   it('hides controls without a host and revokes a retained control after unmount', () => {
