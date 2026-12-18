@@ -1394,6 +1394,14 @@ brackets display-only. A line drag commits through the parent's
 `onTPMoveEnd`/`onSLMoveEnd`, and a native TP/SL drag holds the same touch lease
 and lifetime fence as an order move (`nativeBracketMoveRuntime.test.tsx`).
 
+**Price-scale menu (TEAL-852).** Web right-click on the price axis that no trading
+line or axis tag claims goes to `EventManager.onPriceAxisContextMenu`, not the chart
+menu. `ChartCore` shows a `ContextMenu` for the pane under the pointer: Auto (a
+`checked` toggle through `onAutoScaleDisabled`/`onAutoScaleEnabled`; off pins an
+indicator pane's current range), Reset price scale (auto back on for every pane,
+time range kept; `resetViewport` also resets time), and Settings… (`onOpenScaleSettings`,
+chart settings on its Scales tab; omitted without a settings modal). Native unchanged.
+
 **Order-line context menu (TEAL-41).** `setContextMenuItems(items)` and
 `onContextMenuItemClick(callback)` are Tealchart-only order-line extensions. The
 menu opens only on a line with items, a callback and no pending OEMS action

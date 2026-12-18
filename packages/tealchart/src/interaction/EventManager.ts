@@ -55,6 +55,11 @@ export interface EventManagerCallbacks {
    * its client point. Returning true claims it and suppresses `onContextMenu`.
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
+  /**
+   * Offered an unclaimed right-click over the price axis, before `onContextMenu`.
+   * Returning true claims it (the price-scale menu, TEAL-852).
+   */
+  onPriceAxisContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
   /**
    * A click or tap on the plot that no element took: the plot input layer engine
@@ -1915,6 +1920,8 @@ export class EventManager {
     const y = e.clientY - rect.top;
 
     if (this.callbacks.onTradingLineContextMenu?.(x, y, e.clientX, e.clientY)) return;
+    const dims = this.callbacks.getDimensions();
+    if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, e.clientX, e.clientY)) return;
     this.emitContextMenuForPoint(x, y);
   }
 

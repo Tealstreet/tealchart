@@ -294,6 +294,8 @@ export interface TealchartWidgetUIOptions {
   onUserDrawingTextEditCancel?: () => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
   onAutoScaleDisabled?: (paneId: string) => void;
+  /** Called when the price-scale menu turns auto-scale back on for a pane */
+  onAutoScaleEnabled?: (paneId: string) => void;
   /** Called when viewport is reset (re-enables auto-scale) */
   onResetViewport?: () => void;
   /** Returns whether auto-scale is active for a given pane */
@@ -563,6 +565,11 @@ export class TealchartWidgetUI {
    * Native keeps its reset-view affordance bottom-centre, so this corner is free
    * on both platforms.
    */
+  private openChartSettings(tabId?: string): void {
+    if (tabId) this.chartSettingsModal?.setActiveTab(tabId);
+    this.chartSettingsModal?.open();
+  }
+
   private createChartSettingsButton(): HTMLElement {
     // Sits on the intersection of the time and price axis rails rather than
     // floating over the candles. Square on the time-axis height so the glyph
@@ -599,7 +606,7 @@ export class TealchartWidgetUI {
     // On touch the corner cell grows inward over the axes to a 44 px target (GLYDE-484).
     appendTouchHitArea(button, { right: '0', bottom: '0' });
 
-    const open = () => this.chartSettingsModal?.open();
+    const open = () => this.openChartSettings();
     button.addEventListener('click', open);
     button.addEventListener('keydown', (event) => {
       const key = (event as KeyboardEvent).key;
@@ -673,8 +680,10 @@ export class TealchartWidgetUI {
       onUserDrawingPathDragMove: this.options.onUserDrawingPathDragMove,
       onUserDrawingPathDragEnd: this.options.onUserDrawingPathDragEnd,
       onAutoScaleDisabled: this.options.onAutoScaleDisabled,
+      onAutoScaleEnabled: this.options.onAutoScaleEnabled,
       onResetViewport: this.options.onResetViewport,
       isAutoScale: this.options.isAutoScale,
+      onOpenScaleSettings: this.options.chartSettingsContext ? () => this.openChartSettings('scales') : undefined,
       onPaneDoubleClick: this.options.onPaneDoubleClick,
       onPaneHeightsChange: (heights) => {
         this.options.onPaneHeightsChange?.(heights);
