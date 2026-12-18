@@ -5441,6 +5441,162 @@ describe('TealchartWidget', () => {
       expect((viewport.endTime - hours.at(-1)!.time) / HOUR).toBeCloseTo(10, 6);
     });
 
+    // TEAL-847: Bybit's seconds history is empty on a fresh load, so the seconds chart
+    // kept the 1h window, drew its live bars into it, and handed it to the next switch.
+    describe('a timeframe whose history is empty', () => {
+      const SECOND = 1000;
+      const liveEdgeView = (bars: Bar[], intervalMs: number): Viewport => ({
+        startTime: bars.at(-1)!.time - 50 * intervalMs,
+        endTime: bars.at(-1)!.time + 10 * intervalMs,
+        priceMin: 1,
+        priceMax: 2,
+      });
+
+      function switchToEmptySeconds() {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, hours);
+        widgetUiOptionsCalls.at(-1)!.onViewportChange!(liveEdgeView(hours, HOUR));
+        widget.chart().setResolution('30S' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.([], { noData: true });
+        return { datafeed, widget, internals: widget as unknown as Internals };
+      }
+
+      it('frames its first live bars at the bar width that was on screen', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        datafeed._subscribeCb?.({ time: NOW + 30 * SECOND, open: 2, high: 3, low: 2, close: 3, volume: 1 });
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / (30 * SECOND)).toBeCloseTo(60, 6);
+        expect((viewport.endTime - (NOW + 30 * SECOND)) / (30 * SECOND)).toBeCloseTo(10, 6);
+        widget.remove();
+      });
+
+      // Review of #1656: placement ran on every update of the first bar (bars.length === 1),
+      // so a hand-scaled axis was refitted on each tick.
+      it('places only the first bar into empty history, never its later updates', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        const ui = widgetUiOptionsCalls.at(-1)!;
+        ui.onAutoScaleDisabled!('main');
+        const placed = internals._viewport!;
+        ui.onViewportChange!({ ...placed, priceMin: 50, priceMax: 150 });
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 3, low: 1, close: 3, volume: 2 });
+
+        expect(internals._viewport).toMatchObject({ priceMin: 50, priceMax: 150, startTime: placed.startTime });
+        widget.remove();
+      });
+
+      it('leaves a one-bar history page to its history placement', () => {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, hours);
+        widget.chart().setResolution('1M' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.([{ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 }], {});
+        const ui = widgetUiOptionsCalls.at(-1)!;
+        ui.onAutoScaleDisabled!('main');
+        const internals = widget as unknown as Internals;
+        ui.onViewportChange!({ ...internals._viewport!, priceMin: 50, priceMax: 150 });
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 3, low: 1, close: 3, volume: 2 });
+
+        expect(internals._viewport).toMatchObject({ priceMin: 50, priceMax: 150 });
+        widget.remove();
+      });
+
+      it.each([
+        ['still loading', { _isLoadingBars: true }],
+        ['another market', { _barsMarketKey: 'ETHUSDT\n30S' }],
+      ])('does not place a first live bar while the bars are %s', (_, state) => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        const before = internals._viewport!;
+        Object.assign(widget, state);
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+
+        expect(internals._viewport!.endTime - internals._viewport!.startTime).toBe(before.endTime - before.startTime);
+        widget.remove();
+      });
+
+      it('lands a scrolled-back switch on the newest candle, since there is no history to scroll to', () => {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, hours);
+        const rightEdge = NOW - 10 * HOUR;
+        widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: rightEdge - 60 * HOUR, endTime: rightEdge, priceMin: 1, priceMax: 2 });
+        widget.chart().setResolution('30S' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.([], { noData: true });
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+
+        const viewport = (widget as unknown as Internals)._viewport!;
+        expect(viewport.startTime).toBeLessThan(NOW);
+        expect(viewport.endTime).toBeGreaterThan(NOW);
+        expect((viewport.endTime - viewport.startTime) / (30 * SECOND)).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+
+      it('opens a fresh chart with empty history at the live edge, not a fixed hour', () => {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '1S' as ResolutionString });
+        completeInit(datafeed, []);
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+
+        const viewport = (widget as unknown as Internals)._viewport!;
+        expect((viewport.endTime - viewport.startTime) / SECOND).toBeCloseTo(100, 6);
+        expect(viewport.endTime).toBeGreaterThan(NOW);
+        widget.remove();
+      });
+
+      // Re-review of #1656 (c): a live bar that arrived while a cache reset was loading was
+      // appended without placement, and once the reset failed nothing ever placed it.
+      it('places live bars that arrived during a load that then failed', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._resetCb?.();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        datafeed._getBarsErrCb?.('reconnect read failed');
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / (30 * SECOND)).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+
+      // (b): after a failed reset dropped the hourly bars, the window placed on 30s bars
+      // was measured by the next switch with the hourly interval: 60 bars became 0.5.
+      it('measures the next switch on the placed bars, after a failed reset dropped the old ones', () => {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, hours);
+        widgetUiOptionsCalls.at(-1)!.onViewportChange!(liveEdgeView(hours, HOUR));
+        widget.chart().setResolution('30S' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        widget.activeChart().resetData();
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsErrCb?.('reconnect read failed');
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(minutes, {});
+
+        const viewport = (widget as unknown as Internals)._viewport!;
+        expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+
+      it('hands the next switch the bar width, not the previous interval window', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(minutes, {});
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+        widget.remove();
+      });
+    });
+
     // A quieter market's newest bar is older: an offset counted from it moves the window.
     const quietMinutes = makeBars(700, NOW - 30 * MINUTE - 699 * MINUTE, MINUTE);
 
