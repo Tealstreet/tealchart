@@ -977,6 +977,15 @@ terminal until the chart remounts, so do not read the web backstop as cover for
 both halves — and remember `packages/tealchart` is excluded from `yarn sync`, so
 a fix here reaches mobile only through Copybara into its `vendor/tealchart`.
 
+## Web drops another market's bars when its load fails (TEAL-848)
+
+A failed resolve or history read for a new symbol or interval (`_settleFailedLoad`)
+drops the bars on screen and shows "Chart data unavailable" in the legend. Kept,
+they lost their loading fade and read as the new interval's candles (a refused 3D
+read showed 1h candles under "3D"). A failed reset of the same market keeps its
+bars. The emptied window is still on the dropped bars' scale, so the next switch
+captures it as a time placement, and a pan made after the failure still counts.
+
 ## Native charts never draw another symbol's bars (AGT-127)
 
 `ChartWidgetCore.setSymbol` keeps the previous market's `_bars` until the new

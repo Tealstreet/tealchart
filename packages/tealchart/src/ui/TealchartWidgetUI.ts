@@ -321,6 +321,7 @@ export class TealchartWidgetUI {
   private chartArea: HTMLDivElement;
   private overlayRoot: HTMLDivElement;
   private loadingDots: HTMLDivElement | null = null;
+  private dataUnavailableNote: HTMLDivElement | null = null;
   private userDrawingTextEditor: HTMLTextAreaElement | null = null;
 
   // Components
@@ -514,6 +515,11 @@ export class TealchartWidgetUI {
       document.head.appendChild(style);
     }
     this.legend?.getElement()?.appendChild(this.loadingDots);
+    this.dataUnavailableNote = div({
+      text: 'Chart data unavailable',
+      style: { display: 'none', fontSize: '12px', color: 'var(--tc-text2, #787b86)', padding: '2px 0 0 4px' },
+    });
+    this.legend?.getElement()?.appendChild(this.dataUnavailableNote);
 
     // Create modals (mounted to rootEl so they're positioned within the chart)
     this.indicatorsModal = new IndicatorsModal({
@@ -1135,6 +1141,11 @@ export class TealchartWidgetUI {
   /**
    * Set canvas opacity while loading + show loading dots if no candles
    */
+  /** A failed history load left nothing to draw (TEAL-848). */
+  setDataUnavailable(unavailable: boolean): void {
+    if (this.dataUnavailableNote) this.dataUnavailableNote.style.display = unavailable ? 'block' : 'none';
+  }
+
   setCanvasOpacity(opacity: number, hasBars: boolean = true): void {
     this.chartCore?.setCanvasOpacity(opacity);
     // Show loading dots only when loading AND no candles visible

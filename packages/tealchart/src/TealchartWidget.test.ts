@@ -40,6 +40,7 @@ import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadInte
 // Track calls at module level (survives mockReset)
 const setSymbolCalls: { symbol: string; exchangeName?: string }[] = [];
 const setBarsCalls: Bar[][] = [];
+const dataUnavailableCalls: boolean[] = [];
 const setPlotsCalls: PlotOutput[][] = [];
 const setDrawingsCalls: DrawingOutput[][] = [];
 const updateBarCalls: Array<{ bar: Bar; bars: Bar[] }> = [];
@@ -131,6 +132,9 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
       return viewportGestureActive.value;
     }
     setCanvasOpacity() {}
+    setDataUnavailable(unavailable: boolean) {
+      dataUnavailableCalls.push(unavailable);
+    }
     setCurrentLayout() {}
     updateBar(bar: Bar, bars: Bar[]) {
       updateBarCalls.push({ bar, bars: [...bars] });
@@ -423,6 +427,7 @@ describe('TealchartWidget', () => {
   beforeEach(() => {
     setSymbolCalls.length = 0;
     setBarsCalls.length = 0;
+    dataUnavailableCalls.length = 0;
     setPlotsCalls.length = 0;
     setDrawingsCalls.length = 0;
     updateBarCalls.length = 0;
@@ -500,6 +505,66 @@ describe('TealchartWidget', () => {
     });
   });
 
+  // TEAL-848: a 3D read that failed left the 1h candles on screen at full opacity
+  // under the 3D label, with the crosshair snapping to 3-day slots.
+  describe('a failed load for another interval or symbol', () => {
+    const hourBars = makeBars(10, 1_000_000, 3_600_000);
+
+    it('drops the previous interval and says the data is unavailable', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('3d candles refused');
+
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      expect(dataUnavailableCalls.at(-1)).toBe(true);
+      widget.remove();
+    });
+
+    it('drops the previous symbol when the new one cannot be resolved', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.setSymbol('ETHUSDT');
+      datafeed._resolveSymbolErrCb?.('unknown symbol');
+
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      expect(dataUnavailableCalls.at(-1)).toBe(true);
+      widget.remove();
+    });
+
+    it('keeps a same-market reset that failed', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.activeChart().resetData();
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('reconnect read failed');
+
+      expect(setBarsCalls.at(-1)).toHaveLength(10);
+      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      widget.remove();
+    });
+
+    it('clears the notice when the next load lands', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars);
+      widget.chart().setResolution('3D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsErrCb?.('3d candles refused');
+      widget.chart().setResolution('1D' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(makeBars(10, 1_000_000, 86_400_000), {});
+
+      expect(setBarsCalls.at(-1)).toHaveLength(10);
+      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      widget.remove();
+    });
+  });
+
   describe('loaded analysis ownership', () => {
     it('does not arm analysis selection without a host callback or after retirement', () => {
       const datafeed = createMockDatafeed();
@@ -526,7 +591,8 @@ describe('TealchartWidget', () => {
       datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, name: 'ETHUSDT', full_name: 'ETHUSDT' });
       expect(api.getAnalysisSnapshot()).toEqual({ status: 'unavailable', reason: 'loading' });
       datafeed._getBarsErrCb?.('failed market load');
-      expect(api.getAnalysisSnapshot()).toEqual({ status: 'unavailable', reason: 'stale-market' });
+      // TEAL-848: the previous market's bars are dropped, not retained as stale.
+      expect(api.getAnalysisSnapshot()).toEqual({ status: 'unavailable', reason: 'no-data' });
       api.setSymbol('BTCUSDT');
       completeInit(datafeed);
       const returned = api.getAnalysisSnapshot({ range: { from: 1_000_000, to: 1_240_000 } });

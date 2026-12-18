@@ -308,6 +308,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Loading state for timeframe changes
   private _isLoadingBars = false;
+  /** The latest history load failed; with no bars left, the chart says so. */
+  private _loadFailed = false;
   // The market `_bars` were loaded for. The fade means "these candles are not
   // the market you asked for", not "a request is in flight" — cached history
   // for the requested market is real data and must render at full strength.
@@ -921,7 +923,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._clearQueuedLeftHistoryBackfill();
     this._isLoadingMoreBars = false;
     this._hasMoreHistoricalData = true;
-    if (!repair) this._isLoadingBars = true;
+    if (!repair) {
+      this._isLoadingBars = true;
+      this._loadFailed = false;
+    }
     this._scheduler.markDirty(DIRTY.CROSSHAIR); // Re-render to show faded/loading state
 
     if (!repair) this._warmupBackfillPending = false;
@@ -1020,9 +1025,13 @@ export class TealchartWidget implements ITealchartWebWidget {
           return; // Ignore stale error
         }
 
-        this._isLoadingBars = false;
         this._logger?.error(LogCategory.Datafeed, 'Failed to load bars', error);
-        this._scheduler.markDirty(DIRTY.FULL); // Re-render to hide loading state
+        if (repair) {
+          this._isLoadingBars = false;
+          this._scheduler.markDirty(DIRTY.FULL); // Re-render to hide loading state
+        } else {
+          this._settleFailedLoad();
+        }
         this._setReady();
 
         // Re-subscribe even though the history load failed, but ONLY for the
@@ -1196,9 +1205,33 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
   }
 
+  /**
+   * A failed load for another symbol or interval drops the bars on screen (TEAL-848):
+   * they are the previous market's, and unfaded they read as the new interval's
+   * candles. A failed reset of the same market keeps its bars.
+   */
+  private _settleFailedLoad(): void {
+    this._isLoadingBars = false;
+    this._loadFailed = true;
+    if (this._bars.length > 0 && !this._barsAreForRequestedMarket()) {
+      this._bars = [];
+      this._plots = [];
+      this._drawings = [];
+      this._liveEdgeBarTime = undefined;
+      this._scheduler.markDirty(DIRTY.DATA_LOAD);
+    }
+    this._scheduler.markDirty(DIRTY.FULL);
+  }
+
   private _captureMarketSwitchPlacement(): MarketSwitchPlacement | null {
     if (!this._viewport || !this._barsInterval) return null;
-    return captureMarketSwitchPlacement(this._viewport, this._bars, intervalToMs(this._barsInterval));
+    const intervalMs = intervalToMs(this._barsInterval);
+    // A failed load dropped the bars (TEAL-848), but the window, panned or not, is still on their scale.
+    if (this._bars.length === 0 && this._loadFailed) {
+      const { startTime, endTime } = this._viewport;
+      return { rightEdge: { kind: 'time', time: endTime }, visibleBarCount: (endTime - startTime) / intervalMs };
+    }
+    return captureMarketSwitchPlacement(this._viewport, this._bars, intervalMs);
   }
 
   /**
@@ -1984,6 +2017,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Always update opacity + loading dots
     const showFaded = this._isLoadingBars && !this._barsAreForRequestedMarket();
     this._ui.setCanvasOpacity(showFaded ? LOADING_OPACITY : 1, this._bars.length > 0);
+    this._ui.setDataUnavailable(this._loadFailed && this._bars.length === 0);
 
     // Compute indicator pane Y ranges when plots have data
     if (dirty & (DIRTY.PLOTS | DIRTY.VIEWPORT | DIRTY.BARS | DIRTY.DATA_LOAD) && this._plots.length > 0) {
@@ -2924,6 +2958,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
+    this._loadFailed = false;
     this._hasMoreHistoricalData = true;
     this._isLoadingMoreBars = false;
     this._clearQueuedLeftHistoryBackfill();
@@ -2962,8 +2997,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         initialResolveSymbol: this._initialResolveSymbol,
         symbolInfo: this._symbolInfo,
       });
-      this._isLoadingBars = false;
-      this._scheduler.markDirty(DIRTY.FULL);
+      this._settleFailedLoad();
       this._restoreSubscriptionAfterFailedReset(options.reason);
       return;
     }
@@ -3004,8 +3038,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           return;
         }
         this._logger?.error(LogCategory.Datafeed, `Failed to resolve symbol (${options.reason})`, error);
-        this._isLoadingBars = false;
-        this._scheduler.markDirty(DIRTY.FULL);
+        this._settleFailedLoad();
         this._restoreSubscriptionAfterFailedReset(options.reason);
       },
     );
