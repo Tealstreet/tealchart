@@ -723,6 +723,32 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    // Round 4 of #1658 (F12): a cached preview keyed by the bare request before its alias
+    // was learnt faded, and a failed load dropped it, though it is the same market.
+    it('keeps a cached preview keyed before the request resolved to a qualified name', () => {
+      const datafeed = createMockDatafeed();
+      datafeed.getCachedBars = () => hourBars;
+      const widget = createWidget(datafeed, { symbol: 'BTCUSDT', interval: '60' as ResolutionString });
+      datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      datafeed._getBarsErrCb?.('history unavailable');
+
+      expect(setBarsCalls.at(-1)).toHaveLength(10);
+      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      widget.remove();
+    });
+
+    it('never aliases exchanges that both resolve to a bare ticker', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT', interval: '60' as ResolutionString });
+      completeInit(datafeed, hourBars, { ...defaultSymbolInfo, full_name: 'BTCUSDT' });
+      widget.setSymbol('BINANCE:BTCUSDT');
+      datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BTCUSDT' });
+      datafeed._getBarsErrCb?.('history refused');
+
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      widget.remove();
+    });
+
     it('marks an already empty chart as the requested market when its load fails', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
