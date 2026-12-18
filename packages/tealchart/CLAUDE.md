@@ -2329,12 +2329,25 @@ public analysis revision even when market and per-core request counters repeat.
 resolution missing from the datafeed's `supported_resolutions` is built from the
 largest native one of the same unit that divides it (3D from 1D, 8h from 4h, 10S
 from 5S), for history and live ticks, as TradingView's multipliers do. The web top
-bar offers those derived timeframes and accepts derivable custom intervals; the
-venue list alone left the custom-interval dialog nothing it could add. Intraday
-and day buckets are epoch multiples, weeks open on Monday, multi-month bars on the
-first month of their group. A live subscription continues the newest history bucket
-from the base bars it remembered. Native (`ChartWidgetCore`) still offers native
-resolutions only.
+bar offers those derived timeframes and accepts derivable custom intervals (at most
+59S, 1440 minutes, 365D, 52W, 12M), and keeps added custom intervals as menu options;
+the venue list alone left the custom-interval dialog nothing it could add.
+
+- Native list: the symbol's `supported_resolutions`, else the datafeed config's. A
+  config that arrives after the first load and changes whether the interval is
+  resampled reloads it.
+- Anchors (TradingView's): intraday buckets are epoch multiples, as
+  `normalizeDatafeedBars` keys them. Multi-day, -week and -month counts restart each
+  calendar year: 3D opens Jan 1, 4, 7, …; 2W counts from the year's first Monday week.
+- Native bars are normalized and deduplicated on the native resolution before
+  aggregating. A leading bucket the response only partly covers is dropped so paging
+  fetches it whole; a lone partial bucket (a new listing) is kept.
+- Live: the newest bucket's state carries from history into ticks and across
+  resubscribes; a base bar missed inside the bucket asks for a cache reset once.
+  Only the subscribed market's state is kept. Native history per request is capped
+  (`MAX_RESAMPLED_BASE_BARS`).
+
+Native (`ChartWidgetCore`) still offers native resolutions only.
 
 ## `intervalToMs`: uppercase `M` is months
 

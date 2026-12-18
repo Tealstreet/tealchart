@@ -820,11 +820,19 @@ export function getDefaultFavoriteTimeframeValues(
 }
 
 /**
- * Get display label for a resolution
+ * Short display label for a resolution, including custom ones (`45` -> `45m`,
+ * `180` -> `3h`, `2D`, `10S` -> `10s`). Unrecognised strings are returned as-is.
  */
 export function getResolutionLabel(resolution: ResolutionString): string {
   const option = AVAILABLE_TIMEFRAMES.find((tf) => tf.value === resolution);
-  return option?.shortLabel || resolution;
+  if (option) return option.shortLabel;
+  const minutes = /^\d+$/.test(resolution) ? Number(resolution) : 0;
+  if (minutes > 0) return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+  // A bare unit is TradingView's day/week/month shorthand only; `intervalToMs` reads no bare `S`.
+  const suffixed = resolution.match(/^(\d+)([SDWM])$/) ?? resolution.match(/^()([DWM])$/);
+  if (!suffixed || suffixed[1] === '0') return resolution;
+  const unit = suffixed[2] === 'S' ? 's' : suffixed[2];
+  return `${suffixed[1] || '1'}${unit}`;
 }
 
 // ============================================================================

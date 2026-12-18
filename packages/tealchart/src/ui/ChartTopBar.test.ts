@@ -373,6 +373,39 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
+  // Review of #1661 (F6): an added 45 switched the chart, but no menu offered it again.
+  it('keeps an added custom interval selectable after a remount', async () => {
+    const first = openCustomIntervalDialog('topbar-custom-timeframe-kept', ['1', '60']);
+    await first.submit('45');
+    expect(first.onIntervalChange).toHaveBeenLastCalledWith('45');
+    first.topBar.unmount();
+
+    const onIntervalChange = vi.fn();
+    const topBar = new ChartTopBar({ chartKey: 'topbar-custom-timeframe-kept', symbol: 'BTCUSDT', onIntervalChange });
+    topBar.mount(document.body);
+    topBar.setSupportedResolutions(['1', '60']);
+    expect(topBar.getElement().textContent).toContain('45m');
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.startsWith('45 minutes'),
+    );
+    expect(item).toBeDefined();
+    expect(document.querySelector('button[aria-label="Remove 45 minutes favorite"]')).not.toBeNull();
+    topBar.unmount();
+  });
+
+  // F8: 1000000000D was accepted and asked the venue for 301 billion daily bars.
+  it('refuses custom intervals beyond a day of minutes, a year of days, or 12 months', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-bounded', [
+      '1',
+      '1D',
+    ]);
+    await submit('1000000000D');
+    expect(error()?.textContent).toBe('Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.');
+    expect(onIntervalChange).not.toHaveBeenCalled();
+    topBar.unmount();
+  });
+
   it('persists interval favorites in chart UI preferences', () => {
     const topBar = new ChartTopBar({
       chartKey: 'topbar-timeframe-favorites',

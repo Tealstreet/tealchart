@@ -18,7 +18,7 @@ import type { RenderOptions, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 import type { LayoutSelectorCallbacks } from './LayoutSelector';
 
-import { resolveResampleBase } from '../core/ResolutionResampler';
+import { createCustomTimeframeOption, parseResolution, resolveResampleBase } from '../core/ResolutionResampler';
 import {
   getUserDrawingAllDrawingsUpdateOptions,
   getUserDrawingFavoriteTools,
@@ -56,6 +56,7 @@ import {
   TIMEFRAME_GROUPS,
 } from '../state/chartState';
 import { TIME_AXIS_HEIGHT } from '../types';
+import { intervalToMs } from '../utils/intervalMs';
 import { applyChromeThemeVars } from './chromeTheme';
 import { Component } from './Component';
 import { renderDrawingIcon } from './dom';
@@ -2197,8 +2198,27 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   // Timeframe Selector
   // ============================================================================
 
+  /** Standard timeframes the market offers, plus custom ones that were added or are active (TEAL-850). */
   private getSupportedTimeframes(): TimeframeOption[] {
-    return filterTimeframesBySupportedResolutions(this.supportedResolutions);
+    const standard = filterTimeframesBySupportedResolutions(this.supportedResolutions);
+    const known = new Set<string>(AVAILABLE_TIMEFRAMES.map((timeframe) => timeframe.value));
+    const candidates = [...this.chartStore.uiPreferences.get().favoriteTimeframeValues, this.state.interval];
+    const custom = candidates
+      .filter(
+        (value, index) => !known.has(value) && candidates.indexOf(value) === index && this.isIntervalOffered(value),
+      )
+      .map((value) => createCustomTimeframeOption(value))
+      .filter((option): option is TimeframeOption => option !== null);
+    if (custom.length === 0) return standard;
+    return [...standard, ...custom].sort((a, b) => intervalToMs(a.value) - intervalToMs(b.value));
+  }
+
+  private isIntervalOffered(interval: ResolutionString): boolean {
+    return (
+      !this.supportedResolutions?.length ||
+      this.supportedResolutions.includes(interval) ||
+      resolveResampleBase(interval, this.supportedResolutions) !== null
+    );
   }
 
   private getFavoriteTimeframeValues(timeframes: readonly TimeframeOption[]): ResolutionString[] {
@@ -2462,11 +2482,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private validateCustomInterval(raw: string): string | null {
     const interval = this.normalizeCustomInterval(raw);
     if (!interval) return 'Enter a number with an optional unit: s, m, h, D, W or M.';
-    if (
-      this.supportedResolutions?.length &&
-      !this.supportedResolutions.includes(interval) &&
-      !resolveResampleBase(interval, this.supportedResolutions)
-    ) {
+    if (!parseResolution(interval)) {
+      return 'Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.';
+    }
+    if (!this.isIntervalOffered(interval)) {
       return `${this.getIntervalLabel(interval)} is not supported for this market.`;
     }
     return null;
@@ -2498,7 +2517,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   private getIntervalLabel(interval: ResolutionString): string {
     const option = AVAILABLE_TIMEFRAMES.find((timeframe) => timeframe.value === interval);
-    return option?.label ?? interval;
+    return option?.label ?? createCustomTimeframeOption(interval)?.label ?? interval;
   }
 
   private addFavoriteTimeframeValue(value: ResolutionString): void {

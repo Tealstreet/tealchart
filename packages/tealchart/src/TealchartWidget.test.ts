@@ -500,6 +500,34 @@ describe('TealchartWidget', () => {
     });
   });
 
+  // Review of #1661 (F5): a restored 4h chart asked the datafeed for 4h directly when
+  // its symbol resolved before an async onReady told the widget 4h was not native.
+  it('reloads through the resampler when a late config makes the interval derived', () => {
+    const datafeed = createMockDatafeed();
+    let ready: ((config: DatafeedConfiguration) => void) | null = null;
+    datafeed.onReady = (cb) => {
+      ready = cb;
+    };
+    const widget = createWidget(datafeed, { interval: '240' as ResolutionString });
+    datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('240');
+
+    ready!({ supported_resolutions: ['1', '60'] as ResolutionString[] });
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+    widget.remove();
+  });
+
+  it("prefers the symbol's own resolution list to the datafeed config", () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '240' as ResolutionString });
+    datafeed._resolveSymbolCb?.({
+      ...defaultSymbolInfo,
+      supported_resolutions: ['1', '60', '240'] as ResolutionString[],
+    });
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('240');
+    widget.remove();
+  });
+
   // TEAL-850: a resolution the datafeed lacks is built from a native one, history and live.
   it('builds a 4h chart from the 1h bars of a feed that serves only 1h', () => {
     const HOUR = 3_600_000;

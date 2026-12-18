@@ -6,7 +6,9 @@
  * datafeed serves, and every resolution when it declares none, pass straight through.
  */
 
+import type { TimeframeOption } from '../state/chartState';
 import type {
+  Bar,
   DatafeedBar,
   HistoryCallback,
   IBasicDataFeed,
@@ -17,10 +19,13 @@ import type {
 } from '../types';
 
 import { AVAILABLE_TIMEFRAMES } from '../state/chartState';
+import { dedupeBarsByTime } from '../utils/dedupeBars';
+import { intervalToMs } from '../utils/intervalMs';
+import { normalizeDatafeedBar, normalizeDatafeedBars } from '../utils/normalizeDatafeedBars';
 
 type ResolutionUnit = 'S' | 'm' | 'D' | 'W' | 'M';
 
-interface ParsedResolution {
+export interface ParsedResolution {
   unit: ResolutionUnit;
   count: number;
 }
@@ -29,20 +34,38 @@ const SECOND_MS = 1000;
 const MINUTE_MS = 60 * SECOND_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const WEEK_MS = 7 * DAY_MS;
-/** Weekly bars open on Mondays; 1970-01-05 is the first Monday after the epoch. */
-const FIRST_MONDAY_MS = 4 * DAY_MS;
+
+/** Largest count per unit a resolution may have: a minute, a day, a year. */
+export const MAX_RESOLUTION_COUNT: Record<ResolutionUnit, number> = { S: 59, m: 1440, D: 365, W: 52, M: 12 };
+/** Native bars one resampled history request may ask for. */
+export const MAX_RESAMPLED_BASE_BARS = 5000;
 
 /** TradingView resolution string: `15` (minutes), `30S`, `1D`/`D`, `2W`/`W`, `3M`/`M`. */
 export function parseResolution(resolution: string): ParsedResolution | null {
   const trimmed = resolution.trim();
+  let parsed: ParsedResolution | null = null;
   if (/^\d+$/.test(trimmed)) {
-    const minutes = Number(trimmed);
-    return minutes > 0 ? { unit: 'm', count: minutes } : null;
+    parsed = { unit: 'm', count: Number(trimmed) };
+  } else {
+    const match = trimmed.match(/^(\d*)([SDWM])$/);
+    if (match) parsed = { unit: match[2] as ResolutionUnit, count: match[1] ? Number(match[1]) : 1 };
   }
-  const match = trimmed.match(/^(\d*)([SDWM])$/);
-  if (!match) return null;
-  const count = match[1] ? Number(match[1]) : 1;
-  return count > 0 ? { unit: match[2] as ResolutionUnit, count } : null;
+  if (!parsed || !Number.isSafeInteger(parsed.count) || parsed.count <= 0) return null;
+  return parsed.count <= MAX_RESOLUTION_COUNT[parsed.unit] ? parsed : null;
+}
+
+const UNIT_NAMES: Record<ResolutionUnit, string> = { S: 'second', m: 'minute', D: 'day', W: 'week', M: 'month' };
+
+/** A menu entry for a custom resolution the standard timeframes lack (`45` -> "45 minutes"). */
+export function createCustomTimeframeOption(value: ResolutionString): TimeframeOption | null {
+  const parsed = parseResolution(value);
+  if (!parsed) return null;
+  const hours = parsed.unit === 'm' && parsed.count % 60 === 0 ? parsed.count / 60 : 0;
+  const [count, name, short] = hours
+    ? [hours, 'hour', `${hours}h`]
+    : [parsed.count, UNIT_NAMES[parsed.unit], `${parsed.count}${parsed.unit === 'S' ? 's' : parsed.unit}`];
+  const group = parsed.unit === 'S' ? 'seconds' : parsed.unit === 'm' ? (hours ? 'hours' : 'minutes') : 'days';
+  return { value, label: `${count} ${name}${count === 1 ? '' : 's'}`, shortLabel: short, group };
 }
 
 function sameResolution(a: ParsedResolution, b: ParsedResolution): boolean {
@@ -83,25 +106,39 @@ export function resolveOfferedResolutions(
   return [...nativeResolutions, ...derived];
 }
 
+function mondayOnOrBefore(timeMs: number): number {
+  const day = Math.floor(timeMs / DAY_MS) * DAY_MS;
+  // 1970-01-01 was a Thursday: (weekday + 3) % 7 is days since Monday.
+  return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
+}
+
 /**
- * The open time of the bar containing `timeMs`. Intraday buckets are epoch multiples,
- * as `normalizeDatafeedBars` keys them; weeks open on Mondays and months on the 1st (UTC).
+ * The open time of the bar containing `timeMs`, on TradingView's anchors. Intraday
+ * buckets are epoch multiples, as `normalizeDatafeedBars` keys them. Multi-day,
+ * multi-week and multi-month counts restart each calendar year (UTC): 3D bars open on
+ * Jan 1, 4, 7, …; 2W bars on the year's first Monday week and every other one after;
+ * 3M bars in January, April, July and October. Weeks open on Monday.
  */
 export function resampleBucketStart(timeMs: number, resolution: ParsedResolution): number {
   const { unit, count } = resolution;
+  if (unit === 'S' || unit === 'm') {
+    const span = count * (unit === 'S' ? SECOND_MS : MINUTE_MS);
+    return Math.floor(timeMs / span) * span;
+  }
+  const date = new Date(timeMs);
+  const year = date.getUTCFullYear();
   if (unit === 'M') {
-    const date = new Date(timeMs);
-    const monthIndex = date.getUTCFullYear() * 12 + date.getUTCMonth();
-    const bucket = Math.floor(monthIndex / count) * count;
-    return Date.UTC(Math.floor(bucket / 12), bucket % 12, 1);
+    return Date.UTC(year, Math.floor(date.getUTCMonth() / count) * count, 1);
   }
   if (unit === 'W') {
-    const span = count * WEEK_MS;
-    return FIRST_MONDAY_MS + Math.floor((timeMs - FIRST_MONDAY_MS) / span) * span;
+    const week = mondayOnOrBefore(timeMs);
+    const weekYear = new Date(week).getUTCFullYear();
+    const firstWeek = mondayOnOrBefore(Date.UTC(weekYear, 0, 1));
+    return firstWeek + Math.floor((week - firstWeek) / (count * WEEK_MS)) * count * WEEK_MS;
   }
-  const unitMs = unit === 'S' ? SECOND_MS : unit === 'm' ? MINUTE_MS : DAY_MS;
-  const span = count * unitMs;
-  return Math.floor(timeMs / span) * span;
+  const jan1 = Date.UTC(year, 0, 1);
+  const dayOfYear = Math.floor((timeMs - jan1) / DAY_MS);
+  return jan1 + Math.floor(dayOfYear / count) * count * DAY_MS;
 }
 
 function mergeBar(into: DatafeedBar | null, bar: DatafeedBar, time: number): DatafeedBar {
@@ -118,7 +155,7 @@ function mergeBar(into: DatafeedBar | null, bar: DatafeedBar, time: number): Dat
   };
 }
 
-/** Aggregates time-ordered base bars into `resolution` bars. */
+/** Aggregates time-ordered, deduplicated base bars into `resolution` bars. */
 export function resampleBars(bars: readonly DatafeedBar[], resolution: ParsedResolution): DatafeedBar[] {
   const out: DatafeedBar[] = [];
   for (const bar of bars) {
@@ -130,27 +167,39 @@ export function resampleBars(bars: readonly DatafeedBar[], resolution: ParsedRes
   return out;
 }
 
-/** The base bars of the newest bucket, so a live subscription can continue it. */
-interface BucketSeed {
+/** The newest bucket's aggregation state, carried from history into live ticks and across resubscribes. */
+interface BucketState {
   bucket: number;
-  bars: DatafeedBar[];
-}
-
-interface LiveBucket {
-  bucket: number;
-  /** Base bars of this bucket that have closed. */
+  /** Base bars of this bucket that have closed, merged. */
   closed: DatafeedBar | null;
   /** The base bar in progress. */
   current: DatafeedBar | null;
 }
 
+function bucketStateFrom(bars: readonly Bar[], target: ParsedResolution): BucketState | null {
+  const newest = bars[bars.length - 1];
+  if (!newest) return null;
+  const bucket = resampleBucketStart(newest.time, target);
+  const inBucket = bars.filter((bar) => resampleBucketStart(bar.time, target) === bucket);
+  return {
+    bucket,
+    closed: inBucket.slice(0, -1).reduce<DatafeedBar | null>((acc, bar) => mergeBar(acc, bar, bucket), null),
+    current: inBucket[inBucket.length - 1] ?? null,
+  };
+}
+
 export class ResolutionResampler {
-  private readonly seeds = new Map<string, BucketSeed>();
+  private readonly buckets = new Map<string, BucketState>();
 
   constructor(
     private readonly datafeed: IBasicDataFeed,
     private readonly getNativeResolutions: () => readonly string[] | null | undefined,
   ) {}
+
+  /** Whether `resolution` is built here rather than read from the datafeed. */
+  isResampled(resolution: ResolutionString): boolean {
+    return this.plan(resolution) !== null;
+  }
 
   private plan(resolution: ResolutionString): { base: ResolutionString; target: ParsedResolution } | null {
     const base = resolveResampleBase(resolution, this.getNativeResolutions());
@@ -165,17 +214,30 @@ export class ResolutionResampler {
     return {
       ...params,
       from,
-      ...(params.countBack === undefined ? {} : { countBack: (params.countBack + 1) * factor }),
+      ...(params.countBack === undefined
+        ? {}
+        : { countBack: Math.min((params.countBack + 1) * factor, MAX_RESAMPLED_BASE_BARS) }),
     };
   }
 
-  private remember(key: string, baseBars: readonly DatafeedBar[], target: ParsedResolution): void {
-    const newest = baseBars[baseBars.length - 1];
-    if (!newest) return;
-    const bucket = resampleBucketStart(newest.time, target);
-    const seed = this.seeds.get(key);
-    if (seed && seed.bucket > bucket) return;
-    this.seeds.set(key, { bucket, bars: baseBars.filter((bar) => resampleBucketStart(bar.time, target) === bucket) });
+  /**
+   * Native bars normalized and deduplicated on the native resolution, then aggregated.
+   * A leading bucket that starts after its own open (a capped response) is dropped,
+   * so paging requests it whole instead of keeping a candle missing its first bars.
+   */
+  private resample(
+    raw: readonly DatafeedBar[],
+    base: ResolutionString,
+    target: ParsedResolution,
+  ): {
+    bars: DatafeedBar[];
+    native: Bar[];
+  } {
+    const native = dedupeBarsByTime(normalizeDatafeedBars([...raw], base), 'resample');
+    const bars = resampleBars(native, target);
+    const first = native[0];
+    if (bars.length > 1 && first && first.time !== bars[0]!.time) bars.shift();
+    return { bars, native };
   }
 
   getBars(
@@ -190,15 +252,17 @@ export class ResolutionResampler {
       this.datafeed.getBars(symbolInfo, resolution, params, onResult, onError);
       return;
     }
-    const key = `${symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
+    const key = marketKey(symbolInfo, resolution);
     this.datafeed.getBars(
       symbolInfo,
       plan.base,
       this.baseParams(params, plan.base, plan.target),
-      (bars, meta) => {
-        const ordered = [...bars].sort((a, b) => a.time - b.time);
-        this.remember(key, ordered, plan.target);
-        onResult(resampleBars(ordered, plan.target), meta);
+      (raw, meta) => {
+        const { bars, native } = this.resample(raw, plan.base, plan.target);
+        const state = bucketStateFrom(native, plan.target);
+        const held = this.buckets.get(key);
+        if (state && (!held || held.bucket <= state.bucket)) this.buckets.set(key, state);
+        onResult(bars, meta);
       },
       onError,
     );
@@ -208,11 +272,8 @@ export class ResolutionResampler {
     if (!this.datafeed.getCachedBars) return undefined;
     const plan = this.plan(resolution);
     if (!plan) return this.datafeed.getCachedBars(symbol, resolution, params);
-    const bars = this.datafeed.getCachedBars(symbol, plan.base, this.baseParams(params, plan.base, plan.target));
-    return resampleBars(
-      [...bars].sort((a, b) => a.time - b.time),
-      plan.target,
-    );
+    const raw = this.datafeed.getCachedBars(symbol, plan.base, this.baseParams(params, plan.base, plan.target));
+    return this.resample(raw, plan.base, plan.target).bars;
   }
 
   hasCachedBars(): boolean {
@@ -231,26 +292,32 @@ export class ResolutionResampler {
       this.datafeed.subscribeBars(symbolInfo, resolution, onTick, listenerGuid, onResetCacheNeeded);
       return;
     }
-    const seed = this.seeds.get(`${symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`);
-    const seeded = seed?.bars ?? [];
-    let live: LiveBucket | null = seed
-      ? {
-          bucket: seed.bucket,
-          closed: seeded.slice(0, -1).reduce<DatafeedBar | null>((acc, bar) => mergeBar(acc, bar, seed.bucket), null),
-          current: seeded[seeded.length - 1] ?? null,
-        }
-      : null;
+    const key = marketKey(symbolInfo, resolution);
+    // One chart, one market: another market's state is never resumed.
+    for (const held of [...this.buckets.keys()]) if (held !== key) this.buckets.delete(held);
+    const baseMs = intervalToMs(plan.base);
+    let repairRequested = false;
     this.datafeed.subscribeBars(
       symbolInfo,
       plan.base,
-      (bar) => {
+      (raw) => {
+        const bar = normalizeDatafeedBar(raw, plan.base);
         const bucket = resampleBucketStart(bar.time, plan.target);
+        let live = this.buckets.get(key);
         if (live && bucket < live.bucket) return;
+        if (live?.current && bucket === live.bucket && bar.time < live.current.time) return;
+        // A base bar skipped inside the bucket (a dropped socket) would leave this candle
+        // wrong for good, and the derived time does not move for gap detection to see.
+        const missedConstituent = live?.current && bucket === live.bucket && bar.time > live.current.time + baseMs;
         if (!live || bucket > live.bucket) live = { bucket, closed: null, current: null };
-        if (live.current && bar.time < live.current.time) return;
         if (live.current && bar.time > live.current.time) live.closed = mergeBar(live.closed, live.current, bucket);
         live.current = bar;
+        this.buckets.set(key, live);
         onTick(mergeBar(live.closed, bar, bucket));
+        if (missedConstituent && !repairRequested) {
+          repairRequested = true;
+          onResetCacheNeeded();
+        }
       },
       listenerGuid,
       onResetCacheNeeded,
@@ -260,4 +327,8 @@ export class ResolutionResampler {
   unsubscribeBars(listenerGuid: string): void {
     this.datafeed.unsubscribeBars(listenerGuid);
   }
+}
+
+function marketKey(symbolInfo: LibrarySymbolInfo, resolution: ResolutionString): string {
+  return `${symbolInfo.full_name ?? symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
 }
