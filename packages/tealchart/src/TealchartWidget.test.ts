@@ -16,6 +16,7 @@ import type {
   IBasicDataFeed,
   LibrarySymbolInfo,
   PeriodParams,
+  PriceLine,
   ResolutionString,
   TealchartWidgetOptions,
   Viewport,
@@ -40,7 +41,9 @@ import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadInte
 // Track calls at module level (survives mockReset)
 const setSymbolCalls: { symbol: string; exchangeName?: string }[] = [];
 const setBarsCalls: Bar[][] = [];
-const dataUnavailableCalls: boolean[] = [];
+const dataUnavailableCalls: (string | null)[] = [];
+const setPriceLinesCalls: PriceLine[][] = [];
+const setIntervalCalls: [ResolutionString, ResolutionString][] = [];
 const setPlotsCalls: PlotOutput[][] = [];
 const setDrawingsCalls: DrawingOutput[][] = [];
 const updateBarCalls: Array<{ bar: Bar; bars: Bar[] }> = [];
@@ -121,7 +124,9 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     setAvailableIndicators(indicators: BuiltinIndicator[]) {
       setAvailableIndicatorsCalls.push(indicators);
     }
-    setPriceLines() {}
+    setPriceLines(lines: PriceLine[]) {
+      setPriceLinesCalls.push(lines);
+    }
     setPaneLayout() {}
     setPaneYRanges() {}
     setActiveIndicators() {}
@@ -132,8 +137,8 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
       return viewportGestureActive.value;
     }
     setCanvasOpacity() {}
-    setDataUnavailable(unavailable: boolean) {
-      dataUnavailableCalls.push(unavailable);
+    setDataUnavailable(reason: string | null) {
+      dataUnavailableCalls.push(reason);
     }
     setCurrentLayout() {}
     updateBar(bar: Bar, bars: Bar[]) {
@@ -145,7 +150,9 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     setSymbol(symbol: string, exchangeName?: string) {
       setSymbolCalls.push({ symbol, exchangeName });
     }
-    setInterval() {}
+    setInterval(requested: ResolutionString, displayed: ResolutionString) {
+      setIntervalCalls.push([requested, displayed]);
+    }
     setSupportedResolutions() {}
     resize() {}
     dispose() {
@@ -428,6 +435,8 @@ describe('TealchartWidget', () => {
     setSymbolCalls.length = 0;
     setBarsCalls.length = 0;
     dataUnavailableCalls.length = 0;
+    setPriceLinesCalls.length = 0;
+    setIntervalCalls.length = 0;
     setPlotsCalls.length = 0;
     setDrawingsCalls.length = 0;
     updateBarCalls.length = 0;
@@ -467,44 +476,6 @@ describe('TealchartWidget', () => {
     }
   });
 
-  describe('drawing rail default (GLYDE-496)', () => {
-    const viewportWidth = (width: number) => vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
-
-    it('starts collapsed on a phone-width page, as native does', () => {
-      viewportWidth(390);
-      const widget = createWidget(createMockDatafeed(), { chartKey: 'phone-rail' });
-      expect(getChartStore('phone-rail').uiPreferences.get().leftToolRailCollapsed).toBe(true);
-      widget.remove();
-    });
-
-    it('starts open on a desktop-width page', () => {
-      viewportWidth(1440);
-      const widget = createWidget(createMockDatafeed(), { chartKey: 'desktop-rail' });
-      expect(getChartStore('desktop-rail').uiPreferences.get().leftToolRailCollapsed).toBe(false);
-      widget.remove();
-    });
-
-    it('keeps a stored preference over the phone default', () => {
-      viewportWidth(390);
-      localStorage.setItem(
-        'tealstreet:tealchart:stored-rail:ui-preferences',
-        JSON.stringify({ leftToolRailCollapsed: false }),
-      );
-      const widget = createWidget(createMockDatafeed(), { chartKey: 'stored-rail' });
-      expect(getChartStore('stored-rail').uiPreferences.get().leftToolRailCollapsed).toBe(false);
-      widget.remove();
-    });
-
-    it('collapses only below the phone width', () => {
-      expect(resolveWebChartUiDefaults({ innerWidth: PHONE_VIEWPORT_MAX_WIDTH - 1 })).toEqual({
-        leftToolRailCollapsed: true,
-      });
-      expect(resolveWebChartUiDefaults({ innerWidth: PHONE_VIEWPORT_MAX_WIDTH })).toBeUndefined();
-      expect(resolveWebChartUiDefaults({ innerWidth: 0 })).toBeUndefined();
-      expect(resolveWebChartUiDefaults(null)).toBeUndefined();
-    });
-  });
-
   // TEAL-848: a 3D read that failed left the 1h candles on screen at full opacity
   // under the 3D label, with the crosshair snapping to 3-day slots.
   describe('a failed load for another interval or symbol', () => {
@@ -514,12 +485,18 @@ describe('TealchartWidget', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
       completeInit(datafeed, hourBars);
+      expect(setBarsCalls.at(-1)).toHaveLength(hourBars.length);
+      expect(setPriceLinesCalls.at(-1)?.[0]?.id).toBe('last-trade');
       widget.chart().setResolution('3D' as ResolutionString);
       datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('3D');
+      expect(setIntervalCalls.at(-1)).toEqual(['3D', '60']);
       datafeed._getBarsErrCb?.('3d candles refused');
 
       expect(setBarsCalls.at(-1)).toEqual([]);
-      expect(dataUnavailableCalls.at(-1)).toBe(true);
+      expect(setIntervalCalls.at(-1)).toEqual(['3D', '3D']);
+      expect(setPriceLinesCalls.at(-1)).toEqual([]);
+      expect(dataUnavailableCalls.at(-1)).toBe('Could not load candle history.');
       widget.remove();
     });
 
@@ -531,7 +508,7 @@ describe('TealchartWidget', () => {
       datafeed._resolveSymbolErrCb?.('unknown symbol');
 
       expect(setBarsCalls.at(-1)).toEqual([]);
-      expect(dataUnavailableCalls.at(-1)).toBe(true);
+      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
       widget.remove();
     });
 
@@ -544,7 +521,7 @@ describe('TealchartWidget', () => {
       datafeed._getBarsErrCb?.('reconnect read failed');
 
       expect(setBarsCalls.at(-1)).toHaveLength(10);
-      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
       widget.remove();
     });
 
@@ -619,7 +596,7 @@ describe('TealchartWidget', () => {
       datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
       datafeed._getBarsCb?.(hourBars, {});
       expect(setBarsCalls.at(-1)).toHaveLength(10);
-      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
       widget.remove();
     });
 
@@ -664,7 +641,7 @@ describe('TealchartWidget', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
       datafeed._resolveSymbolErrCb?.('unknown symbol');
-      expect(dataUnavailableCalls.at(-1)).toBe(true);
+      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
       widget.remove();
     });
 
@@ -719,7 +696,7 @@ describe('TealchartWidget', () => {
       datafeed._getBarsErrCb?.('history unavailable');
 
       expect(setBarsCalls.at(-1)).toHaveLength(10);
-      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
       widget.remove();
     });
 
@@ -733,7 +710,7 @@ describe('TealchartWidget', () => {
       datafeed._getBarsErrCb?.('history unavailable');
 
       expect(setBarsCalls.at(-1)).toHaveLength(10);
-      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
       widget.remove();
     });
 
@@ -781,8 +758,46 @@ describe('TealchartWidget', () => {
       datafeed._getBarsCb?.(makeBars(10, 1_000_000, 86_400_000), {});
 
       expect(setBarsCalls.at(-1)).toHaveLength(10);
-      expect(dataUnavailableCalls.at(-1)).toBe(false);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
       widget.remove();
+    });
+  });
+
+  describe('drawing rail default (GLYDE-496)', () => {
+    const viewportWidth = (width: number) => vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
+
+    it('starts collapsed on a phone-width page, as native does', () => {
+      viewportWidth(390);
+      const widget = createWidget(createMockDatafeed(), { chartKey: 'phone-rail' });
+      expect(getChartStore('phone-rail').uiPreferences.get().leftToolRailCollapsed).toBe(true);
+      widget.remove();
+    });
+
+    it('starts open on a desktop-width page', () => {
+      viewportWidth(1440);
+      const widget = createWidget(createMockDatafeed(), { chartKey: 'desktop-rail' });
+      expect(getChartStore('desktop-rail').uiPreferences.get().leftToolRailCollapsed).toBe(false);
+      widget.remove();
+    });
+
+    it('keeps a stored preference over the phone default', () => {
+      viewportWidth(390);
+      localStorage.setItem(
+        'tealstreet:tealchart:stored-rail:ui-preferences',
+        JSON.stringify({ leftToolRailCollapsed: false }),
+      );
+      const widget = createWidget(createMockDatafeed(), { chartKey: 'stored-rail' });
+      expect(getChartStore('stored-rail').uiPreferences.get().leftToolRailCollapsed).toBe(false);
+      widget.remove();
+    });
+
+    it('collapses only below the phone width', () => {
+      expect(resolveWebChartUiDefaults({ innerWidth: PHONE_VIEWPORT_MAX_WIDTH - 1 })).toEqual({
+        leftToolRailCollapsed: true,
+      });
+      expect(resolveWebChartUiDefaults({ innerWidth: PHONE_VIEWPORT_MAX_WIDTH })).toBeUndefined();
+      expect(resolveWebChartUiDefaults({ innerWidth: 0 })).toBeUndefined();
+      expect(resolveWebChartUiDefaults(null)).toBeUndefined();
     });
   });
 
@@ -5392,7 +5407,7 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
-    it('measures a pan made after a switch whose load failed', () => {
+    it.each([false, true])('measures a pan after a failed switch (reset pending: %s)', (resetPending) => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
       completeInit(datafeed, minutes);
@@ -5403,6 +5418,10 @@ describe('TealchartWidget', () => {
       datafeed._getBarsErrCb?.('history unavailable');
       const moved = rightEdge - 30 * MINUTE;
       widgetUiOptionsCalls.at(-1)!.onViewportChange!({ startTime: moved - 60 * MINUTE, endTime: moved, priceMin: 1, priceMax: 2 });
+      if (resetPending) {
+        widget.activeChart().resetData();
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      }
       widget.chart().setResolution('60' as ResolutionString);
       datafeed._resolveSymbolCb?.(defaultSymbolInfo);
       datafeed._getBarsCb?.(hours, {});

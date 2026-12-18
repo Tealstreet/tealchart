@@ -1099,12 +1099,12 @@ export class TealchartWidgetUI {
   }
 
   /**
-   * Update interval display
+   * The toolbar shows the selection while the chart labels the bars in view.
    */
-  setInterval(interval: ResolutionString): void {
+  setInterval(interval: ResolutionString, displayedInterval = interval): void {
     this.topBar?.setInterval(interval);
-    this.legend?.setInterval(interval);
-    this.chartCore?.setInterval(interval);
+    this.legend?.setInterval(displayedInterval);
+    this.chartCore?.setInterval(displayedInterval);
     this.analysisSelector?.update();
   }
 
@@ -1156,8 +1156,8 @@ export class TealchartWidgetUI {
   }
 
   /** A failed history load left nothing to draw (TEAL-848). */
-  setDataUnavailable(unavailable: boolean): void {
-    this.legend?.setDataUnavailable(unavailable);
+  setDataUnavailable(reason: string | null): void {
+    this.legend?.setDataUnavailable(reason);
   }
 
   /**

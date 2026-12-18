@@ -1021,10 +1021,11 @@ a fix here reaches mobile only through Copybara into its `vendor/tealchart`.
 ## Web drops another market's bars when its load fails (TEAL-848)
 
 A failed resolve or history read for a new symbol or interval (`_settleFailedLoad`)
-drops the bars on screen and shows "Chart data unavailable" in the legend (legend
-render state: the legend rebuilds its element). Kept, they lost their loading fade
-and read as the new interval's candles (a refused 3D read showed 1h candles under
-"3D"). A failed reset of the same market keeps its bars.
+drops the previous market's bars and clears their legend values and last-trade tag.
+The legend shows "Chart data unavailable" and identifies the failed history read or
+symbol resolution. A failed reset of the same market keeps its bars.
+While a switch is pending, the faded preview keeps its own interval in the legend
+and axes. The toolbar shows the requested interval.
 
 - A market is the requested symbol with its exchange prefix (`_requestedSymbol`) and
   interval, so a failed Bybit -> Binance switch of the same symbol drops too. A request
@@ -1040,8 +1041,9 @@ and read as the new interval's candles (a refused 3D read showed 1h candles unde
   reset subscribes afterwards are that market's. A failed first resolve shows the notice.
 - Dropping supersedes in-flight history pages, and no page runs for bars that are
   not the requested market's, or with metadata resolved for another request.
-- The switch that failed keeps its pending placement. Only a pan or zoom on the
-  emptied window is captured, as a time placement on the dropped bars' scale.
+- The switch that failed keeps its pending placement. A pan or zoom on the empty
+  chart captures time placement on the retained viewport's scale, even while a
+  reset is pending.
 
 ## Native charts never draw another symbol's bars (AGT-127)
 

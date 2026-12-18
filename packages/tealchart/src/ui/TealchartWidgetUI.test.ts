@@ -326,7 +326,7 @@ describe('TealchartWidgetUI failed-load legend', () => {
       showTopBar: false,
     });
     const notice = () =>
-      [...container.querySelectorAll('[role="status"]')].find((el) => el.textContent === 'Chart data unavailable');
+      [...container.querySelectorAll('[role="status"]')].find((el) => el.textContent === 'Chart data unavailable. Could not load candle history.');
     const bar: Bar = { time: 60_000, open: 101, high: 105, low: 99, close: 104, volume: 1 };
     try {
       ui.setBars([bar]);
@@ -334,14 +334,14 @@ describe('TealchartWidgetUI failed-load legend', () => {
 
       ui.setInterval('3D' as ResolutionString);
       ui.setBars([]);
-      ui.setDataUnavailable(true);
+      ui.setDataUnavailable('Could not load candle history.');
       expect(notice()).toBeDefined();
       expect(container.textContent).not.toContain('104');
 
       ui.setSymbol('ETHUSDT');
       expect(notice()).toBeDefined();
 
-      ui.setDataUnavailable(false);
+      ui.setDataUnavailable(null);
       ui.setBars([bar]);
       expect(notice()).toBeUndefined();
     } finally {
