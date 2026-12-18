@@ -189,10 +189,11 @@ export function resampleBars(bars: readonly DatafeedBar[], resolution: ParsedRes
 /** The newest bucket's aggregation state, carried from history into live ticks and across resubscribes. */
 interface BucketState {
   bucket: number;
-  /** Base bars of this bucket that have closed, merged. */
-  closed: DatafeedBar | null;
-  /** The base bar in progress. */
-  current: DatafeedBar | null;
+  /**
+   * The bucket's base bars by open time. Kept whole, never folded, so a reload merges by
+   * timestamp (its bar replaces its own, later live bars survive) and nothing double counts.
+   */
+  bars: Map<number, DatafeedBar>;
 }
 
 function bucketStateFrom(bars: readonly Bar[], target: ParsedResolution): BucketState | null {
@@ -200,11 +201,20 @@ function bucketStateFrom(bars: readonly Bar[], target: ParsedResolution): Bucket
   if (!newest) return null;
   const bucket = resampleBucketStart(newest.time, target);
   const inBucket = bars.filter((bar) => resampleBucketStart(bar.time, target) === bucket);
-  return {
-    bucket,
-    closed: inBucket.slice(0, -1).reduce<DatafeedBar | null>((acc, bar) => mergeBar(acc, bar, bucket), null),
-    current: inBucket[inBucket.length - 1] ?? null,
-  };
+  return { bucket, bars: new Map(inBucket.map((bar) => [bar.time, bar])) };
+}
+
+function newestBaseBar(state: BucketState): DatafeedBar | null {
+  let newest: DatafeedBar | null = null;
+  for (const bar of state.bars.values()) if (!newest || bar.time > newest.time) newest = bar;
+  return newest;
+}
+
+/** The bucket's candle, recomputed from its base bars. */
+function bucketCandle(state: BucketState): DatafeedBar | null {
+  return [...state.bars.values()]
+    .sort((a, b) => a.time - b.time)
+    .reduce<DatafeedBar | null>((acc, bar) => mergeBar(acc, bar, state.bucket), null);
 }
 
 export class ResolutionResampler {
@@ -302,18 +312,25 @@ export class ResolutionResampler {
     };
     const fetchWindow = (to: number) => {
       const windowParams = this.baseParams({ ...params, to }, plan.base, plan.target);
+      let answered = false;
       this.datafeed.getBars(
         symbolInfo,
         plan.base,
         windowParams,
         (raw, meta) => {
+          // A feed can answer a window twice (DefaultDatafeed's exchange-change abort).
+          if (answered) return;
+          answered = true;
           const { bars, native } = this.resample(raw, plan.base, plan.target);
           if (bars.length === 0 && windowParams.from > requestedFrom) {
             nextTo = windowParams.from;
             if (!walking) walk();
             return;
           }
-          this.seed(key, seq, bucketStateFrom(native, plan.target));
+          const reconciled = this.seed(key, seq, bucketStateFrom(native, plan.target));
+          // Live bars newer than the reload belong in the candle the caller now replaces its bars with.
+          const last = bars[bars.length - 1];
+          if (reconciled && last && last.time === reconciled.time) bars[bars.length - 1] = reconciled;
           onResult(bars, meta);
         },
         onError,
@@ -324,27 +341,22 @@ export class ResolutionResampler {
 
   /**
    * History seeds the live bucket by request order: an older bucket (a history page) or
-   * a superseded response for the same bucket is ignored. A newer response is the repair
-   * a missed bar asked for, even when REST lags the feed by a bar: its bars become the
-   * closed part and the live bar stays current.
+   * a superseded response for the same bucket is ignored. A newer response for the same
+   * bucket is the repair a missed bar asked for: its bars replace their own timestamps,
+   * and live bars it has not caught up with stay. Returns the reconciled candle.
    */
-  private seed(key: string, seq: number, state: BucketState | null): void {
-    if (!state) return;
+  private seed(key: string, seq: number, state: BucketState | null): DatafeedBar | null {
+    if (!state) return null;
     const held = this.buckets.get(key);
     let next = state;
-    if (held && state.bucket < held.bucket) return;
+    if (held && state.bucket < held.bucket) return null;
     if (held && state.bucket === held.bucket) {
-      if (seq < (this.seededSeq.get(key) ?? 0)) return;
-      if (held.current && state.current && state.current.time < held.current.time) {
-        next = {
-          bucket: state.bucket,
-          closed: mergeBar(state.closed, state.current, state.bucket),
-          current: held.current,
-        };
-      }
+      if (seq < (this.seededSeq.get(key) ?? 0)) return null;
+      next = { bucket: state.bucket, bars: new Map([...held.bars, ...state.bars]) };
     }
     this.buckets.set(key, next);
     this.seededSeq.set(key, seq);
+    return bucketCandle(next);
   }
 
   getCachedBars(symbol: string, resolution: ResolutionString, params: PeriodParams): DatafeedBar[] | undefined {
@@ -389,16 +401,16 @@ export class ResolutionResampler {
         const bar = normalizeDatafeedBar(raw, plan.base);
         const bucket = resampleBucketStart(bar.time, plan.target);
         let live = this.buckets.get(key);
+        const newest = live ? newestBaseBar(live) : null;
         if (live && bucket < live.bucket) return;
-        if (live?.current && bucket === live.bucket && bar.time < live.current.time) return;
+        if (newest && bucket === live!.bucket && bar.time < newest.time) return;
         // A base bar skipped (a dropped socket) would leave a candle wrong for good, and the
         // derived time hardly moves for gap detection to see, across a rollover included.
-        const missedConstituent = live?.current && bar.time > barCloseTimeMs(plan.base, live.current.time);
-        if (!live || bucket > live.bucket) live = { bucket, closed: null, current: null };
-        if (live.current && bar.time > live.current.time) live.closed = mergeBar(live.closed, live.current, bucket);
-        live.current = bar;
+        const missedConstituent = newest && bar.time > barCloseTimeMs(plan.base, newest.time);
+        if (!live || bucket > live.bucket) live = { bucket, bars: new Map() };
+        live.bars.set(bar.time, bar);
         this.buckets.set(key, live);
-        onTick(mergeBar(live.closed, bar, bucket));
+        onTick(bucketCandle(live)!);
         if (missedConstituent) resetOnce();
       },
       listenerGuid,

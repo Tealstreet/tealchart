@@ -486,6 +486,72 @@ describe('ResolutionResampler', () => {
     expect(onReset).not.toHaveBeenCalled();
   });
 
+  // Re-review r5 of #1661: folding a reload two bars behind the feed into the closed part
+  // dropped the bar between them for good (vol 11 / high 13 for 15 / 90).
+  it('keeps every live bar a reload several bars behind has not caught up with', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'first', vi.fn());
+    const firstTick = subscribeBars.mock.calls[0]![2];
+    firstTick(bar(fourHours + HOUR, 11, 12, 10, 11, 2));
+    firstTick(bar(fourHours + 2 * HOUR, 11, 90, 10, 12, 4));
+    firstTick(bar(fourHours + 3 * HOUR, 12, 13, 11, 13, 8));
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1), bar(fourHours + HOUR, 11, 12, 10, 11, 2)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', vi.fn());
+    subscribeBars.mock.calls[1]![2](bar(fourHours + 3 * HOUR, 12, 13, 11, 13, 8));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 90, 9, 13, 15));
+  });
+
+  it('hands the reload caller the candle with the live bars it has not caught up with', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 3 * HOUR, 12, 13, 11, 13, 8));
+    const reload = history(resampler, getBars, '240', [
+      bar(fourHours, 10, 12, 9, 11, 1),
+      bar(fourHours + HOUR, 11, 12, 10, 11, 2),
+      bar(fourHours + 2 * HOUR, 11, 12, 10, 12, 4),
+    ]);
+    expect(reload.at(-1)).toEqual(bar(fourHours, 10, 13, 9, 13, 15));
+  });
+
+  it('takes a reload that finds no bars without losing the live bucket', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 11, 13, 10, 12, 2));
+    const onResult = vi.fn();
+    resampler.getBars(
+      symbolInfo,
+      '240' as ResolutionString,
+      { from: fourHours / 1000, to: fourHours / 1000 + 3600 },
+      onResult,
+      vi.fn(),
+    );
+    getBars.mock.calls.at(-1)![3]([], { noData: true });
+    expect(onResult).toHaveBeenCalledWith([], { noData: true });
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', vi.fn());
+    subscribeBars.mock.calls[1]![2](bar(fourHours + HOUR, 11, 14, 10, 13, 3));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 14, 9, 13, 4));
+  });
+
+  it('reports a window once when the feed answers it twice', () => {
+    const { getBars, resampler } = setup(['1', '60']);
+    const onResult = vi.fn();
+    resampler.getBars(
+      symbolInfo,
+      '240' as ResolutionString,
+      { from: 0, to: fourHours / 1000 + 86_400 },
+      onResult,
+      vi.fn(),
+    );
+    getBars.mock.calls[0]![3]([bar(fourHours, 1, 2, 1, 2)], {});
+    getBars.mock.calls[0]![3]([bar(fourHours, 1, 2, 1, 2)], {});
+    expect(onResult).toHaveBeenCalledTimes(1);
+  });
+
   it('takes a newer reload that is current with the feed as it is', () => {
     const { getBars, subscribeBars, resampler } = setup(['1', '60']);
     history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);

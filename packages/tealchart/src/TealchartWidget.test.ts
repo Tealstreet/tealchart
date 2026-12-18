@@ -528,6 +528,32 @@ describe('TealchartWidget', () => {
     widget.remove();
   });
 
+  // Re-review r5 of #1661: a missed hour reset in a 4h bar's last hour; the reload lagged the
+  // feed, and the widget kept that incomplete candle after the next bar opened.
+  it('keeps the repaired resampled candle across a rollover after a reset in its last hour', () => {
+    const HOUR = 3_600_000;
+    const start = 4 * HOUR * 120_000;
+    const hourBar = (hour: number, high: number, close: number, volume: number) => ({
+      time: start + hour * HOUR,
+      open: 10,
+      high,
+      low: 9,
+      close,
+      volume,
+    });
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '240' as ResolutionString });
+    completeInit(datafeed, [hourBar(0, 11, 11, 1), hourBar(1, 12, 11, 2)]);
+    datafeed._subscribeCb?.(hourBar(3, 13, 13, 8));
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+    datafeed._getBarsCb?.([hourBar(0, 11, 11, 1), hourBar(1, 12, 11, 2), hourBar(2, 12, 12, 4)], {});
+    datafeed._subscribeCb?.(hourBar(4, 10, 10, 1));
+
+    const bars = (widget as unknown as { _bars: Bar[] })._bars;
+    expect(bars.find((bar) => bar.time === start)).toMatchObject({ high: 13, close: 13, volume: 15 });
+    widget.remove();
+  });
+
   // TEAL-850: a resolution the datafeed lacks is built from a native one, history and live.
   it('builds a 4h chart from the 1h bars of a feed that serves only 1h', () => {
     const HOUR = 3_600_000;
