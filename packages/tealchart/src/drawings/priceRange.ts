@@ -30,11 +30,13 @@ export function resolveUserDrawingPriceRangeMetrics(
   };
 }
 
+/**
+ * Signed from the first anchor to the second, as TradingView's ruler and range tools read:
+ * 100 -> 90 is -10.00 (-10.00%).
+ */
 export function resolveUserDrawingVisualPriceRangeMetrics(
   first: UserDrawingAnchor,
   second: UserDrawingAnchor,
 ): UserDrawingPriceRangeMetrics {
-  const low = Math.min(first.price, second.price);
-  const high = Math.max(first.price, second.price);
-  return resolveUserDrawingPriceRangeMetrics(low, high);
+  return resolveUserDrawingPriceRangeMetrics(first.price, second.price);
 }

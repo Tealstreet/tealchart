@@ -160,7 +160,15 @@ function createUserDrawingSelection(
 }
 
 export function setUserDrawingTool(state: UserDrawingState, tool: UserDrawingTool): UserDrawingState {
-  if (state.activeTool === tool && !state.draft && !state.textEdit) return state;
+  if (
+    state.activeTool === tool &&
+    !state.draft &&
+    !state.textEdit &&
+    (state.measureMode ?? 'off') === 'off' &&
+    !state.measure
+  ) {
+    return state;
+  }
 
   return {
     ...state,
@@ -1053,7 +1061,8 @@ export function updateUserDrawingMeasure(state: UserDrawingState, point: UserDra
   ) {
     return state;
   }
-  const startAnchor = state.measure.anchors[0];
+  const [startAnchor, endAnchor] = state.measure.anchors;
+  if (endAnchor.time === point.anchor.time && endAnchor.price === point.anchor.price) return state;
   const nextAnchors: readonly [UserDrawingAnchor, UserDrawingAnchor] = [startAnchor, point.anchor];
   return {
     ...state,

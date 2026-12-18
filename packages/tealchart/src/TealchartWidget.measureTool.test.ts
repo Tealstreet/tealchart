@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearChartStoreCache } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 
+const paintedTexts: string[] = [];
+
 function stubCanvas(): void {
   const noop = () => {};
   const ctx = {
@@ -30,7 +32,7 @@ function stubCanvas(): void {
     fillRect: noop,
     clearRect: noop,
     strokeRect: noop,
-    fillText: noop,
+    fillText: (text: string) => paintedTexts.push(text),
     measureText: (text: string) => ({ width: text.length * 7 }),
     setLineDash: noop,
     arc: noop,
@@ -103,6 +105,7 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
 
   beforeEach(() => {
     stubCanvas();
+    paintedTexts.length = 0;
     frames = new Map();
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       const id = nextFrameId++;
@@ -241,6 +244,29 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       widget.remove();
     });
 
+    it('leaves measure mode from the Cursor, which is not pressed while the ruler is', () => {
+      const { widget, container } = mountWidget();
+      railButton(container, RULER).click();
+      flushFrames();
+      expect(pressed(container, 'Cursor drawing tools')).toBe('false');
+
+      railButton(container, 'Cursor drawing tools').click();
+      container
+        .querySelector<HTMLButtonElement>('#tealchart-drawing-tools-cursor button[aria-label="Select"]')!
+        .click();
+      flushFrames();
+      expect(widget.getUserDrawingMeasureMode()).toBe('off');
+      expect(pressed(container, RULER)).toBe('false');
+      expect(pressed(container, 'Cursor drawing tools')).toBe('true');
+
+      widget.setUserDrawingMeasureMode('on');
+      widget.setActiveUserDrawingTool('select');
+      flushFrames();
+      expect(widget.getUserDrawingMeasureMode()).toBe('off');
+      expect(pressed(container, RULER)).toBe('false');
+      widget.remove();
+    });
+
     it('follows measure mode set through the API, and the next click acts on that state', () => {
       const { widget, container } = mountWidget();
       widget.setUserDrawingMeasureMode('on');
@@ -322,6 +348,53 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       expect(widget.getUserDrawingState().measure ?? null).toBeNull();
       expect(widget.getUserDrawingMeasureMode()).toBe('off');
       expect(pressed(container, RULER)).toBe('false');
+      widget.remove();
+    });
+
+    it('paints the change signed from where the measurement started', () => {
+      const { widget, container, plot, pointAt } = mountWidget();
+      armRuler(container);
+
+      mouse(plot, 'mousedown', 500, 180, 1);
+      flushFrames();
+      mouse(plot, 'mousemove', 300, 300, 1);
+      flushFrames();
+      mouse(plot, 'mouseup', 300, 300);
+      flushFrames();
+
+      const start = pointAt(500, 180).anchor;
+      const end = pointAt(300, 300).anchor;
+      expect(end.price).toBeLessThan(start.price);
+      expect(end.time).toBeLessThan(start.time);
+      const change = end.price - start.price;
+      const loadedBars = (widget as unknown as { _bars: Bar[] })._bars;
+      const barsBack = loadedBars.filter((bar) => bar.time >= end.time && bar.time <= start.time).length;
+      expect(paintedTexts).toContain(`${change.toFixed(2)} (${((change / start.price) * 100).toFixed(2)}%)`);
+      expect(paintedTexts.some((text) => text.startsWith(`-${barsBack} bars, `))).toBe(true);
+      expect(paintedTexts.some((text) => text.startsWith('+'))).toBe(false);
+      widget.remove();
+    });
+
+    it('Escape on the focused element ends measuring after the ruler was clicked', () => {
+      const { widget, container, plot } = mountWidget();
+      container.dispatchEvent(new MouseEvent('mouseenter'));
+      const ruler = railButton(container, RULER);
+      ruler.focus();
+      expect(document.activeElement).toBe(ruler);
+      ruler.click();
+      flushFrames();
+      mouse(plot, 'mousedown', 300, 300, 1);
+      mouse(plot, 'mouseup', 300, 300);
+      flushFrames();
+      expect(widget.getUserDrawingState().measure).toBeTruthy();
+
+      // The rail re-render detaches the clicked button, so focus is no longer on an app control.
+      const focused = document.activeElement ?? document.body;
+      expect(focused.closest('button')).toBeNull();
+      focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      flushFrames();
+      expect(widget.getUserDrawingState().measure ?? null).toBeNull();
+      expect(widget.getUserDrawingMeasureMode()).toBe('off');
       widget.remove();
     });
 

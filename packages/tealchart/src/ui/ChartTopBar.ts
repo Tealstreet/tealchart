@@ -1906,9 +1906,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       activeFlyout = null;
     };
 
+    // While measuring, the ruler is the pressed tool, as in TradingView.
+    const measuring = drawingState?.measureMode === 'on';
     for (const category of USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS) {
-      const activeCategory = category.tools.includes(activeTool);
-      if (activeCategory) {
+      const activeCategory = !measuring && category.tools.includes(activeTool);
+      if (category.tools.includes(activeTool)) {
         this.recentDrawingToolsByCategory[category.id] = activeTool;
       }
       const categoryTool = resolveUserDrawingToolCategoryButtonTool(
@@ -1936,10 +1938,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         },
       });
       categoryButton.addEventListener('mouseenter', () => {
-        if (!category.tools.includes(activeTool)) Object.assign(categoryButton.style, styles.drawingButtonHover);
+        if (!activeCategory) Object.assign(categoryButton.style, styles.drawingButtonHover);
       });
       categoryButton.addEventListener('mouseleave', () => {
-        if (!category.tools.includes(activeTool)) {
+        if (!activeCategory) {
           categoryButton.style.backgroundColor = 'transparent';
           categoryButton.style.color = 'var(--tc-text2, #b2b5be)';
         }
@@ -2048,7 +2050,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
       for (const tool of category.tools) {
         const descriptor = getUserDrawingToolDescriptor(tool);
-        const isActive = activeTool === descriptor.tool;
+        const isActive = !measuring && activeTool === descriptor.tool;
         const row = this.createElement('div', { style: styles.drawingToolFlyoutRow });
         const btn = this.createElement('button', {
           style: {

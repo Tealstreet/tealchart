@@ -1379,7 +1379,7 @@ export class ChartCore {
 
   private isOverUnlockedUserDrawing(x: number, y: number): boolean {
     const state = this.userDrawingState;
-    if (!state || state.activeTool !== 'select' || !this.viewport) return false;
+    if (!state || isPlotDrawingInputArmed(state) || !this.viewport) return false;
     const drawings = state.drawings;
     if (!drawings || drawings.length === 0) return false;
     const hit = hitTestUserDrawings(drawings, { x, y }, this.getUserDrawingSpaces(this.viewport), this.userDrawingHitTest);

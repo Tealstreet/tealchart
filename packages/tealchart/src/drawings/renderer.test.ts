@@ -663,7 +663,7 @@ describe('user drawing renderer', () => {
     expect(ctx.calls.some((call) => call.startsWith('fillText:+20.00'))).toBe(false);
   });
 
-  it('renders price range labels from visual low to high when anchors are reversed', () => {
+  it('signs price range labels from the first anchor when anchors run downward', () => {
     const ctx = new RecordingCanvasContext();
     const drawing: UserDrawing = {
       ...base,
@@ -677,7 +677,7 @@ describe('user drawing renderer', () => {
 
     renderUserDrawing(ctx, drawing, space);
 
-    expect(ctx.calls).toContain('fillText:+20.00 (+28.57%):50,20:#111:center:1:12px sans-serif');
+    expect(ctx.calls).toContain('fillText:-20.00 (-22.22%):50,20:#111:center:1:12px sans-serif');
   });
 
   it('renders date ranges with a centered duration label', () => {
@@ -787,7 +787,7 @@ describe('user drawing renderer', () => {
 
     expect(ctx.calls).toContain('fillRect:10,10,60,80:rgba(245, 197, 66, 0.12):1');
     expect(ctx.calls).toContain('strokeRect:10,10,60,80:#f5c542:1');
-    expect(ctx.calls).toContain('fillText:+80.00 (+800.00%):40,50:#111:center:1:12px sans-serif');
+    expect(ctx.calls).toContain('fillText:-80.00 (-88.89%):40,50:#111:center:1:12px sans-serif');
     expect(ctx.calls).toContain('fillText:3 bars, 1 minute:40,78:#111:center:1:12px sans-serif');
   });
 
@@ -815,7 +815,7 @@ describe('user drawing renderer', () => {
       ],
     });
 
-    expect(ctx.calls).toContain('fillText:+80.00 (+800.00%):40,66:#111:center:1:12px sans-serif');
+    expect(ctx.calls).toContain('fillText:-80.00 (-88.89%):40,66:#111:center:1:12px sans-serif');
     expect(ctx.calls).toContain('fillText:3 bars, 1 minute:40,78:#111:center:1:12px sans-serif');
   });
 
@@ -843,7 +843,7 @@ describe('user drawing renderer', () => {
       ],
     });
 
-    expect(ctx.calls).toContain('fillText:+80.00 (+800.00%):22,50:#111:left:1:12px sans-serif');
+    expect(ctx.calls).toContain('fillText:-80.00 (-88.89%):22,50:#111:left:1:12px sans-serif');
     expect(ctx.calls).toContain('fillText:3 bars, 1 minute:22,78:#111:left:1:12px sans-serif');
   });
 

@@ -37,13 +37,13 @@ describe('user drawing price range metrics', () => {
     });
   });
 
-  it('derives visual price range metrics from low to high regardless of anchor order', () => {
+  it('signs visual price range metrics from the first anchor to the second', () => {
     expect(
       resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: 112.5 }, { time: 2, price: 100 }),
     ).toEqual({
-      delta: 12.5,
-      percent: 12.5,
-      label: '+12.50 (+12.50%)',
+      delta: -12.5,
+      percent: -11.11111111111111,
+      label: '-12.50 (-11.11%)',
     });
     expect(
       resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: 100 }, { time: 2, price: 112.5 }),
@@ -52,5 +52,8 @@ describe('user drawing price range metrics', () => {
       percent: 12.5,
       label: '+12.50 (+12.50%)',
     });
+    expect(resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: 100 }, { time: 2, price: 90 }).label).toBe(
+      '-10.00 (-10.00%)',
+    );
   });
 });

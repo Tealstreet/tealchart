@@ -3894,7 +3894,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommandWithHistory(previousState, this._userDrawingHistory, command);
     this._userDrawingHistory = result.history;
-    this.setUserDrawingState(result.state, { preserveHistory: true });
+    // A measurement is never saved, and its per-frame moves skip the layout comparison's serialization.
+    this.setUserDrawingState(result.state, {
+      preserveHistory: true,
+      markLayoutDirty: command.type !== 'updateMeasure',
+    });
     this._emitUserDrawingCommandEvent(previousState, result);
     return result;
   }

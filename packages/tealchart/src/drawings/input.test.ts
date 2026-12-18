@@ -192,6 +192,22 @@ describe('user drawing input controller', () => {
     expect(next.selection).toEqual({ drawingId: 'label' });
   });
 
+  it('leaves measure mode when the current tool is selected again', () => {
+    const measuring = beginUserDrawingMeasure(setUserDrawingMeasureMode(createUserDrawingState(), 'on'), {
+      paneId: 'main',
+      anchor: anchorA,
+    });
+    expect(measuring.activeTool).toBe('select');
+
+    const next = setUserDrawingTool(measuring, 'select');
+
+    expect(next.measureMode).toBe('off');
+    expect(next.measure).toBeNull();
+    expect(setUserDrawingTool(setUserDrawingMeasureMode(createUserDrawingState(), 'on'), 'select').measureMode).toBe(
+      'off',
+    );
+  });
+
   it('applies a saved per-kind default style to new drawings of that kind', () => {
     const withDefault = setUserDrawingDefaultStyleByKind(createUserDrawingState(), 'trendLine', {
       lineColor: '#00ff00',
@@ -3361,6 +3377,7 @@ describe('user drawing input controller', () => {
 
     const ignoredDifferentPane = updateUserDrawingMeasure(moved, { paneId: 'macd', anchor: anchorC });
     expect(ignoredDifferentPane).toBe(moved);
+    expect(updateUserDrawingMeasure(moved, { paneId: 'main', anchor: { ...moved.measure!.anchors[1] } })).toBe(moved);
 
     const ended = endUserDrawingMeasure(moved);
     expect(ended.measure).toMatchObject({ anchors: [anchorA, anchorB], finished: true });
