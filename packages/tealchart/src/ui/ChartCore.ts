@@ -816,6 +816,8 @@ export class ChartCore {
         }
         this.options.onPaneDoubleClick?.(paneId, point, this.getUserDrawingSpaces(this.viewport));
       },
+      // As on the price axis, a double-click on the time axis resets the view.
+      onTimeAxisDoubleClick: () => this.resetViewport(),
     });
 
     // Click listener for canvas-drawn + button (stored for cleanup in dispose)
