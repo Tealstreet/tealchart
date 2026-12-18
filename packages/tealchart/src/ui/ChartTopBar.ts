@@ -879,6 +879,12 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private drawingFavoritesBarEl: HTMLElement | null = null;
   private drawingFavoritesBarCleanup: Array<() => void> = [];
   private intervalDropdownEl: HTMLElement | null = null;
+  /**
+   * Starring a timeframe re-renders the bar and moves the chevron the open menu hangs
+   * from (TEAL-854). The menu cancels that shift, and still follows scroll and resize.
+   */
+  private intervalDropdownShiftX = 0;
+  private intervalChevronLeftBeforeRender: number | null = null;
   private intervalDropdownOutsideHandler: ((event: PointerEvent) => void) | null = null;
   private intervalDropdownHost?: WebOverlayHost;
   private intervalDropdownEnvironment?: WebOverlayEnvironment;
@@ -947,6 +953,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   // ============================================================================
 
   protected render(): void {
+    this.intervalChevronLeftBeforeRender =
+      this.state.intervalDropdownOpen && this.intervalDropdownEl
+        ? (this.el.querySelector('[aria-label="Select interval"]')?.getBoundingClientRect().left ?? null)
+        : null;
+    if (!this.state.intervalDropdownOpen) this.intervalDropdownShiftX = 0;
     this.el.innerHTML = '';
     this.removeDrawingToolRail();
     this.removeDrawingFavoritesBar();
@@ -2259,6 +2270,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   private renderIntervalDropdown(anchorEl: HTMLElement, timeframes: readonly TimeframeOption[]): void {
     this.removeIntervalDropdown({ keepOutsideHandler: true });
+    const chevronLeftBefore = this.intervalChevronLeftBeforeRender;
+    this.intervalChevronLeftBeforeRender = null;
+    if (chevronLeftBefore !== null)
+      this.intervalDropdownShiftX -= anchorEl.getBoundingClientRect().left - chevronLeftBefore;
 
     const dropdown = this.createElement('div', {
       style: styles.timeframeDropdown,
@@ -2403,7 +2418,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     const anchorRect = anchorEl.getBoundingClientRect();
     const dropdownWidth = dropdown.offsetWidth || 260;
     const dropdownHeight = dropdown.offsetHeight || 0;
-    const anchor = this.intervalDropdownHost?.sourcePoint({ clientX: anchorRect.left, clientY: anchorRect.bottom }) ?? { x: anchorRect.left, y: anchorRect.bottom };
+    const anchorLeft = anchorRect.left + this.intervalDropdownShiftX;
+    const anchor = this.intervalDropdownHost?.sourcePoint({ clientX: anchorLeft, clientY: anchorRect.bottom }) ?? { x: anchorLeft, y: anchorRect.bottom };
 
     const position = positionFixedFloatingElement(dropdown, {
       desiredLeft: anchor.x,
