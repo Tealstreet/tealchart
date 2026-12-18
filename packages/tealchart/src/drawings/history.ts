@@ -101,6 +101,7 @@ function shouldRecordUserDrawingCommand(command: UserDrawingCommand): boolean {
     case 'beginMeasure':
     case 'updateMeasure':
     case 'endMeasure':
+    case 'tapMeasure':
     case 'beginPathDrag':
     case 'appendPathDragPoint':
     case 'beginTextEdit':

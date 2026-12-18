@@ -964,6 +964,23 @@ export class EventManager {
     this.scheduleInputProcessing();
   }
 
+  /**
+   * A release can arrive before the frame that applies its last move, which would end the
+   * drawing drag (or measurement) one move behind. Apply the release point in its place.
+   */
+  private applyQueuedDrawingDragAt(
+    x: number,
+    y: number,
+    source: 'mouse' | 'touch',
+    options: DrawingDragEventOptions | undefined,
+  ): void {
+    if (this.state.dragMode !== 'drawing') return;
+    if (this._pendingEventType !== (source === 'touch' ? 'touchmove' : 'drag')) return;
+    this._pendingEventType = 'none';
+    this._pendingTouchEvent = null;
+    invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, x, y, source, options);
+  }
+
   private processDrag(): void {
     if (!this.state.isDragging) return;
 
@@ -1056,6 +1073,7 @@ export class EventManager {
     const drawingDragOptions = getPointerDrawingDragOptions(e);
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
+    this.applyQueuedDrawingDragAt(pointerX, pointerY, 'mouse', drawingDragOptions);
     if (!wasClick && this.state.dragMode === 'pendingDrawing') {
       wasDrawingDrag = invokeDrawingDragCallback(
         this.callbacks.onDrawingDragStart,
@@ -1144,6 +1162,7 @@ export class EventManager {
     }
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
+    this.applyQueuedDrawingDragAt(mouseX, mouseY, 'mouse', getMouseDrawingDragOptions(e));
     if (!wasClick && this.state.dragMode === 'pendingDrawing') {
       const drawingDragOptions = getMouseDrawingDragOptions(e);
       wasDrawingDrag = invokeDrawingDragCallback(
@@ -1782,6 +1801,8 @@ export class EventManager {
         // Konva synthesizes tap from touchend even after movement on a non-draggable tag.
         e.stopPropagation();
       }
+
+      if (e.type === 'touchend' && changedTouch) this.applyQueuedDrawingDragAt(endX, endY, 'touch', drawingDragOptions);
 
       if (
         !this.isTouchDragging &&

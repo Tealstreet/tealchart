@@ -222,6 +222,8 @@ export interface TealchartWidgetUIOptions {
   onUserDrawingMeasureMove?: (point: UserDrawingInputPoint) => boolean;
   /** Called when temporary measure drag ends */
   onUserDrawingMeasureEnd?: () => void;
+  /** Called for a click or tap on the plot while measuring */
+  onUserDrawingMeasureTap?: (point: UserDrawingInputPoint) => boolean;
   /** Called when path-tool pointer down starts collecting freehand samples */
   onUserDrawingPathDragStart?: (point: UserDrawingInputPoint) => boolean;
   /** Called while an active path-tool drag collects freehand samples */
@@ -669,6 +671,7 @@ export class TealchartWidgetUI {
       onUserDrawingMeasureStart: this.options.onUserDrawingMeasureStart,
       onUserDrawingMeasureMove: this.options.onUserDrawingMeasureMove,
       onUserDrawingMeasureEnd: this.options.onUserDrawingMeasureEnd,
+      onUserDrawingMeasureTap: this.options.onUserDrawingMeasureTap,
       onUserDrawingPathDragStart: this.options.onUserDrawingPathDragStart,
       onUserDrawingPathDragMove: this.options.onUserDrawingPathDragMove,
       onUserDrawingPathDragEnd: this.options.onUserDrawingPathDragEnd,

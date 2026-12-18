@@ -210,6 +210,8 @@ export interface ChartCoreOptions {
   onUserDrawingMeasureMove?: (point: UserDrawingInputPoint) => boolean;
   /** Called when temporary measure drag ends */
   onUserDrawingMeasureEnd?: () => void;
+  /** Called for a click or tap on the plot while measuring */
+  onUserDrawingMeasureTap?: (point: UserDrawingInputPoint) => boolean;
   /** Called when path-tool pointer down starts collecting freehand samples */
   onUserDrawingPathDragStart?: (point: UserDrawingInputPoint) => boolean;
   /** Called while an active path-tool drag collects freehand samples */
@@ -306,6 +308,11 @@ function convertToUnifiedLayout(paneLayout?: PaneLayout): UnifiedPaneLayout {
   }
 
   return { panes, timeAxisHeight };
+}
+
+/** The ruler takes plot input exactly as an armed drawing tool does (PLOT_INPUT_LAYERS.md). */
+function isPlotDrawingInputArmed(state: UserDrawingState | null): boolean {
+  return state !== null && (state.activeTool !== 'select' || state.measureMode === 'on');
 }
 
 /**
@@ -711,6 +718,7 @@ export class ChartCore {
       isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
       onPlotHover: (x, y) => {
         this.updateResetButtonReveal(x, y);
+        this.trackUserDrawingMeasureAt(x, y);
         // A Konva line drag is not EventManager's, so its own state is checked here.
         if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
@@ -986,15 +994,13 @@ export class ChartCore {
     // An armed drawing tool outranks the trade labels (PLOT_INPUT_LAYERS.md): they take no input meanwhile.
     // Konva rebuilds a layer's hit graph only when it draws, so a change redraws it at once.
     const tradeLayer = this.stage?.getLayers()[0];
-    const listening = state.activeTool === 'select';
+    const listening = !isPlotDrawingInputArmed(state);
     if (tradeLayer && tradeLayer.listening() !== listening) {
       tradeLayer.listening(listening);
       tradeLayer.batchDraw();
     }
-    if (!state.draft) {
-      this.userDrawingDraftPreviewAnchor = null;
-      this.userDrawingMeasureLastPoint = null;
-    }
+    if (!state.draft) this.userDrawingDraftPreviewAnchor = null;
+    if (!state.measure) this.userDrawingMeasureLastPoint = null;
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
@@ -1193,7 +1199,7 @@ export class ChartCore {
     const state = this.userDrawingState;
     return resolvePlotTap(
       {
-        drawingTool: !!state && state.activeTool !== 'select',
+        drawingTool: isPlotDrawingInputArmed(state),
         label: konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false),
         drawing: this.userDrawingsClaimTapAt(x, y, options),
         candle: this.isCandleAtPoint(x, y),
@@ -1228,7 +1234,8 @@ export class ChartCore {
     this.setTradeLinesInFront(tap.tradeLinesInFront);
     switch (tap.target) {
       case 'drawingTool':
-        this.placeUserDrawingAt(x, y, options);
+        if (this.userDrawingState?.measureMode === 'on') this.tapUserDrawingMeasureAt(x, y);
+        else this.placeUserDrawingAt(x, y, options);
         return { target: tap.target, allowPaneDoubleClick: false };
       case 'drawing':
         if (this.viewport) {
@@ -1340,7 +1347,7 @@ export class ChartCore {
    */
   private holdsPlotPress(x: number, y: number): boolean {
     const target = resolvePlotDragStart({
-      drawingTool: this.userDrawingState !== null && this.userDrawingState.activeTool !== 'select',
+      drawingTool: isPlotDrawingInputArmed(this.userDrawingState),
       label: this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false,
       lineBody: this.isOverKonvaDragOnlyElement(x, y),
       drawing: false,
@@ -1378,7 +1385,7 @@ export class ChartCore {
 
   private isOverUnlockedUserDrawing(x: number, y: number): boolean {
     const state = this.userDrawingState;
-    if (!state || state.activeTool !== 'select' || !this.viewport) return false;
+    if (!state || isPlotDrawingInputArmed(state) || !this.viewport) return false;
     const drawings = state.drawings;
     if (!drawings || drawings.length === 0) return false;
     const hit = hitTestUserDrawings(drawings, { x, y }, this.getUserDrawingSpaces(this.viewport), this.userDrawingHitTest);
@@ -2018,6 +2025,19 @@ export class ChartCore {
       x: snappedX,
       y: this.renderer.publicPriceToYWithLayout(snappedPrice, viewport, layout),
     };
+  }
+
+  private tapUserDrawingMeasureAt(x: number, y: number): void {
+    const point = this.resolveUserDrawingInputPoint(x, y);
+    if (point && this.options.onUserDrawingMeasureTap?.(point) === true) this.scheduleRender();
+  }
+
+  /** A clicked measurement follows the pointer until the next click finishes it. */
+  private trackUserDrawingMeasureAt(x: number, y: number): void {
+    const measure = this.userDrawingState?.measure;
+    if (!measure || measure.finished || this.userDrawingMeasureLastPoint) return;
+    const point = this.resolveUserDrawingInputPoint(x, y);
+    if (point && this.options.onUserDrawingMeasureMove?.(point) === true) this.scheduleRender();
   }
 
   private placeUserDrawingAt(x: number, y: number, options: DrawingInputEventOptions): void {

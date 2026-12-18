@@ -77,6 +77,24 @@ const DRAWING_TOOL_HOTKEY_LABEL: ReadonlyMap<UserDrawingTool, string> = new Map(
   Object.entries(USER_DRAWING_TOOL_HOTKEYS).map(([code, tool]) => [tool, `Alt+${code.replace('Key', '')}`]),
 );
 
+function resolveDrawingRailAllDrawingsState(state: UserDrawingState | undefined) {
+  const drawings = state?.drawings ?? [];
+  const hasDrawings = drawings.length > 0;
+  const someUnlocked = drawings.some((drawing) => !drawing.locked);
+  const someVisible = drawings.some((drawing) => drawing.visible !== false);
+  return {
+    hasDrawings,
+    someUnlocked,
+    someVisible,
+    allLocked: hasDrawings && !someUnlocked,
+    allHidden: hasDrawings && !someVisible,
+    allOptions: state ? getUserDrawingAllDrawingsUpdateOptions(state) : { drawingIds: [] },
+    allOptionsIncludingLocked: state
+      ? getUserDrawingAllDrawingsUpdateOptions(state, { includeLocked: true })
+      : { drawingIds: [], includeLocked: true },
+  };
+}
+
 function drawingToolTitleWithHotkey(tool: UserDrawingTool, label: string): string {
   const hotkey = DRAWING_TOOL_HOTKEY_LABEL.get(tool);
   return hotkey ? `${label} (${hotkey})` : label;
@@ -1220,6 +1238,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (this.drawingRailTooltipEl) this.drawingRailTooltipEl.style.display = 'none';
   }
 
+  // Click handlers read the state live: the rail re-renders only when the toolbar key changes.
   private renderDrawingRailToggles(railBody: HTMLElement, state?: UserDrawingState): void {
     const toggles = this.createElement('div', { style: styles.drawingRailToggleGroup });
 
@@ -1235,7 +1254,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         'ruler',
         'Measure date and price range',
         measureActive,
-        () => this.options.onUserDrawingMeasureModeChange?.(state?.measureMode !== 'on'),
+        () => this.options.onUserDrawingMeasureModeChange?.(this.options.userDrawingState?.measureMode !== 'on'),
         measureEnabled,
       ),
     );
@@ -1262,7 +1281,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         'magnet',
         magnetActive ? 'Magnet snap on' : 'Magnet snap off',
         magnetActive,
-        () => this.options.onUserDrawingMagnetModeChange?.(magnetActive ? 'off' : 'strong'),
+        () =>
+          this.options.onUserDrawingMagnetModeChange?.(
+            (this.options.userDrawingState?.magnetMode ?? 'off') !== 'off' ? 'off' : 'strong',
+          ),
         true,
         true,
       ),
@@ -1274,7 +1296,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         'drawLock',
         stayActive ? 'Keep drawing mode on' : 'Keep drawing mode off',
         stayActive,
-        () => this.options.onUserDrawingStayInDrawingModeChange?.(!stayActive),
+        () =>
+          this.options.onUserDrawingStayInDrawingModeChange?.(this.options.userDrawingState?.stayInDrawingMode !== true),
         true,
         true,
       ),
@@ -1286,16 +1309,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   }
 
   private appendDrawingRailActionButtons(toggles: HTMLElement, state?: UserDrawingState): void {
-    const drawings = state?.drawings ?? [];
-    const hasDrawings = drawings.length > 0;
-    const someUnlocked = drawings.some((drawing) => !drawing.locked);
-    const allLocked = hasDrawings && !someUnlocked;
-    const someVisible = drawings.some((drawing) => drawing.visible !== false);
-    const allHidden = hasDrawings && !someVisible;
-    const allOptions = state ? getUserDrawingAllDrawingsUpdateOptions(state) : { drawingIds: [] };
-    const allOptionsIncludingLocked = state
-      ? getUserDrawingAllDrawingsUpdateOptions(state, { includeLocked: true })
-      : { drawingIds: [], includeLocked: true };
+    const { hasDrawings, allLocked, allHidden } = resolveDrawingRailAllDrawingsState(state);
 
     // magnet + draw-mode + lock + eye form one TradingView-style utility group.
     toggles.appendChild(
@@ -1303,8 +1317,13 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         allLocked ? 'lock' : 'unlock',
         allLocked ? 'Unlock all drawings' : 'Lock all drawings',
         allLocked,
-        () =>
-          this.options.onUserDrawingLockedChange?.(someUnlocked, someUnlocked ? allOptions : allOptionsIncludingLocked),
+        () => {
+          const live = resolveDrawingRailAllDrawingsState(this.options.userDrawingState);
+          this.options.onUserDrawingLockedChange?.(
+            live.someUnlocked,
+            live.someUnlocked ? live.allOptions : live.allOptionsIncludingLocked,
+          );
+        },
         hasDrawings,
       ),
     );
@@ -1314,7 +1333,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         allHidden ? 'eyeOff' : 'eye',
         allHidden ? 'Show all drawings' : 'Hide all drawings',
         allHidden,
-        () => this.options.onUserDrawingVisibilityChange?.(!someVisible, allOptionsIncludingLocked),
+        () => {
+          const live = resolveDrawingRailAllDrawingsState(this.options.userDrawingState);
+          this.options.onUserDrawingVisibilityChange?.(!live.someVisible, live.allOptionsIncludingLocked);
+        },
         hasDrawings,
       ),
     );
@@ -1396,6 +1418,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (favoriteTools.length === 0) return;
 
     const activeTool = state?.activeTool ?? 'select';
+    // While measuring, the ruler is the pressed tool here too, as on the rail.
+    const measuring = state?.measureMode === 'on';
     const parent = this.options.drawingOverlayParent ?? this.el.parentElement ?? this.el;
     const bar = this.createElement('div', {
       style: styles.drawingFavoritesBar,
@@ -1411,7 +1435,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
     for (const tool of favoriteTools) {
       const descriptor = getUserDrawingToolDescriptor(tool);
-      const isActive = activeTool === tool;
+      const isActive = !measuring && activeTool === tool;
       const btn = this.createElement('button', {
         style: {
           ...styles.drawingFavoritesBarButton,
@@ -1898,9 +1922,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       activeFlyout = null;
     };
 
+    // While measuring, the ruler is the pressed tool, as in TradingView.
+    const measuring = drawingState?.measureMode === 'on';
     for (const category of USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS) {
-      const activeCategory = category.tools.includes(activeTool);
-      if (activeCategory) {
+      const activeCategory = !measuring && category.tools.includes(activeTool);
+      if (category.tools.includes(activeTool)) {
         this.recentDrawingToolsByCategory[category.id] = activeTool;
       }
       const categoryTool = resolveUserDrawingToolCategoryButtonTool(
@@ -1928,10 +1954,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
         },
       });
       categoryButton.addEventListener('mouseenter', () => {
-        if (!category.tools.includes(activeTool)) Object.assign(categoryButton.style, styles.drawingButtonHover);
+        if (!activeCategory) Object.assign(categoryButton.style, styles.drawingButtonHover);
       });
       categoryButton.addEventListener('mouseleave', () => {
-        if (!category.tools.includes(activeTool)) {
+        if (!activeCategory) {
           categoryButton.style.backgroundColor = 'transparent';
           categoryButton.style.color = 'var(--tc-text2, #b2b5be)';
         }
@@ -2040,7 +2066,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
       for (const tool of category.tools) {
         const descriptor = getUserDrawingToolDescriptor(tool);
-        const isActive = activeTool === descriptor.tool;
+        const isActive = !measuring && activeTool === descriptor.tool;
         const row = this.createElement('div', { style: styles.drawingToolFlyoutRow });
         const btn = this.createElement('button', {
           style: {

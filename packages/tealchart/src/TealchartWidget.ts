@@ -1781,6 +1781,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       onUserDrawingMeasureStart: (point) => this._handleUserDrawingMeasureStart(point),
       onUserDrawingMeasureMove: (point) => this._handleUserDrawingMeasureMove(point),
       onUserDrawingMeasureEnd: () => this._handleUserDrawingMeasureEnd(),
+      onUserDrawingMeasureTap: (point) => this._handleUserDrawingMeasureTap(point),
       onUserDrawingPathDragStart: (point) => this._handleUserDrawingPathDragStart(point),
       onUserDrawingPathDragMove: (point) => this._handleUserDrawingPathDragMove(point),
       onUserDrawingPathDragEnd: () => this._handleUserDrawingPathDragEnd(),
@@ -3506,6 +3507,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
     if (action.type === 'deleteSelected')
       return this.dispatchUserDrawingCommand({ type: 'delete', meta: { source: 'keyboard' } });
+    if (action.type === 'exitMeasure') {
+      return this.dispatchUserDrawingCommand({ type: 'setMeasureMode', measureMode: 'off', meta: { source: 'keyboard' } });
+    }
     if (action.type === 'selectTool') {
       if (!action.tool) return false;
       return this.dispatchUserDrawingCommand({
@@ -3890,7 +3894,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommandWithHistory(previousState, this._userDrawingHistory, command);
     this._userDrawingHistory = result.history;
-    this.setUserDrawingState(result.state, { preserveHistory: true });
+    // A measurement is never saved, and its per-frame moves skip the layout comparison's serialization.
+    this.setUserDrawingState(result.state, {
+      preserveHistory: true,
+      markLayoutDirty: command.type !== 'updateMeasure',
+    });
     this._emitUserDrawingCommandEvent(previousState, result);
     return result;
   }
@@ -3995,6 +4003,14 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleUserDrawingMeasureEnd(): void {
     this.dispatchUserDrawingCommand({
       type: 'endMeasure',
+      meta: { source: 'pointer' },
+    });
+  }
+
+  private _handleUserDrawingMeasureTap(point: UserDrawingInputPoint): boolean {
+    return this.dispatchUserDrawingCommand({
+      type: 'tapMeasure',
+      point,
       meta: { source: 'pointer' },
     });
   }

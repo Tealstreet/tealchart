@@ -29,6 +29,26 @@ describe('user drawing price range metrics', () => {
     });
   });
 
+  it('omits percent when the start price is negative', () => {
+    expect(resolveUserDrawingPriceRangeMetrics(-10, -20)).toEqual({
+      delta: -10,
+      percent: null,
+      label: '-10.00',
+    });
+    expect(resolveUserDrawingPriceRangeMetrics(-10, 5)).toEqual({
+      delta: 15,
+      percent: null,
+      label: '+15.00',
+    });
+    expect(resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: -10 }, { time: 2, price: -20 }).label).toBe(
+      '-10.00',
+    );
+  });
+
+  it('keeps percent for a positive start price whatever the end price', () => {
+    expect(resolveUserDrawingPriceRangeMetrics(10, -10).label).toBe('-20.00 (-200.00%)');
+  });
+
   it('does not render rounded negative zero labels', () => {
     expect(resolveUserDrawingPriceRangeMetrics(100, 99.9999)).toMatchObject({
       delta: expect.closeTo(-0.0001),
@@ -37,13 +57,13 @@ describe('user drawing price range metrics', () => {
     });
   });
 
-  it('derives visual price range metrics from low to high regardless of anchor order', () => {
+  it('signs visual price range metrics from the first anchor to the second', () => {
     expect(
       resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: 112.5 }, { time: 2, price: 100 }),
     ).toEqual({
-      delta: 12.5,
-      percent: 12.5,
-      label: '+12.50 (+12.50%)',
+      delta: -12.5,
+      percent: -11.11111111111111,
+      label: '-12.50 (-11.11%)',
     });
     expect(
       resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: 100 }, { time: 2, price: 112.5 }),
@@ -52,5 +72,8 @@ describe('user drawing price range metrics', () => {
       percent: 12.5,
       label: '+12.50 (+12.50%)',
     });
+    expect(resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: 100 }, { time: 2, price: 90 }).label).toBe(
+      '-10.00 (-10.00%)',
+    );
   });
 });

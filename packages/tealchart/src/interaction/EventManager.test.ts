@@ -942,6 +942,94 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
+  describe('a release before the last move frame (TEAL-855)', () => {
+    let frames: FrameRequestCallback[] = [];
+    function flushFrames(): void {
+      const pending = frames;
+      frames = [];
+      for (const callback of pending) callback(0);
+    }
+
+    beforeEach(() => {
+      frames = [];
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    });
+
+    function mountDrawingDrag() {
+      const container = createContainer();
+      const calls: string[] = [];
+      const onDrawingDragMove = vi.fn((x: number, y: number) => {
+        calls.push(`move ${x},${y}`);
+        return true;
+      });
+      const manager = new EventManager(
+        container,
+        createCallbacks({
+          onPlotTap: vi.fn(() => PLOT_TAP_DRAWING_TOOL),
+          onDrawingDragPending: vi.fn(() => true),
+          onDrawingDragStart: vi.fn(() => true),
+          onDrawingDragMove,
+          onDrawingDragEnd: vi.fn(() => calls.push('end')),
+        }),
+      );
+      return { container, calls, onDrawingDragMove, manager };
+    }
+
+    it('ends a mouse drag at the release point', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 300, clientY: 300 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 340, clientY: 280 }));
+      flushFrames();
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 180 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 500, clientY: 180 }));
+      flushFrames();
+
+      expect(calls).toEqual(['move 340,280', 'move 500,180', 'end']);
+      manager.dispose();
+    });
+
+    it('ends a pen drag at the release point', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      dispatchPointerEvent(container, 'pointerdown', { clientX: 300, clientY: 300 });
+      dispatchPointerEvent(window, 'pointermove', { clientX: 340, clientY: 280 });
+      flushFrames();
+      dispatchPointerEvent(window, 'pointermove', { clientX: 500, clientY: 180 });
+      dispatchPointerEvent(window, 'pointerup', { clientX: 500, clientY: 180 });
+      flushFrames();
+
+      expect(calls).toEqual(['move 340,280', 'move 500,180', 'end']);
+      manager.dispose();
+    });
+
+    it('ends a touch drag at the release point', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      const start = createTouch(container, { clientX: 300, clientY: 300 });
+      const first = createTouch(container, { clientX: 340, clientY: 280 });
+      const last = createTouch(container, { clientX: 500, clientY: 180 });
+      dispatchTouchEvent(container, 'touchstart', [start], [start]);
+      dispatchTouchEvent(container, 'touchmove', [first], [first]);
+      flushFrames();
+      dispatchTouchEvent(container, 'touchmove', [last], [last]);
+      dispatchTouchEvent(container, 'touchend', [], [last]);
+      flushFrames();
+
+      expect(calls).toEqual(['move 340,280', 'move 500,180', 'end']);
+      manager.dispose();
+    });
+
+    it('does not repeat a move whose frame already ran', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 300, clientY: 300 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 180 }));
+      flushFrames();
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 500, clientY: 180 }));
+      flushFrames();
+
+      expect(calls).toEqual(['move 500,180', 'end']);
+      manager.dispose();
+    });
+  });
+
   it('lets drawing input preserve or release touch double-tap edit routing', () => {
     vi.useFakeTimers();
     const container = createContainer();
