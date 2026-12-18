@@ -785,7 +785,11 @@ export class ChartCore {
       onMouseDown: () => this.options.onMouseDown?.(),
       onMouseUp: () => this.options.onMouseUp?.(),
       onPlotTap: (x, y, source, options) => this.handlePlotTap(x, y, source, options),
-      onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
+      // EventManager reports container-local points; the menu is position: fixed (TEAL-853).
+      onContextMenu: (x, y, price, time) => {
+        const rect = this.chartContainer.getBoundingClientRect();
+        this.handleContextMenu(rect.left + x, rect.top + y, price, time);
+      },
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
       onRender: () => this.scheduleRender(),
       onCrosshairRender: () => {
@@ -1670,6 +1674,7 @@ export class ChartCore {
     return !!this.options.onContextMenu || !!this.options.renderContextMenu;
   }
 
+  /** `screenX`/`screenY` are client coordinates: the menu is placed with position: fixed. */
   private handleContextMenu(
     screenX: number,
     screenY: number,
@@ -1677,9 +1682,13 @@ export class ChartCore {
     time: number,
     placement: 'default' | 'crosshairButton' = 'default',
   ): void {
+    const rect = this.chartContainer.getBoundingClientRect();
     const drawingItems =
       this.viewport && this.userDrawingState?.activeTool === 'select'
-        ? this.options.onUserDrawingContextMenu?.({ x: screenX, y: screenY }, this.getUserDrawingSpaces(this.viewport))
+        ? this.options.onUserDrawingContextMenu?.(
+            { x: screenX - rect.left, y: screenY - rect.top },
+            this.getUserDrawingSpaces(this.viewport),
+          )
         : undefined;
     // Only the "+" button. Right-click and long-press arrive here too, and a
     // host that renders a quick-order widget for the button has not asked to
