@@ -17,6 +17,7 @@ import { AutoScaleManager } from './AutoScaleManager';
 import {
   applyLayoutSavedPrice,
   createLiveEdgeViewScale,
+  createNewestCandleViewScale,
   resolveMarketSwitchViewScale,
   withoutLayout,
 } from './liveEdge';
@@ -51,20 +52,30 @@ export class ViewportController {
    *
    * If a viewScale exists, restores the viewport from it; otherwise calculates
    * a default viewport (first load). Then applies auto-scale and captures state.
+   *
+   * `withoutHistory`: the bars are live bars of a market whose history came back empty
+   * (TEAL-847). A scrolled-back time has nothing to scroll to, so it lands on the newest
+   * candle, and with nothing to restore the chart opens at the live edge.
    */
   handleBarsLoaded(
     bars: Bar[],
     intervalMs: number,
-    { cachedPreview = false }: { cachedPreview?: boolean } = {},
+    { cachedPreview = false, withoutHistory = false }: { cachedPreview?: boolean; withoutHistory?: boolean } = {},
   ): Viewport {
     const pending = this._pendingSwitch;
     if (pending) {
-      this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
+      this._viewScale =
+        withoutHistory && pending.rightEdge.kind === 'time' && !pending.layout
+          ? createNewestCandleViewScale(pending.visibleBarCount)
+          : resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
       if (!cachedPreview) {
         this._pendingSwitch = null;
         this._pendingSwitchPinned = false;
       }
+    }
+    if (!this._viewScale && withoutHistory) {
+      this._viewScale = createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS);
     }
     let vp: Viewport;
     if (this._viewScale) {

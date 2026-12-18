@@ -63,6 +63,8 @@ describe('ChartLegend layout', () => {
     ['3D', '3D'],
     ['1W', '1W'],
     ['45', '45m'],
+    ['60', '1h'],
+    ['240', '4h'],
   ])('labels interval %s as %s', (interval, label) => {
     const host = document.createElement('div');
     document.body.appendChild(host);
