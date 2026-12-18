@@ -2323,6 +2323,19 @@ widget. Analysis readers and imperative handlers share this liveness predicate.
 Replacing a native `ChartWidgetCore` rebinds its analysis reader and advances the
 public analysis revision even when market and per-core request counters repeat.
 
+## Resolutions the datafeed lacks are resampled on web (TEAL-850)
+
+`TealchartWidget` reads and subscribes bars through `core/ResolutionResampler`. A
+resolution missing from the datafeed's `supported_resolutions` is built from the
+largest native one of the same unit that divides it (3D from 1D, 8h from 4h, 10S
+from 5S), for history and live ticks, as TradingView's multipliers do. The web top
+bar offers those derived timeframes and accepts derivable custom intervals; the
+venue list alone left the custom-interval dialog nothing it could add. Intraday
+and day buckets are epoch multiples, weeks open on Monday, multi-month bars on the
+first month of their group. A live subscription continues the newest history bucket
+from the base bars it remembered. Native (`ChartWidgetCore`) still offers native
+resolutions only.
+
 ## `intervalToMs`: uppercase `M` is months
 
 `utils/intervalMs.ts` reads TradingView resolutions. An UPPERCASE `M` (`1M`,

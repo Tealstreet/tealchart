@@ -346,15 +346,29 @@ describe('ChartTopBar drawing toolbar', () => {
       'topbar-custom-timeframe-unsupported',
       ['1', '60'],
     );
-    await submit('4h');
+    await submit('1D');
 
-    expect(error()?.textContent).toBe('4 hours is not supported for this market.');
+    expect(error()?.textContent).toBe('1 day is not supported for this market.');
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
 
     await submit('1');
     expect(onIntervalChange).toHaveBeenLastCalledWith('1');
+
+    topBar.unmount();
+  });
+
+  // TEAL-850: every interval the venue lacked was refused, so nothing could be added.
+  it('accepts a custom interval the chart can build from a native one', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-derived', [
+      '1',
+      '60',
+    ]);
+    await submit('4h');
+
+    expect(error()?.textContent ?? '').toBe('');
+    expect(onIntervalChange).toHaveBeenLastCalledWith('240');
 
     topBar.unmount();
   });

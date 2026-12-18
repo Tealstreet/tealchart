@@ -18,6 +18,7 @@ import type { RenderOptions, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 import type { LayoutSelectorCallbacks } from './LayoutSelector';
 
+import { resolveResampleBase } from '../core/ResolutionResampler';
 import {
   getUserDrawingAllDrawingsUpdateOptions,
   getUserDrawingFavoriteTools,
@@ -2461,7 +2462,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private validateCustomInterval(raw: string): string | null {
     const interval = this.normalizeCustomInterval(raw);
     if (!interval) return 'Enter a number with an optional unit: s, m, h, D, W or M.';
-    if (this.supportedResolutions?.length && !this.supportedResolutions.includes(interval)) {
+    if (
+      this.supportedResolutions?.length &&
+      !this.supportedResolutions.includes(interval) &&
+      !resolveResampleBase(interval, this.supportedResolutions)
+    ) {
       return `${this.getIntervalLabel(interval)} is not supported for this market.`;
     }
     return null;

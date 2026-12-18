@@ -500,6 +500,25 @@ describe('TealchartWidget', () => {
     });
   });
 
+  // TEAL-850: a resolution the datafeed lacks is built from a native one, history and live.
+  it('builds a 4h chart from the 1h bars of a feed that serves only 1h', () => {
+    const HOUR = 3_600_000;
+    const start = 4 * HOUR * 100_000;
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+    completeInit(datafeed, makeBars(10, start, HOUR));
+    widget.chart().setResolution('240' as ResolutionString);
+    datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+
+    expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+    datafeed._getBarsCb?.(makeBars(8, start, HOUR), {});
+    expect(setBarsCalls.at(-1)?.map((bar) => bar.time)).toEqual([start, start + 4 * HOUR]);
+
+    datafeed._subscribeCb?.({ time: start + 7 * HOUR, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+    expect(updateBarCalls.at(-1)?.bar.time).toBe(start + 4 * HOUR);
+    widget.remove();
+  });
+
   describe('loaded analysis ownership', () => {
     it('does not arm analysis selection without a host callback or after retirement', () => {
       const datafeed = createMockDatafeed();
