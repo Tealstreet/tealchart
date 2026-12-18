@@ -1777,3 +1777,199 @@ describe('EventManager trading-line context menu', () => {
     manager.dispose();
   });
 });
+
+describe('EventManager time-axis scale drag (TEAL-849)', () => {
+  // The default callbacks: an 800 x 600 chart, 60 px price axis, 24 px time axis, time 0..100.
+  const TIME_AXIS_Y = 590;
+  let frames: FrameRequestCallback[] = [];
+  const flushFrames = () => {
+    while (frames.length > 0) frames.shift()?.(0);
+  };
+
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
+
+  function setup(overrides: Partial<EventManagerCallbacks> = {}) {
+    const container = createContainer();
+    let viewport: Viewport = { startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 };
+    const onViewportChangeInternal = vi.fn((next: Viewport) => {
+      viewport = next;
+    });
+    const onViewportChange = vi.fn((next: Viewport) => {
+      viewport = next;
+    });
+    const onRequestMoreBars = vi.fn();
+    const onCursorChange = vi.fn();
+    const callbacks = createCallbacks({
+      getViewport: () => viewport,
+      getPaneAtY: (y) => (y < 576 ? { paneId: 'main', yMin: 0, yMax: 100, paneHeight: 576 } : null),
+      onViewportChangeInternal,
+      onViewportChange,
+      onRequestMoreBars,
+      onCursorChange,
+      ...overrides,
+    });
+    const manager = new EventManager(container, callbacks);
+    return {
+      container,
+      manager,
+      onViewportChangeInternal,
+      onViewportChange,
+      onRequestMoreBars,
+      onCursorChange,
+      viewport: () => viewport,
+    };
+  }
+
+  function mouseDrag(container: HTMLElement, from: { x: number; y: number }, toX: number, toY = from.y): void {
+    container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: from.x, clientY: from.y }));
+    flushFrames();
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: toX, clientY: toY }));
+    flushFrames();
+  }
+
+  function release(x: number, y = TIME_AXIS_Y): void {
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: x, clientY: y }));
+    flushFrames();
+  }
+
+  /** Time at `x` under the default projection: the time axis spans the full 800 px width. */
+  const timeAtX = (viewport: Viewport, x: number) =>
+    viewport.startTime + (x / 800) * (viewport.endTime - viewport.startTime);
+
+  it('compresses bars on a drag to the right, holding the right edge and the time under the pointer', () => {
+    const { container, manager, onViewportChangeInternal, onViewportChange, viewport } = setup();
+    const timeUnderPress = timeAtX(viewport(), 400);
+
+    mouseDrag(container, { x: 400, y: TIME_AXIS_Y }, 500);
+
+    expect(onViewportChangeInternal).toHaveBeenCalled();
+    expect(onViewportChange).not.toHaveBeenCalled();
+    const dragged = viewport();
+    expect(dragged.endTime).toBe(100);
+    expect(dragged.endTime - dragged.startTime).toBeCloseTo((100 * 400) / 300, 9);
+    expect(timeAtX(dragged, 500)).toBeCloseTo(timeUnderPress, 9);
+
+    release(500);
+    expect(onViewportChange).toHaveBeenCalledOnce();
+    expect(onViewportChange.mock.calls[0][0]).toEqual(dragged);
+    manager.dispose();
+  });
+
+  it('stretches bars on a drag to the left, holding the right edge and the time under the pointer', () => {
+    const { container, manager, onRequestMoreBars, viewport } = setup();
+    const timeUnderPress = timeAtX(viewport(), 400);
+
+    mouseDrag(container, { x: 400, y: TIME_AXIS_Y }, 200);
+
+    const dragged = viewport();
+    expect(dragged.endTime).toBe(100);
+    expect(dragged.endTime - dragged.startTime).toBeCloseTo((100 * 400) / 600, 9);
+    expect(timeAtX(dragged, 200)).toBeCloseTo(timeUnderPress, 9);
+    expect(dragged.priceMin).toBe(0);
+    expect(dragged.priceMax).toBe(100);
+    expect(onRequestMoreBars).not.toHaveBeenCalled();
+
+    release(200);
+    manager.dispose();
+  });
+
+  it('caps compression at the minimum bar width and asks for the history it reveals', () => {
+    const { container, manager, onRequestMoreBars, viewport } = setup({ getIntervalMs: () => 1 });
+
+    // Plot width 800 - 60 holds at most 740 one-millisecond bars at the minimum bar width.
+    mouseDrag(container, { x: 100, y: TIME_AXIS_Y }, 739);
+
+    const maxRange = Math.floor(740 / DEFAULT_MIN_VISIBLE_BAR_WIDTH_PX);
+    expect(viewport()).toEqual({ startTime: 100 - maxRange, endTime: 100, priceMin: 0, priceMax: 100 });
+    expect(onRequestMoreBars).toHaveBeenCalledWith('left', { viewport: viewport() });
+
+    release(739);
+    manager.dispose();
+  });
+
+  it('shows ew-resize over the time axis and while dragging it, and a crosshair over the plot', () => {
+    const { container, manager, onCursorChange } = setup();
+
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: TIME_AXIS_Y }));
+    flushFrames();
+    expect(onCursorChange).toHaveBeenLastCalledWith('ew-resize');
+
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: 300 }));
+    flushFrames();
+    expect(onCursorChange).toHaveBeenLastCalledWith('crosshair');
+
+    mouseDrag(container, { x: 300, y: TIME_AXIS_Y }, 340);
+    expect(onCursorChange).toHaveBeenLastCalledWith('ew-resize');
+    expect(manager.getActiveCursor()).toBe('ew-resize');
+    expect(manager.isViewportGestureActive()).toBe(true);
+
+    release(340);
+    expect(manager.getActiveCursor()).toBeNull();
+    manager.dispose();
+  });
+
+  it('leaves a pan on the plot translating time without scaling it', () => {
+    const { container, manager, viewport } = setup();
+
+    mouseDrag(container, { x: 400, y: 300 }, 480, 300);
+
+    const panned = viewport();
+    expect(panned.endTime - panned.startTime).toBeCloseTo(100, 9);
+    expect(panned.startTime).toBeCloseTo(-10, 9);
+    expect(panned.endTime).toBeCloseTo(90, 9);
+
+    release(480, 300);
+    manager.dispose();
+  });
+
+  it('reports a double-click on the time axis, but not a drag', () => {
+    const onTimeAxisDoubleClick = vi.fn();
+    const onPlotTap = vi.fn(() => PLOT_TAP_CANVAS);
+    const { container, manager } = setup({ onTimeAxisDoubleClick, onPlotTap });
+    const click = () => {
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 300, clientY: TIME_AXIS_Y }));
+      release(300);
+    };
+
+    mouseDrag(container, { x: 300, y: TIME_AXIS_Y }, 360);
+    release(360);
+    click();
+    expect(onTimeAxisDoubleClick).not.toHaveBeenCalled();
+
+    click();
+    expect(onTimeAxisDoubleClick).toHaveBeenCalledOnce();
+    expect(onPlotTap).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('scales on a one-finger drag along the time axis', () => {
+    const { container, manager, onViewportChange, viewport } = setup();
+
+    const start = createTouch(container, { clientX: 400, clientY: TIME_AXIS_Y });
+    dispatchTouchEvent(container, 'touchstart', [start]);
+    const moved = createTouch(container, { clientX: 500, clientY: TIME_AXIS_Y });
+    dispatchTouchEvent(container, 'touchmove', [moved]);
+    flushFrames();
+
+    const dragged = viewport();
+    expect(dragged.endTime).toBe(100);
+    expect(dragged.endTime - dragged.startTime).toBeCloseTo((100 * 400) / 300, 9);
+
+    dispatchTouchEvent(container, 'touchend', [], [moved]);
+    expect(onViewportChange).toHaveBeenCalledWith(dragged);
+    manager.dispose();
+  });
+});

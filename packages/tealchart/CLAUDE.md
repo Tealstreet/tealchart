@@ -105,6 +105,13 @@ candles outran the pointer on a vertical pan, and a click on a drawing under the
 top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
 the real `EventManager` for both, with and without the top bar and with an
 indicator pane.
+**Web time-axis drag scales bars (TEAL-849).** A press on the time axis (below the
+panes, left of the price axis) starts `EventManager`'s `timeAxisZoom`, mouse or one
+finger, with an `ew-resize` cursor. Bars scale about `endTime`, which the time axis
+projects to the container's right edge, and the time under the press stays under the
+pointer. So dragging RIGHT compresses and LEFT stretches, as in TradingView,
+lightweight-charts' `scaleTo` and native's `scaleViewportTime`. A double-click there
+resets the view, as on the price axis. `ChartCore.timeAxisScale.test.ts` pins it.
 The analysis selection frame ends at the painted main-pane bottom and the
 price-line visibility gate uses the same origin (TEAL-419); with `margins.top`
 the highlight overshot the divider and a chart under 62 px tall hid its price
