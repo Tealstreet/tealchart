@@ -1401,6 +1401,11 @@ menu. `ChartCore` shows a `ContextMenu` for the pane under the pointer: Auto (a
 indicator pane's current range), Reset price scale (auto back on for every pane,
 time range kept; `resetViewport` also resets time), and Settings… (`onOpenScaleSettings`,
 chart settings on its Scales tab; omitted without a settings modal). Native unchanged.
+A touch long-press takes the same axis routing, and a browser `contextmenu` for that
+hold replaces its menu rather than opening a second. The widget copies the main pane's
+controller state into the saved `autoScale` (`_syncAutoScaleSetting`); a layout load sets
+it both ways. A pinned indicator range is cleared with its auto-scale flag on a market
+switch and when the indicator panes are replaced, whose ids are reused.
 
 **Order-line context menu (TEAL-41).** `setContextMenuItems(items)` and
 `onContextMenuItemClick(callback)` are Tealchart-only order-line extensions. The

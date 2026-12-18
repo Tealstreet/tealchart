@@ -1462,6 +1462,16 @@ export class ChartCore {
   }
 
   /**
+   * Drop every indicator pane's hand-set range. Called with each auto-scale reset that
+   * is not `resetViewport`'s: a market switch, or the indicator panes being replaced.
+   */
+  clearPaneYOverrides(): void {
+    if (this.paneYOverrides.size === 0) return;
+    this.paneYOverrides.clear();
+    this.scheduleRender();
+  }
+
+  /**
    * Set auto-scale computed Y ranges for indicator panes.
    * Called by TealchartWidget each render frame with ranges from AutoScaleManager.
    * These are used in getUnifiedLayout() for panes that don't have manual Y overrides.
@@ -1706,6 +1716,7 @@ export class ChartCore {
     // anchored to has to survive the swap.
     this.closeContextMenu({ retainCrosshair: true });
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     if (!custom && items.length === 0) return;
 
     // Create menu
@@ -1812,6 +1823,7 @@ export class ChartCore {
 
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     this.priceLineManager?.selectLine(lineId);
     const items = buildOrderLineContextMenuItems(line, { anchorX: clientX, anchorY: clientY }, () =>
       this.findContextMenuLine(lineId),

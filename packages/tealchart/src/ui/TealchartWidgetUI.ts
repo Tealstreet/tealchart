@@ -560,16 +560,16 @@ export class TealchartWidgetUI {
     return this.topBar?.getTextInputDialog().request(request) ?? Promise.resolve(null);
   }
 
-  /**
-   * The settings gear. Bottom-right, matching where TradingView puts it.
-   * Native keeps its reset-view affordance bottom-centre, so this corner is free
-   * on both platforms.
-   */
   private openChartSettings(tabId?: string): void {
     if (tabId) this.chartSettingsModal?.setActiveTab(tabId);
     this.chartSettingsModal?.open();
   }
 
+  /**
+   * The settings gear. Bottom-right, matching where TradingView puts it.
+   * Native keeps its reset-view affordance bottom-centre, so this corner is free
+   * on both platforms.
+   */
   private createChartSettingsButton(): HTMLElement {
     // Sits on the intersection of the time and price axis rails rather than
     // floating over the candles. Square on the time-axis height so the glyph
@@ -1030,6 +1030,10 @@ export class TealchartWidgetUI {
    */
   setPaneYRanges(ranges: Map<string, { yMin: number; yMax: number }>): void {
     this.chartCore?.setPaneYRanges(ranges);
+  }
+
+  clearPaneYOverrides(): void {
+    this.chartCore?.clearPaneYOverrides();
   }
 
   /**

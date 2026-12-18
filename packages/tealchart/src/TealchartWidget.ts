@@ -1536,6 +1536,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._indicatorConfigMap.clear();
     this._indicatorDeclarationMap.clear();
     this._paneManager.reset();
+    // The replacement panes reuse the old pane ids, so their manual ranges must not carry over.
+    this._viewportController.resetIndicatorPaneAutoScale();
+    this._ui?.clearPaneYOverrides();
     this._plots = [];
     this._drawings = [];
   }
@@ -1739,14 +1742,18 @@ export class TealchartWidget implements ITealchartWebWidget {
       },
       onAutoScaleDisabled: (paneId: string) => {
         this._viewportController.disableAutoScale(paneId);
+        if (this._syncAutoScaleSetting()) this._markDirty();
       },
       onAutoScaleEnabled: (paneId: string) => {
         this._viewportController.enableAutoScale(paneId);
         // Indicator pane ranges are refitted only on a viewport-dirty frame.
         this._scheduler.markDirty(DIRTY.VIEWPORT);
+        this._syncAutoScaleSetting();
+        this._markDirty();
       },
       onResetViewport: () => {
         this._viewportController.handleReset(this._bars, intervalToMs(this._interval));
+        if (this._syncAutoScaleSetting()) this._markDirty();
       },
       isAutoScale: (paneId: string) => this._viewportController.isAutoScale(paneId),
       onRequestMoreBars: (direction, hint) => {
@@ -2427,6 +2434,17 @@ export class TealchartWidget implements ITealchartWebWidget {
     };
   }
 
+  /**
+   * The layout saves the main pane's auto scale from the store; the viewport controller
+   * is what the chart does. Copies the controller's state over, true when it changed.
+   */
+  private _syncAutoScaleSetting(): boolean {
+    const autoScale = this._viewportController.isAutoScale('main');
+    if (!this._chartStore || this._chartStore.settings.get().autoScale === autoScale) return false;
+    this._chartStore.settings.setKey('autoScale', autoScale);
+    return true;
+  }
+
   private _markDirty(): void {
     if (!this._chartStore) return;
     this._chartStore.isDirty.set(true);
@@ -2926,7 +2944,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     // Measured on the bars still on screen, before the market changes under them (AGT-416).
-    if (options.reason !== 'reset') this._viewportController.handleMarketSwitch(this._captureMarketSwitchPlacement());
+    if (options.reason !== 'reset') {
+      this._viewportController.handleMarketSwitch(this._captureMarketSwitchPlacement());
+      // A hand-set indicator range belongs to the market it was set on, like the auto-scale flags.
+      this._ui?.clearPaneYOverrides();
+      this._syncAutoScaleSetting();
+    }
 
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
@@ -4733,9 +4756,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       source: 'layout',
     });
 
-    if (!settings.autoScale) {
-      this._viewportController.disableAutoScale('main');
-    }
+    // Both ways: the chart may be on the other setting from before this layout.
+    if (settings.autoScale) this._viewportController.enableAutoScale('main');
+    else this._viewportController.disableAutoScale('main');
 
     // AGT-416: a startup restore keeps only the saved zoom and opens at the newest
     // bar, as native does (AGT-148). The auto-saved window is absolute, so a reload

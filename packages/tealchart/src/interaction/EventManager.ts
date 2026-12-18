@@ -1453,7 +1453,7 @@ export class EventManager {
           const heldTouch = this.heldTouchStart;
           if (!heldTouch || heldTouch.maxTravel >= TOUCH_TAP_THRESHOLD) return;
           this.heldTouchStart = null;
-          this.emitContextMenuForPoint(heldTouch.x, heldTouch.y);
+          this.openTouchHoldMenu(heldTouch.x, heldTouch.y);
         }, LONG_PRESS_DURATION);
       }
       return;
@@ -1522,7 +1522,7 @@ export class EventManager {
       if (!drawingDragStarted) {
         this.longPressTimer = setTimeout(() => {
           if (!this.isTouchDragging && this.touchStart) {
-            this.emitContextMenuForPoint(x, y);
+            this.openTouchHoldMenu(x, y);
           }
         }, LONG_PRESS_DURATION);
       }
@@ -1919,9 +1919,22 @@ export class EventManager {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
+    // A touch hold the browser reports itself: this menu replaces the long-press timer's.
+    if (this.activeTouches.size > 0) this.clearLongPressTimer();
     if (this.callbacks.onTradingLineContextMenu?.(x, y, e.clientX, e.clientY)) return;
+    this.openContextMenuAt(x, y, e.clientX, e.clientY);
+  }
+
+  private openTouchHoldMenu(x: number, y: number): void {
+    const rect = this.container.getBoundingClientRect();
+    this.openContextMenuAt(x, y, rect.left + x, rect.top + y);
+  }
+
+  /** Right-click and long-press share this: the price axis gets its scale menu (TEAL-852). */
+  private openContextMenuAt(x: number, y: number, clientX: number, clientY: number): void {
     const dims = this.callbacks.getDimensions();
-    if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, e.clientX, e.clientY)) return;
+    if (x >= dims.width - dims.priceAxisWidth && this.callbacks.onPriceAxisContextMenu?.(x, y, clientX, clientY))
+      return;
     this.emitContextMenuForPoint(x, y);
   }
 
