@@ -73,6 +73,7 @@ function appliedWidget() {
     _indicatorConfigMap: config,
     _indicatorDeclarationMap: new Map(),
     _paneManager: paneManager,
+    _viewportController: { resetIndicatorPaneAutoScale: vi.fn() },
     _chartStore: {
       settings: {
         get: () => ({ indicators: instances }),
@@ -81,7 +82,7 @@ function appliedWidget() {
         },
       },
     },
-    _ui: { setAvailableIndicators: vi.fn(), setAdditionalIndicatorCategories: vi.fn() },
+    _ui: { setAvailableIndicators: vi.fn(), setAdditionalIndicatorCategories: vi.fn(), clearPaneYOverrides: vi.fn() },
     _markDirty: vi.fn(),
     _scheduler: { markDirty: vi.fn() },
     _logger: { error: vi.fn() },
