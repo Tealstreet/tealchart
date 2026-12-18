@@ -1404,6 +1404,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (favoriteTools.length === 0) return;
 
     const activeTool = state?.activeTool ?? 'select';
+    // While measuring, the ruler is the pressed tool here too, as on the rail.
+    const measuring = state?.measureMode === 'on';
     const parent = this.options.drawingOverlayParent ?? this.el.parentElement ?? this.el;
     const bar = this.createElement('div', {
       style: styles.drawingFavoritesBar,
@@ -1419,7 +1421,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
     for (const tool of favoriteTools) {
       const descriptor = getUserDrawingToolDescriptor(tool);
-      const isActive = activeTool === tool;
+      const isActive = !measuring && activeTool === tool;
       const btn = this.createElement('button', {
         style: {
           ...styles.drawingFavoritesBarButton,

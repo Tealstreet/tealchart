@@ -448,6 +448,32 @@ describe('user drawing renderer', () => {
     expect(ctx.calls).toContain('fillText:+25.00 (+50.00%) / 3 bars, 1 minute:40,33.5:#111:center:1:12px sans-serif');
   });
 
+  it('signs an info line drawn right to left, bar count included (TEAL-855)', () => {
+    const ctx = new RecordingCanvasContext();
+    const drawing: UserDrawing = {
+      ...base,
+      id: 'info-back',
+      kind: 'infoLine',
+      points: [
+        { time: 70_000, price: 75 },
+        { time: 10_000, price: 50 },
+      ],
+    };
+
+    renderUserDrawing(ctx, drawing, {
+      ...space,
+      viewport: { ...space.viewport, startTime: 0, endTime: 100_000 },
+      bars: [
+        { time: 10_000, open: 50, high: 55, low: 45, close: 52, volume: 100 },
+        { time: 40_000, open: 60, high: 65, low: 55, close: 62, volume: 100 },
+        { time: 70_000, open: 75, high: 80, low: 70, close: 77, volume: 100 },
+        { time: 90_000, open: 80, high: 85, low: 75, close: 82, volume: 100 },
+      ],
+    });
+
+    expect(ctx.calls).toContain('fillText:-25.00 (-33.33%) / -3 bars, 1 minute:40,33.5:#111:center:1:12px sans-serif');
+  });
+
   it('renders vertical extended lines to pane bounds through CanvasContext', () => {
     const ctx = new RecordingCanvasContext();
     const drawing: UserDrawing = {
@@ -706,6 +732,32 @@ describe('user drawing renderer', () => {
     expect(ctx.calls).toContain('fillRect:10,0,60,100:rgba(245, 197, 66, 0.12):1');
     expect(ctx.calls).toContain('strokeRect:10,0,60,100:#f5c542:1');
     expect(ctx.calls).toContain('fillText:3 bars, 1 minute:40,50:#111:center:1:12px sans-serif');
+  });
+
+  it('counts a date range drawn right to left back (TEAL-855)', () => {
+    const ctx = new RecordingCanvasContext();
+    const drawing: UserDrawing = {
+      ...base,
+      id: 'date-range-back',
+      kind: 'dateRange',
+      points: [
+        { time: 70_000, price: 10 },
+        { time: 10_000, price: 90 },
+      ],
+    };
+
+    renderUserDrawing(ctx, drawing, {
+      ...space,
+      viewport: { ...space.viewport, startTime: 0, endTime: 100_000 },
+      bars: [
+        { time: 10_000, open: 90, high: 95, low: 85, close: 92, volume: 100 },
+        { time: 40_000, open: 70, high: 75, low: 65, close: 72, volume: 100 },
+        { time: 70_000, open: 10, high: 15, low: 5, close: 12, volume: 100 },
+        { time: 90_000, open: 20, high: 25, low: 15, close: 22, volume: 100 },
+      ],
+    });
+
+    expect(ctx.calls).toContain('fillText:-3 bars, 1 minute:40,50:#111:center:1:12px sans-serif');
   });
 
   it('renders date range labels at the configured vertical position', () => {

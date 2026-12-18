@@ -160,14 +160,10 @@ function createUserDrawingSelection(
 }
 
 export function setUserDrawingTool(state: UserDrawingState, tool: UserDrawingTool): UserDrawingState {
-  if (
-    state.activeTool === tool &&
-    !state.draft &&
-    !state.textEdit &&
-    (state.measureMode ?? 'off') === 'off' &&
-    !state.measure
-  ) {
-    return state;
+  if (state.activeTool === tool && !state.draft && !state.textEdit) {
+    if ((state.measureMode ?? 'off') === 'off' && !state.measure) return state;
+    // Reselecting the armed tool only leaves the ruler; the selection stays.
+    return { ...state, measureMode: 'off', measure: null };
   }
 
   return {

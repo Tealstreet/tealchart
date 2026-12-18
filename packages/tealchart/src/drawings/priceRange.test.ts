@@ -29,6 +29,26 @@ describe('user drawing price range metrics', () => {
     });
   });
 
+  it('omits percent when the start price is negative', () => {
+    expect(resolveUserDrawingPriceRangeMetrics(-10, -20)).toEqual({
+      delta: -10,
+      percent: null,
+      label: '-10.00',
+    });
+    expect(resolveUserDrawingPriceRangeMetrics(-10, 5)).toEqual({
+      delta: 15,
+      percent: null,
+      label: '+15.00',
+    });
+    expect(resolveUserDrawingVisualPriceRangeMetrics({ time: 1, price: -10 }, { time: 2, price: -20 }).label).toBe(
+      '-10.00',
+    );
+  });
+
+  it('keeps percent for a positive start price whatever the end price', () => {
+    expect(resolveUserDrawingPriceRangeMetrics(10, -10).label).toBe('-20.00 (-200.00%)');
+  });
+
   it('does not render rounded negative zero labels', () => {
     expect(resolveUserDrawingPriceRangeMetrics(100, 99.9999)).toMatchObject({
       delta: expect.closeTo(-0.0001),

@@ -2478,9 +2478,13 @@ in `ChartCore`). A drag measures and a release leaves the measurement `finished`
 starts one, hover (`onPlotHover`, unsnapped) moves its end, a second click finishes it, and a further
 click or Escape leaves measure mode (`tapUserDrawingMeasure`, keyboard `exitMeasure`). `ChartCore`
 keeps its drag-local `userDrawingMeasureLastPoint` until the state has no measure: clearing it on every
-state push froze a drag measurement at its first move. Selecting any tool, the Cursor included, leaves
-measure mode, and while measuring only the ruler reads pressed. The measure, price range and date-and-price
-range labels are signed from the first anchor to the second, bar count included (100 -> 90 reads
-`-10.00 (-10.00%)`), as in TradingView. Hover moves skip an unchanged point and the layout comparison
-(`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
+state push froze a drag measurement at its first move. A release applies its own point when the last move
+is still waiting for its frame (`applyQueuedDrawingDragAt`, mouse, pen and touch), or the measurement froze
+one move behind. Selecting any tool, the Cursor included, leaves measure mode; reselecting the armed tool
+keeps its selection. While measuring only the ruler reads pressed, on the rail and the favourites bar. The
+measure, price range and date-and-price range labels are signed from the first anchor to the second, bar
+count included (100 -> 90 reads `-10.00 (-10.00%)`), as in TradingView. The bar count is shared, so a
+standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A zero or negative base
+(indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
+layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
 drives the real widget, rail and `EventManager`.

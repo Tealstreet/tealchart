@@ -4,8 +4,14 @@ import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionStr
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { isUserDrawingLayoutStateEqual } from './drawings';
 import { clearChartStoreCache } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
+
+vi.mock('./drawings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./drawings')>();
+  return { ...actual, isUserDrawingLayoutStateEqual: vi.fn(actual.isUserDrawingLayoutStateEqual) };
+});
 
 const paintedTexts: string[] = [];
 
@@ -319,6 +325,24 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       widget.remove();
     });
 
+    it('finishes a drag released before its last move frame at the release point', () => {
+      const { widget, container, plot, pointAt } = mountWidget();
+      armRuler(container);
+
+      mouse(plot, 'mousedown', 300, 300, 1);
+      flushFrames();
+      mouse(plot, 'mousemove', 340, 280, 1);
+      flushFrames();
+      mouse(plot, 'mousemove', 500, 180, 1);
+      mouse(plot, 'mouseup', 500, 180);
+      flushFrames();
+
+      const measure = widget.getUserDrawingState().measure;
+      expect(measure?.anchors).toEqual([pointAt(300, 300).anchor, pointAt(500, 180).anchor]);
+      expect(measure?.finished).toBe(true);
+      widget.remove();
+    });
+
     it('measures click, move, click, and a further click ends it', () => {
       const { widget, container, plot, viewport, pointAt } = mountWidget();
       armRuler(container);
@@ -372,6 +396,49 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       expect(paintedTexts).toContain(`${change.toFixed(2)} (${((change / start.price) * 100).toFixed(2)}%)`);
       expect(paintedTexts.some((text) => text.startsWith(`-${barsBack} bars, `))).toBe(true);
       expect(paintedTexts.some((text) => text.startsWith('+'))).toBe(false);
+      widget.remove();
+    });
+
+    it('does not compare the saved layout on each measure move', () => {
+      const { widget, container, plot } = mountWidget();
+      armRuler(container);
+      mouse(plot, 'mousedown', 300, 300, 1);
+      mouse(plot, 'mouseup', 300, 300);
+      flushFrames();
+      vi.mocked(isUserDrawingLayoutStateEqual).mockClear();
+
+      for (const x of [340, 380, 420]) {
+        mouse(plot, 'mousemove', x, 250);
+        flushFrames();
+      }
+      expect(widget.getUserDrawingState().measure?.finished).not.toBe(true);
+      expect(isUserDrawingLayoutStateEqual).not.toHaveBeenCalled();
+      widget.remove();
+    });
+
+    it('keeps the crosshair over an unlocked drawing while the ruler is on', () => {
+      const { widget, container, plot, pointAt } = mountWidget();
+      widget.addUserDrawing({
+        id: 'line',
+        kind: 'horizontalLine',
+        paneId: 'main',
+        visible: true,
+        locked: false,
+        createdAt: 1,
+        updatedAt: 1,
+        style: { lineColor: '#f5c542', lineWidth: 1, lineStyle: 'solid' },
+        price: pointAt(300, 300).anchor.price,
+      });
+      flushFrames();
+      container.dispatchEvent(new MouseEvent('mouseenter'));
+      mouse(plot, 'mousemove', 300, 300);
+      flushFrames();
+      expect(plot.style.cursor).toBe('pointer');
+
+      armRuler(container);
+      mouse(plot, 'mousemove', 302, 300);
+      flushFrames();
+      expect(plot.style.cursor).toBe('crosshair');
       widget.remove();
     });
 

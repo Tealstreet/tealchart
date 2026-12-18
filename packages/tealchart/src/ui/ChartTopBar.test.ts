@@ -859,6 +859,29 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
+  it('does not press the favourite tool on the floating bar while the ruler is on (TEAL-855)', () => {
+    const overlayParent = document.createElement('div');
+    document.body.append(overlayParent);
+    const state = { ...baseDrawingState, activeTool: 'trendLine' as const, favoriteTools: ['trendLine' as const] };
+    const topBar = new ChartTopBar({
+      chartKey: 'topbar-favorites-bar-measuring',
+      symbol: 'BTCUSDT',
+      userDrawingState: state,
+      drawingOverlayParent: overlayParent,
+    });
+    topBar.mount(document.body);
+    const favourite = () =>
+      overlayParent.querySelector<HTMLButtonElement>(
+        '[aria-label="Favorite drawing tools"] button[aria-label="Trend line"]',
+      );
+    expect(favourite()?.getAttribute('aria-pressed')).toBe('true');
+
+    topBar.setUserDrawingState({ ...state, measureMode: 'on' });
+    expect(favourite()?.getAttribute('aria-pressed')).toBe('false');
+
+    topBar.unmount();
+  });
+
   it('shows the active tool icon on its category button', () => {
     const topBar = new ChartTopBar({
       chartKey: 'topbar-active-category-icon',

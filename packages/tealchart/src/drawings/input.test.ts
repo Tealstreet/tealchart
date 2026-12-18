@@ -208,6 +208,21 @@ describe('user drawing input controller', () => {
     );
   });
 
+  it('keeps the selection when the armed drawing tool is reselected while measuring', () => {
+    const placed = { ...createUserDrawingState(), activeTool: 'rectangle' as const, selection: { drawingId: 'box' } };
+    const measuring = beginUserDrawingMeasure(setUserDrawingMeasureMode(placed, 'on'), {
+      paneId: 'main',
+      anchor: anchorA,
+    });
+
+    const next = setUserDrawingTool(measuring, 'rectangle');
+
+    expect(next.measureMode).toBe('off');
+    expect(next.measure).toBeNull();
+    expect(next.activeTool).toBe('rectangle');
+    expect(next.selection).toEqual({ drawingId: 'box' });
+  });
+
   it('applies a saved per-kind default style to new drawings of that kind', () => {
     const withDefault = setUserDrawingDefaultStyleByKind(createUserDrawingState(), 'trendLine', {
       lineColor: '#00ff00',
