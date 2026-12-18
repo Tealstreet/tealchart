@@ -92,13 +92,30 @@ describe('resampleBucketStart', () => {
     expect(start(utc(2026, 1, 2, 13), '3D')).toBe(utc(2026, 1, 1));
   });
 
-  it('opens multi-week bars on Mondays, counted from the first week of the year', () => {
+  // Re-review of #1661 (F9): TradingView counts multi-week bars from "the first day of the
+  // first full week of the year"; the days before it belong to the previous year's last bar.
+  it('opens multi-week bars on Mondays, counted from the first full week of the year', () => {
     const wednesday = utc(2026, 12, 16, 13);
     expect(new Date(start(wednesday, '1W')).getUTCDay()).toBe(1);
-    // 2026-01-01 is a Thursday; its week opens Monday 2025-12-29.
-    expect(start(utc(2026, 1, 1), '2W')).toBe(utc(2025, 12, 29));
-    expect(start(utc(2026, 1, 13), '2W')).toBe(utc(2026, 1, 12));
-    expect(start(utc(2026, 1, 20), '2W')).toBe(utc(2026, 1, 12));
+    // 2026's first full week opens Monday Jan 5, so Dec 22, 2025 - Jan 4, 2026 is one 2W bar.
+    expect(start(utc(2025, 12, 23), '2W')).toBe(utc(2025, 12, 22));
+    expect(start(utc(2026, 1, 1), '2W')).toBe(utc(2025, 12, 22));
+    expect(start(utc(2026, 1, 4, 23), '2W')).toBe(utc(2025, 12, 22));
+    expect(start(utc(2026, 1, 5), '2W')).toBe(utc(2026, 1, 5));
+    expect(start(utc(2026, 1, 18), '2W')).toBe(utc(2026, 1, 5));
+    expect(start(utc(2026, 1, 19), '2W')).toBe(utc(2026, 1, 19));
+  });
+
+  it.each(['2W', '3W', '4W', '3D', '5D', '3M', '5M'])('is idempotent for %s over 1971-2100', (resolution) => {
+    const parsed = parseResolution(resolution)!;
+    const failures: string[] = [];
+    for (let day = utc(1971, 1, 1); day < utc(2101, 1, 1); day += DAY) {
+      const bucket = resampleBucketStart(day + 13 * HOUR, parsed);
+      if (resampleBucketStart(bucket, parsed) !== bucket || bucket > day + 13 * HOUR) {
+        failures.push(new Date(day).toISOString().slice(0, 10));
+      }
+    }
+    expect(failures).toEqual([]);
   });
 
   it('groups months from January each year', () => {
@@ -269,6 +286,121 @@ describe('ResolutionResampler', () => {
     resampler.subscribeBars(eth, '240' as ResolutionString, onTick, 'eth', vi.fn());
     subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 1, 2, 1, 2, 1));
     expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 1, 2, 1, 2, 1));
+  });
+
+  // F10: a base bar missed at a bucket rollover opened the new bucket at the wrong price.
+  it('asks for a reload when a base bar is missed across a rollover', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [
+      bar(fourHours, 10, 12, 9, 11, 1),
+      bar(fourHours + 3 * HOUR, 11, 12, 10, 11, 1),
+    ]);
+    const onReset = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'guid', onReset);
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 5 * HOUR, 12, 13, 11, 12, 1));
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  // F12: a 1M base is not 30 days long; January -> February is no gap.
+  it('does not read consecutive months as a gap', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1D', '1M']);
+    history(resampler, getBars, '3M', [bar(utc(2026, 1, 1), 1, 2, 1, 2)]);
+    const onReset = vi.fn();
+    resampler.subscribeBars(symbolInfo, '3M' as ResolutionString, vi.fn(), 'guid', onReset);
+    subscribeBars.mock.calls[0]![2](bar(utc(2026, 2, 1), 2, 3, 2, 3));
+    subscribeBars.mock.calls[0]![2](bar(utc(2026, 3, 1), 3, 4, 3, 4));
+    expect(onReset).not.toHaveBeenCalled();
+  });
+
+  it('asks for one reload per subscription however many bars it misses', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onReset = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'guid', onReset);
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12, 1));
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 6 * HOUR, 12, 13, 11, 12, 1));
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  // F11: DefaultDatafeed pages by from/to and ignores countBack, so the cap must bound the range.
+  it('bounds the native history range, not only countBack', () => {
+    const { getBars, resampler } = setup(['1']);
+    const to = utc(2026, 12, 18) / 1000;
+    resampler.getBars(
+      symbolInfo,
+      '1440' as ResolutionString,
+      { from: to - 300 * 86_400, to, countBack: 300 },
+      vi.fn(),
+      vi.fn(),
+    );
+    const params = getBars.mock.calls[0]![2] as PeriodParams;
+    expect(params.to - params.from).toBeLessThanOrEqual(MAX_RESAMPLED_BASE_BARS * 60 + 86_400);
+    expect((params.from * 1000) % DAY).toBe(0);
+  });
+
+  it('keeps a complete first bucket whose native bars are stamped at the venue midnight', () => {
+    const { getBars, resampler } = setup(['1D']);
+    const okxMidnight = (day: number) => day - 8 * HOUR;
+    const bars = history(resampler, getBars, '3D', [
+      bar(okxMidnight(utc(2026, 1, 2)), 1, 2, 1, 2),
+      bar(okxMidnight(utc(2026, 1, 3)), 2, 3, 2, 3),
+      bar(okxMidnight(utc(2026, 1, 5)), 3, 4, 3, 4),
+    ]);
+    expect(bars.map((b) => b.time)).toEqual([utc(2026, 1, 1), utc(2026, 1, 4)]);
+  });
+
+  it('normalizes live base bars before bucketing them', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'guid', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar((fourHours + HOUR) / 1000, 11, 13, 10, 12, 2));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 13, 9, 12, 3));
+  });
+
+  it('ignores a live base bar older than the one in progress', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'guid', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 4 * HOUR, 11, 13, 10, 12, 1));
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 3 * HOUR, 50, 60, 40, 55, 1));
+    subscribeBars.mock.calls[0]![2](bar(fourHours + 4 * HOUR, 11, 13, 10, 12, 1));
+    expect(onTick).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores an older live base bar inside the same bucket', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'guid', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 11, 13, 10, 12, 1));
+    subscribeBars.mock.calls[0]![2](bar(fourHours, 50, 60, 40, 55, 1));
+    expect(onTick).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the live bucket when an older history page lands', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'first', vi.fn());
+    subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 11, 13, 10, 12, 2));
+    history(resampler, getBars, '240', [bar(fourHours - 4 * HOUR, 1, 2, 1, 2, 9)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'second', vi.fn());
+    subscribeBars.mock.calls[1]![2](bar(fourHours + HOUR, 11, 14, 10, 13, 3));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 10, 14, 9, 13, 4));
+  });
+
+  it('forgets a market once another is subscribed', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1', '60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11, 1)]);
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, vi.fn(), 'btc', vi.fn());
+    const eth = { ...symbolInfo, full_name: 'BYBIT:ETHUSDT' } as LibrarySymbolInfo;
+    resampler.subscribeBars(eth, '240' as ResolutionString, vi.fn(), 'eth', vi.fn());
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240' as ResolutionString, onTick, 'btc-again', vi.fn());
+    subscribeBars.mock.calls[2]![2](bar(fourHours + HOUR, 11, 13, 10, 12, 2));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours, 11, 13, 10, 12, 2));
   });
 
   it('unsubscribes the base subscription under the same guid', () => {

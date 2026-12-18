@@ -20,7 +20,7 @@ import type {
 
 import { AVAILABLE_TIMEFRAMES } from '../state/chartState';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
-import { intervalToMs } from '../utils/intervalMs';
+import { barCloseTimeMs, intervalToMs } from '../utils/intervalMs';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from '../utils/normalizeDatafeedBars';
 
 type ResolutionUnit = 'S' | 'm' | 'D' | 'W' | 'M';
@@ -112,12 +112,20 @@ function mondayOnOrBefore(timeMs: number): number {
   return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
 }
 
+/** The year's first Monday on or after Jan 1: TradingView's first full week. */
+function firstFullWeek(year: number): number {
+  const jan1 = Date.UTC(year, 0, 1);
+  const monday = mondayOnOrBefore(jan1);
+  return monday === jan1 ? jan1 : monday + WEEK_MS;
+}
+
 /**
  * The open time of the bar containing `timeMs`, on TradingView's anchors. Intraday
  * buckets are epoch multiples, as `normalizeDatafeedBars` keys them. Multi-day,
  * multi-week and multi-month counts restart each calendar year (UTC): 3D bars open on
- * Jan 1, 4, 7, …; 2W bars on the year's first Monday week and every other one after;
- * 3M bars in January, April, July and October. Weeks open on Monday.
+ * Jan 1, 4, 7, …; 3M bars in January, April, July and October. Weeks open on Monday,
+ * and multi-week counts start at the year's first full week (its first Monday on or
+ * after Jan 1); the days before it belong to the previous year's last bar.
  */
 export function resampleBucketStart(timeMs: number, resolution: ParsedResolution): number {
   const { unit, count } = resolution;
@@ -133,7 +141,8 @@ export function resampleBucketStart(timeMs: number, resolution: ParsedResolution
   if (unit === 'W') {
     const week = mondayOnOrBefore(timeMs);
     const weekYear = new Date(week).getUTCFullYear();
-    const firstWeek = mondayOnOrBefore(Date.UTC(weekYear, 0, 1));
+    const thisYearsFirst = firstFullWeek(weekYear);
+    const firstWeek = week < thisYearsFirst ? firstFullWeek(weekYear - 1) : thisYearsFirst;
     return firstWeek + Math.floor((week - firstWeek) / (count * WEEK_MS)) * count * WEEK_MS;
   }
   const jan1 = Date.UTC(year, 0, 1);
@@ -209,8 +218,10 @@ export class ResolutionResampler {
 
   private baseParams(params: PeriodParams, base: ResolutionString, target: ParsedResolution): PeriodParams {
     const factor = target.count / (parseResolution(base)?.count ?? target.count);
-    // Start on a bucket boundary, so the oldest bar is not built from part of its base bars.
-    const from = Math.floor(resampleBucketStart(params.from * 1000, target) / 1000);
+    // Start on a bucket boundary, so the oldest bar is not built from part of its base bars,
+    // and no further back than the native bar cap: feeds that page by range ignore countBack.
+    const earliest = params.to * 1000 - MAX_RESAMPLED_BASE_BARS * intervalToMs(base);
+    const from = Math.floor(resampleBucketStart(Math.max(params.from * 1000, earliest), target) / 1000);
     return {
       ...params,
       from,
@@ -236,7 +247,9 @@ export class ResolutionResampler {
     const native = dedupeBarsByTime(normalizeDatafeedBars([...raw], base), 'resample');
     const bars = resampleBars(native, target);
     const first = native[0];
-    if (bars.length > 1 && first && first.time !== bars[0]!.time) bars.shift();
+    // Venues stamp daily bars at their own midnight (OKX at 16:00 UTC), so a bucket is
+    // partial only when its first bar opens a whole base bar after the bucket does.
+    if (bars.length > 1 && first && first.time >= barCloseTimeMs(base, bars[0]!.time)) bars.shift();
     return { bars, native };
   }
 
@@ -295,7 +308,6 @@ export class ResolutionResampler {
     const key = marketKey(symbolInfo, resolution);
     // One chart, one market: another market's state is never resumed.
     for (const held of [...this.buckets.keys()]) if (held !== key) this.buckets.delete(held);
-    const baseMs = intervalToMs(plan.base);
     let repairRequested = false;
     this.datafeed.subscribeBars(
       symbolInfo,
@@ -306,9 +318,9 @@ export class ResolutionResampler {
         let live = this.buckets.get(key);
         if (live && bucket < live.bucket) return;
         if (live?.current && bucket === live.bucket && bar.time < live.current.time) return;
-        // A base bar skipped inside the bucket (a dropped socket) would leave this candle
-        // wrong for good, and the derived time does not move for gap detection to see.
-        const missedConstituent = live?.current && bucket === live.bucket && bar.time > live.current.time + baseMs;
+        // A base bar skipped (a dropped socket) would leave a candle wrong for good, and the
+        // derived time hardly moves for gap detection to see, across a rollover included.
+        const missedConstituent = live?.current && bar.time > barCloseTimeMs(plan.base, live.current.time);
         if (!live || bucket > live.bucket) live = { bucket, closed: null, current: null };
         if (live.current && bar.time > live.current.time) live.closed = mergeBar(live.closed, live.current, bucket);
         live.current = bar;

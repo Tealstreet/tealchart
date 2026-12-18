@@ -2337,15 +2337,20 @@ the venue list alone left the custom-interval dialog nothing it could add.
   config that arrives after the first load and changes whether the interval is
   resampled reloads it.
 - Anchors (TradingView's): intraday buckets are epoch multiples, as
-  `normalizeDatafeedBars` keys them. Multi-day, -week and -month counts restart each
-  calendar year: 3D opens Jan 1, 4, 7, …; 2W counts from the year's first Monday week.
+  `normalizeDatafeedBars` keys them. Multi-day and -month counts restart each calendar
+  year (3D opens Jan 1, 4, 7, …). Multi-week counts start at the year's first full week
+  (its first Monday on or after Jan 1); the days before it belong to the previous
+  year's last bar. Every anchor is idempotent (`start(start(t)) === start(t)`).
 - Native bars are normalized and deduplicated on the native resolution before
-  aggregating. A leading bucket the response only partly covers is dropped so paging
-  fetches it whole; a lone partial bucket (a new listing) is kept.
+  aggregating. A leading bucket whose first bar opens a whole base bar after the bucket
+  is partial and dropped, so paging fetches it whole; a lone one (a new listing) is
+  kept. Venues stamping daily bars at their own midnight (OKX 16:00 UTC) are not partial.
 - Live: the newest bucket's state carries from history into ticks and across
-  resubscribes; a base bar missed inside the bucket asks for a cache reset once.
-  Only the subscribed market's state is kept. Native history per request is capped
-  (`MAX_RESAMPLED_BASE_BARS`).
+  resubscribes. A base bar missed anywhere, across a rollover too, asks for one cache
+  reset per subscription; the next base open is `barCloseTimeMs`, so months are no gap.
+  Only the subscribed market's state is kept.
+- Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
+  as `countBack`: the Tealstreet datafeed pages by from/to and ignores countBack.
 
 Native (`ChartWidgetCore`) still offers native resolutions only.
 
