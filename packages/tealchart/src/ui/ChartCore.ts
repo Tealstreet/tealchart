@@ -99,11 +99,13 @@ import {
   Viewport,
 } from '../types';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
+import { secondsResolutionToMs } from '../utils/intervalMs';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { calculateDefaultViewport } from '../viewport/liveEdge';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
@@ -616,6 +618,7 @@ export class ChartCore {
       },
       this.margins,
     );
+    this.renderer.setSecondsIntervalMs(secondsResolutionToMs(options.interval));
 
     this.initKonvaInteractiveLines();
 
@@ -900,7 +903,7 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = TealchartRenderer.calculateViewport(this.bars);
+      this.viewport = calculateDefaultViewport(this.bars, secondsResolutionToMs(this.options.interval));
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -915,6 +918,7 @@ export class ChartCore {
 
   setInterval(interval: ResolutionString): void {
     this.options.interval = interval;
+    this.renderer.setSecondsIntervalMs(secondsResolutionToMs(interval));
   }
 
   /**
@@ -1467,7 +1471,7 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = TealchartRenderer.calculateViewport(this.bars);
+    this.viewport = calculateDefaultViewport(this.bars, secondsResolutionToMs(this.options.interval));
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);

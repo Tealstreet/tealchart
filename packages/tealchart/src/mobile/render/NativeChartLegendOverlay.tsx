@@ -36,6 +36,7 @@ import {
   getIndicatorOutputReadouts,
   resolveIndicatorReadoutSourceIndex,
 } from '../../rendering/indicatorOutputReadouts';
+import { getResolutionLabel } from '../../state/chartState';
 import { nativeCrosshairXToTime } from '../interaction/nativeCrosshairContextMenu';
 import { useNativeCallback } from '../interaction/useNativeCallback';
 import { formatNativeTradeLinePrice } from '../utils/tradeLineLayout';
@@ -111,12 +112,6 @@ export interface NativeChartLegendOverlayProps {
 }
 
 const LEGEND_ACTION_HIT_SLOP = { left: 6, right: 6, top: 6, bottom: 6 };
-
-function formatNativeLegendInterval(interval: string): string {
-  if (interval === '60') return '1h';
-  if (/^\d+$/.test(interval)) return `${interval}m`;
-  return interval;
-}
 
 function formatNativeLegendPrice(value: number, pricePrecision: number): string {
   return formatNativeTradeLinePrice(value, pricePrecision);
@@ -711,7 +706,7 @@ function NativeChartLegendOverlayView({
               maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
               style={[styles.meta, { color: mutedTextColor }]}
             >
-              {formatNativeLegendInterval(interval)}
+              {getResolutionLabel(interval)}
             </Text>
           </View>
           {isLoading && <NativeLegendLoadingDots color={mutedTextColor} />}

@@ -12,10 +12,10 @@ import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Bar, Viewport, ViewScaleState } from '../types';
 import type { MarketSwitchPlacement } from './liveEdge';
 
-import { TealchartRenderer } from '../TealchartRenderer';
 import { AutoScaleManager } from './AutoScaleManager';
 import {
   applyLayoutSavedPrice,
+  calculateDefaultViewport,
   createLiveEdgeViewScale,
   resolveMarketSwitchViewScale,
   withoutLayout,
@@ -55,11 +55,18 @@ export class ViewportController {
   handleBarsLoaded(
     bars: Bar[],
     intervalMs: number,
-    { cachedPreview = false }: { cachedPreview?: boolean } = {},
+    { cachedPreview = false, seconds = false, fromLiveOnly = false }: {
+      cachedPreview?: boolean;
+      seconds?: boolean;
+      fromLiveOnly?: boolean;
+    } = {},
   ): Viewport {
     const pending = this._pendingSwitch;
     if (pending) {
-      this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
+      // Live-only data cannot fill a historical window carried from another timeframe.
+      this._viewScale = fromLiveOnly && pending.rightEdge.kind === 'time' && !pending.layout
+        ? createLiveEdgeViewScale(pending.visibleBarCount)
+        : resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
       if (!cachedPreview) {
         this._pendingSwitch = null;
@@ -70,7 +77,7 @@ export class ViewportController {
     if (this._viewScale) {
       vp = restoreViewport(this._viewScale, bars, intervalMs);
     } else {
-      vp = TealchartRenderer.calculateViewport(bars);
+      vp = calculateDefaultViewport(bars, seconds ? intervalMs : undefined);
     }
 
     vp = applyLayoutSavedPrice(this._autoScaleManager.applyToViewport(vp, bars), pending, this.isAutoScale('main'));
@@ -133,9 +140,9 @@ export class ViewportController {
    * Re-enables auto-scale for all panes, recalculates the default viewport,
    * applies auto-scale, and captures state.
    */
-  handleReset(bars: Bar[], intervalMs: number): Viewport {
+  handleReset(bars: Bar[], intervalMs: number, seconds = false): Viewport {
     this._autoScaleManager.resetAll();
-    let vp = TealchartRenderer.calculateViewport(bars);
+    let vp = calculateDefaultViewport(bars, seconds ? intervalMs : undefined);
     vp = this._autoScaleManager.applyToViewport(vp, bars);
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;

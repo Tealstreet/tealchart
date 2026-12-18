@@ -13,6 +13,15 @@ describe('ChartLegend layout', () => {
     clearChartStoreCache();
   });
 
+  it.each([
+    ['1S', '1s'], ['30S', '30s'], ['1', '1m'], ['1M', '1M'], ['3D', '3D'], ['90', '90m'],
+  ])('labels %s as %s in the symbol caption', (interval, label) => {
+    const legend = new ChartLegend({ symbol: 'BTCUSDT', exchangeName: 'Bybit', interval });
+    legend.mount(document.body);
+    expect(legend.getElement().firstElementChild?.firstElementChild?.textContent).toBe(`BTCUSDT·${label}·Bybit`);
+    legend.unmount();
+  });
+
   it.each([320, 375])('wraps long symbol and exchange captions inside a %ipx chart', (width) => {
     const host = document.createElement('div');
     host.style.position = 'relative';

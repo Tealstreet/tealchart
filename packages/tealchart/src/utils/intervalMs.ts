@@ -5,6 +5,13 @@ import { normalizeResolution } from './normalizeResolution';
 /** Nominal month length for duration math only (see `intervalToMs`). */
 export const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 
+export function secondsResolutionToMs(resolution: ResolutionInput): number | undefined {
+  const match = /^(\d+)\s*s$/i.exec(normalizeResolution(resolution));
+  if (!match) return undefined;
+  const seconds = Number(match[1]);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : undefined;
+}
+
 /** Months in an UPPERCASE `M` resolution (`M`, `1M`, `3M`), or 0 for anything else. */
 function monthsInResolution(normalized: string): number {
   if (normalized === 'M') return 1;

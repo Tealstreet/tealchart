@@ -4941,6 +4941,81 @@ describe('TealchartWidget', () => {
     const minutes = endingNow(700, MINUTE);
     type Internals = { _viewport: Viewport | null };
 
+    it.each([1, 5, 15, 30])('frames the first live %is candle when seconds history is empty', (seconds) => {
+      const intervalMs = seconds * 1_000;
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed);
+      completeInit(datafeed, hours);
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({
+        startTime: NOW - 50 * HOUR, endTime: NOW + 10 * HOUR, priceMin: 1, priceMax: 2,
+      });
+
+      widget.chart().setResolution(`${seconds}S` as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe(`${seconds}S`);
+      datafeed._getBarsCb?.([], { noData: true });
+      expect(datafeed._subscribeGuid).toContain(`_${seconds}S_`);
+
+      const [first, second] = makeBars(2, NOW, intervalMs);
+      datafeed._subscribeCb?.(first);
+      const firstView = (widget as unknown as Internals)._viewport;
+      datafeed._subscribeCb?.(second);
+      const secondView = (widget as unknown as Internals)._viewport;
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+      const minuteView = (widget as unknown as Internals)._viewport;
+      widget.remove();
+
+      expect(firstView).toMatchObject({ startTime: NOW - 50 * intervalMs, endTime: NOW + 10 * intervalMs });
+      expect(secondView).toMatchObject({ startTime: NOW - 49 * intervalMs, endTime: NOW + 11 * intervalMs });
+      expect(minuteView).toMatchObject({ startTime: NOW - 50 * MINUTE, endTime: NOW + 10 * MINUTE });
+    });
+
+    it('restores the pre-seconds placement after zooming on seconds bars', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed);
+      completeInit(datafeed, hours);
+      const changeViewport = widgetUiOptionsCalls.at(-1)!.onViewportChange!;
+      changeViewport({ startTime: NOW - 50 * HOUR, endTime: NOW + 10 * HOUR, priceMin: 1, priceMax: 2 });
+
+      widget.chart().setResolution('30S' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(endingNow(60, 30_000), {});
+      changeViewport({ startTime: NOW - 9 * 30_000, endTime: NOW + 30_000, priceMin: 1, priceMax: 2 });
+
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+      const viewport = (widget as unknown as Internals)._viewport;
+      widget.remove();
+
+      expect(viewport).toMatchObject({ startTime: NOW - 50 * MINUTE, endTime: NOW + 10 * MINUTE });
+    });
+
+    it('uses the default bar count on a cold seconds chart and when leaving it after zooming', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1S' as ResolutionString });
+      completeInit(datafeed, endingNow(1, 1_000));
+      const viewport = (widget as unknown as Internals)._viewport!;
+
+      widgetUiOptionsCalls.at(-1)!.onViewportChange!({
+        startTime: NOW - 4_000, endTime: NOW + 1_000, priceMin: 1, priceMax: 2,
+      });
+      widget.chart().setResolution('1' as ResolutionString);
+      datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+      datafeed._getBarsCb?.(minutes, {});
+      const minuteView = (widget as unknown as Internals)._viewport!;
+      widget.remove();
+
+      expect((viewport.endTime - viewport.startTime) / 1_000).toBe(100);
+      expect(viewport.startTime).toBeLessThan(NOW);
+      expect(viewport.endTime).toBeGreaterThan(NOW);
+      expect((minuteView.endTime - minuteView.startTime) / MINUTE).toBe(100);
+      expect(minuteView.startTime).toBeLessThan(NOW);
+      expect(minuteView.endTime).toBeGreaterThan(NOW);
+    });
+
     function switchFrom(
       from: { bars: Bar[]; interval: string },
       to: { bars: Bar[]; interval: string },
