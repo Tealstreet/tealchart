@@ -352,6 +352,60 @@ describe('PriceLineManager TP/SL dragging', () => {
     stage.destroy();
   });
 
+  // CodeRabbit on #1646: Konva starts the band's drag 3 px in, so a drag measured from there could
+  // fall short of the commit distance it travelled from the press.
+  it('measures a TP line drag from the press, not from where Konva started it', () => {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    const onTPDragEnd = vi.fn();
+    stage.add(layer);
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onTPDragEnd,
+    });
+    manager.update([
+      { ...makeOrderBound(100), bracketsEditable: true },
+      {
+        lineId: 'order-1-tp',
+        price: 200,
+        originalY: 200,
+        adjustedY: 200,
+        width: 60,
+        height: 18,
+        color: '#12c48b',
+        label: { primaryText: '200', textColor: '#ffffff' },
+        lineStyle: 'dashed',
+        type: 'price',
+        draggable: true,
+        bracketOf: { lineId: 'order-1', bracketType: 'tp' },
+      },
+    ]);
+    const handle = (manager as unknown as PriceLineManagerProbe).cachedLineGroups
+      .get('order-1-tp')!
+      .findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable() && node.height() === 12) as Konva.Rect;
+    const pointer = vi.spyOn(stage, 'getPointerPosition');
+    // Pressed at 200; one move to 240 crosses the drag distance, and the release stays there.
+    pointer.mockReturnValue({ x: 300, y: 200 });
+    // Konva's own press handler arms the drag; the test fires the drag events itself.
+    vi.spyOn(Konva.Node.prototype, 'startDrag').mockImplementation(() => undefined);
+    handle.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) });
+    pointer.mockReturnValue({ x: 300, y: 240 });
+    handle.fire('dragstart');
+    handle.fire('dragmove');
+    handle.fire('dragend');
+
+    expect(onTPDragEnd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lineId: 'order-1' }), 240, undefined);
+
+    manager.dispose();
+    stage.destroy();
+  });
+
   it('bridges the bracket gap with a line so TP/SL joins the label', () => {
     stubCanvasContext();
     const container = createContainer();
@@ -1267,8 +1321,8 @@ describe('PriceLineManager order-line context-menu hit test', () => {
   });
 
   // Every guarded surface: the cancel and reverse/close buttons ACT on mousedown,
-  // and the order body, TP/SL chips and bracket band call startDrag directly,
-  // which bypasses Konva's own left-button-only drag default.
+  // and the order body and TP/SL chips call startDrag directly, which bypasses
+  // Konva's own left-button-only drag default. The bracket band keeps that default.
   describe('a right or middle press is left to the menu', () => {
     const button = (type: 'cancel' | 'reverse' | 'close', icon: string) =>
       ({ type, icon, backgroundColor: '#000', iconColor: '#fff', borderColor: '#000' }) as never;
@@ -1313,7 +1367,8 @@ describe('PriceLineManager order-line context-menu hit test', () => {
           },
         ],
         acts: [] as string[],
-        drags: true,
+        // A press claims nothing: Konva starts the band's drag once the pointer moves (TEAL-667).
+        drags: false,
       },
     };
 

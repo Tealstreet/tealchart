@@ -30,6 +30,7 @@ import { memo } from 'react';
 import { Canvas, Group, Skia } from '@shopify/react-native-skia';
 
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
+import { createNativeRaisedSeriesClip } from './nativePrimitiveClip';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
 import { NativeChartChromeLayer } from './NativeChartChromeLayer';
 import { NativeChartPrimitiveLayer } from './NativeChartPrimitiveLayer';
@@ -74,6 +75,7 @@ export interface NativeChartCanvasLayersProps {
   plotOpacity: number;
   orderDragState: NativeOrderDragSharedValues;
   plotPrimitiveClip: SharedValue<NativePrimitiveClip>;
+  raisedSeriesClip: SharedValue<NativePrimitiveClip>;
   pricePrecision: number;
   nowMs: SharedValue<number>;
   resolvedPriceAxisTags: SharedValue<NativeResolvedPriceAxisTag[]>;
@@ -85,6 +87,7 @@ export interface NativeChartCanvasLayersProps {
   textFont: ReturnType<typeof Skia.Font>;
   tradeAxisFont?: ReturnType<typeof Skia.Font>;
   tradeAxisTagHeight?: number;
+  tradeLinesInFront?: boolean;
   tradeLabelHeight: number;
   tradeLineScene: SharedValue<NativeTradeLineScene>;
   userDrawingDraftAnchorColor?: string;
@@ -124,6 +127,7 @@ export function NativeChartCanvasLayersImpl({
   plotOpacity,
   orderDragState,
   plotPrimitiveClip,
+  raisedSeriesClip,
   pricePrecision,
   nowMs,
   resolvedPriceAxisTags,
@@ -136,6 +140,7 @@ export function NativeChartCanvasLayersImpl({
   tradeAxisFont,
   tradeAxisTagHeight,
   tradeLabelHeight,
+  tradeLinesInFront = true,
   tradeLineScene,
   userDrawingDraftAnchorColor,
   userDrawingDraftAnchors,
@@ -180,6 +185,7 @@ export function NativeChartCanvasLayersImpl({
           />
 
           <NativeCandleVolumeLayer
+            showCandles={tradeLinesInFront}
             totalBarCount={indicatorTotalBarCount}
             barColorPlots={indicatorPlots.filter((plot) => plot.type === 'barcolor')}
             frame={frame}
@@ -293,6 +299,25 @@ export function NativeChartCanvasLayersImpl({
             tradeLabelHeight={tradeLabelHeight}
             tradeLineScene={tradeLineScene}
           />
+
+          {!tradeLinesInFront && (
+            // A held projection draws its candles on the commit channel, so its clip is a plain rect
+            // from the same frame; live candles ride the derived clip (One commit, two channels).
+            <Group clip={staticProjection ? createNativeRaisedSeriesClip(frame) : raisedSeriesClip}>
+              <NativeCandleVolumeLayer
+                totalBarCount={indicatorTotalBarCount}
+                barColorPlots={indicatorPlots.filter((plot) => plot.type === 'barcolor')}
+                frame={frame}
+                liveMarket={liveMarket}
+                liveTail={liveTail}
+                options={options}
+                sharedViewport={sharedViewport}
+                staticProjection={staticProjection}
+                visibleBars={visibleBars}
+                volumeHeight={0}
+              />
+            </Group>
+          )}
 
           <NativeCrosshairLayer
             axisFont={axisFont}

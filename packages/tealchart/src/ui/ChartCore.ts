@@ -17,6 +17,7 @@ import type {
   DrawingCoordinateSpace,
   DrawingScreenPoint,
   UserDrawingAnchor,
+  UserDrawingHitTestOptions,
   UserDrawingInputPoint,
   UserDrawingSelectionAtPointResult,
   UserDrawingSelectionInputOptions,
@@ -25,9 +26,9 @@ import type {
 import type {
   DrawingDragEventOptions,
   DrawingInputEventOptions,
-  DrawingInputResult,
   CrosshairState as EventCrosshairState,
   PaneDividerInfo,
+  PlotTapResult,
 } from '../interaction/EventManager';
 import type { BracketDragPreviewState } from '../rendering/bracketDragPreview';
 import type { CanvasContext } from '../rendering/CanvasContext';
@@ -52,8 +53,10 @@ import {
   resolveUserDrawingInputPointFromChart,
   resolveUserDrawingMagnetInputPoint,
   resolveUserDrawingPlacementConstraint,
+  userDrawingsClaimTapAtPoint,
 } from '../drawings';
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
+import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import { EventManager } from '../interaction/EventManager';
 import { getOemsOrderObjectId, getOemsPositionObjectId } from '../interaction/oemsLineState';
 import {
@@ -64,6 +67,7 @@ import {
 } from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
+import { resolvePlotDragStart, resolvePlotTap, type PlotTap } from '../interaction/plotInputLayers';
 import { computePaneGeometry, computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
 import { drawBracketDragPreview } from '../rendering/bracketDragPreview';
 import { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
@@ -98,6 +102,7 @@ import { dedupeBarsByTime } from '../utils/dedupeBars';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
+import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
@@ -173,6 +178,11 @@ export interface ChartCoreOptions {
   onMouseUp?: () => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
+  /**
+   * How the host's selection hit-tests drawings (text measurement included). The layer engine
+   * decides whether the drawings take a tap with the same test, so the two cannot disagree.
+   */
+  userDrawingHitTest?: UserDrawingHitTestOptions;
   /** Called when select-mode chart-surface input should select or clear a user drawing */
   onUserDrawingSelection?: (
     point: DrawingScreenPoint,
@@ -236,11 +246,17 @@ export interface ChartCoreOptions {
 
 // The renderer's computePanesLayout lays panes out from y=0 (candles draw behind the
 // transparent top bar). Anything placed against drawn pane content - divider, pane
-// legends, user drawings and their input - must use that origin. Offsetting by
-// margins.top squeezed drawings into a shorter pane, so they slid off their candles
-// whenever the price range changed (TEAL-413). TealchartRenderer.test.ts and
-// ChartCore.drawingAnchors.test.ts lock the origins together.
+// legends, user drawings and their input, pane hit-testing and pan - must use that
+// origin. Offsetting by margins.top squeezed drawings into a shorter pane, so they slid
+// off their candles whenever the price range changed (TEAL-413), and made a vertical pan
+// outrun the pointer (TEAL-415). The analysis highlight and price-line visibility follow it
+// too (TEAL-419). TealchartRenderer.test.ts,
+// ChartCore.drawingAnchors.test.ts and ChartCore.topBarPointer.test.ts lock the origins together.
 const RENDERED_PANE_TOP_OFFSET = 0;
+/** Within this distance of the reset button's centre, hover reveals it. */
+const RESET_BUTTON_REVEAL_RADIUS = 50;
+/** What a select-tool tap or hover hits on a drawing when the host supplies no hit test. */
+const USER_DRAWING_TAP_HIT_TEST: UserDrawingHitTestOptions = { labelHeight: 20 };
 
 // TradingView-style blue resize highlight drawn over a hovered pane divider.
 
@@ -350,10 +366,19 @@ export class ChartCore {
   private container: HTMLElement;
   private chartContainer: HTMLDivElement;
   private canvas: HTMLCanvasElement;
+  private seriesCanvas: HTMLCanvasElement;
+  private seriesContext: CanvasContext;
+  private tradeLinesInFront = true;
+  private layerPress: { x: number; y: number; time: number; moved: boolean } | null = null;
+  /**
+   * The layer engine's answer for the last press on a trade label (PLOT_INPUT_LAYERS.md). Konva acts
+   * on labels at press time, so the label's own handlers read whether it acts here; it outlives the
+   * release because a TP/SL chip clicks on its dragend.
+   */
+  private labelPressTap: PlotTap | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;
   private crosshairCtx: CanvasRenderingContext2D | null = null;
   private resetButton: HTMLButtonElement | null = null;
-  private resetButtonHoverZone: HTMLDivElement | null = null;
   private contextMenu: HTMLDivElement | null = null;
   private contextMenuCloseHandler: ((e: MouseEvent) => void) | null = null;
   private contextMenuCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -511,8 +536,27 @@ export class ChartCore {
     this.crosshairCanvas.style.top = '0';
     this.crosshairCanvas.style.left = '0';
     this.crosshairCanvas.style.pointerEvents = 'none';
-    this.crosshairCanvas.style.zIndex = '3'; // Above interactive line labels (z-index: 2)
+    this.crosshairCanvas.style.zIndex = '4'; // Above interactive line labels (z-index: 2)
     this.chartContainer.appendChild(this.crosshairCanvas);
+
+    this.seriesCanvas = document.createElement('canvas');
+    Object.assign(this.seriesCanvas.style, {
+      position: 'absolute',
+      top: '0',
+      left: '0',
+      pointerEvents: 'none',
+      zIndex: '3',
+    });
+    this.chartContainer.appendChild(this.seriesCanvas);
+    const seriesContext = this.seriesCanvas.getContext('2d');
+    if (!seriesContext) throw new Error('Failed to get series canvas context');
+    this.seriesContext = new WebCanvasContext(seriesContext);
+    this.chartContainer.addEventListener('mousedown', this.handleLayerPress, true);
+    this.chartContainer.addEventListener('mousemove', this.handleLayerMove, true);
+    this.chartContainer.addEventListener('mouseup', this.handleLayerRelease, true);
+    this.chartContainer.addEventListener('touchstart', this.handleLayerPress, true);
+    this.chartContainer.addEventListener('touchmove', this.handleLayerMove, true);
+    this.chartContainer.addEventListener('touchend', this.handleLayerRelease, true);
 
     // Set initial canvas sizes
     const dpr = readDevicePixelRatio(this.canvas.ownerDocument.defaultView ?? window);
@@ -525,6 +569,12 @@ export class ChartCore {
     this.crosshairCanvas.height = options.height * dpr;
     this.crosshairCanvas.style.width = `${options.width}px`;
     this.crosshairCanvas.style.height = `${options.height}px`;
+
+    this.seriesCanvas.width = options.width * dpr;
+    this.seriesCanvas.height = options.height * dpr;
+    this.seriesCanvas.style.width = `${options.width}px`;
+    this.seriesCanvas.style.height = `${options.height}px`;
+    seriesContext.scale(dpr, dpr);
 
     // Get 2D context for main canvas
     const nativeCtx = this.canvas.getContext('2d');
@@ -585,13 +635,13 @@ export class ChartCore {
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
           onOrderMoveEnd: (orderId, committed) => this.options.onOrderMoveEnd?.(orderId, committed),
-          onOrderCancel: (orderId) => this.handleOrderCancel(orderId),
-          onPositionClose: (positionId) => this.handlePositionClose(positionId),
-          onPositionReverse: (positionId) => this.handlePositionReverse(positionId),
+          onOrderCancel: (orderId) => { if (this.labelPressTap?.labelActs) this.handleOrderCancel(orderId); },
+          onPositionClose: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionClose(positionId); },
+          onPositionReverse: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionReverse(positionId); },
           onTPDragEnd: (bound, price, partialPercent) => this.handleBracketMoveEnd('tp', bound, price, partialPercent),
           onSLDragEnd: (bound, price, partialPercent) => this.handleBracketMoveEnd('sl', bound, price, partialPercent),
-          onTPClick: (bound) => this.handleBracketClick('tp', bound),
-          onSLClick: (bound) => this.handleBracketClick('sl', bound),
+          onTPClick: (bound) => { if (this.labelPressTap?.labelActs) this.handleBracketClick('tp', bound); },
+          onSLClick: (bound) => { if (this.labelPressTap?.labelActs) this.handleBracketClick('sl', bound); },
           onTPMovePreview: (positionId, price, partialPercent, dragStartX, dragCurrentX) => {
             this._updateBracketDragState('tp', positionId, price, partialPercent, dragStartX, dragCurrentX);
           },
@@ -636,7 +686,6 @@ export class ChartCore {
       getTimeFromX: (x) =>
         this.renderer.publicXToTime(x, this.viewport ?? TealchartRenderer.calculateViewport(this.bars)),
       getPaneAtY: (y) => this.getPaneAtY(y),
-      onDrawingInput: (x, y, source, options) => this.handleUserDrawingInput(x, y, source, options),
       onDrawingDragPending: (x, y) => this.handleUserDrawingDragPending(x, y),
       onDrawingDragStart: (x, y, _source, options) => this.handleUserDrawingDragStart(x, y, options),
       onDrawingDragMove: (x, y, _source, options) => this.handleUserDrawingDragMove(x, y, options),
@@ -657,16 +706,17 @@ export class ChartCore {
         this.options.onPaneHeightsChange?.(heights);
         this.scheduleRender();
       },
-      isOverInteractiveElement: (x, y) => {
-        // The + button is canvas-drawn, so it has no element to take the press
-        // and this is what keeps a click on it from starting a pan.
-        if (this.isOverCrosshairPlusButton(x, y)) return true;
-        const priceLineHit = this.priceLineManager?.updateHoverAt(x, y) ?? null;
-        if (!priceLineHit) {
-          this.priceLineManager?.clearHover();
-        }
-        return this.isOverKonvaInteractiveElement(x, y);
+      // The + button is canvas-drawn, so it has no element to take the press
+      // and this is what keeps a click on it from starting a pan.
+      isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
+      onPlotHover: (x, y) => {
+        this.updateResetButtonReveal(x, y);
+        // A Konva line drag is not EventManager's, so its own state is checked here.
+        if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
+        if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
+      onPlotLeave: () => this.hideResetButtonFn(),
+      holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
       isOverPriceAxisScaleTarget: (x, y) =>
         x >= this.options.width - this.margins.right && x <= this.options.width && this.getPaneAtY(y) !== null,
@@ -734,7 +784,7 @@ export class ChartCore {
       },
       onMouseDown: () => this.options.onMouseDown?.(),
       onMouseUp: () => this.options.onMouseUp?.(),
-      onChartSurfaceClick: () => this.priceLineManager?.clearSelectedLine(),
+      onPlotTap: (x, y, source, options) => this.handlePlotTap(x, y, source, options),
       onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
       onRender: () => this.scheduleRender(),
@@ -927,6 +977,14 @@ export class ChartCore {
   setUserDrawingState(state: UserDrawingState): void {
     if (state === this.userDrawingState) return;
     this.userDrawingState = state;
+    // An armed drawing tool outranks the trade labels (PLOT_INPUT_LAYERS.md): they take no input meanwhile.
+    // Konva rebuilds a layer's hit graph only when it draws, so a change redraws it at once.
+    const tradeLayer = this.stage?.getLayers()[0];
+    const listening = state.activeTool === 'select';
+    if (tradeLayer && tradeLayer.listening() !== listening) {
+      tradeLayer.listening(listening);
+      tradeLayer.batchDraw();
+    }
     if (!state.draft) {
       this.userDrawingDraftPreviewAnchor = null;
       this.userDrawingMeasureLastPoint = null;
@@ -1048,6 +1106,143 @@ export class ChartCore {
     }
   }
 
+  private isCandleAtPoint(x: number, y: number): boolean {
+    return (
+      this.viewport !== null &&
+      x >= this.margins.left &&
+      !this.isOverPriceAxis(x) &&
+      this.getPaneAtY(y)?.paneId === 'main' &&
+      this.renderer.isCandleAtPoint(this.bars, this.viewport, this.getUnifiedLayout(), x, y)
+    );
+  }
+
+  private setTradeLinesInFront(inFront: boolean): void {
+    if (this.tradeLinesInFront === inFront) return;
+    this.tradeLinesInFront = inFront;
+    this.scheduleRender();
+  }
+
+  private layerEventPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
+    const pointer = 'changedTouches' in event ? event.changedTouches[0] : event;
+    if (!pointer || ('touches' in event && event.touches.length > 1)) return null;
+    const rect = this.chartContainer.getBoundingClientRect();
+    return { x: pointer.clientX - rect.left, y: pointer.clientY - rect.top };
+  }
+
+  private handleLayerPress = (event: MouseEvent | TouchEvent): void => {
+    const point = this.layerEventPoint(event);
+    this.layerPress =
+      point && (!('button' in event) || event.button === 0) ? { ...point, time: Date.now(), moved: false } : null;
+    // A press Konva owns on a label is resolved now, before Konva's own handlers act on it. While a
+    // drawing tool is armed Konva takes no input, and EventManager hands the press to the engine.
+    // The Konva layer listens only on trade labels' painted pieces, their controls' touch reach and
+    // their axis tags, besides the TP/SL bands: any other node it owns is the label layer's.
+    const press = this.layerPress;
+    this.labelPressTap =
+      press && this.isOverKonvaInteractiveElement(press.x, press.y) && !this.isOverKonvaDragOnlyElement(press.x, press.y)
+        ? this.resolvePlotTapAt(press.x, press.y, true)
+        : null;
+  };
+
+  private handleLayerMove = (event: MouseEvent | TouchEvent): void => {
+    const point = this.layerEventPoint(event);
+    if (this.layerPress && (!point || Math.hypot(point.x - this.layerPress.x, point.y - this.layerPress.y) >= 5))
+      this.layerPress.moved = true;
+  };
+
+  private handleLayerRelease = (event: MouseEvent | TouchEvent): void => {
+    const press = this.layerPress;
+    this.layerPress = null;
+    const tap = this.labelPressTap;
+    const point = this.layerEventPoint(event);
+    if (
+      !tap ||
+      !point ||
+      !press ||
+      press.moved ||
+      Date.now() - press.time >= 500 ||
+      Math.hypot(point.x - press.x, point.y - press.y) >= 5
+    )
+      return;
+    this.setTradeLinesInFront(tap.tradeLinesInFront);
+    // A label that does not act took the tap only to raise the labels, or the candles over it keep it.
+    if (!tap.labelActs) {
+      // Konva arms label drags at pointer-down; retire that drag before consuming the tap release.
+      this.priceLineManager?.cancelDrag();
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  /**
+   * The web entry point of the plot input layer engine (PLOT_INPUT_LAYERS.md): this platform's hits.
+   * `konvaLabel`: Konva owns the press on a label node, its controls' touch reach included.
+   */
+  private resolvePlotTapAt(
+    x: number,
+    y: number,
+    konvaLabel = false,
+    options: DrawingInputEventOptions = {},
+  ): PlotTap {
+    const state = this.userDrawingState;
+    return resolvePlotTap(
+      {
+        drawingTool: !!state && state.activeTool !== 'select',
+        label: konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false),
+        drawing: this.userDrawingsClaimTapAt(x, y, options),
+        candle: this.isCandleAtPoint(x, y),
+      },
+      this.tradeLinesInFront,
+    );
+  }
+
+  private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {
+    const state = this.userDrawingState;
+    if (!state || !this.viewport || x < this.margins.left || x >= this.options.width || !this.getPaneAtY(y)) {
+      return false;
+    }
+    return userDrawingsClaimTapAtPoint(state, { x, y }, this.getUserDrawingSpaces(this.viewport), {
+      additive: options.additiveSelection,
+      hitTest: this.userDrawingHitTest,
+    });
+  }
+
+  private get userDrawingHitTest(): UserDrawingHitTestOptions {
+    return this.options.userDrawingHitTest ?? USER_DRAWING_TAP_HIT_TEST;
+  }
+
+  /** A click or tap EventManager did not give to Konva: the engine picks its one target. */
+  private handlePlotTap(
+    x: number,
+    y: number,
+    source: 'mouse' | 'touch',
+    options: DrawingInputEventOptions = {},
+  ): PlotTapResult {
+    const tap = this.resolvePlotTapAt(x, y, false, options);
+    this.setTradeLinesInFront(tap.tradeLinesInFront);
+    switch (tap.target) {
+      case 'drawingTool':
+        this.placeUserDrawingAt(x, y, options);
+        return { target: tap.target, allowPaneDoubleClick: false };
+      case 'drawing':
+        if (this.viewport) {
+          this.options.onUserDrawingSelection?.({ x, y }, this.getUserDrawingSpaces(this.viewport), {
+            additive: options.additiveSelection,
+            toggleSelected: source === 'touch',
+          });
+        }
+        return { target: tap.target, allowPaneDoubleClick: true };
+      case 'label':
+        return { target: tap.target, allowPaneDoubleClick: false };
+      case 'candle':
+        return { target: tap.target, allowPaneDoubleClick: true };
+      case 'canvas':
+        if (source === 'touch') this.updateResetButtonReveal(x, y);
+        this.priceLineManager?.clearSelectedLine();
+        return { target: tap.target, allowPaneDoubleClick: true };
+    }
+  }
+
   private initKonvaInteractiveLines(): void {
     // Konva stops redrawing a layer's hit graph while anything on it is being
     // dragged, so every hit test taken during a trading-line drag reads the
@@ -1089,7 +1284,7 @@ export class ChartCore {
   }
 
   private resizeCanvasBackings(ratio: number): void {
-    for (const canvas of [this.canvas, this.crosshairCanvas]) {
+    for (const canvas of [this.canvas, this.seriesCanvas, this.crosshairCanvas]) {
       if (!canvas) continue;
       canvas.width = this.options.width * ratio;
       canvas.height = this.options.height * ratio;
@@ -1128,9 +1323,35 @@ export class ChartCore {
   }
 
   private isPassiveCrosshairHit(hit: Konva.Node): boolean {
+    return this.hasKonvaAncestorAttr(hit, 'tealchartPassiveCrosshairHit');
+  }
+
+  /**
+   * Whether the plot layer a drag here belongs to holds the press (PLOT_INPUT_LAYERS.md): Konva drags
+   * a TP/SL band itself, and a label Konva does not own (a position's or a non-editable order's body)
+   * takes the press and moves nothing, so neither may start a pan. The layers above the drawings
+   * decide this, so the drawing hit cannot change it.
+   */
+  private holdsPlotPress(x: number, y: number): boolean {
+    const target = resolvePlotDragStart({
+      drawingTool: this.userDrawingState !== null && this.userDrawingState.activeTool !== 'select',
+      label: this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false,
+      lineBody: this.isOverKonvaDragOnlyElement(x, y),
+      drawing: false,
+    });
+    return target === 'lineBody' || (target === 'label' && !this.isOverKonvaInteractiveElement(x, y));
+  }
+
+  /** A node that only starts drags (a TP/SL line band). */
+  private isOverKonvaDragOnlyElement(x: number, y: number): boolean {
+    const hit = this.stage?.getIntersection({ x, y }) ?? null;
+    return hit !== null && hit.listening() && this.hasKonvaAncestorAttr(hit, 'tealchartDragOnly');
+  }
+
+  private hasKonvaAncestorAttr(hit: Konva.Node, attr: string): boolean {
     let node: Konva.Node | null = hit;
     while (node && node !== this.stage) {
-      if (node.getAttr('tealchartPassiveCrosshairHit') === true) return true;
+      if (node.getAttr(attr) === true) return true;
       node = node.getParent();
     }
     return false;
@@ -1154,9 +1375,7 @@ export class ChartCore {
     if (!state || state.activeTool !== 'select' || !this.viewport) return false;
     const drawings = state.drawings;
     if (!drawings || drawings.length === 0) return false;
-    const hit = hitTestUserDrawings(drawings, { x, y }, this.getUserDrawingSpaces(this.viewport), {
-      labelHeight: 20,
-    });
+    const hit = hitTestUserDrawings(drawings, { x, y }, this.getUserDrawingSpaces(this.viewport), this.userDrawingHitTest);
     return hit !== null && !hit.drawing.locked;
   }
 
@@ -1308,6 +1527,12 @@ export class ChartCore {
       clearTimeout(this.resetButtonTimer);
     }
     this.chartContainer.removeEventListener('click', this.plusButtonClickHandler);
+    this.chartContainer.removeEventListener('mousedown', this.handleLayerPress, true);
+    this.chartContainer.removeEventListener('mousemove', this.handleLayerMove, true);
+    this.chartContainer.removeEventListener('mouseup', this.handleLayerRelease, true);
+    this.chartContainer.removeEventListener('touchstart', this.handleLayerPress, true);
+    this.chartContainer.removeEventListener('touchmove', this.handleLayerMove, true);
+    this.chartContainer.removeEventListener('touchend', this.handleLayerRelease, true);
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
     this.eventManager.dispose();
@@ -1365,10 +1590,9 @@ export class ChartCore {
         pointerEvents: 'none',
         zIndex: '10',
       },
-      attrs: { title: 'Reset view' },
+      // Chrome takes its own events: EventManager ignores a press on it (PLOT_INPUT_LAYERS.md).
+      attrs: { title: 'Reset view', [CHART_CHROME_ATTR]: 'true' },
       onClick: () => this.resetViewport(),
-      onMouseEnter: () => this.showResetButtonFn(),
-      onMouseLeave: () => this.hideResetButtonFn(),
     });
 
     // Add refresh icon
@@ -1376,27 +1600,7 @@ export class ChartCore {
 
     this.chartContainer.appendChild(this.resetButton);
 
-    // Create circular hover zone (larger than button for easier targeting).
-    // Must sit above the chart canvas + Konva interactive layer (z-index 2) and
-    // crosshair overlay (z-index 3) so it actually receives hover; just below the
-    // button (z-index 10). Pointer events still bubble to chartContainer, so this
-    // does not block panning/crosshair.
-    this.resetButtonHoverZone = div({
-      style: {
-        position: 'absolute',
-        width: '100px',
-        height: '100px',
-        borderRadius: '50%',
-        zIndex: '9',
-        // Debug: uncomment to see hover zone
-        // backgroundColor: 'rgba(255, 0, 0, 0.1)',
-      },
-      onMouseEnter: () => this.showResetButtonFn(),
-      onMouseLeave: () => this.hideResetButtonFn(),
-    });
-    this.chartContainer.appendChild(this.resetButtonHoverZone);
-
-    // Position button and hover zone
+    // Position the button
     this.updateResetButtonPosition();
   }
 
@@ -1409,12 +1613,20 @@ export class ChartCore {
       this.resetButton.style.top = `${bottomY}px`;
       this.resetButton.style.transform = 'translate(-50%, -50%)';
     }
+  }
 
-    if (this.resetButtonHoverZone) {
-      this.resetButtonHoverZone.style.left = `${centerX}px`;
-      this.resetButtonHoverZone.style.top = `${bottomY}px`;
-      this.resetButtonHoverZone.style.transform = 'translate(-50%, -50%)';
-    }
+  /**
+   * The pointer within the reveal radius shows the reset button. This is geometry read from hover,
+   * not an element over the chart: a hover zone element took the presses meant for the labels and
+   * candles beneath it.
+   */
+  private updateResetButtonReveal(x: number, y: number): void {
+    const centerX = this.options.width / 2;
+    const centerY = this.options.height - this.margins.bottom - 30;
+    const inside = Math.hypot(x - centerX, y - centerY) <= RESET_BUTTON_REVEAL_RADIUS;
+    if (inside === this.showResetButton) return;
+    if (inside) this.showResetButtonFn();
+    else this.hideResetButtonFn();
   }
 
   private showResetButtonFn(): void {
@@ -1746,10 +1958,13 @@ export class ChartCore {
 
   private getPaneAtY(y: number): { paneId: string; yMin: number; yMax: number; paneHeight: number } | null {
     const layout = this.getUnifiedLayout();
+    // A vertical pan converts pixels to prices with this paneHeight, and drawing clicks need
+    // a pane here, so it is the rendered pane: margins.top made candles outrun the pointer
+    // (TEAL-415) and dropped clicks on drawings under the top bar (TEAL-417).
     const panes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     });
 
     for (const pane of panes) {
@@ -1781,7 +1996,7 @@ export class ChartCore {
     const panes = computePaneGeometry({
       paneLayout: layout,
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     });
     const pane = panes.find((candidate) => y >= candidate.top && y < candidate.bottom);
     if (pane?.id !== 'main') return { x: snappedX, y };
@@ -1794,33 +2009,11 @@ export class ChartCore {
     };
   }
 
-  private handleUserDrawingInput(
-    x: number,
-    y: number,
-    source: 'mouse' | 'touch' = 'mouse',
-    options: { additiveSelection?: boolean; constrainedPlacement?: boolean } = {},
-  ): DrawingInputResult {
-    if (!this.viewport) return false;
-
-    if (this.userDrawingState?.activeTool === 'select') {
-      const chartLeft = this.margins.left;
-      const chartRight = this.options.width;
-      if (x < chartLeft || x >= chartRight || !this.getPaneAtY(y)) return false;
-
-      const selection = this.options.onUserDrawingSelection?.({ x, y }, this.getUserDrawingSpaces(this.viewport), {
-        additive: options.additiveSelection,
-        toggleSelected: source === 'touch',
-      });
-      return source === 'touch' && (selection?.hit === true || selection?.changed === true)
-        ? { handled: true, allowPaneDoubleClick: true }
-        : false;
-    }
-
-    if (!this.options.onUserDrawingInput) return false;
-
+  private placeUserDrawingAt(x: number, y: number, options: DrawingInputEventOptions): void {
+    if (!this.viewport || !this.options.onUserDrawingInput) return;
     const point = this.resolveUserDrawingInputPoint(x, y);
-    if (!point) return false;
-    return this.options.onUserDrawingInput(this.resolveConstrainedUserDrawingPlacementPoint(point, options));
+    if (!point) return;
+    this.options.onUserDrawingInput(this.resolveConstrainedUserDrawingPlacementPoint(point, options));
   }
 
   private resolveUserDrawingInputPoint(
@@ -2023,9 +2216,14 @@ export class ChartCore {
     const mainPane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
-    if (!mainPane || mainPane.height <= 0) return null;
+    if (!mainPane) return null;
+    // The selection surface stacks above the opaque web top bar, so it starts below the bar:
+    // a press there must reach the top-bar controls. Its bottom stays at the painted divider.
+    const top = Math.max(mainPane.top, this.margins.top);
+    const plotHeight = mainPane.bottom - top;
+    if (plotHeight <= 0) return null;
     return {
       identity,
       scaleIdentity: JSON.stringify(this.options.renderOptions),
@@ -2035,9 +2233,9 @@ export class ChartCore {
       projectionRight: this.options.width,
       plot: {
         left: this.margins.left,
-        top: mainPane.top,
+        top,
         width: this.options.width - this.margins.left - this.margins.right,
-        height: mainPane.height,
+        height: plotHeight,
       },
     };
   }
@@ -2054,7 +2252,7 @@ export class ChartCore {
     const mainPane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
-      topOffset: this.margins.top,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
     return (mainPane?.height ?? 0) > 0;
   }
@@ -2205,6 +2403,7 @@ export class ChartCore {
    * Does NOT draw crosshair (that's on the overlay canvas).
    */
   private renderMainCanvas(): void {
+    this.seriesCanvas.getContext('2d')?.clearRect(0, 0, this.options.width, this.options.height);
     if (this.bars.length === 0 || !this.viewport) {
       // Always clear the canvas to avoid stale content
       const ctx = this.canvas.getContext('2d');
@@ -2377,7 +2576,13 @@ export class ChartCore {
       canvasLabelBounds,
       this.executionLines,
       this.drawings,
+      {
+        suppressMainSeries: !this.tradeLinesInFront,
+        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines),
+      },
     );
+    if (!this.tradeLinesInFront)
+      this.renderer.renderSeriesOnContext(this.seriesContext, this.bars, vp, layout, this.plots);
     this.growPriceAxisWidthFromMeasuredLabels();
 
     if (this.userDrawingState) {

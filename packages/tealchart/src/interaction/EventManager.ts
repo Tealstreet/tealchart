@@ -11,7 +11,9 @@
 
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
 import type { Viewport } from '../types';
+import type { PlotTapTarget } from './plotInputLayers';
 
+import { isChartChromeTarget } from './chartChrome';
 import { scaleViewportPricesFromAxisDrag } from '../viewport/priceScaleTransform';
 import { clampViewportTimeRange } from '../viewport/timeRangeConstraints';
 
@@ -54,7 +56,15 @@ export interface EventManagerCallbacks {
    */
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
   /** Called on an unclaimed chart-surface click/tap */
-  onChartSurfaceClick?: () => void;
+  /**
+   * A click or tap on the plot that no element took: the plot input layer engine
+   * (PLOT_INPUT_LAYERS.md) gives it one target. Only a `canvas` target toggles the touch crosshair.
+   */
+  onPlotTap?: (x: number, y: number, source: 'mouse' | 'touch', options?: DrawingInputEventOptions) => PlotTapResult;
+  /** The pointer moved over the plot: hover is the only thing it changes. */
+  onPlotHover?: (x: number, y: number) => void;
+  /** The pointer left the chart. */
+  onPlotLeave?: () => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -86,6 +96,13 @@ export interface EventManagerCallbacks {
   isAutoScale?: (paneId: string) => boolean;
   /** Check if position is over interactive Konva element */
   isOverInteractiveElement?: (x: number, y: number) => boolean;
+  /**
+   * The press belongs to a plot layer that no EventManager gesture may start from
+   * (PLOT_INPUT_LAYERS.md): Konva drags an editable TP/SL band itself, and a trade label Konva does
+   * not own (a position's or a non-editable order's body) takes the press and moves nothing. A
+   * release in place is still a plot tap.
+   */
+  holdsPlotPress?: (x: number, y: number) => boolean;
   /** The price-axis column retains tag clicks but exclusively owns vertical scale drags. */
   isOverPriceAxisScaleTarget?: (x: number, y: number) => boolean;
   /** The pointer moved over the price axis: trade-line axis tags take hover there (TEAL-272). */
@@ -100,13 +117,6 @@ export interface EventManagerCallbacks {
   getTimeFromX?: (x: number) => number;
   /** Called on double-click/double-tap on a pane */
   onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }) => void;
-  /** Called on chart-surface click/tap when user drawing input wants first refusal */
-  onDrawingInput?: (
-    x: number,
-    y: number,
-    source: 'mouse' | 'touch',
-    options?: DrawingInputEventOptions,
-  ) => DrawingInputResult;
   /** Called before drag starts when drawing mode may need to preserve click input */
   onDrawingDragPending?: (
     x: number,
@@ -126,9 +136,10 @@ export interface EventManagerCallbacks {
   onCrosshairRender?: () => void;
 }
 
-export interface DrawingInputHandledResult {
-  handled: boolean;
-  allowPaneDoubleClick?: boolean;
+export interface PlotTapResult {
+  target: PlotTapTarget;
+  /** Whether this click counts toward a pane double-click. */
+  allowPaneDoubleClick: boolean;
 }
 
 export interface DrawingInputEventOptions {
@@ -142,15 +153,6 @@ export interface DrawingDragEventOptions {
   pressure?: number;
 }
 
-export type DrawingInputResult = boolean | DrawingInputHandledResult;
-
-function isDrawingInputHandled(result: DrawingInputResult | undefined): boolean {
-  return typeof result === 'boolean' ? result : result?.handled === true;
-}
-
-function allowsPaneDoubleClick(result: DrawingInputResult | undefined): boolean {
-  return typeof result === 'boolean' ? false : result?.allowPaneDoubleClick === true;
-}
 
 function normalizeDrawingPressure(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
@@ -205,7 +207,15 @@ function invokeDrawingDragCallback(
   return options ? callback?.(x, y, source, options) === true : callback?.(x, y, source) === true;
 }
 
-export type DragMode = 'none' | 'pan' | 'priceAxisZoom' | 'paneDivider' | 'drawing' | 'pendingDrawing';
+export type DragMode =
+  | 'none'
+  | 'pan'
+  | 'priceAxisZoom'
+  | 'paneDivider'
+  | 'drawing'
+  | 'pendingDrawing'
+  /** A held press (`holdsPlotPress`): nothing pans, and a release in place is a plot tap. */
+  | 'heldPress';
 
 export interface PaneDividerInfo {
   /** Index of the divider (0 = between pane 0 and 1, etc.) */
@@ -256,6 +266,11 @@ export interface CrosshairState {
 // ============================================================================
 
 const TOUCH_TAP_THRESHOLD = 10; // Max movement in pixels for a touch to be considered a tap
+/**
+ * A held press never pans. Konva starts a TP/SL band's drag past 3 px (`BRACKET_LINE_DRAG_DISTANCE`),
+ * so a held press that ever travelled that far is not a plot tap either.
+ */
+const HELD_PRESS_TAP_MAX_TRAVEL = 3;
 const TOUCH_TAP_TIMEOUT = 300; // Max duration in ms for a touch to be considered a tap
 const LONG_PRESS_DURATION = 500; // Duration for long-press context menu
 
@@ -314,6 +329,11 @@ export class EventManager {
 
   // Touch tracking
   private activeTouches = new Map<number, { x: number; y: number }>();
+  /** A touch the plot holds (a label Konva does not drag, or a TP/SL band): no pan, and a still release is a tap. */
+  private heldTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
+  /** How far a held mouse press has travelled from its start, at most. */
+  private heldPressMaxTravel = 0;
+  private konvaTouchOwned = false;
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
   private isTouchDragging = false;
@@ -424,13 +444,13 @@ export class EventManager {
    * Used by ChartCore to skip expensive updates during drag
    */
   getIsDragging(): boolean {
-    // A pending tag click monitors the press without holding incoming line snapshots.
-    return this.state.isDragging && this.priceAxisTagDrag !== 'pending';
+    // A pending tag click or a held press monitors the press without holding incoming line snapshots.
+    return this.state.isDragging && this.priceAxisTagDrag !== 'pending' && this.state.dragMode !== 'heldPress';
   }
 
   /** A drag or pinch is moving the chart, so the widget must not write the viewport under it. */
   isViewportGestureActive(): boolean {
-    return this.state.isDragging || this.pinchStartViewport !== null;
+    return (this.state.isDragging && this.state.dragMode !== 'heldPress') || this.pinchStartViewport !== null;
   }
 
   /**
@@ -465,6 +485,7 @@ export class EventManager {
     x: number,
     y: number,
     dims = this.callbacks.getDimensions(),
+    purpose: 'hover' | 'tap' = 'hover',
   ): {
     isOverPriceAxis: boolean;
     isOverPaneDivider: boolean;
@@ -488,7 +509,9 @@ export class EventManager {
     const isOverInteractive =
       !isOverChrome &&
       !isOverCrosshairChrome &&
-      (!!this.callbacks.isOverInteractiveElement?.(x, y) || !!this.callbacks.isOverUnlockedUserDrawing?.(x, y));
+      ((!!this.callbacks.isOverInteractiveElement?.(x, y) &&
+        !(purpose === 'tap' && this.callbacks.holdsPlotPress?.(x, y))) ||
+        !!this.callbacks.isOverUnlockedUserDrawing?.(x, y));
 
     return {
       isOverPriceAxis,
@@ -612,6 +635,7 @@ export class EventManager {
   // ============================================================================
 
   private handleMouseDown(e: MouseEvent): void {
+    if (isChartChromeTarget(e.target)) return;
     // Skip if over interactive element (like order lines)
     const rect = this.container.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -620,7 +644,17 @@ export class EventManager {
     const axisTag = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     if (axisTag && e.button !== 0) return;
     const interactive = this.callbacks.isOverInteractiveElement?.(x, y) ?? false;
-    if (interactive && !axisTag) {
+    const held = !axisTag && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
+    if ((interactive || held) && !axisTag) {
+      if (e.button === 0 && held) {
+        this.callbacks.onMouseDown?.();
+        this.state.isDragging = true;
+        this.state.dragMode = 'heldPress';
+        this.heldPressMaxTravel = 0;
+        this.state.dragStartX = x;
+        this.state.dragStartY = y;
+        this.attachWindowDragListeners();
+      }
       return;
     }
     this.priceAxisTagDrag = axisTag && interactive ? 'pending' : 'none';
@@ -726,6 +760,7 @@ export class EventManager {
   }
 
   private handlePointerDown(e: PointerEvent): void {
+    if (isChartChromeTarget(e.target)) return;
     if (e.pointerType === 'mouse' || e.button !== 0) return;
 
     const rect = this.container.getBoundingClientRect();
@@ -838,6 +873,7 @@ export class EventManager {
 
     this.state.hoveredX = x;
     this.state.hoveredY = y;
+    if (!this.state.isDragging) this.callbacks.onPlotHover?.(x, y);
 
     const dims = this.callbacks.getDimensions();
     const crosshairHitState = this.resolveCrosshairHitState(x, y, dims);
@@ -883,6 +919,11 @@ export class EventManager {
 
   private handleWindowMouseMove(e: MouseEvent): void {
     if (!this.state.isDragging) return;
+    if (this.state.dragMode === 'heldPress') {
+      const rect = this.container.getBoundingClientRect();
+      const travel = Math.hypot(e.clientX - rect.left - this.state.dragStartX, e.clientY - rect.top - this.state.dragStartY);
+      this.heldPressMaxTravel = Math.max(this.heldPressMaxTravel, travel);
+    }
     if (this.priceAxisTagDrag === 'pending' && Math.abs(e.clientY - this.priceAxisTagStartClientY) >= 5) {
       this.priceAxisTagPassedThreshold = true;
     }
@@ -998,7 +1039,7 @@ export class EventManager {
     }
 
     if (wasClick && !wasDrawingDrag) {
-      this.callbacks.onDrawingInput?.(pointerX, pointerY, 'mouse', {
+      this.dispatchPlotTap(pointerX, pointerY, 'mouse', {
         additiveSelection: e.shiftKey || e.metaKey || e.ctrlKey,
         constrainedPlacement: e.shiftKey,
       });
@@ -1083,19 +1124,21 @@ export class EventManager {
         invokeDrawingDragCallback(this.callbacks.onDrawingDragMove, mouseX, mouseY, 'mouse', drawingDragOptions);
       }
     }
-    const drawingInputResult =
-      wasClick && !wasDrawingDrag && e.button === 0
-        ? this.callbacks.onDrawingInput?.(mouseX, mouseY, 'mouse', {
+    const heldPressDragged =
+      this.state.dragMode === 'heldPress' &&
+      Math.max(this.heldPressMaxTravel, Math.hypot(dx, dy)) >= HELD_PRESS_TAP_MAX_TRAVEL;
+    const plotTap =
+      wasClick && !wasDrawingDrag && !heldPressDragged && e.button === 0
+        ? this.dispatchPlotTap(mouseX, mouseY, 'mouse', {
             additiveSelection: e.shiftKey || e.metaKey || e.ctrlKey,
             constrainedPlacement: e.shiftKey,
           })
-        : false;
-    const handledDrawingInput = isDrawingInputHandled(drawingInputResult);
-    const clickHitState = wasClick ? this.resolveCrosshairHitState(mouseX, mouseY) : null;
+        : null;
 
     if (
       wasClick &&
-      !handledDrawingInput &&
+      !heldPressDragged &&
+      (plotTap?.allowPaneDoubleClick ?? true) &&
       e.button === 0 &&
       this.callbacks.onPaneDoubleClick &&
       this.callbacks.getPaneAtY
@@ -1113,19 +1156,9 @@ export class EventManager {
           this._lastClickPaneId = pane.paneId;
         }
       }
-    } else if (!wasClick) {
+    } else if (!wasClick || heldPressDragged) {
       this._lastClickTime = 0;
       this._lastClickPaneId = null;
-    }
-
-    if (
-      wasClick &&
-      !handledDrawingInput &&
-      e.button === 0 &&
-      clickHitState &&
-      clickHitState.shouldShowCrosshair
-    ) {
-      this.callbacks.onChartSurfaceClick?.();
     }
 
     if (this.state.isDragging) {
@@ -1137,6 +1170,7 @@ export class EventManager {
       if (this.state.dragMode === 'paneDivider') {
         this.callbacks.onPaneDividerHover?.(null);
       }
+      const wasHeldPress = this.state.dragMode === 'heldPress';
       this.state.isDragging = false;
       this.state.dragMode = 'none';
 
@@ -1144,7 +1178,7 @@ export class EventManager {
       this.callbacks.onCursorChange?.('crosshair');
 
       // Sync viewport change
-      if (!wasDrawingDrag) {
+      if (!wasDrawingDrag && !wasHeldPress) {
         this.callbacks.onViewportChange?.(this.callbacks.getViewport());
       }
     }
@@ -1165,7 +1199,9 @@ export class EventManager {
   }
 
   private handleMouseLeave(_e: MouseEvent): void {
-    if (!this.state.isDragging) {
+    if (this.state.isDragging) {
+      this.callbacks.onPlotLeave?.();
+    } else {
       this._pendingEventType = 'leave';
       this.scheduleInputProcessing();
     }
@@ -1246,6 +1282,7 @@ export class EventManager {
   }
 
   private processMouseLeave(): void {
+    this.callbacks.onPlotLeave?.();
     if (this.crosshairPinned) return;
     if (!this.state.isDragging) {
       const wasVisible = this.crosshair.visible;
@@ -1369,6 +1406,7 @@ export class EventManager {
   // ============================================================================
 
   private handleTouchStart(e: TouchEvent): void {
+    if (isChartChromeTarget(e.target)) return;
     // A new touch interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
 
@@ -1386,9 +1424,38 @@ export class EventManager {
     const y = firstTouch.clientY - rect.top;
 
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
-    if (!axisTarget && this.callbacks.isOverInteractiveElement?.(x, y)) {
+    const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
+    const chartOwnsTouch = this.touchStart !== null &&
+      (this.state.dragMode === 'drawing' || this.state.dragMode === 'pendingDrawing' ||
+        this.state.dragMode === 'priceAxisZoom' || this.touchPanIntent === 'page');
+    this.konvaTouchOwned ||= !chartOwnsTouch && Array.from(e.touches).some((touch) => {
+      const tx = touch.clientX - rect.left;
+      const ty = touch.clientY - rect.top;
+      return (
+        !this.callbacks.isOverPriceAxisScaleTarget?.(tx, ty) &&
+        (this.callbacks.isOverInteractiveElement?.(tx, ty) ?? false)
+      );
+    });
+    const konvaOwned = this.konvaTouchOwned;
+    if (konvaOwned) this.clearLongPressTimer();
+    if (held && e.touches.length === 1) {
+      this.heldTouchStart = { x, y, time: Date.now(), maxTravel: 0 };
+      // A held label still opens its menu on a long press, as it did before it held the press.
+      this.clearLongPressTimer();
+      if (!konvaOwned) {
+        if (e.cancelable) e.preventDefault();
+        this.longPressTimer = setTimeout(() => {
+          const heldTouch = this.heldTouchStart;
+          if (!heldTouch || heldTouch.maxTravel >= TOUCH_TAP_THRESHOLD) return;
+          this.heldTouchStart = null;
+          this.emitContextMenuForPoint(heldTouch.x, heldTouch.y);
+        }, LONG_PRESS_DURATION);
+      }
       return;
     }
+    this.heldTouchStart = null;
+    // A second finger joining a held label pinches; one joining a Konva drag (a TP/SL band) does not.
+    if (konvaOwned) return;
 
     if (e.touches.length === 1) {
       // Single touch - start potential drag or long-press
@@ -1472,6 +1539,15 @@ export class EventManager {
   }
 
   private handleTouchMove(e: TouchEvent): void {
+    const heldTouch = this.heldTouchStart;
+    const movedTouch = e.touches[0];
+    if (heldTouch && movedTouch) {
+      const rect = this.container.getBoundingClientRect();
+      heldTouch.maxTravel = Math.max(
+        heldTouch.maxTravel,
+        Math.hypot(movedTouch.clientX - rect.left - heldTouch.x, movedTouch.clientY - rect.top - heldTouch.y),
+      );
+    }
     // Update tracked touches synchronously (needed for state consistency)
     for (const touch of Array.from(e.changedTouches)) {
       this.activeTouches.set(touch.identifier, {
@@ -1516,7 +1592,7 @@ export class EventManager {
   }
 
   private processTouchMove(e: TouchEvent): void {
-    if (this.touchPanIntent === 'page') return;
+    if (this.konvaTouchOwned || this.touchPanIntent === 'page') return;
     const rect = this.container.getBoundingClientRect();
 
     if (e.touches.length === 1 && this.touchStart) {
@@ -1614,6 +1690,23 @@ export class EventManager {
 
     this.clearLongPressTimer();
 
+    const heldTouchStart = this.heldTouchStart;
+    this.heldTouchStart = null;
+    if (e.touches.length === 0 && heldTouchStart && e.type === 'touchend') {
+      const changedTouch = endedTouches[0];
+      const rect = this.container.getBoundingClientRect();
+      const endX = changedTouch ? changedTouch.clientX - rect.left : heldTouchStart.x;
+      const endY = changedTouch ? changedTouch.clientY - rect.top : heldTouchStart.y;
+      const travelled = Math.max(heldTouchStart.maxTravel, Math.hypot(endX - heldTouchStart.x, endY - heldTouchStart.y));
+      if (travelled >= HELD_PRESS_TAP_MAX_TRAVEL) {
+        this._lastClickTime = 0;
+        this._lastClickPaneId = null;
+      }
+      if (Date.now() - heldTouchStart.time < TOUCH_TAP_TIMEOUT && travelled < HELD_PRESS_TAP_MAX_TRAVEL) {
+        this.handleTap(heldTouchStart.x, heldTouchStart.y);
+      }
+    }
+
     if (e.touches.length === 0 && this.touchStart) {
       const endTime = Date.now();
       const duration = endTime - this.touchStart.time;
@@ -1660,6 +1753,7 @@ export class EventManager {
         !this.isTouchDragging &&
         e.type === 'touchend' &&
         duration < TOUCH_TAP_TIMEOUT &&
+        !this.konvaTouchOwned &&
         endDistance <= TOUCH_TAP_THRESHOLD
       ) {
         // This was a tap, not a drag
@@ -1727,6 +1821,7 @@ export class EventManager {
     }
 
     if (e.touches.length === 0) {
+      this.konvaTouchOwned = false;
       this.touchPanIntent = 'pending';
       this.pinchStartDistance = 0;
       this.pinchStartViewport = null;
@@ -1739,11 +1834,29 @@ export class EventManager {
     this.scheduleRender();
   }
 
-  private handleTap(x: number, y: number): void {
-    const drawingInputResult = this.callbacks.onDrawingInput?.(x, y, 'touch');
-    const handledDrawingInput = isDrawingInputHandled(drawingInputResult);
+  /**
+   * Hands a click or tap on the plot to the layer engine. Chrome (the price and time axes, a pane
+   * divider, the crosshair's "+") is resolved first and never reaches it: null. The top bar is a
+   * DOM element and takes its own events, so the band under it is plot here (TEAL-417).
+   */
+  private dispatchPlotTap(
+    x: number,
+    y: number,
+    source: 'mouse' | 'touch',
+    options?: DrawingInputEventOptions,
+  ): PlotTapResult | null {
+    const dims = this.callbacks.getDimensions();
+    const hit = this.resolveCrosshairHitState(x, y, dims, 'tap');
+    const overTimeAxis = y > dims.height - dims.timeAxisHeight;
+    if (hit.isOverPriceAxis || hit.isOverPaneDivider || overTimeAxis || this.callbacks.isOverCrosshairChrome?.(x, y)) {
+      return null;
+    }
+    return this.callbacks.onPlotTap?.(x, y, source, options) ?? null;
+  }
 
-    if (handledDrawingInput && !allowsPaneDoubleClick(drawingInputResult)) {
+  private handleTap(x: number, y: number): void {
+    const plotTap = this.dispatchPlotTap(x, y, 'touch');
+    if (plotTap && !plotTap.allowPaneDoubleClick) {
       this.scheduleRender();
       return;
     }
@@ -1766,35 +1879,24 @@ export class EventManager {
       }
     }
 
-    if (handledDrawingInput) {
+    // Chrome, or a label, drawing or candle that took the tap, keeps it: the crosshair is the canvas's.
+    if (!plotTap || plotTap.target !== 'canvas') {
       this.scheduleRender();
       return;
     }
 
-    const dims = this.callbacks.getDimensions();
-    const tapHitState = this.resolveCrosshairHitState(x, y, dims);
-
-    // Bottom zone tap - toggle reset button (handled by UI)
-    if (y > dims.height - 150) {
-      // This would toggle reset button visibility
-      // Could emit an event for this
+    // The canvas's tap: toggle the locked crosshair.
+    if (this.touchCrosshairLocked) {
+      this.touchCrosshairLocked = false;
+      this.crosshair.visible = false;
     } else {
-      if (tapHitState.shouldShowCrosshair) {
-        this.callbacks.onChartSurfaceClick?.();
-      }
-      // Crosshair zone - toggle locked state
-      if (this.touchCrosshairLocked) {
-        this.touchCrosshairLocked = false;
-        this.crosshair.visible = false;
-      } else {
-        const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
-        this.touchCrosshairLocked = true;
-        this.crosshair.visible = true;
-        this.crosshair.x = point.x;
-        this.crosshair.y = point.y;
-        this.touchCrosshairPosition = { x, y };
-        this.callbacks.onCrossHairMoved?.(point.x, point.y);
-      }
+      const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
+      this.touchCrosshairLocked = true;
+      this.crosshair.visible = true;
+      this.crosshair.x = point.x;
+      this.crosshair.y = point.y;
+      this.touchCrosshairPosition = { x, y };
+      this.callbacks.onCrossHairMoved?.(point.x, point.y);
     }
 
     this.scheduleRender();
@@ -1871,7 +1973,8 @@ export class EventManager {
     // Calculate price per pixel using the actual pane height (not full chart height)
     const { yMin: startYMin, yMax: startYMax } = this.state.dragStartPaneYRange;
     const priceRange = startYMax - startYMin;
-    const paneHeight = this.state.dragStartPaneHeight || dims.height - dims.timeAxisHeight - dims.topMargin;
+    // Panes are laid out from y=0, under the transparent top bar, so topMargin is not subtracted.
+    const paneHeight = this.state.dragStartPaneHeight || dims.height - dims.timeAxisHeight;
     const pricePerPixel = priceRange / paneHeight;
 
     // Pan by price delta (vertical) - inverted because Y increases downward

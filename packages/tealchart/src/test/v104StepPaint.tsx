@@ -129,8 +129,9 @@ export function traceStep(entry: StepEntry, channel: StepChannel, variant: Parti
           else if (point.op === 'Z') ink.closePath();
           else throw new Error('Unsupported native step path command');
         }
-        if (props.style === 'stroke') ink.stroke(); else ink.fill();
-        paints.push({ kind: props.style === 'stroke' ? 'stroke' : 'fill', color: resolved<string>(props.color), commands, dash: ink.getLineDash() });
+        const kind = props.style === 'stroke' ? 'stroke' : 'fill';
+        if (kind === 'stroke') ink.stroke(); else ink.fill();
+        paints.push({ kind, color: String(kind === 'stroke' ? ink.strokeStyle : ink.fillStyle), commands, dash: ink.getLineDash() });
       } else if (element.type === Group) paintNode(props.children);
       else throw new Error('Unsupported native step paint node');
       ink.restore();
@@ -138,8 +139,14 @@ export function traceStep(entry: StepEntry, channel: StepChannel, variant: Parti
     paintNode(tree);
   }
   const x = (row: number) => (Number(entry.csv.raw(row, 'time')) * 1000 - viewport.startTime) / (viewport.endTime - viewport.startTime) * 1000;
-  const colors = new Set((Array.isArray(plot.color) ? plot.color : [plot.color]).filter((c): c is string => typeof c === 'string').map(c => c.slice(0, 7)));
-  return { ink: ink.getImageData(0, 0, 1000, 100), paints: paints.filter(p => colors.has(p.color?.slice(0, 7))), x, result, bars, plot };
+  // Match the recorded canvas style, including alpha, across canvas versions.
+  const colors = new Set<string>();
+  for (const color of Array.isArray(plot.color) ? plot.color : [plot.color]) {
+    if (typeof color !== 'string') continue;
+    ink.strokeStyle = color;
+    colors.add(String(ink.strokeStyle).toLowerCase());
+  }
+  return { ink: ink.getImageData(0, 0, 1000, 100), paints: paints.filter(p => colors.has(p.color.toLowerCase())), x, result, bars, plot };
 }
 
 export function stepSegments(paints: StepPaint[]) {

@@ -145,12 +145,11 @@ describe('NativeChartPrimitiveLayer', () => {
 
     expect(
       resolveNativePriceGridSlotModel({
-        characterWidth: 7,
         frame: collapsedMain,
+        glyphMetrics: {},
         index: 0,
         labelMaxWidth: 40,
         labelLeft: 100,
-        maxCharacters: 6,
         priceMax: 100,
         priceMin: 0,
         pricePrecision: 1,

@@ -24,6 +24,10 @@ function createContainer(width = 800): HTMLElement {
   return container;
 }
 
+const PLOT_TAP_DRAWING_TOOL = { target: 'drawingTool', allowPaneDoubleClick: false } as const;
+const PLOT_TAP_DRAWING = { target: 'drawing', allowPaneDoubleClick: true } as const;
+const PLOT_TAP_CANVAS = { target: 'canvas', allowPaneDoubleClick: true } as const;
+
 function createCallbacks(overrides: Partial<EventManagerCallbacks> = {}): EventManagerCallbacks {
   return {
     getViewport: () => ({ startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 }),
@@ -127,13 +131,13 @@ describe('EventManager drawing drag routing', () => {
 
   it('preserves click drawing input when a drawing drag is only pending', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
       }),
@@ -144,7 +148,7 @@ describe('EventManager drawing drag routing', () => {
 
     expect(onDrawingDragPending).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragStart).not.toHaveBeenCalled();
-    expect(onDrawingInput).toHaveBeenCalledWith(100, 100, 'mouse', {
+    expect(onPlotTap).toHaveBeenCalledWith(100, 100, 'mouse', {
       additiveSelection: false,
       constrainedPlacement: false,
     });
@@ -155,7 +159,7 @@ describe('EventManager drawing drag routing', () => {
     window.dispatchEvent(
       new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 120, clientY: 120, shiftKey: true }),
     );
-    expect(onDrawingInput).toHaveBeenLastCalledWith(120, 120, 'mouse', {
+    expect(onPlotTap).toHaveBeenLastCalledWith(120, 120, 'mouse', {
       additiveSelection: true,
       constrainedPlacement: true,
     });
@@ -165,7 +169,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('keeps below-threshold pending drawing movement as click input', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -173,7 +177,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -189,7 +193,7 @@ describe('EventManager drawing drag routing', () => {
     expect(onDrawingDragStart).not.toHaveBeenCalled();
     expect(onDrawingDragMove).not.toHaveBeenCalled();
     expect(onDrawingDragEnd).not.toHaveBeenCalled();
-    expect(onDrawingInput).toHaveBeenCalledWith(102, 103, 'mouse', {
+    expect(onPlotTap).toHaveBeenCalledWith(102, 103, 'mouse', {
       additiveSelection: false,
       constrainedPlacement: false,
     });
@@ -202,12 +206,12 @@ describe('EventManager drawing drag routing', () => {
     const container = createContainer();
     const getPaneAtY = vi.fn(() => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 600 }));
     const onPaneDoubleClick = vi.fn();
-    const onDrawingInput = vi.fn().mockReturnValueOnce({ handled: true }).mockReturnValueOnce({ handled: true });
+    const onPlotTap = vi.fn().mockReturnValueOnce(PLOT_TAP_DRAWING_TOOL).mockReturnValueOnce(PLOT_TAP_DRAWING_TOOL);
     const manager = new EventManager(
       container,
       createCallbacks({
         getPaneAtY,
-        onDrawingInput,
+        onPlotTap,
         onPaneDoubleClick,
       }),
     );
@@ -219,15 +223,44 @@ describe('EventManager drawing drag routing', () => {
     container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
 
-    expect(onDrawingInput).toHaveBeenCalledTimes(2);
+    expect(onPlotTap).toHaveBeenCalledTimes(2);
     expect(onPaneDoubleClick).not.toHaveBeenCalled();
 
     manager.dispose();
   });
 
+  // TEAL-690 (CodeRabbit on #1647): a held press that moved is neither a tap nor half of a double click.
+  it('never counts a moved held press toward pane double-click', () => {
+    vi.useFakeTimers();
+    const container = createContainer();
+    const onPaneDoubleClick = vi.fn();
+    const onPlotTap = vi.fn(() => PLOT_TAP_CANVAS);
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        getPaneAtY: () => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 600 }),
+        holdsPlotPress: () => true,
+        onPlotTap,
+        onPaneDoubleClick,
+      }),
+    );
+    const heldClick = (time: number) => {
+      vi.setSystemTime(time);
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 104, clientY: 100 }));
+      vi.advanceTimersByTime(20);
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 104, clientY: 100 }));
+    };
+    heldClick(1_000);
+    heldClick(1_100);
+    expect(onPlotTap).not.toHaveBeenCalled();
+    expect(onPaneDoubleClick).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
   it('starts pending drawing drags after pointer movement', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -235,7 +268,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -247,7 +280,7 @@ describe('EventManager drawing drag routing', () => {
     window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 112, clientY: 104 }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 112, clientY: 104 }));
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragMove).toHaveBeenCalledWith(112, 104, 'mouse');
     expect(onDrawingDragEnd).toHaveBeenCalledWith('mouse');
@@ -257,7 +290,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('routes measure-style mouse drags through pending start, move, and end', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -266,7 +299,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -279,7 +312,7 @@ describe('EventManager drawing drag routing', () => {
     window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 140, clientY: 120 }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 140, clientY: 120 }));
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragPending).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragMove).toHaveBeenCalledWith(140, 120, 'mouse');
@@ -333,26 +366,26 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
-  it('clears selected trade-line visibility only on unclaimed chart-surface clicks', () => {
+  it('hands the layer engine only clicks no element took', () => {
     const container = createContainer();
-    const onChartSurfaceClick = vi.fn();
+    const onPlotTap = vi.fn(() => PLOT_TAP_CANVAS);
     let overInteractive = true;
     const manager = new EventManager(
       container,
       createCallbacks({
         isOverInteractiveElement: () => overInteractive,
-        onChartSurfaceClick,
+        onPlotTap,
       }),
     );
 
     container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
-    expect(onChartSurfaceClick).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
 
     overInteractive = false;
     container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 120, clientY: 120 }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 120, clientY: 120 }));
-    expect(onChartSurfaceClick).toHaveBeenCalledTimes(1);
+    expect(onPlotTap).toHaveBeenCalledTimes(1);
 
     manager.dispose();
   });
@@ -514,7 +547,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('passes pen pointer pressure through pending drawing drags', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -522,7 +555,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -534,7 +567,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchPointerEvent(window, 'pointermove', { clientX: 112, clientY: 104, pressure: 0.7 });
     dispatchPointerEvent(window, 'pointerup', { clientX: 112, clientY: 104, pressure: 0.9 });
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragPending).toHaveBeenCalledWith(100, 100, 'mouse', { pressure: 0.2 });
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'mouse', { pressure: 0.2 });
     expect(onDrawingDragMove).toHaveBeenCalledWith(112, 104, 'mouse', { pressure: 0.7 });
@@ -545,7 +578,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('cancels active mouse drawing drags on Escape without ending them', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -554,7 +587,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -568,7 +601,7 @@ describe('EventManager drawing drag routing', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 112, clientY: 104 }));
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragMove).toHaveBeenCalledWith(112, 104, 'mouse');
     expect(onDrawingDragCancel).toHaveBeenCalledOnce();
@@ -580,7 +613,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('cancels active mouse drawing drags on window blur without ending them', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -590,7 +623,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -605,7 +638,7 @@ describe('EventManager drawing drag routing', () => {
     window.dispatchEvent(new Event('blur'));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 124, clientY: 112 }));
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragMove).toHaveBeenCalledWith(124, 112, 'mouse');
     expect(onDrawingDragCancel).toHaveBeenCalledOnce();
@@ -618,7 +651,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('does not promote pending mouse drawing drags on window blur', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -627,7 +660,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -641,7 +674,7 @@ describe('EventManager drawing drag routing', () => {
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
 
     expect(onDrawingDragPending).toHaveBeenCalledWith(100, 100, 'mouse');
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).not.toHaveBeenCalled();
     expect(onDrawingDragMove).not.toHaveBeenCalled();
     expect(onDrawingDragCancel).not.toHaveBeenCalled();
@@ -764,7 +797,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('promotes pending drawing drags on mouseup when no move frame was processed', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -772,7 +805,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -783,7 +816,7 @@ describe('EventManager drawing drag routing', () => {
     container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 130, clientY: 110 }));
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledOnce();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'mouse');
     expect(onDrawingDragMove).toHaveBeenCalledOnce();
@@ -796,7 +829,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('promotes pending touch drawing drags after movement without firing tap input', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -804,7 +837,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -818,7 +851,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchmove', [moveTouch], [moveTouch]);
     dispatchTouchEvent(container, 'touchend', [], [moveTouch]);
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledOnce();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'touch', { pressure: 0.25 });
     expect(onDrawingDragMove).toHaveBeenCalledOnce();
@@ -831,7 +864,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('keeps below-threshold pending touch movement as tap input', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -839,7 +872,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -857,7 +890,7 @@ describe('EventManager drawing drag routing', () => {
     expect(onDrawingDragStart).not.toHaveBeenCalled();
     expect(onDrawingDragMove).not.toHaveBeenCalled();
     expect(onDrawingDragEnd).not.toHaveBeenCalled();
-    expect(onDrawingInput).toHaveBeenCalledWith(100, 100, 'touch');
+    expect(onPlotTap).toHaveBeenCalledWith(100, 100, 'touch', undefined);
 
     manager.dispose();
   });
@@ -870,7 +903,7 @@ describe('EventManager drawing drag routing', () => {
     });
 
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -878,7 +911,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -892,7 +925,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchmove', [moveTouch], [moveTouch]);
     dispatchTouchEvent(container, 'touchend', [], [moveTouch]);
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledOnce();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'touch', { pressure: 1 });
     expect(onDrawingDragMove).toHaveBeenCalledOnce();
@@ -914,17 +947,17 @@ describe('EventManager drawing drag routing', () => {
     const container = createContainer();
     const getPaneAtY = vi.fn(() => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 600 }));
     const onPaneDoubleClick = vi.fn();
-    const onDrawingInput = vi
+    const onPlotTap = vi
       .fn()
-      .mockReturnValueOnce({ handled: true })
-      .mockReturnValueOnce({ handled: true })
-      .mockReturnValueOnce({ handled: true, allowPaneDoubleClick: true })
-      .mockReturnValueOnce({ handled: true, allowPaneDoubleClick: true });
+      .mockReturnValueOnce(PLOT_TAP_DRAWING_TOOL)
+      .mockReturnValueOnce(PLOT_TAP_DRAWING_TOOL)
+      .mockReturnValueOnce(PLOT_TAP_DRAWING)
+      .mockReturnValueOnce(PLOT_TAP_DRAWING);
     const manager = new EventManager(
       container,
       createCallbacks({
         getPaneAtY,
-        onDrawingInput,
+        onPlotTap,
         onPaneDoubleClick,
       }),
     );
@@ -937,7 +970,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchstart', [firstTouch], [firstTouch]);
     dispatchTouchEvent(container, 'touchend', [], [firstTouch]);
 
-    expect(onDrawingInput).toHaveBeenCalledTimes(2);
+    expect(onPlotTap).toHaveBeenCalledTimes(2);
     expect(onPaneDoubleClick).not.toHaveBeenCalled();
 
     const secondTouch = createTouch(container, { clientX: 120, clientY: 120 });
@@ -948,7 +981,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchstart', [secondTouch], [secondTouch]);
     dispatchTouchEvent(container, 'touchend', [], [secondTouch]);
 
-    expect(onDrawingInput).toHaveBeenCalledTimes(4);
+    expect(onPlotTap).toHaveBeenCalledTimes(4);
     expect(onPaneDoubleClick).toHaveBeenCalledOnce();
     expect(onPaneDoubleClick).toHaveBeenCalledWith('main', { x: 120, y: 120 });
 
@@ -963,7 +996,7 @@ describe('EventManager drawing drag routing', () => {
     });
 
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -971,7 +1004,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -985,7 +1018,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchmove', [moveTouch], [moveTouch]);
     dispatchTouchEvent(container, 'touchcancel', [], [moveTouch]);
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).not.toHaveBeenCalled();
     expect(onDrawingDragMove).not.toHaveBeenCalled();
     expect(onDrawingDragEnd).not.toHaveBeenCalled();
@@ -1001,7 +1034,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('cancels active touch drawing drags on touchcancel without ending them', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -1010,7 +1043,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -1025,7 +1058,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchmove', [moveTouch], [moveTouch]);
     dispatchTouchEvent(container, 'touchcancel', [], [moveTouch]);
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'touch', { pressure: 1 });
     expect(onDrawingDragMove).toHaveBeenCalledWith(130, 110, 'touch', { pressure: 1 });
     expect(onDrawingDragCancel).toHaveBeenCalledOnce();
@@ -1037,7 +1070,7 @@ describe('EventManager drawing drag routing', () => {
 
   it('routes measure-style touchcancel through pending start, move, and cancel', () => {
     const container = createContainer();
-    const onDrawingInput = vi.fn(() => true);
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
     const onDrawingDragPending = vi.fn(() => true);
     const onDrawingDragStart = vi.fn(() => true);
     const onDrawingDragMove = vi.fn(() => true);
@@ -1046,7 +1079,7 @@ describe('EventManager drawing drag routing', () => {
     const manager = new EventManager(
       container,
       createCallbacks({
-        onDrawingInput,
+        onPlotTap,
         onDrawingDragPending,
         onDrawingDragStart,
         onDrawingDragMove,
@@ -1061,7 +1094,7 @@ describe('EventManager drawing drag routing', () => {
     dispatchTouchEvent(container, 'touchmove', [moveTouch], [moveTouch]);
     dispatchTouchEvent(container, 'touchcancel', [], [moveTouch]);
 
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onDrawingDragPending).toHaveBeenCalledWith(100, 100, 'touch', { pressure: 0.2 });
     expect(onDrawingDragStart).toHaveBeenCalledWith(100, 100, 'touch', { pressure: 0.2 });
     expect(onDrawingDragMove).toHaveBeenCalledWith(140, 120, 'touch', { pressure: 0.8 });
@@ -1255,6 +1288,40 @@ describe('EventManager drawing drag routing', () => {
     vi.unstubAllGlobals();
   });
 
+  it('falls back to the full pane stack, top bar included, when the pane reports no height', () => {
+    // Panes are laid out from y=0 under the transparent top bar, so the fallback is
+    // height - timeAxisHeight (600 - 24), never also less topMargin.
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      rafCallbacks.push(callback);
+      return rafCallbacks.length;
+    });
+    const flushRafFrame = () => {
+      for (const callback of rafCallbacks.splice(0)) callback(0);
+    };
+
+    const container = createContainer();
+    const onViewportChangeInternal = vi.fn();
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        getPaneAtY: () => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 0 }),
+        onViewportChangeInternal,
+      }),
+    );
+
+    container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 400, clientY: 200 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 400, clientY: 272 }));
+    flushRafFrame();
+
+    const viewport = onViewportChangeInternal.mock.calls.at(-1)?.[0];
+    expect(viewport.priceMin).toBeCloseTo((72 * 100) / 576, 9);
+    expect(viewport.priceMax).toBeCloseTo(100 + (72 * 100) / 576, 9);
+
+    manager.dispose();
+    vi.unstubAllGlobals();
+  });
+
   it('does not pin an indicator pane when the pan is purely sideways', () => {
     const rafCallbacks: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -1319,7 +1386,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     const container = createContainer(width);
     const onViewportChangeInternal = vi.fn();
     const onViewportChange = vi.fn();
-    const onDrawingInput = vi.fn();
+    const onPlotTap = vi.fn();
     const onContextMenu = vi.fn();
     const onCrossHairMoved = vi.fn();
     const callbacks = createCallbacks({
@@ -1334,7 +1401,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
       getPaneAtY: () => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 576 }),
       onViewportChangeInternal,
       onViewportChange,
-      onDrawingInput,
+      onPlotTap,
       onContextMenu,
       onCrossHairMoved,
       ...overrides,
@@ -1353,7 +1420,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
       flush,
       onViewportChangeInternal,
       onViewportChange,
-      onDrawingInput,
+      onPlotTap,
       onContextMenu,
       onCrossHairMoved,
     };
@@ -1379,7 +1446,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
       flush,
       onViewportChangeInternal,
       onViewportChange,
-      onDrawingInput,
+      onPlotTap,
       onContextMenu,
       onCrossHairMoved,
     } = setup();
@@ -1393,7 +1460,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     expect(dispatchTouchEvent(container, 'touchend', [], [touch(200, 120)]).defaultPrevented).toBe(false);
     expect(onViewportChangeInternal).not.toHaveBeenCalled();
     expect(onViewportChange).not.toHaveBeenCalled();
-    expect(onDrawingInput).not.toHaveBeenCalled();
+    expect(onPlotTap).not.toHaveBeenCalled();
     expect(onContextMenu).not.toHaveBeenCalled();
     expect(onCrossHairMoved).not.toHaveBeenCalled();
   });
@@ -1434,6 +1501,116 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     expect(onViewportChangeInternal).not.toHaveBeenCalled();
   });
 
+  // TEAL-690 (CodeRabbit on #1647): a held label press stops a pan, never a pinch or its long press.
+  describe('a touch held on a label Konva does not drag', () => {
+    const onLabel = (x: number) => x < 120;
+
+    it('pinches when a second finger joins', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100), touch(180, 100, 2)], [touch(180, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(60, 100), touch(200, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).toHaveBeenCalledOnce();
+      const viewport = onViewportChangeInternal.mock.calls[0][0];
+      expect(viewport.endTime - viewport.startTime).toBeLessThan(100);
+    });
+
+    it('cancels a passive held touch so the browser cannot synthesize a mouse tap', () => {
+      const { container, touch, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      expect(dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]).defaultPrevented).toBe(true);
+      dispatchTouchEvent(container, 'touchend', [], [touch(80, 100)]);
+      expect(onPlotTap).toHaveBeenCalledOnce();
+    });
+
+    it.each([false, true])('keeps Konva ownership after moving off the label (%s)', (moveOff) => {
+      const { container, touch, flush, onViewportChangeInternal, onContextMenu } = setup({
+        holdsPlotPress: onLabel,
+        isOverInteractiveElement: onLabel,
+      });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).not.toHaveBeenCalled();
+      const x = moveOff ? 140 : 80;
+      dispatchTouchEvent(container, 'touchmove', [touch(x, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(x, 100), touch(200, 100, 2)], [touch(200, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(x - 20, 100), touch(220, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+      expect(onContextMenu).not.toHaveBeenCalled();
+      dispatchTouchEvent(container, 'touchend', [], [touch(x, 100), touch(220, 100, 2)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100), touch(240, 100, 2)], [touch(240, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(130, 100), touch(250, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).toHaveBeenCalledOnce();
+    });
+
+    it('does not pinch when the second finger lands on a Konva control', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ isOverInteractiveElement: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100), touch(80, 100, 2)], [touch(80, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(160, 100), touch(60, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+    });
+
+    it('settles an existing pan after a second finger takes a Konva control', () => {
+      const { container, touch, flush, onViewportChange, onViewportChangeInternal } = setup({ isOverInteractiveElement: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(160, 100)]);
+      flush();
+      expect(manager.getIsDragging()).toBe(true);
+      dispatchTouchEvent(container, 'touchstart', [touch(160, 100), touch(80, 100, 2)], [touch(80, 100, 2)]);
+      onViewportChangeInternal.mockClear();
+      dispatchTouchEvent(container, 'touchmove', [touch(180, 100), touch(60, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+      dispatchTouchEvent(container, 'touchend', [], [touch(180, 100), touch(60, 100, 2)]);
+      expect(manager.getIsDragging()).toBe(false);
+      expect(manager.isViewportGestureActive()).toBe(false);
+      expect(onViewportChange).toHaveBeenCalledOnce();
+    });
+
+    it('clears the double-tap record when a held touch travels', () => {
+      const onPaneDoubleClick = vi.fn();
+      const { container, touch } = setup({ holdsPlotPress: onLabel, onPaneDoubleClick });
+      dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(84, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(84, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
+      expect(onPaneDoubleClick).not.toHaveBeenCalled();
+    });
+
+    it('still pans nothing on one finger', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(30, 102)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+    });
+
+    it('opens the context menu on a long press, and its release is no tap', () => {
+      const { container, touch, onContextMenu, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).toHaveBeenCalledOnce();
+      dispatchTouchEvent(container, 'touchend', [], [touch(80, 100)]);
+      expect(onPlotTap).not.toHaveBeenCalled();
+    });
+
+    it('opens no menu once the finger has moved', () => {
+      const { container, touch, onContextMenu } = setup({ holdsPlotPress: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(80, 120)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).not.toHaveBeenCalled();
+    });
+  });
+
   // AGT-416: a pinch moves the chart through the internal callback only, so its release
   // must publish the settled window, or the widget's next write snaps the zoom back.
   it.each([
@@ -1471,10 +1648,10 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
   });
 
   it('preserves a tap, then allows a vertical swipe with its crosshair locked', () => {
-    const { container, touch, flush, onDrawingInput, onCrossHairMoved } = setup();
+    const { container, touch, flush, onPlotTap, onCrossHairMoved } = setup();
     dispatchTouchEvent(container, 'touchstart', [touch(100, 100)]);
     expect(dispatchTouchEvent(container, 'touchend', [], [touch(100, 100)]).defaultPrevented).toBe(true);
-    expect(onDrawingInput).toHaveBeenCalledOnce();
+    expect(onPlotTap).toHaveBeenCalledOnce();
     onCrossHairMoved.mockClear();
     dispatchTouchEvent(container, 'touchstart', [touch(100, 100)]);
     expect(dispatchTouchEvent(container, 'touchmove', [touch(101, 140)]).defaultPrevented).toBe(false);
@@ -1490,6 +1667,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
         onDrawingDragPending: () => mode === 'pendingDrawing',
         onDrawingDragStart: () => mode === 'drawing',
         onDrawingDragMove,
+        isOverInteractiveElement: (x) => x > 150,
       });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       const secondStart = dispatchTouchEvent(

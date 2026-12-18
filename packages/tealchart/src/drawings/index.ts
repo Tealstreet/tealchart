@@ -291,6 +291,7 @@ export {
   pasteUserDrawingClipboard,
   reorderUserDrawings,
   resolveUserDrawingSelectionAtPoint,
+  userDrawingsClaimTapAtPoint,
   selectUserDrawingAtPoint,
   selectUserDrawingById,
   selectUserDrawingsById,

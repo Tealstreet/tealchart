@@ -13,26 +13,31 @@ const frame = createNativeChartFrameFromPanes({
   dimensions: { width: 220, height: 180, margins: { top: 0, right: 50, bottom: 40, left: 20 } },
   panes: [{ id: 'main', type: 'main', top: 36, height: 104, yMin: 62_000, yMax: 64_000 }],
 });
-const input = (): NativeCanvasTapCallbackInput => ({
+const input = (overrides: Partial<NativeCanvasTapCallbackInput> = {}): NativeCanvasTapCallbackInput => ({
   frame,
   crosshair: { visible: shared(false), x: shared(0), y: shared(0), dragOriginX: shared(0), dragOriginY: shared(0) },
   sharedViewport: { startTime: shared(0), endTime: shared(600), priceMin: shared(62_000), priceMax: shared(64_000) },
   barSlotGrid: createBarSlotGrid('1'),
   pricePrecision: 2,
+  tradeLinesInFront: true,
   drawingPlacementEnabled: false,
+  drawingSelectionEnabled: true,
   drawingCrosshairFallbackSuppressedUntilMs: shared(0),
+  drawingsClaimTapAt: () => false,
   onDrawingPlacementTap: vi.fn(),
   onDrawingSelectionTap: vi.fn(),
   onClearTradeLineSelection: vi.fn(),
   onCanvasClick: vi.fn(),
+  onResetViewReveal: vi.fn(),
+  onTradeLayerTap: vi.fn(),
+  ...overrides,
 });
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
 });
 
-it('keeps exactly two native callback identities across 120 chart replacements and retires them on unmount', () => {
+it('keeps one native callback identity across 120 chart replacements and retires it on unmount', () => {
   let current = input();
   const { result, rerender, unmount } = renderHook((value) => useNativeCanvasTapCallbacks(value), {
     initialProps: current,
@@ -44,28 +49,53 @@ it('keeps exactly two native callback identities across 120 chart replacements a
     current = input();
     rerender(current);
     Object.values(result.current).forEach((callback) => identities.add(callback));
-    act(() => retained.toggleCrosshairAt(150, 60));
+    act(() => retained.onPlotTap(150, 60, false));
     expect(current.crosshair.visible.value).toBe(true);
     expect(previous.crosshair.visible.value).toBe(reload > 0);
   }
-  expect(identities.size).toBe(2);
+  expect(identities.size).toBe(1);
   unmount();
   current.crosshair.visible.value = false;
-  act(() => {
-    retained.toggleCrosshairAt(150, 60);
-    retained.offerToDrawings(150, 60);
-  });
+  act(() => retained.onPlotTap(150, 60, false));
   expect(current.crosshair.visible.value).toBe(false);
-  expect(current.onDrawingSelectionTap).not.toHaveBeenCalled();
 });
 
-it('keeps the deferred drawing claim ahead of the crosshair fallback and click', async () => {
-  vi.useFakeTimers();
-  const value = input();
-  value.onDrawingSelectionTap = (_x, _y, claim) => setTimeout(claim, 0);
+// The native half of the plot input layer engine: each target runs its own handler and nothing else.
+it.each([
+  ['an armed drawing tool takes the tap', { drawingPlacementEnabled: true, drawingSelectionEnabled: false }, false, 'placement'],
+  ['a drawing takes the tap', { drawingsClaimTapAt: () => true }, false, 'selection'],
+  ['a drawing over a candle takes the tap', { drawingsClaimTapAt: () => true }, true, 'selection'],
+  ['raised candles cover a drawing', { drawingsClaimTapAt: () => true, tradeLinesInFront: false }, true, 'none'],
+  ['a candle alone raises candles', {}, true, 'raise'],
+  ['empty canvas toggles the crosshair and clicks', {}, false, 'canvas'],
+] as const)('%s', (_name, overrides, candle, expected) => {
+  const value = input(overrides as Partial<NativeCanvasTapCallbackInput>);
   const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
-  act(() => result.current.offerToDrawings(150, 60));
-  await act(() => vi.runAllTimersAsync());
+  act(() => result.current.onPlotTap(150, 60, candle));
+  expect(value.onDrawingPlacementTap).toHaveBeenCalledTimes(expected === 'placement' ? 1 : 0);
+  expect(value.onDrawingSelectionTap).toHaveBeenCalledTimes(expected === 'selection' ? 1 : 0);
+  expect(value.onTradeLayerTap).toHaveBeenCalledTimes(expected === 'raise' ? 1 : 0);
+  if (expected === 'raise') expect(value.onTradeLayerTap).toHaveBeenCalledWith(false);
+  expect(value.crosshair.visible.value).toBe(expected === 'canvas');
+  expect(value.onCanvasClick).toHaveBeenCalledTimes(expected === 'canvas' ? 1 : 0);
+});
+
+it('reveals the reset button from a canvas tap in its strip, instead of the crosshair', () => {
+  const value = input();
+  const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
+  act(() => result.current.onPlotTap(110, 100, false));
+  expect(value.onResetViewReveal).toHaveBeenCalledTimes(1);
   expect(value.crosshair.visible.value).toBe(false);
   expect(value.onCanvasClick).not.toHaveBeenCalled();
+});
+
+// The strip is the canvas's affordance, so every layer above it keeps its tap there (CodeRabbit #1646).
+it.each([
+  ['a drawing', { drawingsClaimTapAt: () => true }, false],
+  ['a candle', {}, true],
+] as const)('leaves the reset button hidden when %s in the strip claims the tap', (_name, overrides, candle) => {
+  const value = input(overrides as Partial<NativeCanvasTapCallbackInput>);
+  const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
+  act(() => result.current.onPlotTap(110, 100, candle));
+  expect(value.onResetViewReveal).not.toHaveBeenCalled();
 });

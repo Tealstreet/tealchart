@@ -96,6 +96,22 @@ zoom, pan, axis drag, auto scale or resize changed the price range.
 Tealchart has no log or percent price scale. Native drawings already share
 `sharedPriceToNativeY` and the frame with the candles.
 
+**Web pointer input under the top bar uses the same origin (TEAL-415, TEAL-417).**
+`ChartCore.getPaneAtY` and the crosshair snap's pane lookup use
+`RENDERED_PANE_TOP_OFFSET` too. `EventManager` converts vertical-pan pixels to
+prices with the pane height `getPaneAtY` reports, and a select-tool click needs a
+pane there. With `margins.top` the pane came out shorter than the painted one, so
+candles outran the pointer on a vertical pan, and a click on a drawing under the
+top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
+the real `EventManager` for both, with and without the top bar and with an
+indicator pane.
+The analysis selection frame ends at the painted main-pane bottom and the
+price-line visibility gate uses the same origin (TEAL-419); with `margins.top`
+the highlight overshot the divider and a chart under 62 px tall hid its price
+lines. The frame TOP stays at `max(margins.top, pane top)`: the selection
+surface stacks above the opaque web top bar, so starting it at 0 made every
+top-bar press begin a pattern drag instead of reaching the control.
+
 Explicit Pine `format.price` output labels inherit chart precision when script
 precision is omitted, including in an indicator pane. The shared web/native
 formatter uses supplied chart `pricePrecision` for this format before pane-range
@@ -191,7 +207,12 @@ making repeated Hosted axis-tag paints fall back to the default 10px font.
 `ui/LayoutSelector` is the shared saved-layout list and action modal. Hosts can
 open/close it through a native header without adding a second menu. Optional
 `requestName`, `confirmDelete` and `onClose` callbacks connect Electron's
-existing app-origin dialogs; omitted callbacks keep browser prompt/confirm.
+existing app-origin dialogs; without `requestName` names are typed in the chart's
+own `ui/TextInputDialog`, and without `confirmDelete` browser `confirm()` remains.
+**Never call `prompt()`**: Electron throws "prompt() is not supported." (it shipped
+in the custom-interval and layout-naming paths), so every text request goes through
+`TextInputDialog`, which resolves null on cancel or empty input as a dismissed prompt
+did. `src/noBrowserPrompt.test.ts` scans the source and fails on any call.
 Hosted calls mount the original modal in the chart root and use its existing
 Escape, overlay and close-button behavior. Pending hosted naming results are
 retired when that selector is unmounted.
@@ -423,6 +444,19 @@ trace-undetermined label clamping/table sizing rules remain in
 raster questions. `nativeDrawingWorklet.test.ts` exercises serialized mobile
 Babel worklets as well as ordinary Skia draw-call tests. Interactive user
 drawings remain in `NativeUserDrawingLayer`.
+Native fib retracement, extension (TEAL-414) and trend-based extension
+(TEAL-418) do not have their own geometry. Each one is a UI-thread picture
+built by the web painter (`drawings/fibLevelPaint.ts`), using the web level
+math in `coordinates.ts` through `nativeDrawingContext`. Its drawing space is the live shared viewport
+over the main pane, so its levels, labels, colours and dashes match web, and a
+hidden fib paints nothing, as on web. `style.opacity` is not applied on native
+yet, so a fib below full opacity paints opaque on mobile. Those shared helpers
+carry `'worklet'`; `nativeDrawingWorklet.test.ts` runs them serialized, for
+all three kinds.
+Serialized-worklet test `onUI` turns any plain function reached from a worklet
+into a stub that throws when called, as the UI runtime does on device, so a
+missing `'worklet'` directive on the UI path fails the test instead of quietly
+running on the JS thread. Skia's namespace is passed through intact.
 Serialized-worklet test loaders must preserve the plugin's `__closure` container
 shape (named object or indexed array) while recursively materializing imports.
 Turning an array closure into an object fails before the UI body can paint.
@@ -1621,8 +1655,9 @@ one label's text then found the neighbour and its ✕ cancelled that order, and 
 long-press on the lower label found no label. Do not re-hit-test at the
 activation point: those 2 pt can cross onto an overlapping neighbour. The claim still lifts the label inside the canvas tap's own 8 pt, so
 the tap resolves its trade-line action at touch-down too (`tradeLineTapTarget`)
-and acts on lift only when the same order and action resolve there. The TP/SL
-drag claims at touch-down too, so that target ignores the claim. At lift the
+and acts on lift only when the same order and action resolve there. A TP/SL
+chip's drag claims at touch-down too (a TP/SL line band claims at activation,
+TEAL-667), so that target ignores the claim. At lift the
 tap presses nothing while a TP/SL drag that moved past its commit distance holds
 the touch (`hasNativeBracketDragPassedCommit`), or while a committed one still
 previews that same line (`isNativeBracketPreviewOf`). A press retires the touch's
@@ -1744,6 +1779,14 @@ happily, eslint sees a legal forward reference, and the test suite runs against
 `src/test/reanimatedMock.tsx`, which never builds a closure at all. Declare
 every worklet above its callers and read the ordering as load-bearing, not
 cosmetic.
+
+**A worklet never defaults a parameter to a module binding either.** The plugin
+unpacks the closure as the body's first statement, and parameter defaults run
+before the body, so `function f(y, slop = SLOP) { 'worklet'; … }` reads `SLOP` as
+a missing UI-runtime global and throws. Mobile Build 52 (Worklets 0.10) aborted
+on the first chart tap this way (`NATIVE_TRADE_LABEL_HIT_SLOP`). Resolve the
+default in the body (`slop ?? SLOP`). `src/mobile/workletParameterScope.test.ts`
+compiles every source file with the real worklets plugin and fails on one.
 
 ## One commit, two channels
 
@@ -1964,6 +2007,62 @@ republishes its zones after any direct write. A field that moves a box, a zone o
 tag must never join `DIRECT_LINE_KEYS`. `nativeTradeLineDirectScene.test.tsx` pins it, and
 `TEAL_402_BENCH=1` on `nativeFeedBurst.bench.test.tsx` prints the 60 ms burst numbers.
 
+**An unchanged line keeps its identity end to end (TEAL-453).** An order or position adapter's
+`_getRenderData()` returns one frozen object until a setter changes the line (every setter goes
+through `notifyChange`, which drops it), and the OEMS overlay returns a line with no action as
+it is. Geometry is memoized per render-data object, scene lines per geometry, and the zone
+publisher keeps each equal zone and row object, so a change to one line re-measures and
+re-serializes that line alone. A new render-data field must be written through a setter that
+calls `notifyChange`, or the snapshot keeps the old value. Never mutate a line, geometry or
+scene object after it is built. `TEAL_453_BENCH=1` (or `=alloc` for V8 allocation sites) on
+`mobile/tradeLineChurn.bench.test.tsx` prints the 200-order numbers.
+
+## No UI-runtime reads on the render path (TEAL-447)
+
+Every `.value` read on the JS thread is a synchronous `executeOnUIRuntimeSync`: the
+JS thread waits for the UI runtime to be free, then copies the value back. Under the
+1x crash replay on an iPhone 13 Pro those reads were 19.5% of the JS thread, nearly
+all from a chart render and the line-snapshot sync. Removing only the hottest ones
+once moved the wait to the next read, so the rule is none at all:
+
+- **Analysis.** `getAnalysisContextIdentity` reads no visible range: readers get
+  `{ includeVisibleRange }`, true only for a snapshot without a range. The native
+  selector frame carries no viewport ranges. `NativeAnalysisSelectorOverlay` reads
+  them when a selection starts or a request is sent, and the passive highlight
+  projects through the live viewport in a worklet.
+- **Drag hand-off.** `resolveNativeDragBusyMask` runs in a UI reaction that reports
+  idle/busy changes to JS. The snapshot sync skips an idle drag with no hand-off
+  without reading, and a busy report re-runs it, deciding any snapshot that landed
+  while the mirror lagged.
+- **Tag sources.** Only JS writes them, so `syncNativePriceAxisTagSources` compares
+  against the last list written (`publishNativePriceAxisTagSources`), never the UI copy.
+
+`nativeUiRuntimeReads.test.tsx` mounts the chart with counted shared values
+(`src/test/uiRuntimeReadCounter.ts`). A steady market with 200 orders must make
+zero reads. In a crash the only reads left are the viewport follow/auto-scale sync
+on renders that move the viewport (about 27 per move). That path decides gesture
+ownership, so it still reads the gesture flags and viewport. `TEAL_447_BENCH=1`
+prints the counts, `TEAL_447_TRACE=1` the call sites.
+
+## The axis-tag stack runs on every UI frame (TEAL-388)
+
+`resolvedPriceAxisTags` re-resolves the whole stack whenever the live last trade or the
+viewport moves, on the UI runtime, where Hermes interprets it. With 200 order tags crowded
+onto one axis it was most of the UI thread. Keep it linear per pass:
+
+- **The settle loop stops on a repeat.** An overflowing stack moves tags and moves them back,
+  reporting a change every pass; it used to run all n passes, each with two comparator sorts.
+  A pass reads only the tags' order and centres, so one that ends where it began ends the loop.
+- **The readout-free stack is not resolved twice.** With no readouts to drop, the second stack
+  in `resolveNativeAxisTagsKeepingTradeTags` would be the first one again.
+- **Lookups by id use a `Map` or `Set`**, never a scan per tag. Per-frame consumers of the stack
+  index it once (`indexNativeResolvedPriceAxisTags`), as the trade-line picture does.
+
+The output must not change. `TEAL_453_BENCH=1` on `mobile/tradeLineChurn.bench.test.tsx` prints
+`uiMsPerFrame` for this work; run it with `--pool=forks --execArgv=--jitless` for an
+interpreter, and `TEAL_388_DUMP=<file>` writes every frame's stack, placements and "+N" tags
+to compare against a baseline.
+
 ## Gesture rebuilds on native
 
 The chart's fifteen gestures are composed into one `Gesture.Simultaneous`, so a
@@ -2111,7 +2210,8 @@ exist here.
 Only `icon` is implemented; any other shape REJECTS by name rather than
 returning a handle to a drawing that was never made.
 
-**`_getRenderData()` returns a COPY (`{ ...data }`).** Assigning to its result is
+**An execution adapter's `_getRenderData()` returns a COPY (`{ ...data }`)** (order and
+position adapters return a cached frozen object, TEAL-453). Assigning to its result is
 silently discarded, so per-drawing render state — `markerShape` is the first —
 must be passed into `_createExecutionLineAdapter`, not set afterwards.
 
@@ -2314,3 +2414,59 @@ in flight per widget; stale or failed history retries after 5 s, doubling to 60 
 until history advances through the gap. Live ticks survive a late history response;
 symbol/interval/reset transitions and removal retire the repair and its timer.
 Hosts may observe `onDatafeedRecovery` decisions without enabling debug logging.
+
+
+## Off-range stops: edge markers and the position chip (TEAL-632)
+
+A stop far from the price draws nowhere on the plot, so a protected position read as unprotected
+(Auto SL 97% away, and the position line showed only its add-SL button). Two host-driven,
+Tealchart-only extensions answer it; TradingView adapters lack both, so hosts call them with
+optional chaining.
+
+- **`setEdgeMarkerText(text)` on an order line.** While the line's price is outside the main pane,
+  a pill with an arrow toward the price and the host's text is pinned to the top or bottom edge,
+  right-aligned to the price axis. Markers at one edge stack nearest-price first. Geometry is shared
+  (`utils/tradeLineEdgeMarker.ts`); web draws it in the main price-line label pass from
+  `TealchartRenderPassOptions.tradeLineEdgeMarkers`, native records it per scene line and
+  `paintNativeTradeLines` places it per frame. A dragged line, an in-range line and a collapsed main
+  pane draw none. Markers are display-only and take no input, so both platforms draw them beneath the
+  trade labels: drawn on top, a pill hid a label's buttons while a tap there still pressed them.
+- **`setStopLossText(text)` on a position line** adds a label segment in the SL button's colours
+  after PnL, so the line names its stop on both platforms (`resolvePositionTradeLineLabel`). The SL
+  drag button stays.
+
+Both setters go through `notifyChange`; neither field is in `DIRECT_LINE_KEYS`, because both move
+geometry.
+
+## Plot input layers: one stack, web and native (TEAL-531, TEAL-667)
+
+**`PLOT_INPUT_LAYERS.md` is the one place plot input order is defined.** Read it before changing any
+tap, click, hit test or layer rule. It replaces the per-case rules of #1639, #1644 and #1645: a
+tap is resolved once, top down, by `resolvePlotTap` in `interaction/plotInputLayers.ts`, and only
+the resolved target's handler runs. The stack, top first, is: an armed drawing tool, then trade
+labels and tags, then drawings, then candles, then the canvas. Line bodies claim no taps. Raised
+candles (`tradeLinesInFront` false) sit above the labels and drawings. Each platform supplies only
+its geometry; `plotInputLayers.parity.test.ts` runs one fixture table through both entry points.
+
+Paint follows the same order. Web paints raised candles on a foreground series canvas; native moves
+candle paint above the trade layer (`createNativeRaisedSeriesClip`, bounded at the plot like the
+candle hit test). Both omit the original candle paint while raised, and keep volume below.
+
+The editable TP/SL band is the one draggable line body:
+
+- **Native:** its drag records the band at touch-down (`touchLineDragKey`) and claims it by that
+  identity when the pan activates. The pan restarts its translation there, so re-hit-testing the
+  activation point could land on a neighbouring line.
+- **Native, shared lift:** the canvas tap records the band it went down on (`tradeLineTapBand`).
+  Past the band's commit distance, or committed and still previewing, the lift belongs to the drag.
+  Short of it, the tap retires the drag and acts alone. The drag records the touch sequence it began
+  under (`activeTouchSequence`), so a preview left by an earlier touch never takes a new tap's lift.
+- **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it and runs its release
+  as a plot tap only if the press never travelled `BRACKET_LINE_DRAG_DISTANCE` (3 px), where Konva
+  starts the band's drag.
+
+Drag starts go through `resolvePlotDragStart` (TEAL-690): drawing tool, labels, the TP/SL band,
+drawings, else pan. A native drawing-edit drag yields to a label or band under it, a web press on a
+label Konva does not drag holds the press instead of panning, and DOM chrome over the plot carries
+`CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
+geometry, never by an element over the plot.

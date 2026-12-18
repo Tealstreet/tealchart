@@ -1,16 +1,16 @@
 import type { OrderLineRenderData, PositionLineRenderData } from '../types';
+import type { OemsTradingLineState } from './oemsLineState';
 
 import { describe, expect, it } from 'vitest';
 
 import { OemsActionManager } from './oemsActionManager';
 import {
   applyOemsBracketActionState,
-  confirmOemsOrderLineSnapshots,
   applyOemsOrderActionState,
   applyOemsPositionActionState,
+  confirmOemsOrderLineSnapshots,
   getOemsOrderObjectId,
   getOemsPositionObjectId,
-  type OemsTradingLineState,
 } from './oemsLineState';
 
 const orderLine = (overrides: Partial<OrderLineRenderData> = {}): OrderLineRenderData =>
@@ -109,6 +109,42 @@ describe('applyOems*ActionState with no existing brackets', () => {
 
   it('clears actionState on a line with nothing in flight', () => {
     expect(applyOemsOrderActionState(orderLine(), pendingManager()).actionState).toBeUndefined();
+  });
+});
+
+// TEAL-453: a line with nothing in flight keeps its identity, so the geometry and scene memos
+// keyed on it hold across every snapshot.
+describe('applyOems*ActionState identity', () => {
+  it('hands back the line itself when it has no action', () => {
+    const order = orderLine();
+    const position = positionLine();
+    expect(applyOemsOrderActionState(order, pendingManager())).toBe(order);
+    expect(applyOemsPositionActionState(position, pendingManager())).toBe(position);
+  });
+
+  it('still clears a stale actionState, and another line in flight changes nothing here', () => {
+    const manager = pendingManager();
+    manager.startAction({
+      objectType: 'order',
+      objectId: 'order-2',
+      kind: 'orderMove',
+      originalState: { price: 100 },
+      optimisticState: { price: 101 },
+      callback: () => new Promise<never>(() => {}),
+    });
+    const settled = orderLine();
+    expect(applyOemsOrderActionState(settled, manager)).toBe(settled);
+
+    const stale = orderLine({
+      actionState: { kind: 'orderMove', isPending: true, isAwaitingCallback: true, isAwaitingConfirmation: false },
+    });
+    const cleared = applyOemsOrderActionState(stale, manager);
+    expect(cleared).not.toBe(stale);
+    expect(cleared.actionState).toBeUndefined();
+
+    const moving = applyOemsOrderActionState(orderLine({ id: 'order-2' }), manager);
+    expect(moving.price).toBe(101);
+    expect(moving.actionState?.isAwaitingCallback).toBe(true);
   });
 });
 

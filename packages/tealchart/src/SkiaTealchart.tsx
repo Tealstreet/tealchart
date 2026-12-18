@@ -11,7 +11,7 @@ import type {
 import type { ReactNode } from 'react';
 import type { LayoutRectangle } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
-import type { AnalysisRequestIntent, AnalysisSelectionFrame } from './analysis/analysisSelection';
+import type { AnalysisRequestIntent } from './analysis/analysisSelection';
 import type {
   UserDrawingCommandEventListener,
   UserDrawingSelectedActionSurfaceCommand,
@@ -23,9 +23,13 @@ import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
+import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
-import type { NativeAnalysisSelectorHandle } from './mobile/render/NativeAnalysisSelectorOverlay';
+import type {
+  NativeAnalysisSelectionLayout,
+  NativeAnalysisSelectorHandle,
+} from './mobile/render/NativeAnalysisSelectorOverlay';
 import type { NativeChartFrame } from './mobile/render/nativeChartFrame';
 import type {
   NativeLegendActionCommand,
@@ -96,6 +100,7 @@ import {
   resolveUserDrawingObjectTreeModel,
   resolveUserDrawingRenderEntriesFromSlices,
   resolveUserDrawingSelectionActionAnchorFromDrawings,
+  userDrawingsClaimTapAtPoint,
 } from './drawings';
 import { EventEmitter } from './events/EventEmitter';
 import { getIndicatorById } from './indicators/builtinIndicators';
@@ -108,7 +113,7 @@ import {
   ORDER_LINE_CONTEXT_MENU_LABEL,
   POSITION_LINE_CONTEXT_MENU_LABEL,
 } from './interaction/orderLineContextMenu';
-import { isNativeGestureControlPoint } from './mobile/interaction/nativeGestureControlZones';
+import { publishNativePriceAxisTagSources } from './mobile/interaction/nativeInteractionSharedValues';
 import {
   createNativePaneGeometrySignature,
   createNativeReleaseHold,
@@ -119,13 +124,7 @@ import {
 import {
   NATIVE_RESET_VIEW_DISMISS_MS,
   resolveNativeResetViewButtonLayout,
-  resolveNativeResetViewTapTarget,
 } from './mobile/interaction/nativeResetViewButton';
-import {
-  findNativeOrderDragZone,
-  findNativeTradeLineActionZone,
-  findNativeTradeLineRow,
-} from './mobile/interaction/nativeTradeLineHitTest';
 import { resolveNativeUserDrawingEditDragZones } from './mobile/interaction/nativeUserDrawingEditDragZones';
 import { useNativeChartGestureRuntime } from './mobile/interaction/useNativeChartGestureRuntime';
 import { useNativeCrossHairEvents } from './mobile/interaction/useNativeCrossHairEvents';
@@ -134,7 +133,10 @@ import { NativeStableGestureDetector } from './mobile/interaction/NativeStableGe
 import { useNativeSkiaInteractionRuntime } from './mobile/interaction/useNativeSkiaInteractionRuntime';
 import { useNativeSkiaSharedValueBridge } from './mobile/interaction/useNativeSkiaSharedValueBridge';
 import { useNativeTopBarActionRuntime } from './mobile/interaction/useNativeTopBarActionRuntime';
-import { useNativeUserDrawingRuntime } from './mobile/interaction/useNativeUserDrawingRuntime';
+import {
+  NATIVE_USER_DRAWING_SELECTION_HIT_TEST,
+  useNativeUserDrawingRuntime,
+} from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
 import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
@@ -785,7 +787,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         nativeIndicatorTail.value = nativeIndicatorTailRef.current;
         nativeIndicatorOutputLabels.value = update.labels;
         if (update.tagSources && nativeSharedPriceAxisTagSourcesRef.current) {
-          nativeSharedPriceAxisTagSourcesRef.current.value = update.tagSources;
+          publishNativePriceAxisTagSources(nativeSharedPriceAxisTagSourcesRef.current, update.tagSources);
         }
       } else if (!diff) {
         // A result that renders anyway replaces what was published outright, so nothing
@@ -1405,7 +1407,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const analysisStateRef = useRef({ analysisCore, interval, symbol, renderBlocked: analysisRenderBlocked });
   analysisStateRef.current = { analysisCore, interval, symbol, renderBlocked: analysisRenderBlocked };
   useLayoutEffect(() => {
-    chartApi.setAnalysisContextReader(() => {
+    chartApi.setAnalysisContextReader(({ includeVisibleRange }) => {
       const state = analysisStateRef.current;
       return readNativeAnalysisContext({
         core: state.analysisCore,
@@ -1416,10 +1418,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         requestedInterval: chartApi.resolution(),
         pendingProps: analysisPropsRef.current.pending,
         renderBlocked: state.renderBlocked,
-        visibleRange: {
-          from: sharedViewport.startTime.value,
-          to: sharedViewport.endTime.value,
-        },
+        readVisibleRange: includeVisibleRange
+          ? () => ({ from: sharedViewport.startTime.value, to: sharedViewport.endTime.value })
+          : undefined,
       });
     });
     return () => chartApi.setAnalysisContextReader(undefined);
@@ -1434,10 +1435,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   // used to re-render the whole chart and, because visibility was a control-zone
   // dependency, rebuild every gesture with it.
   const nativeResetViewButtonVisible = useSharedValue(false);
-  const nativeResetViewButtonVisibleRef = useRef(false);
   const setNativeResetViewButtonVisible = useCallback(
     (visible: boolean) => {
-      nativeResetViewButtonVisibleRef.current = visible;
       nativeResetViewButtonVisible.value = visible;
     },
     [nativeResetViewButtonVisible],
@@ -1861,7 +1860,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     ],
   );
   const handleNativeUserDrawingSelectionTap = useCallback(
-    (x: number, y: number, claimTap: () => void) => {
+    (x: number, y: number) => {
       if (!frame || !nativeUserDrawingCoordinateSpaces || !nativeDrawingSelectionEnabled) return;
       const selectionPoint = resolveNativeUserDrawingSelectionPoint({
         bars: nativeRenderBars,
@@ -1872,8 +1871,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         y,
       });
       if (!selectionPoint) return;
-      const result = selectNativeUserDrawingAtPoint(selectionPoint.point, selectionPoint.spacesByPaneId);
-      if (result.hit || result.changed) claimTap();
+      selectNativeUserDrawingAtPoint(selectionPoint.point, selectionPoint.spacesByPaneId);
     },
     [
       frame,
@@ -1882,6 +1880,36 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeRenderViewport,
       nativeUserDrawingCoordinateSpaces,
       selectNativeUserDrawingAtPoint,
+    ],
+  );
+  const nativeDrawingsClaimTapAt = useCallback(
+    (x: number, y: number) => {
+      if (!frame || !nativeUserDrawingCoordinateSpaces || !nativeDrawingSelectionEnabled) return false;
+      const selectionPoint = resolveNativeUserDrawingSelectionPoint({
+        bars: nativeRenderBars,
+        frame,
+        spacesByPaneId: nativeUserDrawingCoordinateSpaces,
+        viewport: nativeRenderViewport,
+        x,
+        y,
+      });
+      return (
+        !!selectionPoint &&
+        userDrawingsClaimTapAtPoint(
+          nativeUserDrawingState,
+          selectionPoint.point,
+          selectionPoint.spacesByPaneId,
+          { hitTest: NATIVE_USER_DRAWING_SELECTION_HIT_TEST },
+        )
+      );
+    },
+    [
+      frame,
+      nativeDrawingSelectionEnabled,
+      nativeRenderBars,
+      nativeRenderViewport,
+      nativeUserDrawingCoordinateSpaces,
+      nativeUserDrawingState,
     ],
   );
   const resolveNativeUserDrawingEditDragPoint = useCallback(
@@ -2033,6 +2061,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     nativeMutedTextColor,
     nativePriceLines,
     plotPrimitiveClip,
+    raisedSeriesClip,
     priceAxisTagSources,
     smallFont,
     textColor,
@@ -2201,7 +2230,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     (tagIds: string[], anchorX: number, anchorY: number) => {
       const lines = latestTradeLineSceneRef.current.lines;
       const labelOf = (line: (typeof lines)[number]) =>
-        line.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
+        line.body.segments.map((segment) => segment.displayText).filter(Boolean).join(' ');
       const rows: TradeAxisTagPickerRow[] = lines.map((line) => ({
         id: line.tagId, label: labelOf(line), priceText: line.priceLabelText,
       }));
@@ -2328,43 +2357,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   );
   const nativeCountdownNowMs = useNativeCountdownClock(nativeCountdownEnabled);
 
-  const isNativeTradeLineTouchTarget = useCallback(
-    (x: number, y: number) => {
-      if (!frame) return false;
-      return Boolean(
-        findNativeTradeLineActionZone({
-          zones: tradeLineActionZones.value,
-          rows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout.value,
-          x,
-          y,
-          sharedViewport,
-          frame,
-          tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        }) ||
-        findNativeOrderDragZone({
-          zones: orderDragZones.value,
-          rows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout.value,
-          x,
-          y,
-          sharedViewport,
-          frame,
-          tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        }) ||
-        findNativeTradeLineRow({
-          rows: tradeLineRows.value,
-          tradeLabelLayout: tradeLabelLayout.value,
-          x,
-          y,
-          sharedViewport,
-          frame,
-          tradeLabelHeight: TRADE_LABEL_HEIGHT,
-        }),
-      );
-    },
-    [frame, orderDragZones, tradeLabelLayout, sharedViewport, tradeLineActionZones, tradeLineRows],
-  );
   const nativeResetViewButtonLayout = useMemo(
     () => (frame ? resolveNativeResetViewButtonLayout(frame) : null),
     [frame],
@@ -2545,35 +2537,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     hideNativeResetViewButton();
   }, [hasDataViewport, hideNativeResetViewButton, resetNativeViewport]);
 
-  const handleNativeResetViewTap = useCallback(
-    (x: number, y: number) => {
-      if (!frame || !hasDataViewport) return;
-      const target = resolveNativeResetViewTapTarget({
-        frame,
-        resetButtonVisible: nativeResetViewButtonVisibleRef.current,
-        x,
-        y,
-        isControlTarget: isNativeGestureControlPoint(nativeGestureControlZones, x, y),
-        isTradeLineTarget: isNativeTradeLineTouchTarget(x, y),
-      });
-      if (!target) return;
-      if (target === 'button') {
-        resetNativeViewport();
-        hideNativeResetViewButton();
-        return;
-      }
-      showNativeResetViewButton();
-    },
-    [
-      frame,
-      hasDataViewport,
-      hideNativeResetViewButton,
-      isNativeTradeLineTouchTarget,
-      nativeGestureControlZones,
-      resetNativeViewport,
-      showNativeResetViewButton,
-    ],
-  );
+  // The reset gesture fires only on the visible button; the reveal strip is the canvas tap's.
+  const handleNativeResetViewTap = useCallback(() => {
+    if (!hasDataViewport) return;
+    resetNativeViewport();
+    hideNativeResetViewButton();
+  }, [hasDataViewport, hideNativeResetViewButton, resetNativeViewport]);
 
   // The crosshair lands first so a click consumer reads the tapped price, as
   // web's mouse_up does after its crosshair move.
@@ -2598,7 +2567,17 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     sharedViewport,
   });
 
+  const [tradeLinesInFront, setTradeLinesInFront] = useState(true);
+  // A shared value, so the tap gesture reads the drawn candles without rebuilding per bars change.
+  const candleHitBars = useSharedValue<NativeCandleHitBars>({ bars: [], liveMarket: '' });
+  useLayoutEffect(() => {
+    candleHitBars.value = { bars: visibleBars, liveMarket: nativeRenderLiveMarket };
+  }, [candleHitBars, nativeRenderLiveMarket, visibleBars]);
   const { nativeChartGesture } = useNativeChartGestureRuntime({
+    tradeLinesInFront,
+    onTradeLayerTap: setTradeLinesInFront,
+    candleHitBars,
+    liveTail: nativeLiveTail.tail,
     beginNativeViewportInteraction,
     bracketDragActive,
     bracketDragInteractionState,
@@ -2638,6 +2617,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onDrawingEditDragEnd: endNativeUserDrawingEditDrag,
     onDrawingEditDragMove: handleNativeUserDrawingEditDragMove,
     onDrawingSelectionTap: handleNativeUserDrawingSelectionTap,
+    drawingsClaimTapAt: nativeDrawingsClaimTapAt,
     onLeftToolRailToggleTap: toggleLeftToolRailCollapsed,
     onCanvasClick: handleNativeCanvasClick,
     onContextMenuTap: handleNativeContextMenuTap,
@@ -2650,6 +2630,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onSelectedDrawingActionPopoverGroupChange: setNativeSelectedActionPopoverGroupId,
     onPriceAxisResetTap: handleNativePriceAxisResetTap,
     onResetViewTap: handleNativeResetViewTap,
+    onResetViewReveal: showNativeResetViewButton,
     panActive,
     pinchActive,
     pricePrecision: nativePricePrecision,
@@ -2681,23 +2662,44 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const nativeUserDrawingDraftAnchorColor = nativeUserDrawingDraft?.style.lineColor;
   const nativeCanvasLoading = nativeRenderTransitionPending && nativeRenderBars.length > 0;
   const nativeAnalysisIdentity = analysisRenderBlocked ? null : chartApi.getAnalysisContextIdentity();
-  const nativeAnalysisFrame: AnalysisSelectionFrame | null =
-    frame && nativeAnalysisIdentity && frame.mainPane.height > 0
-      ? {
-          identity: nativeAnalysisIdentity,
-          scaleIdentity: JSON.stringify(options),
-          timeRange: { from: sharedViewport.startTime.value, to: sharedViewport.endTime.value },
-          priceRange: { from: sharedViewport.priceMin.value, to: sharedViewport.priceMax.value },
-          projectionLeft: frame.contentLeft,
-          projectionRight: frame.contentRight,
-          plot: {
-            left: frame.contentLeft,
-            top: frame.mainPane.top,
-            width: frame.priceAxisLeft - frame.contentLeft,
-            height: frame.mainPane.height,
-          },
-        }
-      : null;
+  const nativeAnalysisScaleIdentity = JSON.stringify(options);
+  const nativeAnalysisContentLeft = frame?.contentLeft;
+  const nativeAnalysisContentRight = frame?.contentRight;
+  const nativeAnalysisPriceAxisLeft = frame?.priceAxisLeft;
+  const nativeAnalysisPlotTop = frame?.mainPane.top;
+  const nativeAnalysisPlotHeight = frame?.mainPane.height ?? 0;
+  // No viewport ranges here: the overlay reads them when a selection starts (TEAL-447).
+  const nativeAnalysisFrame = useMemo<NativeAnalysisSelectionLayout | null>(
+    () =>
+      nativeAnalysisIdentity &&
+      nativeAnalysisContentLeft !== undefined &&
+      nativeAnalysisContentRight !== undefined &&
+      nativeAnalysisPriceAxisLeft !== undefined &&
+      nativeAnalysisPlotTop !== undefined &&
+      nativeAnalysisPlotHeight > 0
+        ? {
+            identity: nativeAnalysisIdentity,
+            scaleIdentity: nativeAnalysisScaleIdentity,
+            projectionLeft: nativeAnalysisContentLeft,
+            projectionRight: nativeAnalysisContentRight,
+            plot: {
+              left: nativeAnalysisContentLeft,
+              top: nativeAnalysisPlotTop,
+              width: nativeAnalysisPriceAxisLeft - nativeAnalysisContentLeft,
+              height: nativeAnalysisPlotHeight,
+            },
+          }
+        : null,
+    [
+      nativeAnalysisContentLeft,
+      nativeAnalysisContentRight,
+      nativeAnalysisIdentity,
+      nativeAnalysisPlotHeight,
+      nativeAnalysisPlotTop,
+      nativeAnalysisPriceAxisLeft,
+      nativeAnalysisScaleIdentity,
+    ],
+  );
   const nativeLegendLoading = nativeRenderTransitionPending || isLoadingMoreBars;
   // A held snapshot keeps its bars through a same-market reload, so the loader
   // only covers a chart with nothing to draw: first load, or another market's
@@ -2823,6 +2825,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               plotOpacity={nativeCanvasLoading ? LOADING_OPACITY : 1}
               orderDragState={orderDragState}
               plotPrimitiveClip={plotPrimitiveClip}
+              raisedSeriesClip={raisedSeriesClip}
               pricePrecision={nativePricePrecision}
               nowMs={nativeCountdownNowMs}
               resolvedPriceAxisTags={resolvedPriceAxisTags}
@@ -2834,6 +2837,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               textFont={textFont}
               tradeAxisFont={tradeAxisFont}
               tradeAxisTagHeight={TRADE_AXIS_TAG_HEIGHT}
+              tradeLinesInFront={tradeLinesInFront}
               tradeLabelHeight={TRADE_LABEL_HEIGHT}
               tradeLineScene={tradeLineSceneShared}
               userDrawingDraftAnchorColor={nativeUserDrawingDraftAnchorColor}

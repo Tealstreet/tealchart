@@ -56,7 +56,6 @@ function context(overrides: Partial<NativeCanvasTapContext> = {}): NativeCanvasT
     controlZones: [],
     crosshairVisible: false,
     crosshairY: CENTER_Y,
-    drawingTapEnabled: false,
     frame,
     hasContextMenu: false,
     orderDragZones: [],
@@ -73,6 +72,13 @@ function context(overrides: Partial<NativeCanvasTapContext> = {}): NativeCanvasT
 // of the frame that the crosshair yields to.
 const EMPTY_PLOT = { x: 60, y: 50 };
 const ON_CANCEL = { x: 140, y: CENTER_Y };
+// No label under the point: the drawings, candles and canvas are resolved on JS.
+const PLOT = { kind: 'plot', candle: false };
+const labelActs = (action: unknown) => ({
+  kind: 'label',
+  tap: { target: 'label', tradeLinesInFront: true, labelActs: true },
+  action,
+});
 
 describe('resolveNativeCanvasTap', () => {
   // The bug this replaced: five tap gestures raced, each filtering inside its
@@ -87,16 +93,13 @@ describe('resolveNativeCanvasTap', () => {
       }),
     );
 
-    expect(outcome).toEqual({
-      kind: 'tradeLineAction',
-      objectType: 'order',
-      objectId: 'order-1',
-      actionType: 'cancel',
-    });
+    expect(outcome).toEqual(
+      labelActs({ kind: 'tradeLineAction', objectType: 'order', objectId: 'order-1', actionType: 'cancel' }),
+    );
   });
 
-  it('gives empty plot space to the crosshair', () => {
-    expect(resolveNativeCanvasTap(EMPTY_PLOT, context()).kind).toBe('crosshair');
+  it('leaves empty plot space to the rest of the layers', () => {
+    expect(resolveNativeCanvasTap(EMPTY_PLOT, context())).toEqual(PLOT);
   });
 
   // The rows are the label boxes now, so the dashes between them are plot space
@@ -113,7 +116,7 @@ describe('resolveNativeCanvasTap', () => {
       }),
     );
 
-    expect(outcome.kind).toBe('crosshair');
+    expect(outcome).toEqual(PLOT);
   });
 
   it('still gives a tap on the label box itself to the order', () => {
@@ -124,12 +127,19 @@ describe('resolveNativeCanvasTap', () => {
       }),
     );
 
-    expect(outcome).toEqual({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' });
+    expect(outcome).toEqual(labelActs({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' }));
   });
 
-  it('does not let off-center bottom taps reveal the reset view button', () => {
-    expect(resolveNativeCanvasTap({ x: 60, y: 100 }, context()).kind).toBe('crosshair');
-    expect(resolveNativeCanvasTap({ x: 110, y: 100 }, context()).kind).toBe('none');
+  // The reset reveal strip is the canvas layer's own affordance (nativeCanvasTapCallbacks), so a
+  // label inside it still takes its tap.
+  it('leaves the reset reveal strip to the canvas layer, below the labels', () => {
+    expect(resolveNativeCanvasTap({ x: 110, y: 100 }, context())).toEqual(PLOT);
+    expect(
+      resolveNativeCanvasTap(
+        { x: 110, y: 100 },
+        context({ tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(100), x1: 90, x2: 130 }] }),
+      ),
+    ).toEqual(labelActs({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' }));
   });
 
   it('gives chrome nothing at all', () => {
@@ -177,7 +187,7 @@ describe('resolveNativeCanvasTap', () => {
         tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(rowY), x1: 40, x2: 170 }],
       }),
     );
-    expect(outcome).toEqual({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' });
+    expect(outcome).toEqual(labelActs({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' }));
   });
 
   it('selects a trade line from the visible connector outside the label body', () => {
@@ -189,7 +199,7 @@ describe('resolveNativeCanvasTap', () => {
         tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(rowY), x1: 20, x2: 170 }],
       }),
     );
-    expect(outcome).toEqual({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' });
+    expect(outcome).toEqual(labelActs({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' }));
   });
 
   it('selects a trade line from the line span when row label bounds are absent', () => {
@@ -200,32 +210,19 @@ describe('resolveNativeCanvasTap', () => {
         tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(rowY) }],
       }),
     );
-    expect(outcome).toEqual({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' });
+    expect(outcome).toEqual(labelActs({ kind: 'tradeLineSelect', objectType: 'order', objectId: 'order-1' }));
   });
 
-  it('offers the tap to drawings before the crosshair, and never both', () => {
-    const outcome = resolveNativeCanvasTap(EMPTY_PLOT, context({ drawingTapEnabled: true }));
-    expect(outcome.kind).toBe('drawingThenCrosshair');
-  });
-
-  // Placing a drawing suspends the crosshair, its context menu and trade-line
-  // actions - previously expressed as three separate nulled-out frames.
-  it('suspends chart interaction while a drawing is being placed', () => {
+  // An armed drawing tool outranks the trade labels (PLOT_INPUT_LAYERS.md): every plot tap goes
+  // to JS whole, where the tool takes it.
+  it('hands every plot tap past the trade labels while a drawing is being placed', () => {
     const ctx = context({
       chartInteractionEnabled: false,
       tradeLineActionZones: [cancelZone()],
       tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(CENTER_Y), x1: 40, x2: 170 }],
     });
-    expect(resolveNativeCanvasTap(ON_CANCEL, ctx).kind).toBe('none');
-    expect(resolveNativeCanvasTap(EMPTY_PLOT, ctx).kind).toBe('none');
-  });
-
-  it('still routes drawing taps while chart interaction is suspended', () => {
-    const outcome = resolveNativeCanvasTap(
-      EMPTY_PLOT,
-      context({ chartInteractionEnabled: false, drawingTapEnabled: true }),
-    );
-    expect(outcome.kind).toBe('drawingThenCrosshair');
+    expect(resolveNativeCanvasTap(ON_CANCEL, ctx)).toEqual(PLOT);
+    expect(resolveNativeCanvasTap(EMPTY_PLOT, ctx)).toEqual(PLOT);
   });
 
   it('returns exactly one outcome for any point', () => {
@@ -238,5 +235,38 @@ describe('resolveNativeCanvasTap', () => {
       const outcome = resolveNativeCanvasTap(point, ctx);
       expect(typeof outcome.kind).toBe('string');
     }
+  });
+});
+
+describe('trade layer taps', () => {
+  it('consumes the first tap on a background cancel button and admits the next tap', () => {
+    const ctx = context({ tradeLinesInFront: false, tradeLineActionZones: [cancelZone()],
+      tradeLineRows: [{ objectType: 'order', objectId: 'order-1', price: priceAt(CENTER_Y), x1: 130, x2: 156 }] });
+    expect(resolveNativeCanvasTap(ON_CANCEL, ctx)).toEqual({
+      kind: 'label',
+      tap: { target: 'label', tradeLinesInFront: true, labelActs: false },
+      action: { kind: 'none' },
+    });
+    expect(resolveNativeCanvasTap(ON_CANCEL, { ...ctx, tradeLinesInFront: true })).toEqual(
+      labelActs({ kind: 'tradeLineAction', objectType: 'order', objectId: 'order-1', actionType: 'cancel' }),
+    );
+  });
+
+  it.each(['order', 'position'] as const)('passes a tap on a bare %s line through to the layers below (TEAL-667)', (objectType) => {
+    const ctx = context({ tradeLinesInFront: false, tradeLineRows: [
+      { objectType, objectId: 'line-1', price: priceAt(CENTER_Y), x1: 130, x2: 156,
+        leftLineStartX: 20, leftLineEndX: 128, rightLineStartX: 158, rightLineEndX: 170 },
+    ] });
+    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y }, ctx)).toEqual(PLOT);
+    expect(resolveNativeCanvasTap({ x: 60, y: CENTER_Y }, { ...ctx, tradeLinesInFront: true })).toEqual(PLOT);
+  });
+
+  it('gives the lift of a TP/SL drag past its commit distance to nobody', () => {
+    expect(resolveNativeCanvasTap(EMPTY_PLOT, context({ bracketDragActive: true }))).toEqual({ kind: 'none' });
+  });
+
+  it('does not raise trades from a chrome or settling-label tap', () => {
+    expect(resolveNativeCanvasTap(ON_CANCEL, context({ tradeLinesInFront: false,
+      tradeLineActionZones: [cancelZone()], tradeLabelLayoutSettling: true })).kind).toBe('none');
   });
 });

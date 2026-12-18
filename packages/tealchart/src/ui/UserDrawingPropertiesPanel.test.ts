@@ -52,14 +52,11 @@ describe('UserDrawingPropertiesPanel', () => {
     expect(element).not.toBeNull();
     expect(element?.style.position).toBe('fixed');
     expect(element?.style.right).toBe('16px');
-    expect(element?.style.maxWidth).toBe('calc(100vw - 32px)');
-    // jsdom's CSS serializer rewrites calc() operands, so assert the intent
-    // rather than one engine's spelling of it.
-    expect([
-      'min(620px, calc(100vh - 72px))',
-      'min(620px, -72px + 100vh)',
-      'min(620px * , * calc(100vh - 72px))',
-    ]).toContain(element?.style.maxHeight);
+    const expected = document.createElement('div').style;
+    expected.maxWidth = 'calc(100vw - 32px)';
+    expected.maxHeight = 'min(620px, calc(100vh - 72px))';
+    expect(element?.style.maxWidth).toBe(expected.maxWidth);
+    expect(element?.style.maxHeight).toBe(expected.maxHeight);
     expect(element?.style.overflow).toBe('hidden');
 
     const lineControls = element?.querySelector<HTMLElement>('[data-tealchart-user-drawing-properties-controls="line"]');

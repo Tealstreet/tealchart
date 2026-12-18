@@ -753,7 +753,7 @@ describe('native trade line layout', () => {
   });
 
   // The dashes between them are not a control - see `createNativeTradeLineRows`.
-  it('exports one row per label box, leaving the line between them untouchable', () => {
+  it('exports label boxes separately from the painted line ranges used only for layer selection', () => {
     const geometries = buildNativeTradeLineGeometries(
       [createOrderLine({ id: 'order-a', price: 100 })],
       [createPositionLine({ id: 'position-b', price: 101 })],
@@ -768,9 +768,13 @@ describe('native trade line layout', () => {
     );
 
     expect(createNativeTradeLineRows(geometries)).toEqual([
-      { objectId: 'order-a', objectType: 'order', price: 100, x1: 156, x2: 332 },
+      { objectId: 'order-a', objectType: 'order', price: 100, x1: 156, x2: 332,
+        leftLineStartX: geometries[0].leftLineStartX, leftLineEndX: geometries[0].leftLineEndX,
+        rightLineStartX: geometries[0].rightLineStartX, rightLineEndX: geometries[0].rightLineEndX },
       { objectId: 'order-a', objectType: 'order', price: 100, x1: 336, x2: 386, axisTag: true },
-      { objectId: 'position-b', objectType: 'position', price: 101, x1: 82, x2: 332 },
+      { objectId: 'position-b', objectType: 'position', price: 101, x1: 82, x2: 332,
+        leftLineStartX: geometries[1].leftLineStartX, leftLineEndX: geometries[1].leftLineEndX,
+        rightLineStartX: geometries[1].rightLineStartX, rightLineEndX: geometries[1].rightLineEndX },
       { objectId: 'position-b', objectType: 'position', price: 101, x1: 336, x2: 386, axisTag: true },
     ]);
   });

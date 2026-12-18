@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import * as constants from '../../constants';
 import { transformNativeWorklet } from '../../test/transformNativeWorklet';
+import * as tradeLineEdgeMarker from '../../utils/tradeLineEdgeMarker';
 import * as hitTest from '../interaction/nativeTradeLineHitTest';
 import * as nativePriceAxisLane from '../utils/nativePriceAxisLane';
 import * as priceAxisTagLayout from '../utils/priceAxisTagLayout';
@@ -67,6 +68,7 @@ function load(Skia: unknown): Record<string, unknown> {
   const modules: Record<string, unknown> = {
     '@shopify/react-native-skia': { Skia },
     '../../constants': constants,
+    '../../utils/tradeLineEdgeMarker': tradeLineEdgeMarker,
     '../interaction/nativeTradeLineHitTest': hitTest,
     '../utils/priceAxisTagLayout': priceAxisTagLayout,
     '../utils/nativePriceAxisLane': nativePriceAxisLane,
@@ -200,7 +202,7 @@ describe('the native trade-line painter as serialized worklets', () => {
       config,
       dragObjectId: 'o',
       dragPrice: 63600,
-      resolvedPriceAxisTags: [],
+      axisTagsById: new Map(),
       sharedViewport,
     });
     const dragged = findDragged(scene, 'o');
@@ -220,6 +222,99 @@ describe('the native trade-line painter as serialized worklets', () => {
     expect(calls.filter((call) => call === 'drawPath')).toHaveLength(5);
     expect(calls.filter((call) => call === 'drawLine')).toHaveLength(2);
     expect(calls.filter((call) => call === 'drawRRect')).toHaveLength(2);
+  });
+
+  it('pins an off-range stop to the plot edge on the UI thread (TEAL-632)', () => {
+    const calls: string[] = [];
+    const module = load(createSkia(calls));
+    const frame = createNativeChartFrameFromPanes({
+      dimensions: { width: 390, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
+      panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 63000, yMax: 64000 }],
+    });
+    const config = {
+      frame,
+      pricePrecision: 0.1,
+      priceCharacterWidth: 7,
+      tradeAxisTagHeight: 18,
+      tradeAxisTagTextBaselineOffset: 13,
+      tradeLabelHeight: 18,
+    };
+    const sharedViewport = {
+      startTime: shared(0),
+      endTime: shared(100),
+      priceMin: shared(63000),
+      priceMax: shared(64000),
+    };
+    const scene = buildNativeTradeLineScene({
+      geometries: [
+        {
+          objectType: 'order',
+          objectId: 'sl',
+          price: 93414,
+          fitting: { mode: 'full', hiddenActionTypes: [], hiddenSegmentIndexes: [], truncatedSegmentIndexes: [] },
+          priceLabelText: '93,414.0',
+          priceLabelTextX: 320,
+          labelX: 80,
+          labelWidth: 0,
+          leftLineStartX: 62,
+          leftLineEndX: 78,
+          rightLineStartX: 82,
+          rightLineEndX: 318,
+          priceLabelX: 322,
+          priceLabelWidth: 64,
+          segments: [],
+          buttons: [],
+          bracketConnector: null,
+          dragZone: null,
+          actionZones: [],
+          edgeMarker: { text: 'Auto SL 93,414.0', width: 120 },
+        },
+      ],
+      getOrderObjectId: (line) => line.id,
+      getPositionObjectId: (line) => line.id,
+      orderLines: [{ id: 'sl', price: 93414, lineColor: '#12c48b', lineStyle: 2, lineWidth: 1 } as never],
+      positionLines: [],
+      priceCharacterWidth: 7,
+      tradeLabelHeight: 18,
+    });
+    const fonts = { axisFont: {}, smallFont: {}, textFont: {} };
+    const assets = onUI(module.recordNativeTradeLineAssets as Worklet)(scene, fonts, config, false);
+    const placement = onUI(module.resolveLiveNativeTradeLinePlacement as Worklet)(scene.lines[0], {
+      config,
+      dragObjectId: '',
+      dragPrice: 0,
+      axisTagsById: new Map(),
+      sharedViewport,
+    });
+    const translations: number[] = [];
+    const drawn: string[] = [];
+    onUI(module.paintNativeTradeLines as Worklet)(
+      {
+        drawLine() {
+          drawn.push('line');
+        },
+        save() {},
+        restore() {},
+        translate(_x: number, y: number) {
+          translations.push(y);
+        },
+        drawPicture() {
+          drawn.push('picture');
+        },
+      },
+      assets,
+      [placement],
+      null,
+      fonts,
+      config,
+    );
+
+    expect(placement).toMatchObject({ visible: false, edge: 'above' });
+    // The line, its label and its tag stay off the plot; only the marker is drawn, at the top edge.
+    expect(drawn).toEqual(['picture']);
+    expect(translations).toEqual([frame.mainPane.top + 4]);
+    // Recorded with the scene: the axis tag's price, and the marker's text once per arrow direction.
+    expect(calls.filter((call) => call === 'drawText')).toHaveLength(3);
   });
 
   it('paints liquidation-only overflow on the UI thread without a trade line', () => {

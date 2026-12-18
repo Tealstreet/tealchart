@@ -72,6 +72,17 @@ export interface NativeBracketDragInteractionState extends NativeBracketDragShar
   // order drags: without both, a bracket drag never begins.
   touchSequence?: SharedValue<number>;
   touchStartedAt?: SharedValue<number>;
+  /**
+   * The TP/SL line band a touch went down on (`objectType|objectId|actionType`), claimed by
+   * identity when the pan activates (TEAL-667). Optional for retained Fast Refresh state,
+   * where a band drag never begins.
+   */
+  touchLineDragKey?: SharedValue<string>;
+  /**
+   * The `touchSequence` the active or previewing drag began under, so a later touch on the same
+   * band can tell an old preview from its own drag. Optional for retained Fast Refresh state.
+   */
+  activeTouchSequence?: SharedValue<number>;
   active: SharedValue<boolean>;
   startPrice: SharedValue<number>;
   pricePerPixel: SharedValue<number>;
@@ -88,6 +99,25 @@ export function hasNativeBracketTouchState(
 }
 
 export const NATIVE_BRACKET_DRAG_THRESHOLD = 5;
+
+export const NATIVE_ORDER_DRAG_BUSY = 1;
+export const NATIVE_BRACKET_DRAG_BUSY = 2;
+
+/**
+ * Which drags hold any state: a live gesture or a preview waiting for its hand-off.
+ * The UI thread mirrors this to JS, so the snapshot sync can skip an idle drag without
+ * a synchronous UI-runtime read on every line update (TEAL-447).
+ */
+export function resolveNativeDragBusyMask(
+  order: NativeOrderDragInteractionState,
+  bracket: NativeBracketDragInteractionState,
+): number {
+  'worklet';
+  return (
+    (order.active.value || order.activeObjectId.value ? NATIVE_ORDER_DRAG_BUSY : 0) |
+    (bracket.active.value || bracket.activeObjectId.value ? NATIVE_BRACKET_DRAG_BUSY : 0)
+  );
+}
 
 /** A touch armed on a drag zone that has not activated yet will not claim it when it does. */
 export function disarmNativeOrderDragTouch(state: NativeOrderDragInteractionState): void {
@@ -208,9 +238,10 @@ export function beginNativeBracketDragState(
   pricePerPixel: number,
   dragStartX = 0,
   dragStartY = 0,
-  scaleStep = PARTIAL_BRACKET_MARKER_INTERVAL,
+  partialScaleStep?: number,
 ): boolean {
   'worklet';
+  const scaleStep = partialScaleStep ?? PARTIAL_BRACKET_MARKER_INTERVAL;
   if (zone.actionType !== 'tp' && zone.actionType !== 'sl') return false;
   state.active.value = true;
   state.activeObjectId.value = zone.objectId;
@@ -250,12 +281,9 @@ export function updateNativeBracketDragState(
   return true;
 }
 
-export function hasNativeBracketDragMoved(
-  translationX: number,
-  translationY: number,
-  threshold = NATIVE_BRACKET_DRAG_THRESHOLD,
-): boolean {
+export function hasNativeBracketDragMoved(translationX: number, translationY: number, dragThreshold?: number): boolean {
   'worklet';
+  const threshold = dragThreshold ?? NATIVE_BRACKET_DRAG_THRESHOLD;
   return Math.abs(translationX) > threshold || Math.abs(translationY) > threshold;
 }
 

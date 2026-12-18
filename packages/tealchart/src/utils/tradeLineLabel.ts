@@ -152,6 +152,22 @@ export function resolvePositionTradeLineLabel(
               },
             ]
           : []),
+        // TEAL-632: the stop is named on the line even when its own order line is off the chart.
+        ...(position.stopLossText
+          ? [
+              {
+                text: position.stopLossText,
+                backgroundColor: tintOver(
+                  position.bodyBackgroundColor,
+                  stopLossColor,
+                  TRADE_LINE_WARM_SEGMENT_TINT_ALPHA,
+                ),
+                textColor: stopLossTextColor,
+                borderColor: stopLossColor,
+                font: position.bodyFont,
+              },
+            ]
+          : []),
       ],
       position.lineColor,
     ),

@@ -10,7 +10,7 @@ export function readNativeAnalysisContext({
   requestedInterval,
   pendingProps,
   renderBlocked,
-  visibleRange,
+  readVisibleRange,
 }: {
   core: Pick<ChartWidgetCore, 'getAnalysisContext'> | null;
   disposed: boolean;
@@ -20,11 +20,12 @@ export function readNativeAnalysisContext({
   requestedInterval: string;
   pendingProps: boolean;
   renderBlocked: boolean;
-  visibleRange: AnalysisTimeRange;
+  /** Read only when the caller needs it: each read is a synchronous UI-runtime call (TEAL-447). */
+  readVisibleRange?: () => AnalysisTimeRange;
 }): AnalysisContextReadResult {
   if (disposed) return { status: 'unavailable', reason: 'disposed' };
   if (pendingProps || currentSymbol !== requestedSymbol || currentInterval !== requestedInterval)
     return { status: 'unavailable', reason: 'stale-market' };
   if (renderBlocked) return { status: 'unavailable', reason: 'loading' };
-  return core?.getAnalysisContext(visibleRange) ?? { status: 'unavailable', reason: 'no-data' };
+  return core?.getAnalysisContext(readVisibleRange?.()) ?? { status: 'unavailable', reason: 'no-data' };
 }

@@ -1,7 +1,16 @@
 import type { ReactElement, ReactNode } from 'react';
 
-import { Glyphs, Path as SkiaPath, Line as SkiaLine } from '@shopify/react-native-skia';
+import { Glyphs, Line as SkiaLine, Path as SkiaPath } from '@shopify/react-native-skia';
 import { describe, expect, it, vi } from 'vitest';
+
+import { createNativeLeftAlignedAxisTextX, getNativeAxisTextCharacterCapacity } from '../utils/axisTickLayout';
+import { createNativePriceAxisLane, createNativePriceAxisLaneWidth } from '../utils/nativePriceAxisLane';
+import { createNativeAxisGlyphMetrics } from './nativeAxisLabelGlyphs';
+import { createNativeChartFrameFromPanes } from './nativeChartFrame';
+import { NativeIndicatorPaneAxisLayerImpl } from './NativeIndicatorPaneAxisLayer';
+import { NativePriceGridLayer, resolveNativePriceGridSlotModel } from './NativePriceGridLayer';
+import { measureNativeSkiaTextWidth, NativeAnimatedSkiaText } from './nativeSkiaText';
+import { resolveNativeTimeGridSlotModel } from './NativeTimeGridLayer';
 
 // The layers are invoked as plain functions here, outside any renderer, so
 // React's own useMemo has no dispatcher to bind to. Evaluating it eagerly is
@@ -10,12 +19,6 @@ vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>();
   return { ...actual, useMemo: <T,>(factory: () => T) => factory() };
 });
-
-import { createNativeLeftAlignedAxisTextX, getNativeAxisTextCharacterCapacity } from '../utils/axisTickLayout';
-import { createNativePriceAxisLane } from '../utils/nativePriceAxisLane';
-import { NativeIndicatorPaneAxisLayerImpl } from './NativeIndicatorPaneAxisLayer';
-import { createNativeChartFrameFromPanes } from './nativeChartFrame';
-import { NativePriceGridLayer, resolveNativePriceGridSlotModel } from './NativePriceGridLayer';
 
 /** First matching node's props, rendering intermediate components as it goes. */
 function firstPropsByType(node: ReactNode, type: unknown): Record<string, unknown> | null {
@@ -37,6 +40,26 @@ function firstPropsByType(node: ReactNode, type: unknown): Record<string, unknow
   return firstPropsByType(element.props.children as ReactNode, type);
 }
 
+/** Every matching node's props, rendering intermediate components as it goes. */
+function allPropsByType(node: ReactNode, type: unknown, found: Record<string, unknown>[] = []) {
+  if (node === null || node === undefined || typeof node === 'boolean') return found;
+  if (Array.isArray(node)) {
+    for (const child of node) allPropsByType(child, type, found);
+    return found;
+  }
+  if (typeof node !== 'object' || !('props' in node)) return found;
+
+  const element = node as ReactElement<Record<string, unknown>>;
+  if (element.type === type) {
+    found.push(element.props);
+  } else if (typeof element.type === 'function') {
+    allPropsByType((element.type as (props: unknown) => ReactNode)(element.props), type, found);
+  } else {
+    allPropsByType(element.props.children as ReactNode, type, found);
+  }
+  return found;
+}
+
 /** Counts nodes of a type, rendering intermediate components as it goes. */
 function countByType(node: ReactNode, type: unknown, seen = { total: 0 }): number {
   if (node === null || node === undefined || typeof node === 'boolean') return seen.total;
@@ -56,7 +79,6 @@ function countByType(node: ReactNode, type: unknown, seen = { total: 0 }): numbe
   countByType(element.props.children, type, seen);
   return seen.total;
 }
-import { resolveNativeTimeGridSlotModel } from './NativeTimeGridLayer';
 
 const frame = createNativeChartFrameFromPanes({
   dimensions: {
@@ -68,22 +90,30 @@ const frame = createNativeChartFrameFromPanes({
 });
 
 const characterWidth = 7;
+// Digits advance 7, everything else 3: proportional, as the real axis font is.
+const axisFont = {
+  measureText: (text: string) => ({
+    width: Array.from(text, (c) => (c >= '0' && c <= '9' ? 7 : 3)).reduce((a, b) => a + b, 0),
+  }),
+  getSize: () => 10,
+  getGlyphIDs: (text: string) => Array.from(text, (character) => character.codePointAt(0) ?? 0),
+  getGlyphWidths: (ids: number[]) => ids.map((id) => (id >= 48 && id <= 57 ? 7 : 3)),
+} as never;
+const glyphMetrics = createNativeAxisGlyphMetrics(axisFont, '0123456789,.-:+ ');
 const priceAxisLane = createNativePriceAxisLane(frame);
 const priceLabelLeft = priceAxisLane.left;
 const priceLabelMaxWidth = priceAxisLane.width;
-const priceMaxCharacters = getNativeAxisTextCharacterCapacity(priceLabelMaxWidth, characterWidth);
 const timeMaxCharacters = Math.min(8, getNativeAxisTextCharacterCapacity(frame.contentWidth, characterWidth));
 
 describe('native axis grid layers', () => {
   it('resolves price-axis labels and grid rows from one viewport snapshot', () => {
     const rows = Array.from({ length: 4 }, (_, index) =>
       resolveNativePriceGridSlotModel({
-        characterWidth,
         frame,
+        glyphMetrics,
         index,
         labelMaxWidth: priceLabelMaxWidth,
         labelLeft: priceLabelLeft,
-        maxCharacters: priceMaxCharacters,
         priceMax: 64000,
         priceMin: 63000,
         pricePrecision: 0,
@@ -100,12 +130,11 @@ describe('native axis grid layers', () => {
 
   it('keeps price-axis labels at symbol precision for small-priced markets', () => {
     const row = resolveNativePriceGridSlotModel({
-      characterWidth,
       frame,
+      glyphMetrics,
       index: 0,
       labelMaxWidth: priceLabelMaxWidth,
       labelLeft: priceLabelLeft,
-      maxCharacters: 16,
       priceMax: 0.08,
       priceMin: 0.06,
       pricePrecision: 0.000001,
@@ -206,6 +235,73 @@ describe('native axis grid layers', () => {
     expect(narrowXs[1] - narrowXs[0]).toBeGreaterThan(wideXs[1] - wideXs[0]);
   });
 
+  // The lane is sized from each grid label's measured width, so the label must be
+  // fitted by that width too. Fitting it by characters at the widest digit charged
+  // the comma and the point a digit cell each, and cut "46,200.0" to "46,2...".
+  it('draws a one-decimal price whole in the lane the model sizes for it', () => {
+    const advance = (character: string) => (character >= '0' && character <= '9' ? 9 : 3);
+    const proportionalFont = {
+      measureText: (text: string) => ({ width: Array.from(text, advance).reduce((sum, width) => sum + width, 0) }),
+      getSize: () => 11,
+      getGlyphIDs: (text: string) => Array.from(text, (character) => character.codePointAt(0) ?? 0),
+      getGlyphWidths: (ids: number[]) => ids.map((id) => advance(String.fromCodePoint(id))),
+    } as never;
+    const priceMin = 45_400;
+    const priceMax = 46_300;
+    const pricePrecision = 0.1;
+    const laneWidth = createNativePriceAxisLaneWidth({
+      pricePrecision,
+      measurementTexts: ['46,200.0'],
+      textWidth: (text) => measureNativeSkiaTextWidth(proportionalFont, text),
+    });
+    const sized = createNativeChartFrameFromPanes({
+      dimensions: { ...frame.dimensions, margins: { ...frame.dimensions.margins, right: laneWidth } },
+      panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: priceMin, yMax: priceMax }],
+    });
+    const sharedViewport = {
+      priceMin: { value: priceMin },
+      priceMax: { value: priceMax },
+    } as never;
+    const staticProjection = {
+      viewport: { priceMin, priceMax },
+      priceToY: (price: number) =>
+        sized.mainPane.top + ((priceMax - price) / (priceMax - priceMin)) * sized.mainPane.height,
+    } as never;
+    const grid = (options: { showGridLines: boolean; staticProjection?: never }) =>
+      NativePriceGridLayer({
+        axisFont: proportionalFont,
+        frame: sized,
+        gridColor: '#222831',
+        pricePrecision,
+        sharedViewport,
+        textColor: '#adb1b8',
+        ...options,
+      });
+    const textLabels = (node: ReactNode) =>
+      allPropsByType(node, NativeAnimatedSkiaText).map(({ text }) =>
+        typeof text === 'string' ? text : (text as { value: string }).value,
+      );
+    const glyphLabels = (node: ReactNode) => {
+      const glyphs = firstPropsByType(node, Glyphs)?.glyphs as {
+        value: Array<{ id: number; pos: { y: number } }>;
+      };
+      const rows = new Map<number, string>();
+      for (const glyph of glyphs.value) {
+        rows.set(glyph.pos.y, (rows.get(glyph.pos.y) ?? '') + String.fromCodePoint(glyph.id));
+      }
+      return [...rows.values()];
+    };
+
+    for (const labels of [
+      textLabels(grid({ showGridLines: true, staticProjection })),
+      textLabels(grid({ showGridLines: true })),
+      glyphLabels(grid({ showGridLines: false })),
+    ]) {
+      expect(labels).toContain('46,200.0');
+      expect(labels.filter((label) => label.includes('...'))).toEqual([]);
+    }
+  });
+
   // The point of merging the lines: mount and unmount happen on the React commit
   // and cannot be made late, so an element count that tracks pane height changes
   // the tree a frame before the canvas geometry follows it. One path per layer
@@ -269,12 +365,11 @@ describe('native axis grid layers', () => {
   it('draws merged grid lines at the same y as the per-slot resolver', () => {
     const rows = Array.from({ length: 4 }, (_, index) =>
       resolveNativePriceGridSlotModel({
-        characterWidth,
         frame,
+        glyphMetrics,
         index,
         labelMaxWidth: priceLabelMaxWidth,
         labelLeft: priceLabelLeft,
-        maxCharacters: priceMaxCharacters,
         priceMax: 64_000,
         priceMin: 63_000,
         pricePrecision: 0.1,
@@ -282,12 +377,11 @@ describe('native axis grid layers', () => {
     );
     const zeroed = Array.from({ length: 4 }, (_, index) =>
       resolveNativePriceGridSlotModel({
-        characterWidth: 0,
         frame,
+        glyphMetrics: {},
         index,
         labelMaxWidth: 0,
         labelLeft: 0,
-        maxCharacters: 0,
         priceMax: 64_000,
         priceMin: 63_000,
         pricePrecision: 0.1,

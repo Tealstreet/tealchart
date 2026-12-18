@@ -94,6 +94,12 @@ describe('NativeChartCanvasLayers', () => {
         width: frame.contentWidth,
         height: frame.mainPane.height,
       }),
+      raisedSeriesClip: shared({
+        x: frame.contentLeft,
+        y: frame.mainPane.top,
+        width: frame.priceAxisLeft - frame.contentLeft,
+        height: frame.mainPane.height,
+      }),
       pricePrecision: 0.1,
       nowMs: shared(0),
       resolvedPriceAxisTags: shared([]),
@@ -134,7 +140,7 @@ describe('NativeChartCanvasLayers', () => {
     const plotGroup = children[1] as ReactElement;
 
     expect(children.map((child) => child.type)).toEqual([NativeChartChromeLayer, Group]);
-    expect((plotGroup.props.children as ReactElement[]).map((child) => child.type)).toEqual([
+    expect((plotGroup.props.children as ReactElement[]).filter(Boolean).map((child) => child.type)).toEqual([
       NativeChartPrimitiveLayer,
       NativeIndicatorPaneAxisLayer,
       NativeCandleVolumeLayer,
@@ -148,7 +154,7 @@ describe('NativeChartCanvasLayers', () => {
       NativeCrosshairLayer,
     ]);
 
-    const plotChildren = plotGroup.props.children as ReactElement[];
+    const plotChildren = (plotGroup.props.children as ReactElement[]).filter(Boolean);
     // Both axis layers are split the same way as the main pane's: grid lines
     // under the plots, value labels over them.
     expect(plotChildren[0]?.props).toMatchObject({ showAxisLabels: false, showGridLines: true });
@@ -170,6 +176,46 @@ describe('NativeChartCanvasLayers', () => {
       totalBarCount: 0,
     });
     expect(plotChildren[10]?.props).toMatchObject({ hasContextMenu: false });
+  });
+
+  it('raises one candle paint above trades while keeping volume below them at phone width', () => {
+    const layer = NativeChartCanvasLayersImpl({ ...createLayerProps(true), tradeLinesInFront: false }) as ReactElement;
+    const group = layer.props.children[1] as ReactElement;
+    const children = (group.props.children as ReactElement[]).filter(Boolean);
+    const background = children.find((child) => child.type === NativeCandleVolumeLayer)!;
+    const tradeIndex = children.findIndex((child) => child.type === NativeChartTradeLinesLayer);
+    const foreground = children[tradeIndex + 1];
+    expect(background.props).toMatchObject({ showCandles: false, volumeHeight: 80 });
+    expect(foreground.type).toBe(Group);
+    // Raised candles paint only where a tap on them hits: the plot, before the price axis.
+    expect(foreground.props.clip.value).toEqual({
+      x: frame.contentLeft,
+      y: frame.mainPane.top,
+      width: frame.priceAxisLeft - frame.contentLeft,
+      height: frame.mainPane.height,
+    });
+    expect(foreground.props.children.type).toBe(NativeCandleVolumeLayer);
+    expect(foreground.props.children.props).toMatchObject({ volumeHeight: 0, frame });
+    expect(foreground.props.children.props.frame).toBe(frame);
+  });
+
+  // One commit, two channels: held candles draw from the commit, so their clip is a plain rect from the
+  // same frame, never the derived clip that lags it by a propagation (CodeRabbit on #1646).
+  it('clips held raised candles with a plain rect from the committed frame', () => {
+    const layer = NativeChartCanvasLayersImpl({
+      ...createLayerProps(true),
+      tradeLinesInFront: false,
+      staticProjection: { frame } as never,
+    }) as ReactElement;
+    const group = layer.props.children[1] as ReactElement;
+    const children = (group.props.children as ReactElement[]).filter(Boolean);
+    const tradeIndex = children.findIndex((child) => child.type === NativeChartTradeLinesLayer);
+    expect(children[tradeIndex + 1].props.clip).toEqual({
+      x: frame.contentLeft,
+      y: frame.mainPane.top,
+      width: frame.priceAxisLeft - frame.contentLeft,
+      height: frame.mainPane.height,
+    });
   });
 
   it('applies loading opacity inside the Skia plot layer', () => {

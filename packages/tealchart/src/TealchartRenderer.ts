@@ -14,6 +14,7 @@ import type { PriceLineLayoutProjection } from './rendering/priceLineLayout';
 import type { DrawingCoordinateResolvers } from './rendering/TealScriptDrawingCoordinates';
 import type { TealScriptDrawingPartition } from './rendering/TealScriptDrawingPartition';
 import type { LabelBounds } from './utils/labelCollision';
+import type { TradeLineEdgeMarkerSource } from './utils/tradeLineEdgeMarker';
 
 import {
   DEFAULT_SELL_CANDLE_COLOR,
@@ -74,6 +75,7 @@ import {
   UnifiedPaneLayout,
   Viewport,
 } from './types';
+import { isPointOnCandle } from './interaction/plotInputLayers';
 import { countdownTargetMs } from './utils/countdownTarget';
 import { resolveLabelCollisionsWithinBounds } from './utils/labelCollision';
 import {
@@ -85,6 +87,13 @@ import {
   WEB_PRICE_AXIS_TAG_SIZING,
 } from './utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle, withPriceAxisTagBackgroundAlpha } from './utils/priceAxisTagStyle';
+import {
+  layoutTradeLineEdgeMarkers,
+  TRADE_LINE_EDGE_MARKER_HEIGHT,
+  TRADE_LINE_EDGE_MARKER_RADIUS,
+  tradeLineEdgeMarkerArrow,
+  tradeLineEdgeMarkerTextX,
+} from './utils/tradeLineEdgeMarker';
 
 /**
  * TealchartRenderer - Pure canvas rendering for OHLCV data
@@ -126,6 +135,9 @@ export type TealchartRenderPass =
   | 'time-axis';
 
 export interface TealchartRenderPassOptions {
+  suppressMainSeries?: boolean;
+  /** Order lines that asked for an edge marker (TEAL-632); drawn in the main price-line label pass. */
+  tradeLineEdgeMarkers?: readonly TradeLineEdgeMarkerSource[];
   paneIds?: readonly string[];
   timeAxisOverscanPx?: number;
   timeContentOverscanPx?: number;
@@ -528,6 +540,7 @@ export class TealchartRenderer {
     precomputedPriceLineBounds?: PriceLineLabelBounds[],
     executionLines?: ExecutionLineRenderData[],
     drawings?: DrawingOutput[],
+    passOptions?: TealchartRenderPassOptions,
   ): void {
     this.renderWithLayoutPasses({
       bars,
@@ -542,7 +555,62 @@ export class TealchartRenderer {
       executionLines,
       drawings,
       passes: TEALCHART_RENDER_PASSES,
+      passOptions,
     });
+  }
+
+  renderSeriesOnContext(
+    context: CanvasContext,
+    bars: Bar[],
+    viewport: Viewport,
+    layout: UnifiedPaneLayout,
+    plots?: PlotOutput[],
+  ): void {
+    if (this.jailbreakManager?.hasSettingEnabled('hideCandles')) return;
+    const pane = this.computePanesLayout(layout, this.options.height).find((candidate) => candidate.type === 'main');
+    if (!pane || pane.height <= 0 || bars.length === 0) return;
+    pane.yMin = viewport.priceMin;
+    pane.yMax = viewport.priceMax;
+    const previousContext = this.ctx;
+    context.save();
+    try {
+      context.beginPath();
+      context.rect(
+        this.margins.left,
+        pane.top,
+        this.options.width - this.margins.left - this.margins.right,
+        pane.height,
+      );
+      context.clip();
+      this.ctx = context;
+      this.drawCandlesInPane(bars, viewport, pane, plots);
+    } finally {
+      this.ctx = previousContext;
+      context.restore();
+    }
+  }
+
+  /** Whether a candle's body or wick is under the point, where `renderSeriesOnContext` paints it. */
+  isCandleAtPoint(bars: Bar[], viewport: Viewport, layout: UnifiedPaneLayout, x: number, y: number): boolean {
+    if (this.jailbreakManager?.hasSettingEnabled('hideCandles')) return false;
+    const pane = this.computePanesLayout(layout, this.options.height).find((candidate) => candidate.type === 'main');
+    if (!pane || pane.height <= 0 || bars.length === 0) return false;
+    if (x < this.margins.left || x >= this.options.width - this.margins.right) return false;
+    if (y < pane.top || y >= pane.top + pane.height) return false;
+    pane.yMin = viewport.priceMin;
+    pane.yMax = viewport.priceMax;
+    const bodyWidth = this.candleBodyWidth(bars, viewport);
+    return bars.some(
+      (bar) =>
+        bar.time >= viewport.startTime &&
+        bar.time <= viewport.endTime &&
+        isPointOnCandle(x, y, {
+          centerX: this.barCentreX(bar.time, viewport),
+          bodyWidth,
+          highY: this.valueToY(bar.high, pane),
+          lowY: this.valueToY(bar.low, pane),
+        }),
+    );
   }
 
   renderWithLayoutPasses({
@@ -4122,7 +4190,7 @@ export class TealchartRenderer {
       }
 
       // Draw candles (skip if a jailbreak indicator has hideCandles enabled)
-      if (!hideCandles) {
+      if (!hideCandles && !passOptions?.suppressMainSeries) {
         this.drawCandlesInPane(bars, viewport, pane, plots, passOptions?.timeContentOverscanPx);
       }
     }
@@ -4174,6 +4242,53 @@ export class TealchartRenderer {
         }
       }
     }
+
+    const edgeMarkers = passOptions?.tradeLineEdgeMarkers;
+    if (passes.has('main-price-line-labels') && edgeMarkers && edgeMarkers.length > 0) {
+      this.drawTradeLineEdgeMarkersInPane(edgeMarkers, pane);
+    }
+  }
+
+  /**
+   * Off-range order lines as pills at the main pane's top or bottom edge (TEAL-632). The top
+   * edge starts below the overlaid top bar, as the analysis frame does.
+   */
+  private drawTradeLineEdgeMarkersInPane(markers: readonly TradeLineEdgeMarkerSource[], pane: ComputedPane): void {
+    const { ctx, options, margins } = this;
+    const font = `11px ${this.font}`;
+    ctx.font = font;
+    const placements = layoutTradeLineEdgeMarkers(markers, {
+      top: Math.max(pane.top, margins.top),
+      bottom: pane.bottom,
+      right: options.width - margins.right,
+      priceToY: (price) => this.valueToY(price, pane),
+      measureText: (text) => ctx.measureText(text).width,
+    });
+    if (placements.length === 0) return;
+    ctx.save();
+    for (const { marker, edge, x, y, width } of placements) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, width, TRADE_LINE_EDGE_MARKER_HEIGHT, TRADE_LINE_EDGE_MARKER_RADIUS);
+      ctx.fillStyle = marker.backgroundColor;
+      ctx.fill();
+      ctx.strokeStyle = marker.lineColor;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const [x1, y1, x2, y2, x3, y3] = tradeLineEdgeMarkerArrow(edge, x, y);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x3, y3);
+      ctx.closePath();
+      ctx.fillStyle = marker.lineColor;
+      ctx.fill();
+      ctx.font = font;
+      ctx.fillStyle = marker.textColor;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(marker.text, tradeLineEdgeMarkerTextX(x), y + TRADE_LINE_EDGE_MARKER_HEIGHT / 2);
+    }
+    ctx.restore();
   }
 
   private getDrawablePriceLineLabelBounds(
@@ -5117,17 +5232,8 @@ export class TealchartRenderer {
     const chartWidth = this.getTimeContentWidth();
     if (chartWidth <= 0) return;
 
-    // Calculate candle width
-    const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length;
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
-
-    const pixelsPerMs = chartWidth / viewportTimeRange;
-    const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
-    const spacingRatio = 0.2;
-    const candleWidth = Math.max(options.minCandleWidth, slotWidth * (1 - spacingRatio));
+    const pixelsPerMs = chartWidth / (viewport.endTime - viewport.startTime);
+    const candleWidth = this.candleBodyWidth(bars, viewport);
     const overscanTime = Math.max(0, timeContentOverscanPx) / pixelsPerMs;
     const minVisibleTime = viewport.startTime - overscanTime;
     const maxVisibleTime = viewport.endTime + overscanTime;
@@ -5160,6 +5266,15 @@ export class TealchartRenderer {
       ctx.fillStyle = color;
       ctx.fillRect(x - candleWidth / 2, bodyTop, candleWidth, bodyHeight);
     }
+  }
+
+  private candleBodyWidth(bars: Bar[], viewport: Viewport): number {
+    const viewportTimeRange = viewport.endTime - viewport.startTime;
+    const barInterval = bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / bars.length;
+    const slotWidth =
+      this.externalProjection?.barSpacingPx ?? barInterval * (this.getTimeContentWidth() / viewportTimeRange);
+    const spacingRatio = 0.2;
+    return Math.max(this.options.minCandleWidth, slotWidth * (1 - spacingRatio));
   }
 
   /**

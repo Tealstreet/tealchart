@@ -38,8 +38,41 @@ export interface NativeAnalysisSelectorHandle {
   setHandler: (handler: ((intent: AnalysisRequestIntent) => void) | undefined) => void;
 }
 
+/**
+ * The selection frame without its viewport ranges. Those live in shared values, and
+ * reading them on the JS thread is a synchronous UI-runtime call, so the overlay reads
+ * them only when a selection starts or a request is sent, never per render (TEAL-447).
+ */
+export type NativeAnalysisSelectionLayout = Omit<AnalysisSelectionFrame, 'timeRange' | 'priceRange'>;
+
+export function readNativeAnalysisSelectionFrame(
+  layout: NativeAnalysisSelectionLayout | null,
+  viewport: NativeViewportSharedValues,
+): AnalysisSelectionFrame | null {
+  if (!layout) return null;
+  return {
+    ...layout,
+    timeRange: { from: viewport.startTime.value, to: viewport.endTime.value },
+    priceRange: { from: viewport.priceMin.value, to: viewport.priceMax.value },
+  };
+}
+
+/** A completed selection's highlight, projected through the live viewport on the UI thread. */
+function resolveNativeAnalysisPassiveSpan(
+  layout: NativeAnalysisSelectionLayout,
+  range: { from: number; to: number },
+  timeFrom: number,
+  timeTo: number,
+): { left: number; right: number } {
+  'worklet';
+  const frame = { ...layout, timeRange: { from: timeFrom, to: timeTo } };
+  const clamp = (time: number) =>
+    Math.max(0, Math.min(layout.plot.width, analysisSelectionXAtTime(frame, time) - layout.plot.left));
+  return { left: clamp(range.from), right: clamp(range.to) };
+}
+
 export interface NativeAnalysisSelectorOverlayProps {
-  frame: AnalysisSelectionFrame | null;
+  frame: NativeAnalysisSelectionLayout | null;
   canStart: () => boolean;
   onAnalysisRequest?: (intent: AnalysisRequestIntent) => void;
   onActiveChange: (active: boolean) => void;
@@ -93,6 +126,10 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
   const currentFrame = manager.getFrame();
   const plot = currentFrame?.plot ?? frame?.plot;
 
+  const readLiveFrame = () => readNativeAnalysisSelectionFrame(frame, liveViewport);
+  const readLiveFrameRef = useRef(readLiveFrame);
+  readLiveFrameRef.current = readLiveFrame;
+
   const cancel = useCallback(
     (message?: string) => {
       generation.value++;
@@ -111,6 +148,7 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
     generation.value++;
     selectionGeneration.current = generation.value;
     hasPreview.value = false;
+    manager.updateFrame(readLiveFrameRef.current());
     return manager.start();
   }, [cancel, generation, hasPreview, manager]);
   useImperativeHandle(
@@ -131,8 +169,9 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
     setEnabled(Boolean(onAnalysisRequest));
     if (!onAnalysisRequest) cancel();
   }, [cancel, onAnalysisRequest]);
+  // The layout changes with the market, the chart's size and its options, not per tick.
   useLayoutEffect(() => {
-    manager.updateFrame(frame);
+    manager.updateFrame(readLiveFrameRef.current());
     if (!manager.getState().active) hasPreview.value = false;
   }, [frame, hasPreview, manager]);
   useEffect(() => {
@@ -251,29 +290,25 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
       state.active,
     ],
   );
-  const passiveLeft =
-    currentFrame && state.range
-      ? Math.max(
-          0,
-          Math.min(
-            currentFrame.plot.width,
-            analysisSelectionXAtTime(currentFrame, state.range.from) - currentFrame.plot.left,
-          ),
+  const passiveLayout = currentFrame && state.range ? currentFrame : null;
+  const passiveRange = state.range;
+  const passiveSpan = useDerivedValue(() =>
+    passiveLayout && passiveRange
+      ? resolveNativeAnalysisPassiveSpan(
+          passiveLayout,
+          passiveRange,
+          liveViewport.startTime.value,
+          liveViewport.endTime.value,
         )
-      : 0;
-  const passiveRight =
-    currentFrame && state.range
-      ? Math.max(
-          0,
-          Math.min(
-            currentFrame.plot.width,
-            analysisSelectionXAtTime(currentFrame, state.range.to) - currentFrame.plot.left,
-          ),
-        )
-      : 0;
-  const previewX = useDerivedValue(() => (state.active ? Math.min(startX.value, endX.value) : passiveLeft));
+      : { left: 0, right: 0 },
+  );
+  const previewX = useDerivedValue(() => (state.active ? Math.min(startX.value, endX.value) : passiveSpan.value.left));
   const previewWidth = useDerivedValue(() =>
-    state.active ? (hasPreview.value ? Math.abs(endX.value - startX.value) : 0) : passiveRight - passiveLeft,
+    state.active
+      ? hasPreview.value
+        ? Math.abs(endX.value - startX.value)
+        : 0
+      : passiveSpan.value.right - passiveSpan.value.left,
   );
   const controlsTop = plot ? Math.max(plot.top + 6, plot.top + plot.height - controlsHeight - 6) : 6;
   const controlsLeft = (plot?.left ?? 0) + 6;
@@ -288,7 +323,7 @@ export const NativeAnalysisSelectorOverlay = forwardRef<
   };
   const request = (action: AnalysisRequestIntent['action'], selected = false) => {
     if (!mounted.current || !handler.current) return;
-    manager.updateFrame(frame);
+    manager.updateFrame(readLiveFrame());
     const selectedRange = manager.getState().range;
     if (selected && (!manager.getState().active || !selectedRange)) return;
     if (selected) manager.finish();
