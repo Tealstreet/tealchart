@@ -34,6 +34,7 @@ interface EventManagerCallbackProbe {
   isOverInteractiveElement?: (x: number, y: number) => boolean;
   isOverCrosshairChrome?: (x: number, y: number) => boolean;
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
+  onContextMenu?: (x: number, y: number, price: number, time: number) => void;
 }
 
 const eventManagerInstances = vi.hoisted(
@@ -702,6 +703,42 @@ describe('ChartCore viewport management', () => {
 
     expect(onContextMenu).toHaveBeenCalledWith(21, 11);
     expect(document.body.textContent).toContain('Fallback action');
+
+    core.dispose();
+  });
+
+  // TEAL-853: the right-click point is container-local, and the menu is position: fixed,
+  // so a chart that was not at the page's top-left opened its menu that far away.
+  it('opens the right-click menu at the cursor wherever the chart sits on the page', async () => {
+    const { ChartCore } = await import('./ChartCore');
+    const onUserDrawingContextMenu = vi.fn(() => []);
+    const core = new ChartCore({
+      container,
+      width: 800,
+      height: 600,
+      onContextMenu: () => [{ position: 'top' as const, text: 'Chart action', click: vi.fn() }],
+      onUserDrawingContextMenu,
+    });
+    core.setViewport({ startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 });
+    core.setUserDrawingState({
+      version: 1,
+      activeTool: 'select',
+      selection: null,
+      draft: null,
+      textEdit: null,
+      drawings: [],
+    } satisfies UserDrawingState);
+    const chartContainer = (core as unknown as { chartContainer: HTMLElement }).chartContainer;
+    vi.spyOn(chartContainer, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 800, 600));
+
+    eventManagerInstances.at(-1)!.callbacks.onContextMenu!(50, 60, 10, 20);
+
+    const menu = [...document.body.querySelectorAll<HTMLElement>('body > div')].find(
+      (el) => el.textContent === 'Chart action',
+    );
+    expect(menu?.style.left).toBe('350px');
+    expect(menu?.style.top).toBe('260px');
+    expect(onUserDrawingContextMenu).toHaveBeenCalledWith({ x: 50, y: 60 }, expect.any(Map));
 
     core.dispose();
   });
