@@ -90,6 +90,22 @@ export function createNativeSkiaAxisFont(size: number) {
   return defaultFont;
 }
 
+const sharedNativeSkiaFonts = new Map<string, ReturnType<typeof Skia.Font>>();
+
+/**
+ * The chart's own font of a kind and size, made once per process: every chart and remount then
+ * draws with the same font objects, and reuses the trade-line art recorded with them (TEAL-909).
+ */
+export function getSharedNativeSkiaFont(kind: 'text' | 'axis', size: number): ReturnType<typeof Skia.Font> {
+  const key = `${kind}:${size}`;
+  let font = sharedNativeSkiaFonts.get(key);
+  if (!font) {
+    font = kind === 'axis' ? createNativeSkiaAxisFont(size) : createNativeSkiaFont(size);
+    sharedNativeSkiaFonts.set(key, font);
+  }
+  return font;
+}
+
 export function fitNativeSkiaTextToWidth(font: ReturnType<typeof Skia.Font>, text: string, maxWidth: number): string {
   if (maxWidth <= 0) return '';
   if (measureNativeSkiaTextWidth(font, text) <= maxWidth) return text;

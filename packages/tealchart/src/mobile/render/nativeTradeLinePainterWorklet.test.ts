@@ -224,6 +224,79 @@ describe('the native trade-line painter as serialized worklets', () => {
     expect(calls.filter((call) => call === 'drawRRect')).toHaveLength(2);
   });
 
+  it('reuses line art across scene writes on the UI thread (TEAL-909)', () => {
+    const calls: string[] = [];
+    const module = load(createSkia(calls));
+    const frame = createNativeChartFrameFromPanes({
+      dimensions: { width: 390, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
+      panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 63000, yMax: 64000 }],
+    });
+    const config = {
+      frame,
+      pricePrecision: 0.1,
+      priceCharacterWidth: 7,
+      tradeAxisTagHeight: 18,
+      tradeAxisTagTextBaselineOffset: 13,
+      tradeLabelHeight: 18,
+    };
+    const sceneAt = (price: number, priceLabelText: string) =>
+      buildNativeTradeLineScene({
+        geometries: [
+          {
+            objectType: 'order',
+            objectId: 'o',
+            price,
+            fitting: { mode: 'full', hiddenActionTypes: [], hiddenSegmentIndexes: [], truncatedSegmentIndexes: [] },
+            priceLabelText,
+            priceLabelTextX: 320,
+            labelX: 80,
+            labelWidth: 80,
+            leftLineStartX: 62,
+            leftLineEndX: 78,
+            rightLineStartX: 162,
+            rightLineEndX: 318,
+            priceLabelX: 322,
+            priceLabelWidth: 64,
+            segments: [
+              {
+                text: 'Buy',
+                displayText: 'Buy',
+                x: 80,
+                width: 80,
+                textX: 90,
+                backgroundColor: '#20242a',
+                textColor: '#18aee8',
+                borderColor: '#18aee8',
+                corners: 'all',
+              },
+            ],
+            buttons: [],
+            bracketConnector: null,
+            dragZone: null,
+            actionZones: [],
+          },
+        ],
+        getOrderObjectId: (line) => line.id,
+        getPositionObjectId: (line) => line.id,
+        orderLines: [{ id: 'o', price, lineColor: '#18aee8', lineStyle: 2, lineWidth: 1 } as never],
+        positionLines: [],
+        priceCharacterWidth: 7,
+        tradeLabelHeight: 18,
+      });
+    const fonts = { axisFont: {}, smallFont: {}, textFont: {} };
+    const record = onUI(module.recordNativeTradeLineAssets as Worklet);
+    const cache = onUI(module.getNativeTradeLineArtCache as Worklet)('worklet-teal-909');
+    const recordings = () => calls.filter((call) => call === 'drawText').length;
+
+    record(sceneAt(63500, '63,500.0'), fonts, config, false, cache);
+    const first = recordings();
+    record(structuredClone(sceneAt(63500, '63,500.0')), fonts, config, false, cache);
+    expect(recordings()).toBe(first);
+    // A price move re-records the tag's text alone, not the label's.
+    record(structuredClone(sceneAt(63510, '63,510.0')), fonts, config, false, cache);
+    expect(recordings()).toBe(first + 1);
+  });
+
   it('pins an off-range stop to the plot edge on the UI thread (TEAL-632)', () => {
     const calls: string[] = [];
     const module = load(createSkia(calls));

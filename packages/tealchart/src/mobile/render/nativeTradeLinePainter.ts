@@ -5,7 +5,7 @@ import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeTradeLineCornerStyle } from '../utils/tradeLineLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
-import type { NativeTradeLineScene, NativeTradeLineSceneLine } from './nativeTradeLineScene';
+import type { NativeTradeLineScene, NativeTradeLineSceneBody, NativeTradeLineSceneLine } from './nativeTradeLineScene';
 
 import { Skia } from '@shopify/react-native-skia';
 
@@ -88,17 +88,44 @@ export interface NativeTradeLineDragTag {
   textX: number;
 }
 
+/** What a line's art was recorded from. A later line whose values match reuses that art (TEAL-909). */
+export interface NativeTradeLineArtSource {
+  body: NativeTradeLineSceneBody;
+  tag: { x: number; width: number; text: string; textX: number };
+  tradeLabelHeight: number;
+  tradeAxisTagHeight: number;
+  tradeAxisTagTextBaselineOffset: number;
+  priceAxisLeft: number;
+}
+
+export interface NativeTradeLineRecordedLine {
+  body: SkPicture;
+  tag: SkPicture;
+  stroke: SkPaint;
+  /** The edge marker at y = 0, its arrow pointing up or down; null when the line has none. */
+  edgeMarker: { above: SkPicture; below: SkPicture } | null;
+  source: NativeTradeLineArtSource;
+}
+
 /** A line's label and tag recorded once per scene, then only translated each frame. */
 export interface NativeTradeLineAssets {
   scene: NativeTradeLineScene;
-  lines: {
-    body: SkPicture;
-    tag: SkPicture;
-    stroke: SkPaint;
-    /** The edge marker at y = 0, its arrow pointing up or down; null when the line has none. */
-    edgeMarker: { above: SkPicture; below: SkPicture } | null;
-  }[];
+  lines: NativeTradeLineRecordedLine[];
 }
+
+/**
+ * The art last recorded for each tag id on this runtime, for one set of fonts. A scene write or a
+ * new chart records only the lines whose art changed: a price move re-records its tag alone, and a
+ * neighbour's change nothing (TEAL-909). Two generations of at most
+ * NATIVE_TRADE_LINE_ART_GENERATION_SIZE lines each bound it; a line unseen for a generation goes.
+ */
+export interface NativeTradeLineArtCache {
+  fontsKey: string;
+  recent: Map<string, NativeTradeLineRecordedLine>;
+  older: Map<string, NativeTradeLineRecordedLine>;
+}
+
+export const NATIVE_TRADE_LINE_ART_GENERATION_SIZE = 512;
 
 export function createNativeTradeLinePaint(color: string, opacity: number, stroke: boolean, strokeWidth?: number) {
   'worklet';
@@ -488,35 +515,148 @@ function recordNativeTradeLinePicture(paint: (canvas: SkCanvas) => void): SkPict
 }
 
 /**
- * Records each line's label and tag. Runs when the scene changes, not per frame:
- * a pan only moves them. A held canvas draws the committed tag geometry; the live
- * one draws the tag grown to fit its text.
+ * Plain scene data (primitives, arrays, plain objects) compared by value. Iterative: a serialized
+ * worklet cannot call itself, since its closure is captured before it exists.
  */
-export function recordNativeTradeLineAssets(
-  scene: NativeTradeLineScene,
+function isSameNativeTradeLineArtValue(a: unknown, b: unknown): boolean {
+  'worklet';
+  const left: unknown[] = [a];
+  const right: unknown[] = [b];
+  while (left.length > 0) {
+    const x = left.pop();
+    const y = right.pop();
+    if (x === y) continue;
+    if (typeof x !== 'object' || typeof y !== 'object' || x === null || y === null) return false;
+    if (Array.isArray(x) || Array.isArray(y)) {
+      if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+      for (let index = 0; index < x.length; index += 1) {
+        left.push(x[index]);
+        right.push(y[index]);
+      }
+      continue;
+    }
+    const xFields = x as Record<string, unknown>;
+    const yFields = y as Record<string, unknown>;
+    let keys = 0;
+    for (const key in xFields) {
+      if (!(key in yFields)) return false;
+      left.push(xFields[key]);
+      right.push(yFields[key]);
+      keys += 1;
+    }
+    for (const _key in yFields) keys -= 1;
+    if (keys !== 0) return false;
+  }
+  return true;
+}
+
+/** This runtime's art cache for `fontsKey`: a different set of fonts starts it afresh. */
+export function getNativeTradeLineArtCache(fontsKey: string): NativeTradeLineArtCache {
+  'worklet';
+  const runtime = globalThis as { __tealchartNativeTradeLineArt?: NativeTradeLineArtCache };
+  const cache = runtime.__tealchartNativeTradeLineArt;
+  if (cache && cache.fontsKey === fontsKey) return cache;
+  const fresh: NativeTradeLineArtCache = { fontsKey, recent: new Map(), older: new Map() };
+  runtime.__tealchartNativeTradeLineArt = fresh;
+  return fresh;
+}
+
+function readNativeTradeLineArt(
+  cache: NativeTradeLineArtCache,
+  tagId: string,
+): NativeTradeLineRecordedLine | undefined {
+  'worklet';
+  return cache.recent.get(tagId) ?? cache.older.get(tagId);
+}
+
+function storeNativeTradeLineArt(cache: NativeTradeLineArtCache, tagId: string, line: NativeTradeLineRecordedLine) {
+  'worklet';
+  if (!cache.recent.has(tagId) && cache.recent.size >= NATIVE_TRADE_LINE_ART_GENERATION_SIZE) {
+    cache.older = cache.recent;
+    cache.recent = new Map();
+  }
+  cache.recent.set(tagId, line);
+}
+
+function recordNativeTradeLine(
+  line: NativeTradeLineSceneLine,
   fonts: NativeTradeLineFonts,
   config: NativeTradeLinePaintConfig,
   held: boolean,
-): NativeTradeLineAssets {
+  previous: NativeTradeLineRecordedLine | undefined,
+): NativeTradeLineRecordedLine {
   'worklet';
+  const { body, priceTag } = line;
+  const tag = held
+    ? { x: body.priceLabelX, width: body.priceLabelWidth, text: line.priceLabelText, textX: priceTag.heldTextX }
+    : { x: priceTag.liveX, width: priceTag.liveWidth, text: line.priceLabelText, textX: priceTag.liveTextX };
+  const source: NativeTradeLineArtSource = {
+    body,
+    tag,
+    tradeLabelHeight: config.tradeLabelHeight,
+    tradeAxisTagHeight: config.tradeAxisTagHeight,
+    tradeAxisTagTextBaselineOffset: config.tradeAxisTagTextBaselineOffset,
+    priceAxisLeft: config.frame.priceAxisLeft,
+  };
+  const was = previous?.source;
+  const sameOpacity = was !== undefined && was.body.opacity === body.opacity;
+  const sameBody =
+    sameOpacity &&
+    was.tradeLabelHeight === source.tradeLabelHeight &&
+    isSameNativeTradeLineArtValue(was.body.connector, body.connector) &&
+    isSameNativeTradeLineArtValue(was.body.segments, body.segments) &&
+    isSameNativeTradeLineArtValue(was.body.buttons, body.buttons);
+  const sameStroke =
+    sameOpacity &&
+    was.body.lineColor === body.lineColor &&
+    was.body.lineStrokeWidth === body.lineStrokeWidth &&
+    isSameNativeTradeLineArtValue(was.body.dash, body.dash);
+  const sameTag =
+    sameOpacity &&
+    was.tradeAxisTagHeight === source.tradeAxisTagHeight &&
+    was.tradeAxisTagTextBaselineOffset === source.tradeAxisTagTextBaselineOffset &&
+    was.body.tagBackgroundColor === body.tagBackgroundColor &&
+    was.body.tagBorderColor === body.tagBorderColor &&
+    was.body.tagTextColor === body.tagTextColor &&
+    isSameNativeTradeLineArtValue(was.tag, tag);
+  const sameEdgeMarker =
+    sameOpacity &&
+    was.priceAxisLeft === source.priceAxisLeft &&
+    isSameNativeTradeLineArtValue(was.body.edgeMarker, body.edgeMarker);
+  if (previous && sameBody && sameStroke && sameTag && sameEdgeMarker) return previous;
+
+  let stroke: SkPaint;
+  if (previous && sameStroke) {
+    stroke = previous.stroke;
+  } else {
+    stroke = createNativeTradeLinePaint(body.lineColor, body.opacity, true, body.lineStrokeWidth);
+    if (body.dash) stroke.setPathEffect(Skia.PathEffect.MakeDash(body.dash, 0));
+  }
   return {
-    scene,
-    lines: scene.lines.map((line) => {
-      const { body, priceTag } = line;
-      const stroke = createNativeTradeLinePaint(body.lineColor, body.opacity, true, body.lineStrokeWidth);
-      if (body.dash) stroke.setPathEffect(Skia.PathEffect.MakeDash(body.dash, 0));
-      const tag = held
-        ? { x: body.priceLabelX, width: body.priceLabelWidth, text: line.priceLabelText, textX: priceTag.heldTextX }
-        : { x: priceTag.liveX, width: priceTag.liveWidth, text: line.priceLabelText, textX: priceTag.liveTextX };
-      return {
-        body: recordNativeTradeLinePicture((canvas) =>
-          paintNativeTradeLineBody(canvas, line, fonts, config.tradeLabelHeight),
-        ),
-        tag: recordNativeTradeLinePicture((canvas) =>
-          paintNativeTradeLineTag(canvas, tag, getNativeTradeLineTagColors(line), fonts.axisFont, config, body.opacity),
-        ),
-        stroke,
-        edgeMarker: body.edgeMarker
+    body:
+      previous && sameBody
+        ? previous.body
+        : recordNativeTradeLinePicture((canvas) =>
+            paintNativeTradeLineBody(canvas, line, fonts, config.tradeLabelHeight),
+          ),
+    tag:
+      previous && sameTag
+        ? previous.tag
+        : recordNativeTradeLinePicture((canvas) =>
+            paintNativeTradeLineTag(
+              canvas,
+              tag,
+              getNativeTradeLineTagColors(line),
+              fonts.axisFont,
+              config,
+              body.opacity,
+            ),
+          ),
+    stroke,
+    edgeMarker:
+      previous && sameEdgeMarker
+        ? previous.edgeMarker
+        : body.edgeMarker
           ? {
               above: recordNativeTradeLinePicture((canvas) =>
                 paintNativeTradeLineEdgeMarker(canvas, body.edgeMarker!, 'above', fonts.textFont, config, body.opacity),
@@ -526,7 +666,31 @@ export function recordNativeTradeLineAssets(
               ),
             }
           : null,
-      };
+    source,
+  };
+}
+
+/**
+ * Records each line's label and tag. Runs when the scene changes, not per frame:
+ * a pan only moves them. A held canvas draws the committed tag geometry; the live
+ * one draws the tag grown to fit its text. With a cache, a line reuses whatever
+ * art it last recorded that its values still match.
+ */
+export function recordNativeTradeLineAssets(
+  scene: NativeTradeLineScene,
+  fonts: NativeTradeLineFonts,
+  config: NativeTradeLinePaintConfig,
+  held: boolean,
+  cache: NativeTradeLineArtCache | null = null,
+): NativeTradeLineAssets {
+  'worklet';
+  return {
+    scene,
+    lines: scene.lines.map((line) => {
+      if (!cache) return recordNativeTradeLine(line, fonts, config, held, undefined);
+      const recorded = recordNativeTradeLine(line, fonts, config, held, readNativeTradeLineArt(cache, line.tagId));
+      storeNativeTradeLineArt(cache, line.tagId, recorded);
+      return recorded;
     }),
   };
 }

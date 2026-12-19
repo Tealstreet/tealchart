@@ -5,6 +5,7 @@ import {
   NativeAnimatedSkiaText,
   createNativeSkiaAxisFont,
   createNativeSkiaFont,
+  getSharedNativeSkiaFont,
   NATIVE_ANIMATED_LABEL_TEXT_CHARACTERS,
   NATIVE_ANIMATED_TEXT_CHARACTERS,
   measureNativeSkiaTextWidth,
@@ -56,6 +57,17 @@ describe('native Skia text helpers', () => {
     expect(matchFont).toHaveBeenNthCalledWith(1, { fontSize: 11 });
     expect(matchFont).toHaveBeenNthCalledWith(2, { fontFamily: 'Missing One', fontSize: 11 });
     expect(matchFont).toHaveBeenNthCalledWith(3, { fontFamily: 'Missing Two', fontSize: 11 });
+  });
+
+  it('makes the chart fonts once per kind and size, so every chart draws with the same objects', () => {
+    vi.mocked(matchFont).mockClear();
+
+    const text = getSharedNativeSkiaFont('text', 17);
+    expect(getSharedNativeSkiaFont('text', 17)).toBe(text);
+    expect(matchFont).toHaveBeenCalledTimes(1);
+    getSharedNativeSkiaFont('axis', 17);
+    getSharedNativeSkiaFont('text', 18);
+    expect(matchFont).toHaveBeenCalledTimes(3);
   });
 
   it('covers the dynamic price-axis strings rendered through animated glyph slots', () => {
