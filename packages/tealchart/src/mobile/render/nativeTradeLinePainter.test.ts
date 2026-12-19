@@ -116,6 +116,7 @@ vi.mock('@shopify/react-native-skia', async () => {
 const {
   findNativeTradeLineDragTarget,
   getNativeTradeLineArtCache,
+  isSameNativeTradeLineArtValue,
   NATIVE_TRADE_LINE_ART_GENERATION_SIZE,
   paintNativeTradeLines,
   recordNativeTradeLineAssets,
@@ -967,6 +968,83 @@ describe('reusing recorded line art (TEAL-909)', () => {
         paint(record(scene, null, held), { held, dragObjectId, dragPrice }),
       );
     }
+  });
+
+  it('re-records whenever exactly one art input changes, and paints as a fresh record', () => {
+    type Line = Scene['lines'][number];
+    // Each step changes one input of line "a" (or the config), so each comparison field is the only
+    // thing that can tell its step from the art before it.
+    const edit = (change: (line: Line) => void) => (scene: Scene) => {
+      const next = unpacked(scene);
+      change(next.lines.find((line) => line.objectId === 'a')!);
+      return next;
+    };
+    const steps: { name: string; scene: (scene: Scene) => Scene; config?: Partial<NativeTradeLinePaintConfig> }[] = [
+      { name: 'stroke width', scene: edit((line) => void (line.body.lineStrokeWidth = 3)) },
+      { name: 'solid line', scene: edit((line) => void (line.body.dash = null)) },
+      { name: 'dash pattern', scene: edit((line) => void (line.body.dash = [6, 3])) },
+      {
+        name: 'bracket connector appears',
+        scene: edit((line) => void (line.body.connector = { color: '#ff7a1a', x1: 40, x2: 78 })),
+      },
+      { name: 'bracket connector goes', scene: edit((line) => void (line.body.connector = null)) },
+      {
+        name: 'button added',
+        scene: edit((line) => void line.body.buttons.push({ ...line.body.buttons[1], x: line.body.buttons[1].x + 16 })),
+      },
+      { name: 'button icon colour', scene: edit((line) => void (line.body.buttons[0].iconColor = '#ffffff')) },
+      { name: 'button removed', scene: edit((line) => void line.body.buttons.pop()) },
+      {
+        name: 'segment added',
+        scene: edit((line) => void line.body.segments.push({ ...line.body.segments[0], x: 300, textX: 310 })),
+      },
+      { name: 'tag background', scene: edit((line) => void (line.body.tagBackgroundColor = '#123456')) },
+      { name: 'tag text colour', scene: edit((line) => void (line.body.tagTextColor = '#abcdef')) },
+      { name: 'tag x, same text', scene: edit((line) => void (line.priceTag.liveX -= 6)) },
+      { name: 'tag width, same text', scene: edit((line) => void (line.priceTag.liveWidth += 6)) },
+      { name: 'tag height', scene: (scene) => unpacked(scene), config: { tradeAxisTagHeight: TAG_HEIGHT + 4 } },
+      {
+        name: 'tag baseline',
+        scene: (scene) => unpacked(scene),
+        config: { tradeAxisTagHeight: TAG_HEIGHT + 4, tradeAxisTagTextBaselineOffset: 3 },
+      },
+    ];
+    const cache = freshCache();
+    let scene = sceneOf(BOOK);
+    let stepConfig = config;
+    recordNativeTradeLineAssets(unpacked(scene), fonts as never, stepConfig, false, cache);
+    for (const step of steps) {
+      scene = step.scene(scene);
+      stepConfig = { ...config, ...step.config };
+      const cached = recordNativeTradeLineAssets(unpacked(scene), fonts as never, stepConfig, false, cache);
+      const fresh = recordNativeTradeLineAssets(scene, fonts as never, stepConfig, false, null);
+      const paintWith = (assets: typeof cached) => {
+        const { canvas, ops } = createRecordingCanvas();
+        const placements = assets.scene.lines.map((line) =>
+          resolveLiveNativeTradeLinePlacement(line, {
+            config: stepConfig,
+            dragObjectId: '',
+            dragPrice: 0,
+            axisTagsById: new Map(),
+            sharedViewport,
+          }),
+        );
+        paintNativeTradeLines(canvas as unknown as SkCanvas, assets, placements, null, fonts as never, stepConfig);
+        return comparable(ops);
+      };
+      expect(paintWith(cached), step.name).toEqual(paintWith(fresh));
+    }
+  });
+
+  it('compares art by value, refusing a longer array or an extra key', () => {
+    const segment = { x: 1, text: 'Buy', corners: 'left' };
+    expect(isSameNativeTradeLineArtValue([segment], [{ ...segment }])).toBe(true);
+    expect(isSameNativeTradeLineArtValue([segment], [segment, segment])).toBe(false);
+    expect(isSameNativeTradeLineArtValue([segment, segment], [segment])).toBe(false);
+    expect(isSameNativeTradeLineArtValue(segment, { ...segment, accentColor: null })).toBe(false);
+    expect(isSameNativeTradeLineArtValue({ ...segment, accentColor: null }, segment)).toBe(false);
+    expect(isSameNativeTradeLineArtValue({ a: [1, 2] }, { a: { 0: 1, 1: 2 } })).toBe(false);
+    expect(isSameNativeTradeLineArtValue(null, {})).toBe(false);
   });
 
   it('keeps at most two generations of lines', () => {

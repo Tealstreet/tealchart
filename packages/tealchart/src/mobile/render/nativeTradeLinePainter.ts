@@ -518,7 +518,7 @@ function recordNativeTradeLinePicture(paint: (canvas: SkCanvas) => void): SkPict
  * Plain scene data (primitives, arrays, plain objects) compared by value. Iterative: a serialized
  * worklet cannot call itself, since its closure is captured before it exists.
  */
-function isSameNativeTradeLineArtValue(a: unknown, b: unknown): boolean {
+export function isSameNativeTradeLineArtValue(a: unknown, b: unknown): boolean {
   'worklet';
   const left: unknown[] = [a];
   const right: unknown[] = [b];
