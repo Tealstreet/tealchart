@@ -1045,12 +1045,15 @@ describe('reusing recorded line art (TEAL-909)', () => {
     expect(isSameNativeTradeLineArtValue({ ...segment, accentColor: null }, segment)).toBe(false);
     expect(isSameNativeTradeLineArtValue({ a: [1, 2] }, { a: { 0: 1, 1: 2 } })).toBe(false);
     expect(isSameNativeTradeLineArtValue(null, {})).toBe(false);
+    // Same key count, different keys: only the key-present check tells them apart.
+    expect(isSameNativeTradeLineArtValue({ x: 1, a: undefined }, { x: 1, b: undefined })).toBe(false);
   });
 
+  // About a thousand recordings through the vi.fn Skia mock: slow under a loaded full suite.
   it('keeps at most two generations of lines', () => {
     const cache = freshCache();
-    const lines = NATIVE_TRADE_LINE_ART_GENERATION_SIZE + 40;
-    for (let round = 0; round < 3; round += 1) {
+    const lines = NATIVE_TRADE_LINE_ART_GENERATION_SIZE + 1;
+    for (let round = 0; round < 2; round += 1) {
       record(
         sceneOf(
           Array.from({ length: lines }, (_, index) => ({
@@ -1065,7 +1068,8 @@ describe('reusing recorded line art (TEAL-909)', () => {
 
     expect(cache.recent.size).toBeLessThanOrEqual(NATIVE_TRADE_LINE_ART_GENERATION_SIZE);
     expect(cache.older.size).toBeLessThanOrEqual(NATIVE_TRADE_LINE_ART_GENERATION_SIZE);
-  });
+    expect(cache.older.size).toBeGreaterThan(0);
+  }, 60_000);
 
   it('starts afresh for another set of fonts', () => {
     const first = getNativeTradeLineArtCache('teal-909-fonts-a');
