@@ -366,7 +366,8 @@ async function runChurn(): Promise<Record<string, unknown>> {
   let jsMs = 0;
   let uiMs = 0;
   const artCache = getNativeTradeLineArtCache('teal-909-bench');
-  recordLineArt(canvas.props!, artCache);
+  // Line art is recorded only in the UI modes, so host allocation sampling never counts it.
+  if (runsUi) recordLineArt(canvas.props!, artCache);
   let lastScene = canvas.props!.tradeLineScene.value;
   const art = {
     sceneWrites: 0,
