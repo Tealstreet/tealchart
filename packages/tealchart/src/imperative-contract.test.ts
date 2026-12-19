@@ -627,6 +627,8 @@ describe('imperative chart API contract', () => {
   it('renders native trading lines from adapter snapshots', () => {
     const runtimeSource = readSource('mobile/interaction/useNativeOemsLineRuntime.ts');
     const layerSource = readSource('mobile/render/NativeChartTradeLinesLayer.tsx');
+    const sceneSource = readSource('mobile/render/nativeTradeLineScene.ts');
+    const chartSource = readSource('SkiaTealchart.tsx');
 
     expect(runtimeSource).toContain('const rawLineSnapshot = getTealchartApiLineRenderSnapshot(chartApi);');
     expect(runtimeSource).toContain('confirmNativeOrderLineSnapshots(oemsActions, rawLineSnapshot.orderLines);');
@@ -649,12 +651,15 @@ describe('imperative chart API contract', () => {
     expect(runtimeSource).not.toMatch(/useMemo(<[^>]*>)?\([\s\S]{0,240}applyNativeOrderActionState/);
     expect(runtimeSource).toContain('applyNativeOrderActionState,');
     expect(runtimeSource).toContain('applyNativePositionActionState,');
-    expect(layerSource).toContain('{tradeLineGeometries.map((geometry) => {');
-    expect(layerSource).toContain(
-      'lineSnapshot.orderLines.find((candidate) => getOrderObjectId(candidate) === geometry.objectId)',
-    );
-    expect(layerSource).toContain(
-      'lineSnapshot.positionLines.find((candidate) => getPositionObjectId(candidate) === geometry.objectId)',
+    // The canvas draws the snapshot through one shared-value scene (TEAL-279):
+    // each geometry is matched to its adapter line by OEMS object id.
+    expect(chartSource).toContain('buildNativeTradeLineScene({');
+    expect(chartSource).toContain('orderLines: lineSnapshot.orderLines,');
+    expect(chartSource).toContain('positionLines: lineSnapshot.positionLines,');
+    expect(sceneSource).toContain('const orders = firstById(orderLines, getOrderObjectId);');
+    expect(sceneSource).toContain('const positions = firstById(positionLines, getPositionObjectId);');
+    expect(sceneSource).toContain(
+      "geometry.objectType === 'order' ? orders.get(geometry.objectId) : positions.get(geometry.objectId)",
     );
     expect(layerSource).not.toMatch(/priceLines,\s+orderLines,\s+positionLines,/);
     expect(layerSource).not.toContain('onPriceChange={onOrderMove}');

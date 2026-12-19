@@ -2282,7 +2282,7 @@ describe('native gesture activation', () => {
       viewportValue.priceMax -
       ((centerY - frame.mainPane.top) / frame.mainPane.height) * (viewportValue.priceMax - viewportValue.priceMin);
     const tradeLabelLayout = shared({
-      labels: [],
+      axisTags: [],
       staticPriceScale: {
         top: frame.mainPane.top,
         height: frame.mainPane.height,

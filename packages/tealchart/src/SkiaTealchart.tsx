@@ -56,6 +56,7 @@ import type {
   Bar,
   ContextMenuCallback,
   ContextMenuCloseOptions,
+  ContextMenuItem,
   ContextMenuRenderContext,
   IBasicDataFeed,
   NativeContextMenuRenderResult,
@@ -127,7 +128,7 @@ import { useNativeTopBarActionRuntime } from './mobile/interaction/useNativeTopB
 import { useNativeUserDrawingRuntime } from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
-import { NativeChartCanvasLayers } from './mobile/render/NativeChartCanvasLayers';
+import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
 import { NativeAnalysisSelectorOverlay } from './mobile/render/NativeAnalysisSelectorOverlay';
 import { NativeChartLegendOverlay } from './mobile/render/NativeChartLegendOverlay';
 import {
@@ -165,7 +166,9 @@ import {
   shouldUseNativeStaticRenderProjectionForTransition,
 } from './mobile/render/nativeRenderTransition';
 import { NativeResetViewButtonOverlay } from './mobile/render/NativeResetViewButtonOverlay';
+import { measureNativeSkiaAxisCharacterWidth } from './mobile/render/nativeSkiaText';
 import { NativeTopBarOverlay } from './mobile/render/NativeTopBarOverlay';
+import { buildNativeTradeLineScene } from './mobile/render/nativeTradeLineScene';
 import { NativeUserDrawingObjectTreePanel } from './mobile/render/NativeUserDrawingObjectTreePanel';
 import {
   NativeUserDrawingSelectionActionOverlay,
@@ -196,7 +199,9 @@ import {
   resolveNativeUserDrawingInputPoint,
   resolveNativeUserDrawingSelectionPoint,
 } from './mobile/utils/nativeUserDrawingGeometry';
+import { getNativeTradeLineTagId } from './mobile/utils/priceAxisTagSources';
 import {
+  formatNativeTradeLinePrice,
   getNativeOrderObjectId as getOrderObjectId,
   getNativePositionObjectId as getPositionObjectId,
 } from './mobile/utils/tradeLineLayout';
@@ -1979,6 +1984,45 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     },
     [findNativeOrderLine, onOrderLineContextMenuOpen],
   );
+  // TEAL-272: the trade tags the axis cannot hold collapse into a "+N" tag; its tap lists
+  // their orders, and picking one selects it, which draws its label on top.
+  const latestNativePositionLinesRef = useRef(lineSnapshot.positionLines);
+  latestNativePositionLinesRef.current = lineSnapshot.positionLines;
+  const latestNativeFrameRef = useRef(frame);
+  latestNativeFrameRef.current = frame;
+  const handleNativeTradeTagOverflowTap = useCallback(
+    (tagIds: string[]) => {
+      const items: ContextMenuItem[] = [];
+      for (const tagId of tagIds) {
+        const order = latestNativeOrderLinesRef.current.find(
+          (line) => getNativeTradeLineTagId('order', getOrderObjectId(line)) === tagId,
+        );
+        const position = order
+          ? undefined
+          : latestNativePositionLinesRef.current.find(
+              (line) => getNativeTradeLineTagId('position', getPositionObjectId(line)) === tagId,
+            );
+        const line = order ?? position;
+        if (!line) continue;
+        const objectType = order ? 'order' : 'position';
+        const objectId = order ? getOrderObjectId(order) : getPositionObjectId(position!);
+        items.push({
+          position: 'top',
+          text: `${[line.text, line.quantity].filter(Boolean).join(' ')} @ ${formatNativeTradeLinePrice(line.price, nativePricePrecision)}`,
+          click: () => setNativeSelectedTradeLine({ objectType, objectId }),
+        });
+      }
+      const current = latestNativeFrameRef.current;
+      if (items.length === 0 || !current) return;
+      setNativeContextMenu({
+        accessibilityLabel: 'Orders',
+        anchorX: current.priceAxisLeft,
+        anchorY: current.mainPane.bottom,
+        items,
+      });
+    },
+    [nativePricePrecision],
+  );
   // An order that filled or went pending under its open menu takes the menu with it.
   useEffect(() => {
     const orderLineId = nativeContextMenu?.orderLineId;
@@ -2135,6 +2179,52 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   });
   const { resolvedPriceAxisTags, tradeLabelLayout, staticTradeLabelLayout, drawnTradeLabelLayoutRevision } =
     nativeSkiaBridge;
+  const tradeLineScene = useMemo(
+    () =>
+      buildNativeTradeLineScene({
+        geometries: tradeLineGeometries,
+        getOrderObjectId,
+        getPositionObjectId,
+        orderLines: lineSnapshot.orderLines,
+        positionLines: lineSnapshot.positionLines,
+        priceCharacterWidth: measureNativeSkiaAxisCharacterWidth(tradeAxisFont),
+        tradeLabelHeight: TRADE_LABEL_HEIGHT,
+      }),
+    [lineSnapshot.orderLines, lineSnapshot.positionLines, tradeAxisFont, tradeLineGeometries],
+  );
+  // Order and position lines reach the canvas only through this shared value, so a
+  // line change re-records the lines and nothing else (TEAL-279).
+  const tradeLineSceneShared = useSharedValue(tradeLineScene);
+  useLayoutEffect(() => {
+    tradeLineSceneShared.value = tradeLineScene;
+  }, [tradeLineScene, tradeLineSceneShared]);
+  // A memoised element, so the memoised canvas is not handed a new child each render.
+  const paneDividerTarget = chartPanGestureState.paneDividerTarget;
+  const nativePaneDividerOverlay = useMemo(
+    () =>
+      nativePaneSnapshots.length > 0 && frame ? (
+        <NativePaneDividerResizeLayer
+          backgroundColor={backgroundColor}
+          bands={paneDividerBands}
+          paneGeometry={nativePaneGeometrySignature}
+          settleFrames={nativePaneDividerSettleFrames}
+          settledGeometry={nativePaneDividerPresentationTarget}
+          snapshots={nativePaneSnapshots}
+          target={paneDividerTarget}
+          width={frame.dimensions.width}
+        />
+      ) : null,
+    [
+      backgroundColor,
+      frame,
+      nativePaneDividerPresentationTarget,
+      nativePaneDividerSettleFrames,
+      nativePaneGeometrySignature,
+      nativePaneSnapshots,
+      paneDividerBands,
+      paneDividerTarget,
+    ],
+  );
   const nativeCountdownEnabled = useMemo(
     () => nativePriceLines.some((line) => line.countdownToTime !== undefined),
     [nativePriceLines],
@@ -2457,6 +2547,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onOrderLineContextMenu: handleNativeOrderLineContextMenu,
     onSelectTradeLine: handleNativeSelectTradeLine,
     onClearTradeLineSelection: handleNativeClearTradeLineSelection,
+    onTradeTagOverflowTap: handleNativeTradeTagOverflowTap,
     onOverlayAction: handleNativeOverlayAction,
     onSelectedDrawingAction: handleNativeSelectedDrawingAction,
     onSelectedDrawingActionPopoverGroupChange: setNativeSelectedActionPopoverGroupId,
@@ -2602,71 +2693,58 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           style={styles.liveChartLayer}
         >
           <NativeStableGestureDetector gesture={nativeChartGesture}>
-            <Canvas ref={canvasRef} style={styles.canvas}>
-              <NativeChartCanvasLayers
-                axisFont={axisFont}
-                backgroundColor={backgroundColor}
-                bars={nativeRenderBars}
-                bracketDragState={bracketDragState}
-                crosshair={crosshair}
-                extraPriceLines={nativePriceLines}
-                frame={frame}
-                getOrderObjectId={getOrderObjectId}
-                getPositionObjectId={getPositionObjectId}
-                gridColor={gridColor}
-                hasDataViewport={nativeRenderHasDataViewport}
-                hasContextMenu={hasNativeContextMenu}
-                barSlotGrid={nativeBarSlotGrid}
-                indicatorPaneInfo={nativeIndicatorPaneInfo}
-                indicatorPlots={nativeIndicatorPlots}
-                indicatorDrawings={nativeIndicatorDrawings}
-                paneRangeOverrides={paneRangeOverrides}
-                indicatorTotalBarCount={nativeRenderBars.length}
-                lineSnapshot={lineSnapshot}
-                liveIndicatorOutputLabelRegistry={nativeIndicatorOutputLabelRegistryRef}
-                liveIndicatorOutputLabels={nativeIndicatorOutputLabels}
-                liveIndicatorTail={nativeIndicatorTail}
-                liveLastTrade={nativeLiveTail.lastTrade}
-                liveMarket={nativeRenderLiveMarket}
-                liveTail={nativeLiveTail.tail}
-                mainPaneRange={nativeRenderMainPaneRange}
-                onDragPriceLabelWidth={growTradeLineDragPriceLabelWidth}
-                options={options}
-                plotOpacity={nativeCanvasLoading ? LOADING_OPACITY : 1}
-                orderDragState={orderDragState}
-                plotPrimitiveClip={plotPrimitiveClip}
-                pricePrecision={nativePricePrecision}
-                nowMs={nativeCountdownNowMs}
-                resolvedPriceAxisTags={resolvedPriceAxisTags}
-                sharedViewport={sharedViewport}
-                smallFont={smallFont}
-                staticProjection={staticNativeRenderProjection}
-                staticTradeLabelLayout={staticTradeLabelLayout}
-                textColor={textColor}
-                textFont={textFont}
-                tradeAxisFont={tradeAxisFont}
-                tradeAxisTagHeight={TRADE_AXIS_TAG_HEIGHT}
-                tradeLabelHeight={TRADE_LABEL_HEIGHT}
-                tradeLineGeometries={tradeLineGeometries}
-                userDrawingDraftAnchorColor={nativeUserDrawingDraftAnchorColor}
-                userDrawingDraftAnchors={nativeUserDrawingDraftAnchors}
-                userDrawingRenderEntries={nativeUserDrawingRenderEntries}
-                visibleBars={visibleBars}
-                volumeHeight={volumeHeight}
-              />
-              {nativePaneSnapshots.length > 0 && frame ? (
-                <NativePaneDividerResizeLayer
-                  backgroundColor={backgroundColor}
-                  bands={paneDividerBands}
-                  paneGeometry={nativePaneGeometrySignature}
-                  settleFrames={nativePaneDividerSettleFrames}
-                  settledGeometry={nativePaneDividerPresentationTarget}
-                  snapshots={nativePaneSnapshots}
-                  target={chartPanGestureState.paneDividerTarget}
-                  width={frame.dimensions.width}
-                />
-              ) : null}
-            </Canvas>
+            <NativeChartCanvas
+              canvasRef={canvasRef}
+              overlay={nativePaneDividerOverlay}
+              style={styles.canvas}
+              axisFont={axisFont}
+              backgroundColor={backgroundColor}
+              bars={nativeRenderBars}
+              bracketDragState={bracketDragState}
+              crosshair={crosshair}
+              extraPriceLines={nativePriceLines}
+              frame={frame}
+              gridColor={gridColor}
+              hasDataViewport={nativeRenderHasDataViewport}
+              hasContextMenu={hasNativeContextMenu}
+              heldTradeLineScene={staticTradeLabelLayout ? tradeLineScene : null}
+              barSlotGrid={nativeBarSlotGrid}
+              indicatorPaneInfo={nativeIndicatorPaneInfo}
+              indicatorPlots={nativeIndicatorPlots}
+              indicatorDrawings={nativeIndicatorDrawings}
+              paneRangeOverrides={paneRangeOverrides}
+              indicatorTotalBarCount={nativeRenderBars.length}
+              liveIndicatorOutputLabelRegistry={nativeIndicatorOutputLabelRegistryRef}
+              liveIndicatorOutputLabels={nativeIndicatorOutputLabels}
+              liveIndicatorTail={nativeIndicatorTail}
+              liveLastTrade={nativeLiveTail.lastTrade}
+              liveMarket={nativeRenderLiveMarket}
+              liveTail={nativeLiveTail.tail}
+              mainPaneRange={nativeRenderMainPaneRange}
+              onDragPriceLabelWidth={growTradeLineDragPriceLabelWidth}
+              options={options}
+              plotOpacity={nativeCanvasLoading ? LOADING_OPACITY : 1}
+              orderDragState={orderDragState}
+              plotPrimitiveClip={plotPrimitiveClip}
+              pricePrecision={nativePricePrecision}
+              nowMs={nativeCountdownNowMs}
+              resolvedPriceAxisTags={resolvedPriceAxisTags}
+              sharedViewport={sharedViewport}
+              smallFont={smallFont}
+              staticProjection={staticNativeRenderProjection}
+              staticTradeLabelLayout={staticTradeLabelLayout}
+              textColor={textColor}
+              textFont={textFont}
+              tradeAxisFont={tradeAxisFont}
+              tradeAxisTagHeight={TRADE_AXIS_TAG_HEIGHT}
+              tradeLabelHeight={TRADE_LABEL_HEIGHT}
+              tradeLineScene={tradeLineSceneShared}
+              userDrawingDraftAnchorColor={nativeUserDrawingDraftAnchorColor}
+              userDrawingDraftAnchors={nativeUserDrawingDraftAnchors}
+              userDrawingRenderEntries={nativeUserDrawingRenderEntries}
+              visibleBars={visibleBars}
+              volumeHeight={volumeHeight}
+            />
           </NativeStableGestureDetector>
         </View>
       ) : null}

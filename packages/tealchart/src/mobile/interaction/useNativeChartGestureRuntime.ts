@@ -107,6 +107,7 @@ export interface NativeChartGestureRuntimeInput {
   onOrderLineContextMenu?: Parameters<typeof createNativeOrderLineContextMenuGesture>[0]['onOpen'];
   onSelectTradeLine: Parameters<typeof createNativeCanvasTapGesture>[0]['onSelectTradeLine'];
   onClearTradeLineSelection: Parameters<typeof createNativeCanvasTapGesture>[0]['onClearTradeLineSelection'];
+  onTradeTagOverflowTap?: Parameters<typeof createNativeCanvasTapGesture>[0]['onTradeTagOverflowTap'];
   onOverlayAction?: (command: unknown) => void;
   onSelectedDrawingAction: Parameters<typeof createNativeSelectedDrawingActionTapGesture>[0]['onAction'];
   onSelectedDrawingActionPopoverGroupChange: Parameters<
@@ -208,6 +209,7 @@ export function useNativeChartGestureRuntime({
   onOrderLineContextMenu = () => undefined,
   onSelectTradeLine,
   onClearTradeLineSelection,
+  onTradeTagOverflowTap,
   onOverlayAction = () => undefined,
   onSelectedDrawingAction,
   onSelectedDrawingActionPopoverGroupChange,
@@ -417,6 +419,7 @@ export function useNativeChartGestureRuntime({
       onDrawingSelectionTap: stableOnDrawingSelectionTap,
       onSelectTradeLine,
       onClearTradeLineSelection,
+      onTradeTagOverflowTap,
       orderDragZones,
       pricePrecision,
       sharedViewport,
@@ -448,6 +451,7 @@ export function useNativeChartGestureRuntime({
     stableOnDrawingTap,
     onSelectTradeLine,
     onClearTradeLineSelection,
+    onTradeTagOverflowTap,
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,

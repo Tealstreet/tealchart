@@ -14,7 +14,7 @@ import { SkiaTealchart } from '../SkiaTealchart';
 const drawn = vi.hoisted(() => ({ frames: [] as Array<{ bars: readonly Bar[]; hasDataViewport: boolean }> }));
 
 vi.mock('./render/NativeChartCanvasLayers', () => ({
-  NativeChartCanvasLayers: (props: { bars: readonly Bar[]; hasDataViewport: boolean }) => {
+  NativeChartCanvas: (props: { bars: readonly Bar[]; hasDataViewport: boolean }) => {
     drawn.frames.push({ bars: props.bars, hasDataViewport: props.hasDataViewport });
     return null;
   },
