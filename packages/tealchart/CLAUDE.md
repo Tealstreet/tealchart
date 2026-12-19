@@ -2071,6 +2071,17 @@ calls `notifyChange`, or the snapshot keeps the old value. Never mutate a line, 
 scene object after it is built. `TEAL_453_BENCH=1` (or `=alloc` for V8 allocation sites) on
 `mobile/tradeLineChurn.bench.test.tsx` prints the 200-order numbers.
 
+**A line's art is recorded once per change, on each runtime (TEAL-909).** Every mount of
+`NativeTradeLinesPicture` records its first picture on the JS thread, and every scene write records
+on the UI thread; each used to record every line, though a write usually changes a few. Each runtime
+keeps the art it last recorded per tag id (`getNativeTradeLineArtCache`, two generations of 512) with
+the values it came from, and `recordNativeTradeLineAssets` reuses each piece (label, stroke, tag,
+edge marker) whose values still match: a price move re-records the tag alone. The comparison is by
+value, because the UI runtime unpacks every write into new objects. The key is the fonts' identity,
+so the chart's fonts are shared per process (`getSharedNativeSkiaFont`). A new input to a piece's
+paint must join its comparison in `recordNativeTradeLine`, or a change to it draws the old art.
+`TEAL_453_BENCH=1` prints `lineArt`, the pictures and Skia objects a scene write records.
+
 ## No UI-runtime reads on the render path (TEAL-447)
 
 Every `.value` read on the JS thread is a synchronous `executeOnUIRuntimeSync`: the
