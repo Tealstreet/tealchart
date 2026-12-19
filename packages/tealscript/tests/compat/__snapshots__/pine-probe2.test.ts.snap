@@ -1,0 +1,106 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Detailed probe with error inspection > reports full error details for all popular indicator patterns 1`] = `
+[
+  {
+    "errorCount": 0,
+    "name": "Supertrend",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Williams %R",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Stochastic RSI",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "CCI",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Parabolic SAR",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Ichimoku Cloud",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Hull MA",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "ADX/DMI",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "VWAP",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Switch expression",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "UDT (type declaration)",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "for..in loop",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Matrix operations",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Strategy with stop-loss",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "String operations",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Linear Regression",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "input.time",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Nested named-arg calls",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Compound assignment +=,-=,*=,/=",
+    "ok": true,
+  },
+  {
+    "errorCount": 0,
+    "name": "Multiline UDF with local vars",
+    "ok": true,
+  },
+]
+`;
