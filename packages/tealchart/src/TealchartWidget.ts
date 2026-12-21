@@ -1833,7 +1833,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       renderOptions: this._renderOptions,
       translations: this._options.translations,
       onRetry: () => {
-        if (!this._isLoadingBars) this._chartApi.resetData();
+        if (this._isLoadingBars) return;
+        const qualifiedRequest = this._requestedSymbol.includes(':') ? this._requestedSymbol : undefined;
+        this._handleResetData(qualifiedRequest);
       },
       availableIndicators: this._getAvailableIndicators(),
       additionalIndicatorCategories: this._getAdditionalIndicatorCategories(),
@@ -3289,8 +3291,9 @@ export class TealchartWidget implements ITealchartWebWidget {
    * cache is invalidated. Mirrors TradingView's resetData() behavior:
    * unsubscribe → clear bars → re-resolve symbol → reload → resubscribe.
    */
-  private _handleResetData(): void {
+  private _handleResetData(resolveSymbolName?: string): void {
     this._startDataLoad({
+      resolveSymbolName,
       reason: 'reset',
     });
   }

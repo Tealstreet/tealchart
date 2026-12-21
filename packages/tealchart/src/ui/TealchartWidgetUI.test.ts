@@ -79,11 +79,11 @@ function setupHistoryLoadTest() {
 
   const getBars = vi.fn<IBasicDataFeed['getBars']>();
   const resolveSymbol = vi.fn<IBasicDataFeed['resolveSymbol']>();
-  const completeResolve = () => {
+  const completeResolve = (reportedName?: string) => {
     const [symbol, onResolve] = resolveSymbol.mock.lastCall!;
     onResolve({
-      name: symbol,
-      full_name: symbol,
+      name: reportedName ?? symbol,
+      full_name: reportedName ?? symbol,
       description: symbol,
       type: 'crypto',
       session: '24x7',
@@ -175,7 +175,7 @@ it('localizes failure notices and retries the requested market from the keyboard
     await keyboard.keyboard('{Enter}');
     expect(resolveSymbol).toHaveBeenCalledTimes(2);
 
-    completeResolve();
+    completeResolve('BTCUSDT');
     await nextFrame();
     expect(getByRole(container, 'status')).toBe(status);
     getBars.mock.lastCall![4]('history unavailable');
@@ -184,7 +184,7 @@ it('localizes failure notices and retries the requested market from the keyboard
     expect(document.activeElement).toBe(retry);
 
     await keyboard.keyboard('{Enter}');
-    expect(resolveSymbol).toHaveBeenCalledTimes(3);
+    expect(resolveSymbol.mock.calls.map(([symbol]) => symbol)).toEqual(['TEST:BTCUSDT', 'TEST:BTCUSDT', 'TEST:BTCUSDT']);
     completeResolve();
     getBars.mock.lastCall![3]([{ time: 60_000, open: 10, high: 12, low: 9, close: 11, volume: 1 }], { noData: false });
     await nextFrame();
