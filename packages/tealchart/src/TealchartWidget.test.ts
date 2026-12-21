@@ -512,10 +512,130 @@ describe('TealchartWidget', () => {
       createdAt: 1,
     };
 
-    it('reopens a layout saved through a bare ticker on the same qualified market', async () => {
+    it('isolates drawings and 240-minute candles when a new source returns bare metadata', () => {
       const datafeed = createMockDatafeed();
+      let source = 'BYBITV5:live';
+      datafeed.getSourceIdentity = () => source;
+      const widget = createWidget(datafeed, { interval: '240' });
+      const layout = widget as unknown as LayoutAccess;
+      const time = Date.UTC(2026, 0, 1);
+      const bybit = { ...makeBars(1, time, 3_600_000, 90_000)[0]!, volume: 2 };
+      const binance = { ...makeBars(1, time, 3_600_000, 91_000)[0]!, volume: 1 };
+      const sparseInfo = { name: 'BTCUSDT', supported_resolutions: ['60'] as ResolutionString[] };
+      completeInit(datafeed, [bybit], { ...sparseInfo, exchange: 'BYBITV5' });
+      widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
+      datafeed.getCachedBars = vi.fn((market) => (market === 'BINANCE:BTCUSDT' ? [binance] : [bybit]));
+
+      source = 'BINANCE:live';
+      datafeed._resetCb?.();
+      expect(datafeed._resolveSymbolCalls).toEqual(['BTCUSDT', 'BTCUSDT']);
+      expect(datafeed.getCachedBars).toHaveBeenCalledWith('BINANCE:BTCUSDT', '60', expect.any(Object));
+      expect(widget.getUserDrawingState().drawings).toEqual([]);
+      expect(setBarsCalls.at(-1)?.[0]?.close).toBe(binance.close);
+      completeInit(datafeed, [binance], sparseInfo);
+
+      expect.soft(widget.getUserDrawingState().drawings).toEqual([]);
+      expect.soft(setBarsCalls.at(-1)?.[0]?.close).toBe(binance.close);
+      expect.soft(layout._getCurrentSettings().symbol).toBe('BINANCE:BTCUSDT');
+      source = 'BYBITV5:live';
+      datafeed._resetCb?.();
+      completeInit(datafeed, [bybit], sparseInfo);
+      expect(widget.getUserDrawingState().drawings).toMatchObject([bybitLine]);
+      expect(setBarsCalls.at(-1)?.[0]?.close).toBe(bybit.close);
+      widget.remove();
+    });
+
+    describe.each(['BTCUSDT', 'BYBITV5:BTCUSDT'])('venue binding for %s', (symbol) => {
+      it.each([
+        ['same venue with bare metadata', 'BYBITV5:live', {}],
+        ['new venue with bare metadata', 'BINANCE:live', {}],
+        ['new venue with exchange metadata', 'BINANCE:live', { exchange: 'BINANCE' }],
+        ['new venue with a qualified name', 'BINANCE:live', { full_name: 'BINANCE:BTCUSDT' }],
+        ['new venue with stale qualified metadata', 'BINANCE:live', { full_name: bybitSymbol, exchange: 'BYBITV5' }],
+        ['same venue on testnet', 'BYBITV5:testnet', {}],
+      ] as const)('handles %s', (_label, nextSource, metadata) => {
+        const datafeed = createMockDatafeed();
+        let source = 'bybitv5:live';
+        datafeed.getSourceIdentity = () => source;
+        const widget = createWidget(datafeed, { symbol });
+        const bybit = makeBars(10, Date.UTC(2026, 0, 1), 3_600_000, 90_000);
+        completeInit(datafeed, bybit, { name: 'BTCUSDT', exchange: 'BYBITV5' });
+        widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
+
+        source = nextSource;
+        widget.chart().resetData();
+        expect(datafeed._resolveSymbolCalls).toEqual([symbol, symbol]);
+        const changedMarket = symbol === 'BTCUSDT' && nextSource !== 'BYBITV5:live';
+        if (changedMarket) expect(setBarsCalls.at(-1)).toEqual([]);
+        const replacement = changedMarket ? makeBars(10, bybit[0]!.time, 3_600_000, 91_000) : bybit;
+        completeInit(datafeed, replacement, { name: 'BTCUSDT', ...metadata });
+
+        expect(widget.getUserDrawingState().drawings.map(({ id }) => id)).toEqual(changedMarket ? [] : [bybitLine.id]);
+        expect(setBarsCalls.at(-1)?.at(-1)?.close).toBe(replacement.at(-1)?.close);
+        const market = changedMarket
+          ? (nextSource === 'BYBITV5:testnet' ? 'BYBITV5-TESTNET:BTCUSDT' : 'BINANCE:BTCUSDT')
+          : bybitSymbol;
+        expect((widget as unknown as LayoutAccess)._getCurrentSettings().symbol).toBe(market);
+        widget.remove();
+      });
+    });
+
+    it('switches between a pinned qualified request and the bare ticker on the bound venue', () => {
+      const datafeed = createMockDatafeed();
+      let source = 'BINANCE:live';
+      datafeed.getSourceIdentity = () => source;
+      const widget = createWidget(datafeed, { symbol: bybitSymbol });
+      const binanceLine = { ...bybitLine, id: 'binance-level', price: 91_000 };
+      completeInit(datafeed);
+      widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
+
+      widget.chart().setSymbol('BTCUSDT');
+      completeInit(datafeed, undefined, { name: 'BTCUSDT' });
+      expect(widget.getUserDrawingState().drawings).toEqual([]);
+      widget.setUserDrawingState(createUserDrawingState({ drawings: [binanceLine] }));
+
+      widget.chart().setSymbol('binance:BTCUSDT');
+      completeInit(datafeed, undefined, { name: 'BTCUSDT' });
+      expect(widget.getUserDrawingState().drawings).toMatchObject([binanceLine]);
+      source = 'BYBITV5:live';
+      widget.chart().resetData();
+      completeInit(datafeed, undefined, { name: 'BTCUSDT' });
+      expect(datafeed._resolveSymbolCalls).toEqual([bybitSymbol, 'BTCUSDT', 'binance:BTCUSDT', 'binance:BTCUSDT']);
+      expect(widget.getUserDrawingState().drawings).toMatchObject([binanceLine]);
+      widget.remove();
+    });
+
+    it.each(['BTCUSDT', 'BYBITV5:BTCUSDT'])('keys the initial cache for %s before resolving', (symbol) => {
+      const datafeed = createMockDatafeed();
+      datafeed.getSourceIdentity = () => 'bybitv5:live';
+      const bars = makeBars(10, Date.UTC(2026, 0, 1));
+      datafeed.getCachedBars = vi.fn(() => bars);
+      const widget = createWidget(datafeed, { symbol });
+
+      expect(datafeed.getCachedBars).toHaveBeenCalledWith(bybitSymbol, '60', expect.any(Object));
+      expect(setBarsCalls.at(-1)?.at(-1)?.close).toBe(bars.at(-1)?.close);
+      expect(datafeed._resolveSymbolCalls).toEqual([symbol]);
+      widget.remove();
+    });
+
+    it('skips a cache bound to a different venue than the qualified request', () => {
+      const datafeed = createMockDatafeed();
+      datafeed.getSourceIdentity = () => 'BYBITV5:live';
+      datafeed.getCachedBars = vi.fn(() => makeBars(10));
+      const widget = createWidget(datafeed, { symbol: 'BINANCE:BTCUSDT' });
+      const binance = makeBars(10, Date.UTC(2026, 0, 1), 3_600_000, 91_000);
+      expect(datafeed.getCachedBars).not.toHaveBeenCalled();
+      completeInit(datafeed, binance, { name: 'BTCUSDT' });
+      expect(datafeed.getCachedBars).not.toHaveBeenCalled();
+      expect(setBarsCalls.at(-1)?.at(-1)?.close).toBe(binance.at(-1)?.close);
+      widget.remove();
+    });
+
+    it.each(['qualified metadata', 'source identity'])('reopens a bare-ticker layout qualified by %s', async (identity) => {
+      const datafeed = createMockDatafeed();
+      if (identity === 'source identity') datafeed.getSourceIdentity = () => 'bybitv5:live';
       const widget = createWidget(datafeed);
-      const symbolInfo = { name: 'BTCUSDT', full_name: bybitSymbol };
+      const symbolInfo = { name: 'BTCUSDT', full_name: identity === 'qualified metadata' ? bybitSymbol : undefined };
       completeInit(datafeed, undefined, symbolInfo);
       widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
       const adapter = new StorageSaveLoadAdapter(localStorage);
@@ -530,6 +650,32 @@ describe('TealchartWidget', () => {
       expect(reopened.getUserDrawingState().drawings).toMatchObject([bybitLine]);
       expect(saved.data.symbol).toBe(bybitSymbol);
       reopened.remove();
+    });
+
+    it('discards outstanding history when the bare ticker returns to its original venue', () => {
+      const datafeed = createMockDatafeed();
+      let source = 'BYBITV5:live';
+      datafeed.getSourceIdentity = () => source;
+      const widget = createWidget(datafeed, { interval: '240' });
+      const time = Date.UTC(2026, 0, 1);
+      const bybit = makeBars(1, time, 3_600_000, 90_000);
+      const binance = makeBars(1, time, 3_600_000, 91_000);
+      const sparseInfo = { name: 'BTCUSDT' };
+      completeInit(datafeed, bybit, sparseInfo);
+      widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
+
+      source = 'BINANCE:live';
+      datafeed._resetCb?.();
+      datafeed._resolveSymbolCb?.(sparseInfo);
+      const pendingBinanceHistory = datafeed._getBarsCb!;
+      source = 'BYBITV5:live';
+      widget.chart().resetData();
+      completeInit(datafeed, bybit, sparseInfo);
+      pendingBinanceHistory(binance, {});
+
+      expect(widget.getUserDrawingState().drawings).toMatchObject([bybitLine]);
+      expect(setBarsCalls.at(-1)?.[0]?.close).toBe(bybit[0]?.close);
+      widget.remove();
     });
 
     it.each(['chart reset', 'feed reset'])('restores venue-specific drawings after a bare ticker %s', (resetKind) => {
@@ -925,13 +1071,13 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
-    // Round 4 of #1658 (F12): a cached preview keyed by the bare request before its alias
-    // was learnt faded, and a failed load dropped it, though it is the same market.
-    it('keeps a cached preview keyed before the request resolved to a qualified name', () => {
+    it('waits for venue metadata before requesting a cached preview for a bare ticker', () => {
       const datafeed = createMockDatafeed();
-      datafeed.getCachedBars = () => hourBars;
+      datafeed.getCachedBars = vi.fn(() => hourBars);
       const widget = createWidget(datafeed, { symbol: 'BTCUSDT', interval: '60' as ResolutionString });
+      expect(datafeed.getCachedBars).not.toHaveBeenCalled();
       datafeed._resolveSymbolCb?.({ ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      expect(datafeed.getCachedBars).toHaveBeenCalledWith('BYBITV5:BTCUSDT', '60', expect.any(Object));
       datafeed._getBarsErrCb?.('history unavailable');
 
       expect(setBarsCalls.at(-1)).toHaveLength(10);

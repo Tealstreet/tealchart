@@ -1018,7 +1018,7 @@ export interface IDatafeedChartApi {
    *
    * Implementations must return a contiguous run ending at the most recent
    * closed bar, or nothing. A set with a hole in it would render as a chart
-   * with missing history.
+   * with missing history. A qualified symbol must only read that market's cache.
    *
    * Additive: this is not part of the TradingView datafeed interface.
    */
@@ -1029,6 +1029,8 @@ export interface IDatafeedChartApi {
    * `onResetCacheNeededCallback`, exactly like a reconnect; a changed identity
    * at that reset is what tells the core to treat it as a market switch
    * (AGT-136). It must stay the same across a reconnect to the same venue.
+   * The web widget also uses the venue to qualify bare symbols. Use a venue code
+   * or a venue code followed by `:live` or `:testnet`.
    *
    * Additive: this is not part of the TradingView datafeed interface. Without
    * it, every reset is read as a reconnect.
