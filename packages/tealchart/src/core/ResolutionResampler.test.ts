@@ -619,6 +619,27 @@ describe('ResolutionResampler', () => {
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 
+  it('discards stale history before it can seed a resampled bucket', () => {
+    const { getBars, resampler } = setup(['60']);
+    const params = { from: 0, to: fourHours / 1000 + 86_400 };
+    const marketSymbol = 'BYBIT:BTCUSDT';
+    const staleResult = vi.fn();
+    let current = true;
+    resampler.getBars(symbolInfo, '240', params, staleResult, vi.fn(), {
+      marketSymbol,
+      isCurrent: () => current,
+    });
+    current = false;
+    getBars.mock.calls[0]![3]([bar(fourHours, 10, 15, 9, 11, 40)], {});
+
+    const onResult = vi.fn();
+    const currentBar = bar(fourHours, 20, 25, 19, 22, 20);
+    resampler.getBars(symbolInfo, '240', params, onResult, vi.fn(), { marketSymbol, isCurrent: () => true });
+    getBars.mock.calls[1]![3]([currentBar], {});
+    expect(staleResult).not.toHaveBeenCalled();
+    expect(onResult).toHaveBeenCalledWith([currentBar], {});
+  });
+
   it('keeps history buckets separate for exchanges that share a bare symbol', () => {
     const { getBars, resampler } = setup(['60']);
     const params = { from: 0, to: fourHours / 1000 + 86_400 };

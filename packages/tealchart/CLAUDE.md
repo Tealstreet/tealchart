@@ -180,6 +180,9 @@ Venue changes retire the old bars and restore the new market's content. A bare
 request stays bare when sent to `resolveSymbol`. Cached previews require a
 qualified market and skip a cache bound to another venue. The first matching
 market claims a layout saved without a venue.
+Resolve, history, and subscription callbacks keep the market and source captured
+at dispatch. A source change restarts the current load before stale history can
+seed a resampled bucket or a stale resolve can select layout content.
 
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
