@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR } from '../constants';
 import { crosshairCandleCentreCases, cursorOffsetsAround } from '../test/crosshairCandleCentreCases';
-import { PRICE_AXIS_RIGHT_PADDING } from '../types';
+import { DEFAULT_MARGINS, PRICE_AXIS_RIGHT_PADDING } from '../types';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings';
 import { DIRTY } from '../rendering/RenderScheduler';
 import { clearChartStoreCache } from '../state/chartState';
@@ -289,6 +289,40 @@ describe('ChartCore viewport management', () => {
       height: 600,
     });
   }
+
+  // Review of #1669: the reset button opened a seconds chart an hour wide again.
+  it('resets a sparse seconds chart to the default slot count', async () => {
+    const core = await createChartCore();
+    const [bar] = makeBars(1, 1_000_000, 1_000);
+    core.setInterval('1S');
+    core.setBars([bar]);
+    core.setViewport({ startTime: bar.time - 5_000, endTime: bar.time + 1_000, priceMin: 49_000, priceMax: 51_000 });
+    core.resetViewport();
+    const viewport = core.getViewport()!;
+    core.dispose();
+    expect((viewport.endTime - viewport.startTime) / 1_000).toBeCloseTo(100, 6);
+  });
+
+  it('paints seconds candles and volume at the interval width on sparse history', async () => {
+    const fillRect = vi.fn();
+    stubCanvasContext({ fillRect });
+    const core = await createChartCore();
+    const [first, , , fourth] = makeBars(4, 1_000_000, 1_000);
+    core.setInterval('1S');
+    core.setViewport({ startTime: first.time - 50_000, endTime: first.time + 10_000, priceMin: 49_000, priceMax: 51_000 });
+    const widths: number[][] = [];
+    for (const bars of [[first], [first, fourth]]) {
+      core.setBars(bars);
+      fillRect.mockClear();
+      core.paint(DIRTY.FULL);
+      widths.push(fillRect.mock.calls.map(([, , width]) => width as number));
+    }
+    core.dispose();
+
+    // The series projects to the container edge, with 20% of each slot reserved as spacing.
+    const bodyWidth = ((800 - DEFAULT_MARGINS.left) / 60) * 0.8;
+    expect(widths.map((calls) => calls.filter((width) => Math.abs(width - bodyWidth) < 0.01).length)).toEqual([2, 4]);
+  });
 
   // ~/cs/docs/tealscript-parity-archive/reference/pine-v6-reference-v1.json constants[176] remark 2.
   it('ledger804 applies saved display masks to public painting and restores coded output', async () => {

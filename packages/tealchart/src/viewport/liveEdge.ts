@@ -15,7 +15,9 @@
 import type { Bar, Viewport, ViewScaleState } from '../types';
 
 import { MAX_HISTORY_BACKFILL_BAR_COUNT } from '../core/historyBackfill';
-import { DEFAULT_VIEW_SCALE_PRICE_PADDING } from './viewScale';
+import { TealchartRenderer } from '../TealchartRenderer';
+import { isSubMinuteIntervalMs } from '../utils/intervalMs';
+import { DEFAULT_VIEW_SCALE_PRICE_PADDING, restoreViewport } from './viewScale';
 
 /** `TealchartRenderer.calculateViewport`'s empty space after the last candle, as a share of the bars' span. */
 export const LIVE_EDGE_RIGHT_PADDING = 0.15;
@@ -56,6 +58,15 @@ export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState
     pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
     pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
   };
+}
+
+/**
+ * The window a first load or a reset opens on. Sparse seconds bars span far more than
+ * `DEFAULT_VISIBLE_BARS` slots, so sub-minute charts count interval slots (TEAL-847).
+ */
+export function defaultViewport(bars: Bar[], intervalMs: number): Viewport {
+  if (!isSubMinuteIntervalMs(intervalMs) || bars.length === 0) return TealchartRenderer.calculateViewport(bars);
+  return restoreViewport(createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS), bars, intervalMs);
 }
 
 /**

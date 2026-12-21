@@ -159,6 +159,18 @@ describe('NativeChartLegendOverlay', () => {
     expect(texts.some((element) => element.props.children === '1h')).toBe(true);
   });
 
+  // TEAL-847: the native caption printed seconds and months raw (`1S`, `1M`) and
+  // custom minute counts in minutes (`240m`), unlike the web legend.
+  it.each([
+    ['1S', '1s'], ['30S', '30s'], ['1', '1m'], ['240', '4h'], ['1M', '1M'], ['D', '1D'],
+  ])('labels the %s interval as %s', (interval, label) => {
+    const legend = NativeChartLegendOverlayImpl({
+      bars, frame, symbol: 'BTCUSDT', interval, isLoading: false, leftToolRailLayout: null,
+      downColor: '#f04465', upColor: '#12c48b', mutedTextColor: '#8a8f98', textColor: '#f0f3fa', pricePrecision: 0.1,
+    });
+    expect(collectElementsByType(legend, Text).some((element) => element.props.children === label)).toBe(true);
+  });
+
   it.each([320, 375, 1024])('wraps intact OHLC pairs inside the %ipx native plot', (width) => {
     const sizedFrame = createNativeChartFrameFromPanes({
       dimensions: { width, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 36 } },

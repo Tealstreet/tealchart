@@ -99,11 +99,13 @@ import {
   Viewport,
 } from '../types';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
+import { isSubMinuteIntervalMs } from '../utils/intervalMs';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { defaultViewport } from '../viewport/liveEdge';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
@@ -621,6 +623,7 @@ export class ChartCore {
       },
       this.margins,
     );
+    this.syncRendererInterval();
 
     this.initKonvaInteractiveLines();
 
@@ -902,7 +905,7 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = TealchartRenderer.calculateViewport(this.bars);
+      this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -917,6 +920,12 @@ export class ChartCore {
 
   setInterval(interval: ResolutionString): void {
     this.options.interval = interval;
+    this.syncRendererInterval();
+  }
+
+  private syncRendererInterval(): void {
+    const intervalMs = this.options.interval ? intervalToMs(this.options.interval) : 0;
+    this.renderer.setSecondsIntervalMs(isSubMinuteIntervalMs(intervalMs) ? intervalMs : undefined);
   }
 
   /**
@@ -1469,7 +1478,7 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = TealchartRenderer.calculateViewport(this.bars);
+    this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);

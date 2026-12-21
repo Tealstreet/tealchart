@@ -5463,6 +5463,28 @@ describe('TealchartWidget', () => {
         return { datafeed, widget, internals: widget as unknown as Internals };
       }
 
+      // A chart opened on seconds has no switch placement to inherit. Its default window
+      // spanned the loaded bars' timestamps (an hour for one bar), so the few sparse
+      // seconds candles drew as slivers.
+      it.each([
+        ['one history bar', [NOW]],
+        ['sparse history bars', [NOW - 3_000 * SECOND, NOW - 1_500 * SECOND, NOW]],
+        ['no history, then a live bar', []],
+      ])('opens a cold 1s chart %s on the default bar count', (_label, times) => {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '1S' as ResolutionString });
+        const bars = times.map((time) => ({ time, open: 1, high: 2, low: 1, close: 2, volume: 1 }));
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(bars, bars.length ? {} : { noData: true });
+        if (!bars.length) datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+
+        const viewport = (widget as unknown as Internals)._viewport!;
+        widget.remove();
+        expect((viewport.endTime - viewport.startTime) / SECOND).toBeCloseTo(100, 6);
+        expect(viewport.startTime).toBeLessThan(NOW);
+        expect(viewport.endTime).toBeGreaterThan(NOW);
+      });
+
       it('frames its first live bars at the bar width that was on screen', () => {
         const { datafeed, widget, internals } = switchToEmptySeconds();
         datafeed._subscribeCb?.({ time: NOW, open: 1, high: 2, low: 1, close: 2, volume: 1 });
