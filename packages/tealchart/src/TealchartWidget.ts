@@ -826,7 +826,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    * If no layoutId stored or adapter unavailable, chart starts with defaults.
    */
   private _loadLayoutFromAdapter(): void {
-    if (!this._options.save_load_adapter || !this._chartStore) return;
+    if (this._disposed || !this._options.save_load_adapter || !this._chartStore) return;
 
     const current = this._chartStore.currentLayout.get();
     if (!current.layoutId) {
@@ -3160,6 +3160,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           });
           return;
         }
+        const restoreStartupLayout = this._symbolInfo === null;
         this._symbolInfo = symbolInfo;
         this._symbolInfoSymbol = this._symbol;
         this._adoptResolvedSymbolInfo(symbolInfo);
@@ -3180,6 +3181,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         // market while `_bars` is still the old one, and `_handleNewBar` has no
         // market-key guard.
         this._loadBars(options.reason === 'reset');
+        if (restoreStartupLayout) this._loadLayoutFromAdapter();
       },
       (error) => {
         if (this._disposed || resolveRequestId !== this._resolveSymbolRequestId) {

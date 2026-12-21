@@ -87,3 +87,5 @@ export interface ChartTranslations {
 export type PartialChartTranslations = Partial<ChartTranslations>;
 
 export type ChartLoadFailureReason = 'symbolResolutionFailed' | 'candleHistoryLoadFailed';
+
+export type ChartFailureNoticeTranslations = Pick<ChartTranslations, 'chartDataUnavailable' | ChartLoadFailureReason | 'retry'>;

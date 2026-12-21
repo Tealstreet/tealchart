@@ -20,7 +20,7 @@ import type {
   UserDrawingTrendLineExtend,
   UserDrawingZOrderAction,
 } from '../drawings';
-import type { ChartLoadFailureReason, PartialChartTranslations } from '../i18n/types';
+import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from '../indicators/builtinIndicators';
 import type { DrawingDragEventOptions } from '../interaction/EventManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
@@ -136,7 +136,7 @@ export interface TealchartWidgetUIOptions {
   showDataWindow?: boolean;
   /** Render options */
   renderOptions?: Partial<RenderOptions>;
-  translations?: PartialChartTranslations;
+  translations?: ChartFailureNoticeTranslations;
   onRetry?: () => void;
   /** Callback when interval changes */
   onIntervalChange?: (interval: ResolutionString) => void;

@@ -1,4 +1,4 @@
-import type { ChartLoadFailureReason, PartialChartTranslations } from '../i18n/types';
+import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { PlotStyleOverride } from '../state/chartState';
@@ -58,7 +58,7 @@ export interface ChartLegendOptions extends ComponentOptions {
   exchangeName?: string;
   avoidLeftTools?: boolean;
   chromeMetrics?: ChartChromeMetrics;
-  translations?: PartialChartTranslations;
+  translations?: ChartFailureNoticeTranslations;
   onRetry?: () => void;
   onToggleIndicator?: (indicatorId: string) => void;
   onSettingsIndicator?: (indicatorId: string) => void;
