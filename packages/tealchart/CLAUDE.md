@@ -2432,7 +2432,7 @@ the venue list alone left the custom-interval dialog nothing it could add.
 - Live: the newest bucket's state carries from history into ticks and across
   resubscribes. A base bar missed anywhere, across a rollover too, asks for one cache
   reset per subscription; the next base open is `barCloseTimeMs`, so months are no gap.
-  Only the subscribed market's state is kept.
+  Bucket keys include the exchange. Retired listeners cannot update the bucket (TEAL-859).
 - Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
   as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
   from/to and ignores countBack. A capped window with no bars walks back (in a loop,

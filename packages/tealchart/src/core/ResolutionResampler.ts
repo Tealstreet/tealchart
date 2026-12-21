@@ -221,6 +221,7 @@ export class ResolutionResampler {
   private readonly buckets = new Map<string, BucketState>();
   private readonly seededSeq = new Map<string, number>();
   private historySeq = 0;
+  private activeListenerGuid: string | null = null;
 
   constructor(
     private readonly datafeed: IBasicDataFeed,
@@ -385,6 +386,7 @@ export class ResolutionResampler {
     listenerGuid: string,
     onResetCacheNeeded: () => void,
   ): void {
+    this.activeListenerGuid = listenerGuid;
     const plan = this.plan(resolution);
     if (!plan) {
       this.datafeed.subscribeBars(symbolInfo, resolution, onTick, listenerGuid, onResetCacheNeeded);
@@ -397,7 +399,7 @@ export class ResolutionResampler {
     // One reset per subscription, whether a missed bar or the feed itself asks for it.
     let resetRequested = false;
     const resetOnce = () => {
-      if (resetRequested) return;
+      if (resetRequested || this.activeListenerGuid !== listenerGuid) return;
       resetRequested = true;
       onResetCacheNeeded();
     };
@@ -405,6 +407,7 @@ export class ResolutionResampler {
       symbolInfo,
       plan.base,
       (raw) => {
+        if (this.activeListenerGuid !== listenerGuid) return;
         const bar = normalizeDatafeedBar(raw, plan.base);
         const bucket = resampleBucketStart(bar.time, plan.target);
         let live = this.buckets.get(key);
@@ -426,10 +429,11 @@ export class ResolutionResampler {
   }
 
   unsubscribeBars(listenerGuid: string): void {
+    if (this.activeListenerGuid === listenerGuid) this.activeListenerGuid = null;
     this.datafeed.unsubscribeBars(listenerGuid);
   }
 }
 
 function marketKey(symbolInfo: LibrarySymbolInfo, resolution: ResolutionString): string {
-  return `${symbolInfo.full_name ?? symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
+  return `${symbolInfo.exchange}\n${symbolInfo.full_name ?? symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
 }
