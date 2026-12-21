@@ -21,6 +21,7 @@ import type {
   UserDrawingPropertiesIntent,
   UserDrawingState,
 } from './drawings';
+import type { PartialChartTranslations } from './i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIndicators';
 import type { ChartThemeInput } from './theme';
 import type { WebOverlayHostFactory } from './ui/OverlayHost';
@@ -1191,6 +1192,8 @@ export interface TealchartWidgetOptions {
   datafeed: IBasicDataFeed;
   /** Initial render options applied before overrides and symbol metadata. */
   renderOptions?: Partial<RenderOptions>;
+  /** Localized web chart labels. Omitted entries use English defaults. */
+  translations?: PartialChartTranslations;
   /** Initial user drawing state. */
   userDrawingState?: UserDrawingState;
   /** Called when the widget updates user drawing state through input or its public API. */

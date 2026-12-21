@@ -5,7 +5,7 @@
  * allowing the package to work standalone
  */
 
-import type { ChartTranslations } from './types';
+import type { ChartTranslations, PartialChartTranslations } from './types';
 
 export const DEFAULT_TRANSLATIONS: ChartTranslations = {
   // ChartTopBar / IndicatorsModal
@@ -50,6 +50,10 @@ export const DEFAULT_TRANSLATIONS: ChartTranslations = {
 
   // Chart controls
   resetView: 'Reset view',
+  chartDataUnavailable: 'Chart data unavailable.',
+  symbolResolutionFailed: 'Could not resolve the symbol.',
+  candleHistoryLoadFailed: 'Could not load candle history.',
+  retry: 'Retry',
 
   // Indicator categories
   categoryTealstreet: 'TEALSTREET SCRIPTS',
@@ -77,3 +81,8 @@ export const DEFAULT_TRANSLATIONS: ChartTranslations = {
   indicatorOBV: 'On Balance Volume',
   indicatorVolume: 'Volume',
 };
+
+/** Get a translation value by key, falling back to English or the key. */
+export function getTranslation(translations: PartialChartTranslations | undefined, key: keyof ChartTranslations): string {
+  return translations?.[key] ?? DEFAULT_TRANSLATIONS[key] ?? key;
+}

@@ -1,9 +1,11 @@
+import type { ChartLoadFailureReason, PartialChartTranslations } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 
+import { getTranslation } from '../i18n/defaults';
 import {
   computeTopLeftLegendRect,
   LEFT_TOOL_RAIL_ANIMATION_DURATION_MS,
@@ -56,6 +58,8 @@ export interface ChartLegendOptions extends ComponentOptions {
   exchangeName?: string;
   avoidLeftTools?: boolean;
   chromeMetrics?: ChartChromeMetrics;
+  translations?: PartialChartTranslations;
+  onRetry?: () => void;
   onToggleIndicator?: (indicatorId: string) => void;
   onSettingsIndicator?: (indicatorId: string) => void;
   onRemoveIndicator?: (indicatorId: string) => void;
@@ -72,8 +76,6 @@ interface ChartLegendState {
   indicatorPaneInfo: Record<string, IndicatorPaneInfo>;
   isExpanded: boolean;
   hoveredIndicatorId: string | null;
-  /** A failed history load left nothing to draw (TEAL-848). */
-  dataUnavailable: string | null;
 }
 
 // Cached OHLC element references for fast updates (avoid DOM rebuild)
@@ -264,6 +266,7 @@ const styles = {
 
 export class ChartLegend extends Component<ChartLegendState> {
   private options: ChartLegendOptions;
+  private dataUnavailable: { row: HTMLDivElement; message: HTMLSpanElement; retry?: HTMLButtonElement } | null = null;
 
   // Cached OHLC elements for fast bar updates (no DOM rebuild)
   private ohlcElements: OHLCElements = {
@@ -301,7 +304,6 @@ export class ChartLegend extends Component<ChartLegendState> {
     super('div', {
       latestBar: null,
       previousBar: null,
-      dataUnavailable: null,
       activeIndicators: [],
       indicatorPaneInfo: {},
       isExpanded: true,
@@ -366,11 +368,55 @@ export class ChartLegend extends Component<ChartLegendState> {
     this.applyPosition();
   }
 
-  /** Part of the legend's render, which rebuilds its element: an appended note would detach. */
-  setDataUnavailable(reason: string | null): void {
-    if (this.state.dataUnavailable === reason) return;
-    this.state.dataUnavailable = reason;
-    this.render();
+  setDataUnavailable(reason: ChartLoadFailureReason | null, loading: boolean): void {
+    if (!reason) {
+      this.dataUnavailable?.row.remove();
+      this.dataUnavailable = null;
+      return;
+    }
+
+    const notice = (this.dataUnavailable ??= this.createDataUnavailableRow());
+    const { translations } = this.options;
+    const text = `${getTranslation(translations, 'chartDataUnavailable')} ${getTranslation(translations, reason)}`;
+    if (notice.message.textContent !== text) notice.message.textContent = text;
+    if (notice.retry) {
+      notice.retry.setAttribute('aria-disabled', String(loading));
+      notice.retry.style.opacity = loading ? '0.6' : '1';
+      notice.retry.style.cursor = loading ? 'default' : 'pointer';
+    }
+  }
+
+  private createDataUnavailableRow() {
+    const message = span({ attrs: { role: 'status' } });
+    const retry = this.options.onRetry
+      ? button({
+          text: getTranslation(this.options.translations, 'retry'),
+          attrs: { type: 'button' },
+          style: {
+            ...styles.iconButton,
+            color: 'var(--tc-text, #d1d4dc)',
+            font: 'inherit',
+            textDecoration: 'underline',
+          },
+          onClick: (event) => {
+            event.stopPropagation();
+            if (this.dataUnavailable?.retry?.getAttribute('aria-disabled') === 'false') this.options.onRetry?.();
+          },
+        })
+      : undefined;
+    const row = div({
+      children: [message, retry],
+      style: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: '6px',
+        color: 'var(--tc-text2, #787b86)',
+        padding: '2px 0 0 4px',
+      },
+    });
+    this.el.insertBefore(row, this.el.firstElementChild?.nextSibling ?? null);
+    return { row, message, retry };
   }
 
   setBars(latestBar: Bar | null, previousBar: Bar | null): void {
@@ -525,7 +571,9 @@ export class ChartLegend extends Component<ChartLegendState> {
   // ============================================================================
 
   protected render(): void {
-    this.el.innerHTML = '';
+    // Keep the live status and the focused Retry button attached across updates.
+    const notice = this.dataUnavailable?.row ?? null;
+    for (const child of Array.from(this.el.children)) if (child !== notice) child.remove();
 
     // Clear cached OHLC elements (will be rebuilt below)
     this.ohlcElements = {
@@ -635,17 +683,7 @@ export class ChartLegend extends Component<ChartLegendState> {
       mainRow.appendChild(ohlcGroup);
     }
 
-    this.el.appendChild(mainRow);
-
-    if (this.state.dataUnavailable) {
-      this.el.appendChild(
-        div({
-          text: `Chart data unavailable. ${this.state.dataUnavailable}`,
-          attrs: { role: 'status' },
-          style: { fontSize: '12px', color: 'var(--tc-text2, #787b86)', padding: '2px 0 0 4px' },
-        }),
-      );
-    }
+    this.el.insertBefore(mainRow, notice);
 
     // Volume row (eye toggle only, no settings/trash)
     if (this.options.onToggleVolume) {

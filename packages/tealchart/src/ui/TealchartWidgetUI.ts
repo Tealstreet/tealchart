@@ -20,6 +20,7 @@ import type {
   UserDrawingTrendLineExtend,
   UserDrawingZOrderAction,
 } from '../drawings';
+import type { ChartLoadFailureReason, PartialChartTranslations } from '../i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from '../indicators/builtinIndicators';
 import type { DrawingDragEventOptions } from '../interaction/EventManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
@@ -135,6 +136,8 @@ export interface TealchartWidgetUIOptions {
   showDataWindow?: boolean;
   /** Render options */
   renderOptions?: Partial<RenderOptions>;
+  translations?: PartialChartTranslations;
+  onRetry?: () => void;
   /** Callback when interval changes */
   onIntervalChange?: (interval: ResolutionString) => void;
   /** Callback when the symbol control is clicked */
@@ -485,6 +488,8 @@ export class TealchartWidgetUI {
       pricePrecision: options.renderOptions?.pricePrecision,
       avoidLeftTools: this.shouldAvoidLegendLeftTools(),
       chromeMetrics: this.getLeftToolRailMetrics(),
+      translations: options.translations,
+      onRetry: options.onRetry,
       onToggleIndicator: options.onToggleIndicator,
       onSettingsIndicator: (indicatorId) => this.openIndicatorSettings(indicatorId),
       onRemoveIndicator: options.onRemoveIndicator,
@@ -1169,8 +1174,8 @@ export class TealchartWidgetUI {
   }
 
   /** A failed history load left nothing to draw (TEAL-848). */
-  setDataUnavailable(reason: string | null): void {
-    this.legend?.setDataUnavailable(reason);
+  setDataUnavailable(reason: ChartLoadFailureReason | null, loading = false): void {
+    this.legend?.setDataUnavailable(reason, loading);
   }
 
   /**

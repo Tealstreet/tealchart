@@ -54,6 +54,7 @@ import type {
   UserDrawingTrendLineExtend,
   UserDrawingZOrderAction,
 } from './drawings';
+import type { ChartLoadFailureReason } from './i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIndicators';
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
@@ -322,7 +323,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Loading state for timeframe changes
   private _isLoadingBars = false;
-  private _loadFailure: string | null = null;
+  private _loadFailure: ChartLoadFailureReason | null = null;
   /** A first live bar into empty history arrived while a load was in flight (TEAL-847). */
   private _liveBarPlacementOwed = false;
   // The market `_bars` were loaded for. The fade means "these candles are not
@@ -813,7 +814,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           return;
         }
         this._logger?.error(LogCategory.Datafeed, 'Failed to resolve symbol', error);
-        this._settleFailedLoad('Could not resolve the symbol.');
+        this._settleFailedLoad('symbolResolutionFailed');
         this._setReady();
       },
     );
@@ -988,7 +989,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._hasMoreHistoricalData = true;
     if (!repair) {
       this._isLoadingBars = true;
-      this._loadFailure = null;
+      if (this._loadFailure && this._barsMarketKey !== this._currentMarketKey()) this._loadFailure = null;
     }
     this._scheduler.markDirty(DIRTY.CROSSHAIR); // Re-render to show faded/loading state
 
@@ -1057,7 +1058,10 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (repair) this._followLiveEdge();
 
         this._isLoadingBars = false;
-        if (!repair) this._liveBarPlacementOwed = false;
+        if (!repair) {
+          this._liveBarPlacementOwed = false;
+          this._loadFailure = null;
+        }
         // Single dirty flag triggers atomic render of viewport + bars + empty plots
         this._scheduler.markDirty(DIRTY.DATA_LOAD);
         this._chartApi.emitDataLoaded();
@@ -1095,7 +1099,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._isLoadingBars = false;
           this._scheduler.markDirty(DIRTY.FULL); // Re-render to hide loading state
         } else {
-          this._settleFailedLoad('Could not load candle history.');
+          this._settleFailedLoad('candleHistoryLoadFailed');
         }
         this._setReady();
 
@@ -1283,7 +1287,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    * they are the previous market's, and unfaded they read as the new interval's
    * candles. A failed reset of the same market keeps its bars.
    */
-  private _settleFailedLoad(reason: string): void {
+  private _settleFailedLoad(reason: ChartLoadFailureReason): void {
     this._isLoadingBars = false;
     this._loadFailure = reason;
     const placementOwed = this._liveBarPlacementOwed;
@@ -1827,6 +1831,10 @@ export class TealchartWidget implements ITealchartWebWidget {
       onAnalysisRequest: this._options.onAnalysisRequest,
       getAnalysisIdentity: () => this._chartApi.getAnalysisContextIdentity(),
       renderOptions: this._renderOptions,
+      translations: this._options.translations,
+      onRetry: () => {
+        if (!this._isLoadingBars) this._chartApi.resetData();
+      },
       availableIndicators: this._getAvailableIndicators(),
       additionalIndicatorCategories: this._getAdditionalIndicatorCategories(),
       customIndicatorEditor: this._customIndicatorEditor,
@@ -2137,7 +2145,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Always update opacity + loading dots
     const showFaded = this._isLoadingBars && !this._barsAreForRequestedMarket();
     this._ui.setCanvasOpacity(showFaded ? LOADING_OPACITY : 1, this._bars.length > 0);
-    this._ui.setDataUnavailable(this._bars.length === 0 ? this._loadFailure : null);
+    this._ui.setDataUnavailable(this._bars.length === 0 ? this._loadFailure : null, this._isLoadingBars);
 
     // Compute indicator pane Y ranges when plots have data
     if (dirty & (DIRTY.PLOTS | DIRTY.VIEWPORT | DIRTY.BARS | DIRTY.DATA_LOAD) && this._plots.length > 0) {
@@ -3092,7 +3100,6 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
-    this._loadFailure = null;
     this._hasMoreHistoricalData = true;
     this._isLoadingMoreBars = false;
     this._clearQueuedLeftHistoryBackfill();
@@ -3113,7 +3120,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore?.settings.setKey('interval', options.newInterval);
     }
 
-    // Schedule render to show faded state immediately (opacity change only)
+    if (this._loadFailure && this._barsMarketKey !== this._currentMarketKey()) this._loadFailure = null;
+
+    // Schedule render for the new loading state
     this._scheduler.markDirty(DIRTY.CROSSHAIR);
 
     // Increment to invalidate any in-flight resolveSymbol callbacks
@@ -3133,7 +3142,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         initialResolveSymbol: this._initialResolveSymbol,
         symbolInfo: this._symbolInfo,
       });
-      this._settleFailedLoad('Could not resolve the symbol.');
+      this._settleFailedLoad('symbolResolutionFailed');
       this._restoreSubscriptionAfterFailedReset(options.reason);
       return;
     }
@@ -3175,7 +3184,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           return;
         }
         this._logger?.error(LogCategory.Datafeed, `Failed to resolve symbol (${options.reason})`, error);
-        this._settleFailedLoad('Could not resolve the symbol.');
+        this._settleFailedLoad('symbolResolutionFailed');
         this._restoreSubscriptionAfterFailedReset(options.reason);
       },
     );

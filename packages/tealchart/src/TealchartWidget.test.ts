@@ -503,7 +503,7 @@ describe('TealchartWidget', () => {
       expect(setBarsCalls.at(-1)).toEqual([]);
       expect(setIntervalCalls.at(-1)).toEqual(['3D', '3D']);
       expect(setPriceLinesCalls.at(-1)).toEqual([]);
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not load candle history.');
+      expect(dataUnavailableCalls.at(-1)).toBe('candleHistoryLoadFailed');
       widget.remove();
     });
 
@@ -515,7 +515,7 @@ describe('TealchartWidget', () => {
       datafeed._resolveSymbolErrCb?.('unknown symbol');
 
       expect(setBarsCalls.at(-1)).toEqual([]);
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
+      expect(dataUnavailableCalls.at(-1)).toBe('symbolResolutionFailed');
       widget.remove();
     });
 
@@ -648,7 +648,7 @@ describe('TealchartWidget', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
       datafeed._resolveSymbolErrCb?.('unknown symbol');
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
+      expect(dataUnavailableCalls.at(-1)).toBe('symbolResolutionFailed');
       widget.remove();
     });
 

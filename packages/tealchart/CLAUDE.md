@@ -1024,6 +1024,9 @@ A failed resolve or history read for a new symbol or interval (`_settleFailedLoa
 drops the previous market's bars and clears their legend values and last-trade tag.
 The legend shows "Chart data unavailable" and identifies the failed history read or
 symbol resolution. A failed reset of the same market keeps its bars.
+On an empty chart, the notice stays mounted through same-market reloads until
+success or a market change. Its Retry button calls `resetData()` and keeps focus
+while the request is in flight. Hosts can localize the notice with `translations`.
 An empty chart hides both crosshair axis labels even when it retains a viewport.
 A replacement widget removes preserved chart DOM when its load settles, including
 on failure.
