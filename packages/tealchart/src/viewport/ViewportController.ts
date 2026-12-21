@@ -19,6 +19,7 @@ import {
   applyLayoutSavedPrice,
   createLiveEdgeViewScale,
   createNewestCandleViewScale,
+  defaultViewport,
   resolveMarketSwitchViewScale,
   withoutLayout,
 } from './liveEdge';
@@ -148,9 +149,7 @@ export class ViewportController {
    */
   handleReset(bars: Bar[], intervalMs: number): Viewport {
     this._autoScaleManager.resetAll();
-    let vp = isSubMinuteIntervalMs(intervalMs)
-      ? restoreViewport(createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS), bars, intervalMs)
-      : TealchartRenderer.calculateViewport(bars);
+    let vp = defaultViewport(bars, intervalMs);
     vp = this._autoScaleManager.applyToViewport(vp, bars);
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;

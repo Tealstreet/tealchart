@@ -105,6 +105,7 @@ import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { defaultViewport } from '../viewport/liveEdge';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
@@ -904,7 +905,7 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = TealchartRenderer.calculateViewport(this.bars);
+      this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -1477,7 +1478,7 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = TealchartRenderer.calculateViewport(this.bars);
+    this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);

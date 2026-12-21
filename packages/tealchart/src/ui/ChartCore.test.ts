@@ -290,6 +290,19 @@ describe('ChartCore viewport management', () => {
     });
   }
 
+  // Review of #1669: the reset button opened a seconds chart an hour wide again.
+  it('resets a sparse seconds chart to the default slot count', async () => {
+    const core = await createChartCore();
+    const [bar] = makeBars(1, 1_000_000, 1_000);
+    core.setInterval('1S');
+    core.setBars([bar]);
+    core.setViewport({ startTime: bar.time - 5_000, endTime: bar.time + 1_000, priceMin: 49_000, priceMax: 51_000 });
+    core.resetViewport();
+    const viewport = core.getViewport()!;
+    core.dispose();
+    expect((viewport.endTime - viewport.startTime) / 1_000).toBeCloseTo(100, 6);
+  });
+
   it('paints seconds candles and volume at the interval width on sparse history', async () => {
     const fillRect = vi.fn();
     stubCanvasContext({ fillRect });

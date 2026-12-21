@@ -4502,6 +4502,8 @@ export class TealchartRenderer {
       priceToCoord,
       timeToX,
       options.minCandleWidth,
+      // Indicators must get the slots the candles were drawn in (TEAL-847).
+      this.secondsIntervalMs === undefined ? undefined : this.getSlotWidth(bars, viewport, chartWidth),
     );
 
     // Convert bar timestamps from ms to seconds for indicator compatibility
