@@ -174,9 +174,8 @@ from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
 and subscription generation so rapid replacements and widgets sharing a feed
 keep their listeners distinct.
 Web layouts save the requested market as their active symbol and retain drawings
-and studies for other visited markets in their metadata. On loading a legacy
-layout with a matching bare symbol, its drawings and studies belong to the
-currently requested market and are saved with that identity on the next save.
+and studies for other visited markets in their metadata. The first requested
+market matching a legacy layout's bare symbol claims its drawings and studies.
 
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
