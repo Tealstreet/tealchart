@@ -99,7 +99,7 @@ export interface PreservedTradingViewStudy {
 // ============================================================================
 
 export interface ChartMarketContent {
-  /** Legacy content waiting for its first matching market. */
+  /** Content saved without a venue, waiting for its first matching market. */
   legacyUnqualified?: boolean;
   /** Persisted indicators for this market. */
   indicators: IndicatorInstance[];

@@ -173,9 +173,10 @@ Web resets, interval changes, and cached previews preserve the exchange prefix
 from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
 and subscription generation so rapid replacements and widgets sharing a feed
 keep their listeners distinct.
-Web layouts save the requested market as their active symbol and retain drawings
-and studies for other visited markets in their metadata. The first requested
-market matching a legacy layout's bare symbol claims its drawings and studies.
+Web layouts save the requested symbol's resolved market and retain drawings and
+studies for other visited markets in their metadata. The first matching market
+claims a layout saved without a venue. A bare request stays bare on reset so the
+feed can resolve it to a new venue and restore that venue's own content.
 
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
