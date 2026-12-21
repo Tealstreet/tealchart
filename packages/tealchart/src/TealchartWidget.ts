@@ -250,6 +250,8 @@ const getResolveSymbolName = (
  * Main widget class (equivalent to TradingView's IChartingLibraryWidget)
  */
 export class TealchartWidget implements ITealchartWebWidget {
+  private static _nextWidgetId = 0;
+
   private _container: HTMLElement;
   private _options: TealchartWidgetOptions;
   private _datafeed: IBasicDataFeed;
@@ -299,6 +301,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _shortcuts: Map<string, (e: KeyboardEvent) => void> = new Map();
 
   // Subscription tracking
+  private readonly _widgetId = ++TealchartWidget._nextWidgetId;
+  private _barSubscriptionGeneration = 0;
   private _barSubscriptionGuid: string | null = null;
   private _barGapRepair: {
     guid: string;
@@ -930,7 +934,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!this._barSource.hasCachedBars()) return;
 
     const cached = this._barSource.getCachedBars(
-      this._symbol,
+      this._requestedSymbol,
       this._interval as ResolutionString,
       this._buildInitialPeriodParams(),
     );
@@ -1151,7 +1155,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._barSource.unsubscribeBars(this._barSubscriptionGuid);
     }
 
-    this._barSubscriptionGuid = `custom_chart_${this._symbol}_${this._interval}_${Date.now()}`;
+    const generation = ++this._barSubscriptionGeneration;
+    this._barSubscriptionGuid = `custom_chart_${this._symbol}_${this._interval}_${this._widgetId}_${generation}`;
 
     // Configure gap detection with the current interval
     const intervalMs = intervalToMs(this._interval);
@@ -3120,6 +3125,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const symbolInfoIsRequested = this._symbolInfoIsRequested();
     const symbolToResolve =
       (isNonEmptyString(options.resolveSymbolName) ? options.resolveSymbolName : null) ??
+      (this._requestedSymbol.includes(':') ? this._requestedSymbol : null) ??
       getResolveSymbolName(
         symbolInfoIsRequested ? (this._symbolInfo as (LibrarySymbolInfo & { symbol?: string }) | null) : null,
         symbolInfoIsRequested ? this._symbol : this._requestedSymbol,

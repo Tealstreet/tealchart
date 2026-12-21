@@ -169,6 +169,11 @@ Live gap repair does not supersede an in-flight history reset. Ticks still publi
 the reset owns completion and subscription replacement so the datafeed's one-shot
 cache-reset callback is re-armed on both success and failure.
 
+Web resets, interval changes, and cached previews preserve the exchange prefix
+from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
+and subscription generation so rapid replacements and widgets sharing a feed
+keep their listeners distinct.
+
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
 trusted DOM event; omitted predicates retain ordinary Tealchart behavior.

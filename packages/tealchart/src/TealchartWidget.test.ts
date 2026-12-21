@@ -483,6 +483,59 @@ describe('TealchartWidget', () => {
     }
   });
 
+  describe('market identity (TEAL-859)', () => {
+    it.each(['reset', 'interval change'])('keeps the requested exchange on %s with sparse symbol info', (reason) => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BINANCE:BTCUSDT' });
+      completeInit(datafeed, undefined, { ...defaultSymbolInfo, full_name: undefined, exchange: 'BINANCE' });
+
+      if (reason === 'reset') widget.chart().resetData();
+      else widget.chart().setResolution('5');
+
+      expect(datafeed._resolveSymbolCalls).toEqual(['BINANCE:BTCUSDT', 'BINANCE:BTCUSDT']);
+      widget.remove();
+    });
+
+    it('paints cached candles for the requested exchange before resolving', () => {
+      const datafeed = createMockDatafeed();
+      const bybitBars = makeBars(10, Date.UTC(2026, 0, 1), 3_600_000, 90_000);
+      const binanceBars = makeBars(10, Date.UTC(2026, 0, 1), 3_600_000, 91_000);
+      const cache = new Map([
+        ['BYBITV5:BTCUSDT', bybitBars],
+        ['BINANCE:BTCUSDT', binanceBars],
+        ['BTCUSDT', bybitBars],
+      ]);
+      datafeed.getCachedBars = (symbol) => cache.get(symbol) ?? [];
+
+      const widget = createWidget(datafeed, { symbol: 'BINANCE:BTCUSDT' });
+
+      expect(datafeed._getBarsCalls).toHaveLength(0);
+      expect(setBarsCalls.at(-1)?.map((bar) => bar.close)).toEqual(binanceBars.map((bar) => bar.close));
+      widget.remove();
+    });
+
+    it('discards old exchange ticks when subscriptions are replaced in the same millisecond', () => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 0, 2));
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT' });
+      const bybitBars = makeBars(10, Date.UTC(2026, 0, 1), 3_600_000, 90_000);
+      const binanceBars = makeBars(10, Date.UTC(2026, 0, 1), 3_600_000, 91_000);
+      completeInit(datafeed, bybitBars, { ...defaultSymbolInfo, full_name: 'BYBITV5:BTCUSDT' });
+      const oldTick = datafeed._subscribeCb!;
+      const oldGuid = datafeed._subscribeGuid;
+
+      widget.setSymbol('BINANCE:BTCUSDT');
+      completeInit(datafeed, binanceBars, { ...defaultSymbolInfo, full_name: 'BINANCE:BTCUSDT' });
+
+      expect(datafeed._unsubscribeCalls).toEqual([oldGuid]);
+      expect(datafeed._subscribeGuid).not.toBe(oldGuid);
+      oldTick(bybitBars.at(-1)!);
+      const { _bars } = widget as unknown as { _bars: Bar[] };
+      expect(_bars.at(-1)?.close).toBe(binanceBars.at(-1)?.close);
+      widget.remove();
+    });
+  });
+
   // TEAL-848: a 3D read that failed left the 1h candles on screen at full opacity
   // under the 3D label, with the crosshair snapping to 3-day slots.
   describe('a failed load for another interval or symbol', () => {
@@ -4701,10 +4754,6 @@ describe('TealchartWidget', () => {
     // `hasResetCache === true` forever — every later reconnect's
     // `forceResetCacheCallbacks()` is a silent no-op for this chart, and its
     // kline listener stays bound to the exchange the account reload disposed.
-    //
-    // Asserted on CALL COUNT, not guid identity: the guid ends in `Date.now()`
-    // and this runs synchronously on one symbol, so the replacement guid is the
-    // same string.
     it('re-subscribes after a cache reset whose history load fails', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed);
