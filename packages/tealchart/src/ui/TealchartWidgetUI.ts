@@ -1407,13 +1407,11 @@ export class TealchartWidgetUI {
     if (!preserveDom) {
       this.rootEl.remove();
     }
-    // When preserveDom is true, old DOM stays visible until the new widget
-    // paints its first frame, then calls cleanupStaleSiblings() to remove it.
+    // Preserved DOM stays visible while the replacement widget loads.
   }
 
   /**
-   * Remove any sibling elements from the container that aren't our rootEl.
-   * Called after first successful paint with bars to clean up old widget DOM.
+   * Remove old chart roots after the replacement's load succeeds or fails.
    */
   cleanupStaleSiblings(): void {
     const children = Array.from(this.container.children);

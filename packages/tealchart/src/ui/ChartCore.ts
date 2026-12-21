@@ -2788,6 +2788,7 @@ export class ChartCore {
     // Check if cursor is in chart area (horizontally)
     if (x < this.margins.left || x > width - this.margins.right) return;
 
+    const hasBars = this.bars.length > 0;
     let priceLabel: {
       text: string;
       textX: number;
@@ -2796,7 +2797,7 @@ export class ChartCore {
       width: number;
       height: number;
     } | null = null;
-    if (y >= this.margins.top && y <= height - this.margins.bottom) {
+    if (hasBars && y >= this.margins.top && y <= height - this.margins.bottom) {
       // The pane under the cursor, not always the price pane: an indicator pane
       // carries its own scale, and RSI or MACD read as nonsense at market
       // precision.
@@ -2908,28 +2909,30 @@ export class ChartCore {
       this._plusButtonBounds = null;
     }
 
-    // Draw time label on bottom axis
-    const time = this.renderer.publicXToTime(x, this.viewport);
-    const timeLabel = this.renderer.formatCrosshairTimePublic(time);
-    const font = this.renderer.getFont();
-    ctx.font = `11px ${font}`;
-    const timeLabelWidth = ctx.measureText(timeLabel).width + 8;
-    const timeLabelHeight = 18;
-    const timeLabelX = x - timeLabelWidth / 2;
-    const timeAxisTop = height - this.margins.bottom;
-    const timeLabelY = timeAxisTop + (this.margins.bottom - timeLabelHeight) / 2;
+    if (hasBars) {
+      // Draw time label on bottom axis
+      const time = this.renderer.publicXToTime(x, this.viewport);
+      const timeLabel = this.renderer.formatCrosshairTimePublic(time);
+      const font = this.renderer.getFont();
+      ctx.font = `11px ${font}`;
+      const timeLabelWidth = ctx.measureText(timeLabel).width + 8;
+      const timeLabelHeight = 18;
+      const timeLabelX = x - timeLabelWidth / 2;
+      const timeAxisTop = height - this.margins.bottom;
+      const timeLabelY = timeAxisTop + (this.margins.bottom - timeLabelHeight) / 2;
 
-    // Background
-    ctx.fillStyle = crosshairColor;
-    ctx.beginPath();
-    ctx.roundRect(timeLabelX, timeLabelY, timeLabelWidth, timeLabelHeight, 2);
-    ctx.fill();
+      // Background
+      ctx.fillStyle = crosshairColor;
+      ctx.beginPath();
+      ctx.roundRect(timeLabelX, timeLabelY, timeLabelWidth, timeLabelHeight, 2);
+      ctx.fill();
 
-    // Text
-    ctx.fillStyle = this.options.renderOptions?.backgroundColor || '#131722';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(timeLabel, x, timeLabelY + timeLabelHeight / 2);
+      // Text
+      ctx.fillStyle = this.options.renderOptions?.backgroundColor || '#131722';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(timeLabel, x, timeLabelY + timeLabelHeight / 2);
+    }
 
     // Draw price label on right Y-axis (replaces HTML crosshair label)
     if (priceLabel) {

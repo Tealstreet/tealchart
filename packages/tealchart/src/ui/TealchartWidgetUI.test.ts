@@ -2,11 +2,12 @@
 
 import type { UserDrawingState } from '../drawings';
 import type { EventManagerCallbacks } from '../interaction/EventManager';
-import type { Bar, PaneLayout, ResolutionString } from '../types';
+import type { Bar, IBasicDataFeed, PaneLayout, ResolutionString } from '../types';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, getChartStore } from '../state/chartState';
+import { TealchartWidget } from '../TealchartWidget';
 import { DEFAULT_MARGINS } from '../types';
 import { TealchartWidgetUI } from './TealchartWidgetUI';
 
@@ -18,6 +19,9 @@ vi.mock('../interaction/EventManager', () => ({
       events.callbacks = callbacks;
     }
     getIsDragging() {
+      return false;
+    }
+    isViewportGestureActive() {
       return false;
     }
     dispose() {}
@@ -65,6 +69,72 @@ function stubCanvasContext(): void {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   HTMLCanvasElement.prototype.getContext = (() => mockCtx) as any;
 }
+
+it('removes the preserved canvas when a replacement widget cannot load its candles', async () => {
+  stubCanvasContext();
+  const container = document.createElement('div');
+  const hostChild = document.createElement('span');
+  container.appendChild(hostChild);
+  document.body.appendChild(container);
+
+  const getBars = vi.fn<IBasicDataFeed['getBars']>();
+  const datafeed: IBasicDataFeed = {
+    onReady: (onReady) => onReady({ supported_resolutions: ['60' as ResolutionString] }),
+    searchSymbols: (_input, _exchange, _type, onResult) => onResult([]),
+    resolveSymbol: (symbol, onResolve) =>
+      onResolve({
+        name: symbol,
+        full_name: symbol,
+        description: symbol,
+        type: 'crypto',
+        session: '24x7',
+        exchange: 'Test',
+        pricescale: 100,
+        minmov: 1,
+        has_intraday: true,
+      }),
+    getBars,
+    subscribeBars: () => {},
+    unsubscribeBars: () => {},
+  };
+  const mountWidget = (symbol: string) =>
+    new TealchartWidget(container, {
+      container,
+      symbol,
+      interval: '60' as ResolutionString,
+      datafeed,
+      disableDebugOverlay: true,
+      disable_default_layout_persistence: true,
+      gapDetection: { enabled: false },
+    });
+  const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const previous = mountWidget('BTCUSDT');
+  let replacement: TealchartWidget | undefined;
+  try {
+    getBars.mock.calls[0][3]([{ time: 60_000, open: 10, high: 12, low: 9, close: 11, volume: 1 }], { noData: false });
+    await nextFrame();
+    const previousRoot = container.querySelector('[data-tealchart-root]')!;
+    const previousCanvas = previousRoot.querySelector('canvas')!;
+    previous.remove();
+
+    getBars.mockClear();
+    replacement = mountWidget('ETHUSDT');
+    expect(container.contains(previousCanvas)).toBe(true);
+    expect(container.querySelectorAll('[data-tealchart-root]')).toHaveLength(2);
+    getBars.mock.calls[0][4]('history unavailable');
+    await nextFrame();
+
+    expect(container.textContent).toContain('Chart data unavailable. Could not load candle history.');
+    expect(container.contains(previousRoot)).toBe(false);
+    expect(container.querySelectorAll('[data-tealchart-root]')).toHaveLength(1);
+    expect(container.contains(hostChild)).toBe(true);
+  } finally {
+    replacement?.remove();
+    previous.remove();
+    container.remove();
+    clearChartStoreCache();
+  }
+});
 
 const drawingState: UserDrawingState = {
   version: 1,

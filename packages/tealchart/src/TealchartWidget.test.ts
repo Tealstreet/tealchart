@@ -6419,6 +6419,53 @@ describe('TealchartWidget', () => {
   // Stale Request Guards
   // ============================================================================
   describe('stale request guards', () => {
+    it('ignores a superseded getBars error while the next symbol resolves', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed);
+      const previousBars = makeBars(10);
+      completeInit(datafeed, previousBars);
+
+      widget.setSymbol('ETHUSDT');
+      datafeed._resolveSymbolCb!({ ...defaultSymbolInfo, name: 'ETHUSDT', full_name: 'ETHUSDT' });
+      expect(datafeed._getBarsCalls.at(-1)?.symbolInfo.name).toBe('ETHUSDT');
+      const failEthHistory = datafeed._getBarsErrCb!;
+
+      widget.setSymbol('SOLUSDT');
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('SOLUSDT');
+      failEthHistory('late ETH history error');
+
+      expect(setBarsCalls.at(-1)).toEqual(previousBars);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+
+      const solBars = makeBars(10, 2_000_000, 60_000, 100);
+      completeInit(datafeed, solBars, { ...defaultSymbolInfo, name: 'SOLUSDT', full_name: 'SOLUSDT' });
+      expect(setBarsCalls.at(-1)).toEqual(solBars);
+      widget.remove();
+    });
+
+    it('ignores a superseded resolveSymbol error while the next symbol resolves', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed);
+      const previousBars = makeBars(10);
+      completeInit(datafeed, previousBars);
+
+      widget.setSymbol('ETHUSDT');
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('ETHUSDT');
+      const failEthResolve = datafeed._resolveSymbolErrCb!;
+
+      widget.setSymbol('SOLUSDT');
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('SOLUSDT');
+      failEthResolve('late ETH symbol error');
+
+      expect(setBarsCalls.at(-1)).toEqual(previousBars);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+
+      const solBars = makeBars(10, 2_000_000, 60_000, 100);
+      completeInit(datafeed, solBars, { ...defaultSymbolInfo, name: 'SOLUSDT', full_name: 'SOLUSDT' });
+      expect(setBarsCalls.at(-1)).toEqual(solBars);
+      widget.remove();
+    });
+
     it('stale resolveSymbol (out-of-order) does not trigger loadBars', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed);

@@ -1307,6 +1307,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       // Live bars that arrived during the failed load are the market's only bars.
       this._placeFirstLiveBar();
     }
+    this._ui?.cleanupStaleSiblings?.();
     this._scheduler.markDirty(DIRTY.FULL);
   }
 
@@ -3438,9 +3439,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._userDrawingPropertiesPanelDrawingId = undefined;
     }
 
-    // Dispose vanilla UI — preserve DOM so the new widget can show old
-    // content until its first paint with bars (prevents blank flash).
-    // The new widget's cleanupStaleSiblings() handles removal.
+    // Preserve old content until the replacement widget finishes loading.
     this._customIndicatorEditor = undefined;
     if (this._ui) {
       this._ui.dispose(true);
