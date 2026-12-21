@@ -13,6 +13,7 @@ import type { Bar, Viewport, ViewScaleState } from '../types';
 import type { MarketSwitchPlacement } from './liveEdge';
 
 import { TealchartRenderer } from '../TealchartRenderer';
+import { isSubMinuteIntervalMs } from '../utils/intervalMs';
 import { AutoScaleManager } from './AutoScaleManager';
 import {
   applyLayoutSavedPrice,
@@ -74,7 +75,8 @@ export class ViewportController {
         this._pendingSwitchPinned = false;
       }
     }
-    if (!this._viewScale && withoutHistory) {
+    // Sparse seconds bars span far more than DEFAULT_VISIBLE_BARS slots (TEAL-847).
+    if (!this._viewScale && (withoutHistory || isSubMinuteIntervalMs(intervalMs))) {
       this._viewScale = createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS);
     }
     let vp: Viewport;
@@ -146,7 +148,9 @@ export class ViewportController {
    */
   handleReset(bars: Bar[], intervalMs: number): Viewport {
     this._autoScaleManager.resetAll();
-    let vp = TealchartRenderer.calculateViewport(bars);
+    let vp = isSubMinuteIntervalMs(intervalMs)
+      ? restoreViewport(createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS), bars, intervalMs)
+      : TealchartRenderer.calculateViewport(bars);
     vp = this._autoScaleManager.applyToViewport(vp, bars);
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;

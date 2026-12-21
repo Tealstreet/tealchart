@@ -1218,6 +1218,12 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   Placement sets `_barsInterval`, so the next switch measures the placed bars. A first
   live bar that arrives while a load is in flight is owed a placement, which a failed
   load pays (`_liveBarPlacementOwed`).
+- **Sparse seconds** (TEAL-847): seconds bars are built from trades, so a second with
+  no trade has no bar. On a sub-minute interval (`isSubMinuteIntervalMs`) the default
+  window is `DEFAULT_VISIBLE_BARS` interval slots at the live edge, not the span of the
+  loaded bars (one bar used to open an hour wide), and every renderer slot width uses
+  the interval, not the gap between the first two bars (`barIntervalMs`, fed by
+  `ChartCore` through `setSecondsIntervalMs`). Axis and crosshair times show seconds.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`

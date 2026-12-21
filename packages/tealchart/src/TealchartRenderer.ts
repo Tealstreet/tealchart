@@ -386,6 +386,7 @@ export class TealchartRenderer {
   private valueAxisPaneLabelWidths = new Map<string, number>();
 
   private externalProjection?: ExternalOverlayProjection;
+  private secondsIntervalMs?: number;
 
   constructor(ctx: CanvasContext, options: Partial<RenderOptions> = {}, margins: Partial<ChartMargins> = {}) {
     this.ctx = ctx;
@@ -782,12 +783,7 @@ export class TealchartRenderer {
     // Calculate candle width based on actual time interval between bars
     // This ensures candles don't overlap regardless of viewport padding
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length; // Fallback
-
-    // Use actual interval from consecutive bars if available
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     // Convert time interval to pixel width
     const pixelsPerMs = chartWidth / viewportTimeRange;
@@ -850,11 +846,7 @@ export class TealchartRenderer {
 
     // Calculate bar width based on actual time interval (same as candles)
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length; // Fallback
-
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
@@ -2421,10 +2413,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
     const barWidth = style === 'columns' ? Math.max(1, slotWidth * 0.6) : Math.max(1, linewidth);
@@ -2651,6 +2640,19 @@ export class TealchartRenderer {
     return color;
   }
 
+  /**
+   * Seconds bars are built from trades, so a second with no trade has no bar (TEAL-847):
+   * the gap between the first two bars, or the window over one bar, is not a slot.
+   */
+  setSecondsIntervalMs(intervalMs: number | undefined): void {
+    this.secondsIntervalMs = intervalMs;
+  }
+
+  private barIntervalMs(bars: Bar[], viewportTimeRange: number): number {
+    if (this.secondsIntervalMs !== undefined) return this.secondsIntervalMs;
+    return bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / Math.max(bars.length, 1);
+  }
+
   private getSlotWidth(bars: Bar[], viewport: Viewport, chartWidth: number): number {
     if (this.externalProjection) return this.externalProjection.barSpacingPx;
     const viewportTimeRange = viewport.endTime - viewport.startTime;
@@ -2658,10 +2660,7 @@ export class TealchartRenderer {
     if (viewportTimeRange <= 0 || chartWidth <= 0) {
       return fallbackWidth;
     }
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const slotWidth = barInterval * (chartWidth / viewportTimeRange);
     return Number.isFinite(slotWidth) && slotWidth > 0 ? slotWidth : fallbackWidth;
   }
@@ -3135,10 +3134,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
 
@@ -3402,7 +3398,8 @@ export class TealchartRenderer {
     const day = date.getDate().toString().padStart(2, '0');
     const hours = date.getHours().toString().padStart(2, '0');
     const minutes = date.getMinutes().toString().padStart(2, '0');
-    return `${month}/${day} ${hours}:${minutes}`;
+    if (this.secondsIntervalMs === undefined) return `${month}/${day} ${hours}:${minutes}`;
+    return `${month}/${day} ${hours}:${minutes}:${date.getSeconds().toString().padStart(2, '0')}`;
   }
 
   /**
@@ -5270,7 +5267,7 @@ export class TealchartRenderer {
 
   private candleBodyWidth(bars: Bar[], viewport: Viewport): number {
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    const barInterval = bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / bars.length;
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const slotWidth =
       this.externalProjection?.barSpacingPx ?? barInterval * (this.getTimeContentWidth() / viewportTimeRange);
     const spacingRatio = 0.2;
@@ -5293,10 +5290,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length;
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
@@ -5564,10 +5558,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length;
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
@@ -6271,10 +6262,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
     const barWidth = style === 'columns' ? Math.max(1, slotWidth * 0.6) : Math.max(1, linewidth);

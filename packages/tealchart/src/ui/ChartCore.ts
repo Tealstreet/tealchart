@@ -99,6 +99,7 @@ import {
   Viewport,
 } from '../types';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
+import { isSubMinuteIntervalMs } from '../utils/intervalMs';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
@@ -621,6 +622,7 @@ export class ChartCore {
       },
       this.margins,
     );
+    this.syncRendererInterval();
 
     this.initKonvaInteractiveLines();
 
@@ -917,6 +919,12 @@ export class ChartCore {
 
   setInterval(interval: ResolutionString): void {
     this.options.interval = interval;
+    this.syncRendererInterval();
+  }
+
+  private syncRendererInterval(): void {
+    const intervalMs = this.options.interval ? intervalToMs(this.options.interval) : 0;
+    this.renderer.setSecondsIntervalMs(isSubMinuteIntervalMs(intervalMs) ? intervalMs : undefined);
   }
 
   /**
