@@ -59,6 +59,7 @@ import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
 import type {
+  ChartMarketContent,
   ChartSettings,
   ChartStore,
   ChartUiPreferences,
@@ -353,6 +354,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _plots: PlotOutput[] = [];
   private _drawings: DrawingOutput[] = [];
   private _userDrawingState: UserDrawingState;
+  private _marketContents = new Map<string, ChartMarketContent>();
   private _userDrawingHistory: UserDrawingCommandHistory = createUserDrawingCommandHistory();
   private _userDrawingClipboard: UserDrawingClipboard | null = null;
   private _userDrawingEditDrag: UserDrawingEditDrag | null = null;
@@ -449,7 +451,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._options = resolveDefaultLayoutPersistence(options);
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
     this._datafeed = options.datafeed;
-    this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
+    this._barSource = new ResolutionResampler(
+      options.datafeed,
+      () => this._nativeResolutions(),
+      () => this._canonicalSymbol(this._symbolInfoRequest ?? this._requestedSymbol),
+    );
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
     this._requestedSymbol = options.symbol;
@@ -893,10 +899,10 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _adoptResolvedSymbolInfo(symbolInfo: LibrarySymbolInfo): void {
     const request = this._requestedSymbol;
     this._symbolInfoRequest = request;
-    // Only an exchange-qualified name identifies a market: feeds that resolve every
-    // exchange to a bare ticker would otherwise make Bybit and Binance one market.
+    // A qualified request already identifies its market. Only a bare request
+    // needs a qualified alias from the feed.
     const resolved = symbolInfo.full_name || symbolInfo.ticker;
-    if (!resolved?.includes(':')) return;
+    if (request.includes(':') || !resolved?.includes(':')) return;
     const keyedBeforeAlias = `${request}\n${this._interval}`;
     this._resolvedSymbolNames.set(request, resolved);
     // Bars keyed by the bare request before it resolved (a cached preview) are that
@@ -3103,10 +3109,17 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Update symbol if changed
     if (options.newSymbol !== undefined) {
+      const previousMarket = this._requestedSymbol;
       this._symbol = options.newSymbol;
       this._requestedSymbol = options.resolveSymbolName ?? options.newSymbol;
+      if (previousMarket !== this._requestedSymbol) {
+        this._marketContents.set(previousMarket, this._getMarketContent());
+        const nextContent = this._marketContents.get(this._requestedSymbol);
+        this._marketContents.delete(this._requestedSymbol);
+        this._applyMarketContent(nextContent, { keepDrawingPreferences: true });
+      }
       this._ui?.setSymbol(options.newSymbol);
-      this._chartStore?.settings.setKey('symbol', options.newSymbol);
+      this._chartStore?.settings.setKey('symbol', this._requestedSymbol);
     }
 
     // Update interval if changed
@@ -3244,10 +3257,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const parts = symbol.split(':');
     const cleanSymbol = getCleanSymbol(symbol) ?? '';
     const requestedFullSymbol = parts.length > 1 ? symbol : null;
-    // Metadata from another request is no evidence of what is loaded (TEAL-848).
-    const currentFullSymbol = this._symbolInfoIsRequested()
-      ? (this._symbolInfo?.full_name ?? this._symbolInfo?.ticker ?? null)
-      : null;
+    const currentFullSymbol = this._canonicalSymbol(this._requestedSymbol);
 
     // Skip if symbol hasn't actually changed — prevents reload on click. A failed load
     // is retried: switching back after a failed switch must load again.
@@ -4876,6 +4886,40 @@ export class TealchartWidget implements ITealchartWebWidget {
   // Layout Selector Handlers
   // ============================================================================
 
+  private _getMarketContent(): ChartMarketContent {
+    const settings = this._chartStore?.settings.get();
+    return {
+      indicators: settings?.indicators ?? [],
+      userDrawingState: this.exportUserDrawingStateForLayout(),
+      preservedTradingViewStudies: settings?.preservedTradingViewStudies,
+    };
+  }
+
+  private _applyMarketContent(content?: ChartMarketContent, { keepDrawingPreferences = false } = {}): void {
+    const indicators = content?.indicators ?? [];
+    const savedDrawingState = deserializeUserDrawingStateFromLayout(content?.userDrawingState);
+    const drawingState = keepDrawingPreferences
+      ? createUserDrawingState({
+          ...this._userDrawingState,
+          drawings: savedDrawingState?.drawings ?? [],
+          selection: null,
+          draft: null,
+          textEdit: null,
+          measure: null,
+        })
+      : (savedDrawingState ?? createUserDrawingState());
+    this._chartStore?.settings.setKey('indicators', indicators);
+    this._chartStore?.settings.setKey('preservedTradingViewStudies', content?.preservedTradingViewStudies);
+    this._chartStore?.settings.setKey('userDrawingState', savedDrawingState);
+    this._replaceRuntimeIndicators(indicators);
+    this._handleUserDrawingEditEnd();
+    this.setUserDrawingState(drawingState, {
+      markLayoutDirty: false,
+      notifyCommand: !keepDrawingPreferences,
+      source: 'layout',
+    });
+  }
+
   /**
    * Handle loading a layout from the LayoutSelector
    */
@@ -4890,6 +4934,19 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._logger?.warn(LogCategory.Layout, 'Layout load warnings', warnings);
     }
 
+    // Legacy saves identify only the instrument. Claim their content for the
+    // venue on screen when loading a matching instrument, once per saved layout.
+    const savedMarket =
+      settings.marketContents === undefined && settings.symbol === this._symbol ? this._requestedSymbol : settings.symbol;
+    this._marketContents = new Map(Object.entries(settings.marketContents ?? {}));
+    this._marketContents.set(savedMarket, {
+      indicators: settings.indicators,
+      userDrawingState: settings.userDrawingState,
+      preservedTradingViewStudies: settings.preservedTradingViewStudies,
+    });
+    const content = this._marketContents.get(this._requestedSymbol);
+    this._marketContents.delete(this._requestedSymbol);
+
     // Update interval if different
     if (settings.interval && settings.interval !== this._interval) {
       this._chartApi.setResolution(settings.interval);
@@ -4897,8 +4954,6 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Apply loaded settings to the in-memory store so auto-save can read them
     if (this._chartStore) {
-      this._chartStore.settings.setKey('indicators', settings.indicators || []);
-      this._chartStore.settings.setKey('userDrawingState', settings.userDrawingState);
       this._chartStore.settings.setKey('showVolume', settings.showVolume);
       this._chartStore.settings.setKey('showIndicatorOutputAxisLabels', settings.showIndicatorOutputAxisLabels);
       this._chartStore.settings.setKey('volumeHeight', settings.volumeHeight);
@@ -4906,8 +4961,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore.settings.setKey('autoScale', settings.autoScale);
       this._chartStore.settings.setKey('chartProperties', settings.chartProperties);
       this._chartStore.settings.setKey('preservedTvProperties', settings.preservedTvProperties);
-      this._chartStore.settings.setKey('preservedTradingViewStudies', settings.preservedTradingViewStudies);
-      this._chartStore.settings.setKey('symbol', this._symbol);
+      this._chartStore.settings.setKey('symbol', this._requestedSymbol);
       this._chartStore.settings.setKey('interval', settings.interval || this._interval);
     }
 
@@ -4923,12 +4977,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       showVolume: settings.showVolume,
       showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
     });
-    this._replaceRuntimeIndicators(settings.indicators || []);
-
-    this.setUserDrawingState(settings.userDrawingState ?? createUserDrawingState(), {
-      markLayoutDirty: false,
-      source: 'layout',
-    });
+    this._applyMarketContent(content);
 
     // Both ways: the chart may be on the other setting from before this layout.
     if (settings.autoScale) this._viewportController.enableAutoScale('main');
@@ -5226,10 +5275,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _getCurrentSettings(): ChartSettings {
     // Gather settings from persisted state
     const storeSettings = this._chartStore?.settings.get();
-    const indicators = storeSettings?.indicators ?? [];
-
     return {
-      symbol: this._symbol,
+      ...this._getMarketContent(),
+      symbol: this._requestedSymbol,
       interval: this._interval,
       showVolume: storeSettings?.showVolume ?? this._renderOptions.showVolume ?? true,
       showIndicatorOutputAxisLabels:
@@ -5248,11 +5296,9 @@ export class TealchartWidget implements ITealchartWebWidget {
             priceMax: this._viewport.priceMax,
           }
         : undefined,
-      indicators,
-      userDrawingState: this._userDrawingState,
+      marketContents: Object.fromEntries(this._marketContents),
       chartProperties: storeSettings?.chartProperties,
       preservedTvProperties: storeSettings?.preservedTvProperties,
-      preservedTradingViewStudies: storeSettings?.preservedTradingViewStudies,
       version: 1,
     };
   }

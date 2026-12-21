@@ -36,7 +36,9 @@ import {
 import { DIRTY } from './rendering/RenderScheduler';
 import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { PHONE_VIEWPORT_MAX_WIDTH, resolveWebChartUiDefaults, TealchartWidget } from './TealchartWidget';
+import { fromTvFormat, toTvFormat } from './transformer';
 import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadIntegration';
+import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 
 // Track calls at module level (survives mockReset)
 const setSymbolCalls: { symbol: string; exchangeName?: string }[] = [];
@@ -484,6 +486,94 @@ describe('TealchartWidget', () => {
   });
 
   describe('market identity (TEAL-859)', () => {
+    it('keeps derived candles separate when both venues resolve to the same sparse metadata', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT', interval: '240' });
+      const time = Date.UTC(2026, 0, 1);
+      const bybit = { ...makeBars(1, time, 3_600_000, 90_000)[0]!, volume: 2 };
+      const binance = { ...makeBars(1, time, 3_600_000, 91_000)[0]!, volume: 1 };
+      const symbolInfo = { name: 'BTCUSDT' };
+      completeInit(datafeed, [bybit], symbolInfo);
+      expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('60');
+
+      widget.setSymbol('BINANCE:BTCUSDT');
+      completeInit(datafeed, [binance], symbolInfo);
+
+      expect(setBarsCalls.at(-1)?.[0]?.close).toBe(binance.close);
+      const binanceTick = { ...binance, time: time + 3_600_000, high: binance.high + 100 };
+      datafeed._subscribeCb?.(binanceTick);
+      expect(updateBarCalls.at(-1)?.bar).toMatchObject({ low: binance.low, high: binanceTick.high, volume: 2 });
+      widget.remove();
+    });
+
+    it('claims legacy layout content for one venue and saves each venue independently', async () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: 'BYBITV5:BTCUSDT' });
+      completeInit(datafeed);
+      type LayoutAccess = {
+        _getCurrentSettings(): ChartSettings;
+        _handleLoadLayout(settings: ChartSettings, warnings: string[], id: string, name: string): void;
+      };
+      const state = widget as unknown as LayoutAccess;
+      const line: UserDrawing = {
+        id: 'bybit-level',
+        kind: 'horizontalLine',
+        paneId: 'main',
+        visible: true,
+        locked: false,
+        createdAt: 1,
+        updatedAt: 1,
+        price: 90_000,
+        style: { lineColor: '#f5c542', lineWidth: 1, lineStyle: 'solid' },
+      };
+      const indicator = {
+        id: 'bybit-sma',
+        name: 'SMA',
+        builtinId: 'sma',
+        isVisible: true,
+        inputs: { length: 10 },
+        createdAt: 1,
+      };
+      const legacy = fromTvFormat(
+        toTvFormat(
+          {
+            ...state._getCurrentSettings(),
+            symbol: 'BTCUSDT',
+            marketContents: undefined,
+            indicators: [indicator],
+            userDrawingState: createUserDrawingState({ drawings: [line] }),
+          },
+          'Legacy',
+        ),
+      );
+      state._handleLoadLayout(legacy.data, legacy.warnings, 'legacy', 'Legacy');
+      expect(widget.exportUserDrawingStateForLayout()?.drawings).toMatchObject([line]);
+      expect(state._getCurrentSettings().indicators).toMatchObject([{ id: indicator.id, inputs: indicator.inputs }]);
+
+      widget.setSymbol('BINANCE:BTCUSDT');
+      const binance = state._getCurrentSettings();
+      expect(widget.getUserDrawingState().drawings).toEqual([]);
+      expect(binance.indicators).toEqual([]);
+      expect(binance.symbol).toBe('BINANCE:BTCUSDT');
+      const binanceLine = { ...line, id: 'binance-level', price: 91_000 };
+      widget.setUserDrawingState(createUserDrawingState({ drawings: [binanceLine] }));
+      const adapter = createLocalStorageSaveLoadAdapter();
+      const id = await saveTealchartLayout(state._getCurrentSettings(), 'Per market', adapter);
+      const saved = await loadAsTealchart(id, adapter);
+      expect(saved.data.symbol).toBe('BINANCE:BTCUSDT');
+      widget.remove();
+
+      const reopened = createWidget(createMockDatafeed(), { symbol: 'BINANCE:BTCUSDT', chartKey: 'reopened-layout' });
+      const reopenedState = reopened as unknown as LayoutAccess;
+      reopenedState._handleLoadLayout(saved.data, saved.warnings, id, 'Per market');
+      expect(reopened.getUserDrawingState().drawings).toMatchObject([binanceLine]);
+      reopened.setSymbol('BYBITV5:BTCUSDT');
+      expect(reopenedState._getCurrentSettings().symbol).toBe('BYBITV5:BTCUSDT');
+      expect(reopened.exportUserDrawingStateForLayout()?.drawings).toMatchObject([line]);
+      expect(reopenedState._getCurrentSettings().indicators).toMatchObject([{ id: indicator.id, inputs: indicator.inputs }]);
+      reopened.remove();
+    });
+
     it.each(['reset', 'interval change'])('keeps the requested exchange on %s with sparse symbol info', (reason) => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { symbol: 'BINANCE:BTCUSDT' });
@@ -7102,7 +7192,7 @@ describe('TealchartWidget indicator warm-up history', () => {
     completeInit(datafeed, makeBars(300, Date.UTC(2026, 10, 1), HOUR));
 
     (widget as any)._indicatorDeclarationMap.set('study_1', { historyRequirement: { bars: 501 } });
-    widget.setSymbol('ETHUSDT');
+    widget.chart().resetData();
     datafeed._resolveSymbolCb?.(defaultSymbolInfo);
 
     expect(datafeed._getBarsCalls.at(-1)!.periodParams.countBack).toBeGreaterThan(801);

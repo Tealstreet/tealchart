@@ -173,6 +173,10 @@ Web resets, interval changes, and cached previews preserve the exchange prefix
 from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
 and subscription generation so rapid replacements and widgets sharing a feed
 keep their listeners distinct.
+Web layouts save the requested market as their active symbol and retain drawings
+and studies for other visited markets in their metadata. On loading a legacy
+layout with a matching bare symbol, its drawings and studies belong to the
+currently requested market and are saved with that identity on the next save.
 
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
@@ -2432,7 +2436,8 @@ the venue list alone left the custom-interval dialog nothing it could add.
 - Live: the newest bucket's state carries from history into ticks and across
   resubscribes. A base bar missed anywhere, across a rollover too, asks for one cache
   reset per subscription; the next base open is `barCloseTimeMs`, so months are no gap.
-  Bucket keys include the exchange. Retired listeners cannot update the bucket (TEAL-859).
+  Bucket keys use the qualified market request when available, including for feeds
+  with sparse symbol metadata. Retired listeners cannot update the bucket (TEAL-859).
 - Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
   as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
   from/to and ignores countBack. A capped window with no bars walks back (in a loop,

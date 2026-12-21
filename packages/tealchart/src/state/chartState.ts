@@ -98,7 +98,16 @@ export interface PreservedTradingViewStudy {
 // Chart Settings Interface
 // ============================================================================
 
-export interface ChartSettings {
+export interface ChartMarketContent {
+  /** Persisted indicators for this market. */
+  indicators: IndicatorInstance[];
+  /** Persisted user drawing markup for this market. */
+  userDrawingState?: UserDrawingState;
+  /** Raw TradingView study sources retained for round trips between engines. */
+  preservedTradingViewStudies?: PreservedTradingViewStudy[];
+}
+
+export interface ChartSettings extends ChartMarketContent {
   /** Current interval/timeframe */
   interval: ResolutionString;
   /** Current symbol */
@@ -120,10 +129,8 @@ export interface ChartSettings {
     priceMin: number;
     priceMax: number;
   };
-  /** Persisted indicators */
-  indicators: IndicatorInstance[];
-  /** Persisted user drawing markup */
-  userDrawingState?: UserDrawingState;
+  /** Drawings and studies for the other markets in this layout. */
+  marketContents?: Record<string, ChartMarketContent>;
   /**
    * Sparse TradingView-keyed chart properties the user has changed.
    *
@@ -138,12 +145,6 @@ export interface ChartSettings {
    * saving does not delete the ones Tealchart does not model.
    */
   preservedTvProperties?: PreservedTvProperties;
-  /**
-   * Raw TradingView study sources carried across engine switches. Tealchart may
-   * render a mapped semantic indicator for these, but export must keep the raw
-   * source available so TV-only fields and unsupported studies survive.
-   */
-  preservedTradingViewStudies?: PreservedTradingViewStudy[];
   /** Schema version for migrations */
   version: number;
 }

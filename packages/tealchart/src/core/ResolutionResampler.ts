@@ -226,6 +226,7 @@ export class ResolutionResampler {
   constructor(
     private readonly datafeed: IBasicDataFeed,
     private readonly getNativeResolutions: () => readonly string[] | null | undefined,
+    private readonly getMarketSymbol?: () => string,
   ) {}
 
   /** Whether `resolution` is built here rather than read from the datafeed. */
@@ -294,7 +295,7 @@ export class ResolutionResampler {
       this.datafeed.getBars(symbolInfo, resolution, params, onResult, onError);
       return;
     }
-    const key = marketKey(symbolInfo, resolution);
+    const key = marketKey(symbolInfo, resolution, this.getMarketSymbol?.());
     const seq = ++this.historySeq;
     const requestedFrom = Math.floor(resampleBucketStart(params.from * 1000, plan.target) / 1000);
     // The cap can cut a window with no bars out of a range that has some further back:
@@ -392,7 +393,7 @@ export class ResolutionResampler {
       this.datafeed.subscribeBars(symbolInfo, resolution, onTick, listenerGuid, onResetCacheNeeded);
       return;
     }
-    const key = marketKey(symbolInfo, resolution);
+    const key = marketKey(symbolInfo, resolution, this.getMarketSymbol?.());
     // One chart, one market: another market's state is never resumed.
     for (const held of [...this.buckets.keys()]) if (held !== key) this.buckets.delete(held);
     for (const held of [...this.seededSeq.keys()]) if (held !== key) this.seededSeq.delete(held);
@@ -434,6 +435,7 @@ export class ResolutionResampler {
   }
 }
 
-function marketKey(symbolInfo: LibrarySymbolInfo, resolution: ResolutionString): string {
+function marketKey(symbolInfo: LibrarySymbolInfo, resolution: ResolutionString, marketSymbol?: string): string {
+  if (marketSymbol?.includes(':')) return `${marketSymbol}\n${resolution}`;
   return `${symbolInfo.exchange}\n${symbolInfo.full_name ?? symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
 }
