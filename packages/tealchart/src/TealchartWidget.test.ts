@@ -512,6 +512,29 @@ describe('TealchartWidget', () => {
       createdAt: 1,
     };
 
+    it('settles a failed pinned-market reset after the feed changes venues', () => {
+      const datafeed = createMockDatafeed();
+      let source = 'BYBITV5:live';
+      datafeed.getSourceIdentity = () => source;
+      const widget = createWidget(datafeed, { symbol: bybitSymbol });
+      completeInit(datafeed, undefined, { name: 'BTCUSDT', exchange: 'BYBITV5' });
+
+      source = 'BINANCE:live';
+      widget.chart().resetData();
+      datafeed._resolveSymbolErrCb?.('Pinned venue unavailable');
+
+      expect.soft(datafeed._resolveSymbolCalls).toEqual([bybitSymbol, bybitSymbol]);
+      expect(datafeed._subscribeCalls).toHaveLength(1);
+      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
+
+      widget.chart().resetData();
+      completeInit(datafeed, undefined, { name: 'BTCUSDT', exchange: 'BYBITV5' });
+      expect(datafeed._resolveSymbolCalls).toEqual([bybitSymbol, bybitSymbol, bybitSymbol]);
+      expect(datafeed._subscribeCalls).toHaveLength(2);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+      widget.remove();
+    });
+
     it.each(['initial resolve', 'resolve failure', 'history', 'reload resolve', 'live tick'])(
       'restarts %s after a venue rebind and keeps the round-trip markets isolated',
       (pending) => {
@@ -599,6 +622,77 @@ describe('TealchartWidget', () => {
         userDrawingState: createUserDrawingState({ drawings: [binanceLine] }),
       }, 'Saved').content);
       await vi.waitFor(() => expect(widget.getUserDrawingState().drawings).toMatchObject([binanceLine]));
+      widget.remove();
+    });
+
+    it.each(['BTCUSDT', 'BYBITV5:BTCUSDT'])('keeps delayed startup layout %s on its original venue', async (symbol) => {
+      const datafeed = createMockDatafeed();
+      let source = 'BYBITV5:live';
+      datafeed.getSourceIdentity = () => source;
+      const replies: Array<(content: string) => void> = [];
+      const adapter = {
+        saveChart: async () => 'saved',
+        getChartContent: () => new Promise<string>((resolve) => replies.push(resolve)),
+        getAllCharts: async () => [],
+        removeChart: async () => undefined,
+      };
+      const chartKey = 'same-content-layout-rebind';
+      getChartStore(chartKey).currentLayout.set({ layoutId: 'saved', layoutName: 'Saved' });
+      const widget = createWidget(datafeed, { chartKey, save_load_adapter: adapter });
+      completeInit(datafeed);
+      await vi.waitFor(() => expect(replies).toHaveLength(1));
+      const saved = toTvFormat({
+        ...(widget as unknown as LayoutAccess)._getCurrentSettings(),
+        symbol,
+        userDrawingState: createUserDrawingState({ drawings: [bybitLine] }),
+      }, 'Saved').content;
+
+      source = 'BINANCE:live';
+      datafeed._resetCb?.();
+      completeInit(datafeed);
+      await vi.waitFor(() => expect(replies).toHaveLength(2));
+      replies[0]!(saved);
+      replies[1]!(saved);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect.soft(widget.getUserDrawingState().drawings).toEqual([]);
+
+      source = 'BYBITV5:live';
+      datafeed._resetCb?.();
+      completeInit(datafeed);
+      expect(widget.getUserDrawingState().drawings).toMatchObject([bybitLine]);
+      widget.remove();
+    });
+
+    it('drops a picked legacy layout when the venue changes before its response', async () => {
+      const datafeed = createMockDatafeed();
+      let source = 'BYBITV5:live';
+      datafeed.getSourceIdentity = () => source;
+      const replies: Array<(content: string) => void> = [];
+      const adapter = {
+        saveChart: async () => 'saved',
+        getChartContent: () => new Promise<string>((resolve) => replies.push(resolve)),
+        getAllCharts: async () => [],
+        removeChart: async () => undefined,
+      };
+      const chartKey = 'picked-layout-rebind';
+      const widget = createWidget(datafeed, { chartKey, save_load_adapter: adapter });
+      const layout = widget as unknown as LayoutAccess & { _handleLoadLayoutById(id: string): void };
+      completeInit(datafeed);
+      const saved = toTvFormat({
+        ...layout._getCurrentSettings(),
+        symbol: 'BTCUSDT',
+        userDrawingState: createUserDrawingState({ drawings: [bybitLine] }),
+      }, 'Picked').content;
+      layout._handleLoadLayoutById('picked');
+      await vi.waitFor(() => expect(replies).toHaveLength(1));
+
+      source = 'BINANCE:live';
+      datafeed._resetCb?.();
+      completeInit(datafeed);
+      replies[0]!(saved);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(widget.getUserDrawingState().drawings).toEqual([]);
+      expect(getChartStore(chartKey).currentLayout.get().layoutId).toBeNull();
       widget.remove();
     });
 

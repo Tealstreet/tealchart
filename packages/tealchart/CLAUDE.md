@@ -183,6 +183,9 @@ market claims a layout saved without a venue.
 Resolve, history, and subscription callbacks keep the market and source captured
 at dispatch. A source change restarts the current load before stale history can
 seed a resampled bucket or a stale resolve can select layout content.
+Startup layout retries retain the original market for matching legacy content.
+Picked layouts apply only while their captured market request is current.
+A failed reset can re-arm only a subscription resolved against the current source.
 
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
