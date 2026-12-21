@@ -836,6 +836,22 @@ describe('TealchartWidget', () => {
     widget.remove();
   });
 
+  it.each([
+    ['3W', '1W', Date.UTC(2025, 11, 29), Date.UTC(2026, 0, 5), Date.UTC(2026, 0, 26)],
+    ['3D', '1D', Date.UTC(2025, 11, 30), Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 4)],
+  ])('counts a resampled %s year-end candle down to the next bucket open', (interval, base, open, close, nextClose) => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval });
+    completeInit(datafeed, makeBars(1, open), { ...defaultSymbolInfo, supported_resolutions: [base] });
+
+    expect(datafeed._getBarsCalls[0]?.resolution).toBe(base);
+    expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
+      countdownToTime: close,
+      countdownThenTime: nextClose,
+    });
+    widget.remove();
+  });
+
   // Re-review r5 of #1661: a missed hour reset in a 4h bar's last hour; the reload lagged the
   // feed, and the widget kept that incomplete candle after the next bar opened.
   it('keeps the repaired resampled candle across a rollover after a reset in its last hour', () => {

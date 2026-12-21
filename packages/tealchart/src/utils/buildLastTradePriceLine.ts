@@ -2,12 +2,13 @@ import type { Bar, PriceLine } from '../types';
 
 import { DEFAULT_BUY_CANDLE_COLOR, DEFAULT_SELL_CANDLE_COLOR } from '../constants';
 import { formatPriceWithPrecision } from '../state/chartState';
-import { formatPriceByMagnitude } from './priceFormatters';
 import { barCloseTimeMs } from './intervalMs';
+import { formatPriceByMagnitude } from './priceFormatters';
 
 interface BuildLastTradePriceLineOptions {
   latestBar: Bar | null | undefined;
   interval: string;
+  closeTimeMs?: (barTimeMs: number) => number;
   pricePrecision?: number;
   upColor?: string;
   downColor?: string;
@@ -26,6 +27,7 @@ function formatLastTradePrice(price: number, pricePrecision?: number): string {
 export function buildLastTradePriceLine({
   latestBar,
   interval,
+  closeTimeMs = (barTimeMs) => barCloseTimeMs(interval, barTimeMs),
   pricePrecision,
   upColor = DEFAULT_BUY_CANDLE_COLOR,
   downColor = DEFAULT_SELL_CANDLE_COLOR,
@@ -37,7 +39,7 @@ export function buildLastTradePriceLine({
   }
 
   const barTimeMs = latestBar.time < 1e12 ? latestBar.time * 1000 : latestBar.time;
-  const barCloseTime = barCloseTimeMs(interval, barTimeMs);
+  const barCloseTime = closeTimeMs(barTimeMs);
 
   return {
     id: 'last-trade',
@@ -51,6 +53,6 @@ export function buildLastTradePriceLine({
     renderLineOnCanvas,
     showAxisTag,
     countdownToTime: barCloseTime,
-    countdownThenTime: barCloseTimeMs(interval, barCloseTime),
+    countdownThenTime: closeTimeMs(barCloseTime),
   };
 }

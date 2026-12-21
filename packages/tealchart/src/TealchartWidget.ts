@@ -2392,9 +2392,11 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _updateLastTradeLine(): void {
     if (!this._ui) return;
     const latestBar = this._bars.length > 0 ? this._bars[this._bars.length - 1] : null;
+    const interval = this._displayedInterval();
     const lastTradeLine = buildLastTradePriceLine({
       latestBar,
-      interval: this._displayedInterval(),
+      interval,
+      closeTimeMs: (barTimeMs) => this._barSource.closeTimeMs(interval, barTimeMs),
       pricePrecision: this._renderOptions?.pricePrecision,
       upColor: this._renderOptions?.upColor,
       downColor: this._renderOptions?.downColor,
