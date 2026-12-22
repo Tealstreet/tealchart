@@ -238,6 +238,13 @@ export class ResolutionResampler {
     return this.plan(resolution) !== null;
   }
 
+  /** The current bar closes at the first bucket open strictly after its own. */
+  getResampledBarCloseTime(resolution: ResolutionString): ((barOpenMs: number) => number) | undefined {
+    const plan = this.plan(resolution);
+    if (plan) return (barOpenMs) => bucketStartAtOrAfter(barOpenMs + 1, plan.target);
+    return undefined;
+  }
+
   private plan(resolution: ResolutionString): { base: ResolutionString; target: ParsedResolution } | null {
     const base = resolveResampleBase(resolution, this.getNativeResolutions());
     const target = base ? parseResolution(resolution) : null;

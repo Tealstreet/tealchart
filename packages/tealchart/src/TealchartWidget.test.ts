@@ -525,7 +525,7 @@ describe('TealchartWidget', () => {
 
       expect.soft(datafeed._resolveSymbolCalls).toEqual([bybitSymbol, bybitSymbol]);
       expect(datafeed._subscribeCalls).toHaveLength(1);
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
+      expect(dataUnavailableCalls.at(-1)).toBe('symbolResolutionFailed');
 
       widget.chart().resetData();
       completeInit(datafeed, undefined, { name: 'BTCUSDT', exchange: 'BYBITV5' });
@@ -1051,7 +1051,7 @@ describe('TealchartWidget', () => {
       expect(setBarsCalls.at(-1)).toEqual([]);
       expect(setIntervalCalls.at(-1)).toEqual(['3D', '3D']);
       expect(setPriceLinesCalls.at(-1)).toEqual([]);
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not load candle history.');
+      expect(dataUnavailableCalls.at(-1)).toBe('candleHistoryLoadFailed');
       widget.remove();
     });
 
@@ -1063,7 +1063,7 @@ describe('TealchartWidget', () => {
       datafeed._resolveSymbolErrCb?.('unknown symbol');
 
       expect(setBarsCalls.at(-1)).toEqual([]);
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
+      expect(dataUnavailableCalls.at(-1)).toBe('symbolResolutionFailed');
       widget.remove();
     });
 
@@ -1196,7 +1196,7 @@ describe('TealchartWidget', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
       datafeed._resolveSymbolErrCb?.('unknown symbol');
-      expect(dataUnavailableCalls.at(-1)).toBe('Could not resolve the symbol.');
+      expect(dataUnavailableCalls.at(-1)).toBe('symbolResolutionFailed');
       widget.remove();
     });
 
@@ -1427,6 +1427,54 @@ describe('TealchartWidget', () => {
     datafeed._subscribeCb?.({ time: start + 7 * HOUR, open: 1, high: 1, low: 1, close: 1, volume: 1 });
     expect(updateBarCalls.at(-1)?.bar.time).toBe(start + 4 * HOUR);
     widget.remove();
+  });
+
+  it.each([
+    ['2W', '1W', Date.UTC(2024, 11, 30), Date.UTC(2025, 0, 6), Date.UTC(2025, 0, 20)],
+    ['3W', '1W', Date.UTC(2025, 11, 29), Date.UTC(2026, 0, 5), Date.UTC(2026, 0, 26)],
+    ['3D', '1D', Date.UTC(2025, 11, 30), Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 4)],
+    ['5M', '1M', Date.UTC(2026, 10, 1), Date.UTC(2027, 0, 1), Date.UTC(2027, 5, 1)],
+  ] as const)(
+    'counts a resampled %s bar down to the next bucket across a year boundary',
+    (interval, base, open, close, followingClose) => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval });
+      const bar = { time: open, open: 100, high: 105, low: 99, close: 104, volume: 1 };
+      try {
+        completeInit(datafeed, [bar], { ...defaultSymbolInfo, supported_resolutions: [base] });
+        expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe(base);
+        expect(setBarsCalls.at(-1)?.at(-1)?.time).toBe(open);
+        expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
+          countdownToTime: close,
+          countdownThenTime: followingClose,
+        });
+
+        datafeed._subscribeCb?.({ ...bar, time: close });
+        expect(updateBarCalls.at(-1)?.bar.time).toBe(close);
+        expect(setPriceLinesCalls.at(-1)?.[0]?.countdownToTime).toBe(followingClose);
+      } finally {
+        widget.remove();
+      }
+    },
+  );
+
+  it('uses the feed bar open and duration for a native multi-week interval', () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '3W' });
+    const open = Date.UTC(2025, 11, 29);
+    try {
+      completeInit(datafeed, [{ time: open, open: 100, high: 105, low: 99, close: 104, volume: 1 }], {
+        ...defaultSymbolInfo,
+        supported_resolutions: ['1W', '3W'],
+      });
+      expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('3W');
+      expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
+        countdownToTime: Date.UTC(2026, 0, 19),
+        countdownThenTime: Date.UTC(2026, 1, 9),
+      });
+    } finally {
+      widget.remove();
+    }
   });
 
   describe('loaded analysis ownership', () => {
@@ -6963,6 +7011,53 @@ describe('TealchartWidget', () => {
   // Stale Request Guards
   // ============================================================================
   describe('stale request guards', () => {
+    it('ignores a superseded getBars error while the next symbol resolves', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed);
+      const previousBars = makeBars(10);
+      completeInit(datafeed, previousBars);
+
+      widget.setSymbol('ETHUSDT');
+      datafeed._resolveSymbolCb!({ ...defaultSymbolInfo, name: 'ETHUSDT', full_name: 'ETHUSDT' });
+      expect(datafeed._getBarsCalls.at(-1)?.symbolInfo.name).toBe('ETHUSDT');
+      const failEthHistory = datafeed._getBarsErrCb!;
+
+      widget.setSymbol('SOLUSDT');
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('SOLUSDT');
+      failEthHistory('late ETH history error');
+
+      expect(setBarsCalls.at(-1)).toEqual(previousBars);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+
+      const solBars = makeBars(10, 2_000_000, 60_000, 100);
+      completeInit(datafeed, solBars, { ...defaultSymbolInfo, name: 'SOLUSDT', full_name: 'SOLUSDT' });
+      expect(setBarsCalls.at(-1)).toEqual(solBars);
+      widget.remove();
+    });
+
+    it('ignores a superseded resolveSymbol error while the next symbol resolves', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed);
+      const previousBars = makeBars(10);
+      completeInit(datafeed, previousBars);
+
+      widget.setSymbol('ETHUSDT');
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('ETHUSDT');
+      const failEthResolve = datafeed._resolveSymbolErrCb!;
+
+      widget.setSymbol('SOLUSDT');
+      expect(datafeed._resolveSymbolCalls.at(-1)).toBe('SOLUSDT');
+      failEthResolve('late ETH symbol error');
+
+      expect(setBarsCalls.at(-1)).toEqual(previousBars);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+
+      const solBars = makeBars(10, 2_000_000, 60_000, 100);
+      completeInit(datafeed, solBars, { ...defaultSymbolInfo, name: 'SOLUSDT', full_name: 'SOLUSDT' });
+      expect(setBarsCalls.at(-1)).toEqual(solBars);
+      widget.remove();
+    });
+
     it('stale resolveSymbol (out-of-order) does not trigger loadBars', () => {
       const datafeed = createMockDatafeed();
       const widget = createWidget(datafeed);

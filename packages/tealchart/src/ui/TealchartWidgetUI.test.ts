@@ -2,11 +2,15 @@
 
 import type { UserDrawingState } from '../drawings';
 import type { EventManagerCallbacks } from '../interaction/EventManager';
-import type { Bar, PaneLayout, ResolutionString } from '../types';
+import type { Bar, IBasicDataFeed, PaneLayout, ResolutionString, TealchartWidgetOptions } from '../types';
 
+import { getByRole, queryByRole } from '@testing-library/dom';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, getChartStore } from '../state/chartState';
+import { TealchartWidget } from '../TealchartWidget';
+import { toTvFormat } from '../transformer';
 import { DEFAULT_MARGINS } from '../types';
 import { TealchartWidgetUI } from './TealchartWidgetUI';
 
@@ -18,6 +22,9 @@ vi.mock('../interaction/EventManager', () => ({
       events.callbacks = callbacks;
     }
     getIsDragging() {
+      return false;
+    }
+    isViewportGestureActive() {
       return false;
     }
     dispose() {}
@@ -65,6 +72,204 @@ function stubCanvasContext(): void {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   HTMLCanvasElement.prototype.getContext = (() => mockCtx) as any;
 }
+
+function setupHistoryLoadTest() {
+  stubCanvasContext();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+
+  const getBars = vi.fn<IBasicDataFeed['getBars']>();
+  const resolveSymbol = vi.fn<IBasicDataFeed['resolveSymbol']>();
+  const completeResolve = (reportedName?: string) => {
+    const [symbol, onResolve] = resolveSymbol.mock.lastCall!;
+    onResolve({
+      name: reportedName ?? symbol,
+      full_name: reportedName ?? symbol,
+      description: symbol,
+      type: 'crypto',
+      session: '24x7',
+      exchange: 'Test',
+      pricescale: 100,
+      minmov: 1,
+      has_intraday: true,
+    });
+  };
+  const datafeed: IBasicDataFeed = {
+    onReady: (onReady) => onReady({ supported_resolutions: ['60' as ResolutionString] }),
+    searchSymbols: (_input, _exchange, _type, onResult) => onResult([]),
+    resolveSymbol,
+    getBars,
+    subscribeBars: () => {},
+    unsubscribeBars: () => {},
+  };
+  const mountWidget = (symbol: string, overrides: Partial<TealchartWidgetOptions> = {}) =>
+    new TealchartWidget(container, {
+      container,
+      symbol,
+      interval: '60' as ResolutionString,
+      datafeed,
+      disableDebugOverlay: true,
+      disable_default_layout_persistence: true,
+      gapDetection: { enabled: false },
+      ...overrides,
+    });
+  return { container, getBars, resolveSymbol, completeResolve, mountWidget };
+}
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+it('removes the preserved canvas when a replacement widget cannot load its candles', async () => {
+  const { container, getBars, completeResolve, mountWidget } = setupHistoryLoadTest();
+  const hostChild = document.createElement('span');
+  container.appendChild(hostChild);
+  const previous = mountWidget('BTCUSDT');
+  let replacement: TealchartWidget | undefined;
+  try {
+    completeResolve();
+    getBars.mock.calls[0][3]([{ time: 60_000, open: 10, high: 12, low: 9, close: 11, volume: 1 }], { noData: false });
+    await nextFrame();
+    const previousRoot = container.querySelector('[data-tealchart-root]')!;
+    const previousCanvas = previousRoot.querySelector('canvas')!;
+    previous.remove();
+
+    getBars.mockClear();
+    replacement = mountWidget('ETHUSDT');
+    expect(container.contains(previousCanvas)).toBe(true);
+    expect(container.querySelectorAll('[data-tealchart-root]')).toHaveLength(2);
+    completeResolve();
+    getBars.mock.calls[0][4]('history unavailable');
+    await nextFrame();
+
+    expect(container.textContent).toContain('Chart data unavailable. Could not load candle history.');
+    expect(container.contains(previousRoot)).toBe(false);
+    expect(container.querySelectorAll('[data-tealchart-root]')).toHaveLength(1);
+    expect(container.contains(hostChild)).toBe(true);
+  } finally {
+    replacement?.remove();
+    previous.remove();
+    container.remove();
+    clearChartStoreCache();
+  }
+});
+
+it('localizes failure notices and retries the requested market from the keyboard', async () => {
+  const { container, getBars, resolveSymbol, completeResolve, mountWidget } = setupHistoryLoadTest();
+  const widget = mountWidget('TEST:BTCUSDT', {
+    translations: {
+      chartDataUnavailable: 'Données indisponibles.',
+      symbolResolutionFailed: 'Symbole introuvable.',
+      candleHistoryLoadFailed: 'Historique introuvable.',
+      retry: 'Réessayer',
+    },
+  });
+  const keyboard = userEvent.setup();
+  try {
+    resolveSymbol.mock.lastCall![2]('unknown symbol');
+    await nextFrame();
+    const status = getByRole(container, 'status');
+    expect(status.textContent).toBe('Données indisponibles. Symbole introuvable.');
+    const retry = getByRole(container, 'button', { name: 'Réessayer' });
+    retry.focus();
+    await keyboard.keyboard('{Enter}');
+    expect(resolveSymbol.mock.calls.map(([symbol]) => symbol)).toEqual(['TEST:BTCUSDT', 'TEST:BTCUSDT']);
+    await nextFrame();
+    expect(getByRole(container, 'status')).toBe(status);
+    expect(document.activeElement).toBe(retry);
+    await keyboard.keyboard('{Enter}');
+    expect(resolveSymbol).toHaveBeenCalledTimes(2);
+
+    completeResolve('BTCUSDT');
+    await nextFrame();
+    expect(getByRole(container, 'status')).toBe(status);
+    getBars.mock.lastCall![4]('history unavailable');
+    await nextFrame();
+    expect(status.textContent).toBe('Données indisponibles. Historique introuvable.');
+    expect(document.activeElement).toBe(retry);
+
+    await keyboard.keyboard('{Enter}');
+    expect(resolveSymbol.mock.calls.map(([symbol]) => symbol)).toEqual(['TEST:BTCUSDT', 'TEST:BTCUSDT', 'TEST:BTCUSDT']);
+    completeResolve();
+    getBars.mock.lastCall![3]([{ time: 60_000, open: 10, high: 12, low: 9, close: 11, volume: 1 }], { noData: false });
+    await nextFrame();
+    expect(queryByRole(container, 'status')).toBeNull();
+    expect(queryByRole(container, 'button', { name: 'Réessayer' })).toBeNull();
+  } finally {
+    widget.remove();
+    container.remove();
+    clearChartStoreCache();
+  }
+});
+
+it('restores the startup layout once when Retry recovers from a failed first resolve', async () => {
+  const { container, getBars, resolveSymbol, completeResolve, mountWidget } = setupHistoryLoadTest();
+  const chartKey = 'retry-startup-layout';
+  const store = getChartStore(chartKey);
+  store.currentLayout.set({ layoutId: 'saved', layoutName: 'Saved' });
+  const saved = toTvFormat({ ...DEFAULT_CHART_SETTINGS, showVolume: false }, 'Saved');
+  const getChartContent = vi.fn(async () => saved.content);
+  const widget = mountWidget('BTCUSDT', {
+    chartKey,
+    save_load_adapter: {
+      getChartContent,
+      getAllCharts: async () => [],
+      saveChart: async () => 'saved',
+      removeChart: async () => {},
+    },
+  });
+  const bars = [{ time: 60_000, open: 10, high: 12, low: 9, close: 11, volume: 1 }];
+  try {
+    resolveSymbol.mock.lastCall![2]('symbol unavailable');
+    await nextFrame();
+    expect(getChartContent).not.toHaveBeenCalled();
+    expect(store.settings.get().showVolume).toBe(true);
+
+    getByRole(container, 'button', { name: 'Retry' }).click();
+    completeResolve();
+    getBars.mock.lastCall![3](bars, { noData: false });
+    await vi.waitFor(() => expect(store.settings.get().showVolume).toBe(false));
+    expect(getChartContent).toHaveBeenCalledExactlyOnceWith('saved');
+
+    widget.activeChart().resetData();
+    completeResolve();
+    getBars.mock.lastCall![3](bars, { noData: false });
+    await nextFrame();
+    expect(getChartContent).toHaveBeenCalledTimes(1);
+  } finally {
+    widget.remove();
+    container.remove();
+    clearChartStoreCache();
+  }
+});
+
+it('keeps the failure notice through an automatic reload until the market changes', async () => {
+  const { container, getBars, resolveSymbol, completeResolve, mountWidget } = setupHistoryLoadTest();
+  const widget = mountWidget('BTCUSDT');
+  try {
+    completeResolve();
+    getBars.mock.lastCall![4]('first history failure');
+    await nextFrame();
+    const status = getByRole(container, 'status');
+
+    widget.activeChart().resetData();
+    await nextFrame();
+    expect(getByRole(container, 'status')).toBe(status);
+    completeResolve();
+    await nextFrame();
+    expect(getByRole(container, 'status')).toBe(status);
+    getBars.mock.lastCall![4]('second history failure');
+    await nextFrame();
+    expect(getByRole(container, 'status')).toBe(status);
+
+    widget.setSymbol('ETHUSDT');
+    expect(resolveSymbol.mock.lastCall![0]).toBe('ETHUSDT');
+    await nextFrame();
+    expect(queryByRole(container, 'status')).toBeNull();
+  } finally {
+    widget.remove();
+    container.remove();
+    clearChartStoreCache();
+  }
+});
 
 const drawingState: UserDrawingState = {
   version: 1,
@@ -334,7 +539,7 @@ describe('TealchartWidgetUI failed-load legend', () => {
 
       ui.setInterval('3D' as ResolutionString);
       ui.setBars([]);
-      ui.setDataUnavailable('Could not load candle history.');
+      ui.setDataUnavailable('candleHistoryLoadFailed');
       expect(notice()).toBeDefined();
       expect(container.textContent).not.toContain('104');
 

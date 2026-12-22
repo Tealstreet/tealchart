@@ -2184,6 +2184,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 1, priceMax: 900000 });
 
     const eventManager = eventManagerInstances[0];
@@ -2202,6 +2203,42 @@ describe('ChartCore viewport management', () => {
     core.dispose();
   });
 
+  it('clears the crosshair axis labels when bars are emptied and restores them when bars return', async () => {
+    const fillText = vi.fn();
+    const clearRect = vi.fn();
+    const stroke = vi.fn();
+    stubCanvasContext({ fillText, clearRect, stroke });
+    const { ChartCore } = await import('./ChartCore');
+    const core = new ChartCore({ container, width: 800, height: 600 });
+    const bars = makeBars(5);
+    const { onCrossHairMoved, onCrosshairRender } = eventManagerInstances[0].callbacks;
+    const moveCrosshair = () => {
+      onCrossHairMoved?.(500, 250);
+      onCrosshairRender?.();
+    };
+
+    try {
+      core.setBars(bars);
+      moveCrosshair();
+      expect(fillText).toHaveBeenCalledTimes(2);
+
+      core.setBars([]);
+      fillText.mockClear();
+      clearRect.mockClear();
+      stroke.mockClear();
+      moveCrosshair();
+      expect(clearRect).toHaveBeenCalledWith(0, 0, 800, 600);
+      expect(stroke).toHaveBeenCalled();
+      expect(fillText).not.toHaveBeenCalled();
+
+      core.setBars(bars);
+      moveCrosshair();
+      expect(fillText).toHaveBeenCalledTimes(2);
+    } finally {
+      core.dispose();
+    }
+  });
+
   it('renders the crosshair price-axis label with grouped thousands', async () => {
     const fillText = vi.fn();
     stubCanvasContext({ fillText });
@@ -2214,6 +2251,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0.1 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 69000, priceMax: 73000 });
 
     const eventManager = eventManagerInstances[0];
@@ -2253,6 +2291,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 1, priceMax: 900000 });
     const eventManager = eventManagerInstances[0];
 
@@ -2296,6 +2335,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0.1 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 69000, priceMax: 73000 });
 
     const eventManager = eventManagerInstances[0];

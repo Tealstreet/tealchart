@@ -54,6 +54,7 @@ import type {
   UserDrawingTrendLineExtend,
   UserDrawingZOrderAction,
 } from './drawings';
+import type { ChartLoadFailureReason } from './i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIndicators';
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
@@ -356,7 +357,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Loading state for timeframe changes
   private _isLoadingBars = false;
-  private _loadFailure: string | null = null;
+  private _loadFailure: ChartLoadFailureReason | null = null;
   /** A first live bar into empty history arrived while a load was in flight (TEAL-847). */
   private _liveBarPlacementOwed = false;
   // The market `_bars` were loaded for. The fade means "these candles are not
@@ -366,6 +367,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _barsSource: string | undefined;
   /** The interval of the bars that framed the viewport (AGT-416). */
   private _barsInterval: ResolutionString | null = null;
+  /** Keep the bucket alignment with the displayed bars during market switches. */
+  private _resampledBarCloseTime: ((barOpenMs: number) => number) | undefined;
   private _wasLoadingBars = false;
   /** The value `_symbol` had when `_symbolInfo` was resolved. `ChartWidgetCore`
    *  carries the same field for the same reason: it is the only exact way to ask
@@ -870,7 +873,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       (error) => {
         if (!this._acceptMarketRequest(request)) return;
         this._logger?.error(LogCategory.Datafeed, `Failed to resolve symbol (${reason})`, error);
-        this._settleFailedLoad('Could not resolve the symbol.');
+        this._settleFailedLoad('symbolResolutionFailed');
         if (reason !== 'initial') this._restoreSubscriptionAfterFailedReset(reason);
         this._setReady();
       },
@@ -1047,6 +1050,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const sourceVenue = getSourceVenue(request.source);
     // A feed may read its bound venue's cache even when the request names another venue.
     if (separator === -1 || (sourceVenue && sourceVenue !== market.slice(0, separator))) return;
+    const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(request.resolution);
     const cached = this._barSource.getCachedBars(
       market,
       request.resolution,
@@ -1061,6 +1065,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._barsMarketKey = `${market}\n${request.resolution}`;
     this._barsSource = request.source;
     this._barsInterval = request.resolution;
+    this._resampledBarCloseTime = resampledBarCloseTime;
     this._placedEmptyViewport = false;
     this._plots = [];
     this._drawings = [];
@@ -1096,7 +1101,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._hasMoreHistoricalData = true;
     if (!repair) {
       this._isLoadingBars = true;
-      this._loadFailure = null;
+      if (this._loadFailure && this._barsMarketKey !== this._currentMarketKey()) this._loadFailure = null;
     }
     this._scheduler.markDirty(DIRTY.CROSSHAIR); // Re-render to show faded/loading state
 
@@ -1118,6 +1123,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       firstDataRequest: true,
     };
 
+    const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(request.resolution);
     this._barSource.getBars(
       this._symbolInfo,
       request.resolution,
@@ -1143,6 +1149,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         this._bars = normalizedBars;
         this._barsMarketKey = `${request.marketSymbol}\n${request.resolution}`;
         this._barsSource = request.source;
+        this._resampledBarCloseTime = resampledBarCloseTime;
 
         // Clear old plots — they belong to the old symbol/interval.
         // New visual outputs will arrive async via Tealscript callbacks.
@@ -1161,7 +1168,10 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (repair) this._followLiveEdge();
 
         this._isLoadingBars = false;
-        if (!repair) this._liveBarPlacementOwed = false;
+        if (!repair) {
+          this._liveBarPlacementOwed = false;
+          this._loadFailure = null;
+        }
         // Single dirty flag triggers atomic render of viewport + bars + empty plots
         this._scheduler.markDirty(DIRTY.DATA_LOAD);
         if (!isCurrent()) return;
@@ -1197,7 +1207,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._isLoadingBars = false;
           this._scheduler.markDirty(DIRTY.FULL); // Re-render to hide loading state
         } else {
-          this._settleFailedLoad('Could not load candle history.');
+          this._settleFailedLoad('candleHistoryLoadFailed');
         }
         this._setReady();
         if (!this._acceptMarketRequest(request)) return;
@@ -1272,6 +1282,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Capture guid for stale-check in the callback — if the subscription
     // is replaced before the datafeed fully unsubscribes, late ticks are discarded.
     const subscriptionGuid = this._barSubscriptionGuid;
+    const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(request.resolution);
 
     this._barSource.subscribeBars(
       this._symbolInfo,
@@ -1280,6 +1291,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (this._disposed || subscriptionGuid !== this._barSubscriptionGuid) {
           return;
         }
+        if (this._bars.length === 0) this._resampledBarCloseTime = resampledBarCloseTime;
         this._handleNewBar(normalizeDatafeedBar(bar, request.resolution));
       },
       this._barSubscriptionGuid,
@@ -1397,7 +1409,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    * they are the previous market's, and unfaded they read as the new interval's
    * candles. A failed reset of the same market and source keeps its bars.
    */
-  private _settleFailedLoad(reason: string): void {
+  private _settleFailedLoad(reason: ChartLoadFailureReason): void {
     this._isLoadingBars = false;
     this._loadFailure = reason;
     const placementOwed = this._liveBarPlacementOwed;
@@ -1410,6 +1422,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       // Live bars that arrived during the failed load are the market's only bars.
       this._placeFirstLiveBar();
     }
+    this._ui?.cleanupStaleSiblings?.();
     this._scheduler.markDirty(DIRTY.FULL);
   }
 
@@ -1926,6 +1939,11 @@ export class TealchartWidget implements ITealchartWebWidget {
       onAnalysisRequest: this._options.onAnalysisRequest,
       getAnalysisIdentity: () => this._chartApi.getAnalysisContextIdentity(),
       renderOptions: this._renderOptions,
+      translations: this._options.translations,
+      onRetry: () => {
+        if (this._isLoadingBars) return;
+        this._handleResetData();
+      },
       availableIndicators: this._getAvailableIndicators(),
       additionalIndicatorCategories: this._getAdditionalIndicatorCategories(),
       customIndicatorEditor: this._customIndicatorEditor,
@@ -2236,7 +2254,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Always update opacity + loading dots
     const showFaded = this._isLoadingBars && !this._barsAreForRequestedMarket();
     this._ui.setCanvasOpacity(showFaded ? LOADING_OPACITY : 1, this._bars.length > 0);
-    this._ui.setDataUnavailable(this._bars.length === 0 ? this._loadFailure : null);
+    this._ui.setDataUnavailable(this._bars.length === 0 ? this._loadFailure : null, this._isLoadingBars);
 
     // Compute indicator pane Y ranges when plots have data
     if (dirty & (DIRTY.PLOTS | DIRTY.VIEWPORT | DIRTY.BARS | DIRTY.DATA_LOAD) && this._plots.length > 0) {
@@ -2484,6 +2502,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const lastTradeLine = buildLastTradePriceLine({
       latestBar,
       interval: this._displayedInterval(),
+      resampledBarCloseTime: this._resampledBarCloseTime,
       pricePrecision: this._renderOptions?.pricePrecision,
       upColor: this._renderOptions?.upColor,
       downColor: this._renderOptions?.downColor,
@@ -3191,7 +3210,6 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Set loading state — old data stays visible but faded
     this._isLoadingBars = true;
-    this._loadFailure = null;
     this._hasMoreHistoricalData = true;
     this._isLoadingMoreBars = false;
     this._clearQueuedLeftHistoryBackfill();
@@ -3218,12 +3236,15 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore?.settings.setKey('interval', options.newInterval);
     }
 
+    // Compared before stale bars are discarded, which rekeys the chart to the new market.
+    if (this._loadFailure && this._barsMarketKey !== this._currentMarketKey()) this._loadFailure = null;
+
     if (sourceMarket && source !== this._symbolInfoSource && previousMarket !== this._currentMarketSymbol()) {
       if (this._bars.length > 0 && !this._barsAreForRequestedMarket()) this._discardStaleMarketBars();
       this._paintCachedBars();
     }
 
-    // Schedule render to show faded state immediately (opacity change only)
+    // Schedule render for the new loading state
     this._scheduler.markDirty(DIRTY.CROSSHAIR);
 
     if (resolveRequestId !== this._resolveSymbolRequestId) return;
@@ -3243,7 +3264,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         initialResolveSymbol: this._initialResolveSymbol,
         symbolInfo: this._symbolInfo,
       });
-      this._settleFailedLoad('Could not resolve the symbol.');
+      this._settleFailedLoad('symbolResolutionFailed');
       this._restoreSubscriptionAfterFailedReset(options.reason);
       return;
     }
@@ -3504,9 +3525,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._userDrawingPropertiesPanelDrawingId = undefined;
     }
 
-    // Dispose vanilla UI — preserve DOM so the new widget can show old
-    // content until its first paint with bars (prevents blank flash).
-    // The new widget's cleanupStaleSiblings() handles removal.
+    // Preserve old content until the replacement widget finishes loading.
     this._customIndicatorEditor = undefined;
     if (this._ui) {
       this._ui.dispose(true);

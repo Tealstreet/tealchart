@@ -50,16 +50,4 @@ export function useChartTranslations(): ChartTranslations {
   return useContext(TranslationContext);
 }
 
-/**
- * Get a translation value by key (for non-React code)
- * Returns the key itself if not found
- */
-export function getTranslation(
-  translations: ChartTranslations | undefined,
-  key: keyof ChartTranslations
-): string {
-  if (translations && key in translations) {
-    return translations[key] as string;
-  }
-  return DEFAULT_TRANSLATIONS[key] ?? key;
-}
+export { getTranslation } from './defaults';
