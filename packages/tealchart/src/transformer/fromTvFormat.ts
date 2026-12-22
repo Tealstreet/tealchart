@@ -56,6 +56,7 @@ export function fromTvFormat(chartData: TvChartData | string): TransformResult<C
       // Unknown format - use as-is
       tvContent = outerContent;
     }
+    if (tvContent === null || typeof tvContent !== 'object') throw new Error('Chart content is not an object');
 
     // TradingView multi-chart layouts have a `charts` array
     // Each chart in the array has the actual sources/panes
@@ -85,6 +86,14 @@ export function fromTvFormat(chartData: TvChartData | string): TransformResult<C
     return {
       data: getDefaultSettings(),
       warnings,
+      contentUnavailable: true,
+    };
+  }
+
+  if (!Array.isArray(tvContent.sources)) {
+    return {
+      data: getDefaultSettings(),
+      warnings: ['Chart content has no sources'],
       contentUnavailable: true,
     };
   }

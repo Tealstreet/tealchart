@@ -808,6 +808,7 @@ export {
   // SaveLoad integration
   saveTealchartLayout,
   updateTealchartLayout,
+  renameTealchartLayout,
   loadAsTealchart,
   isTealchartLayout,
   getAllLayouts,

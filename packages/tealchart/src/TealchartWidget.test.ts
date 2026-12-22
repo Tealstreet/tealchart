@@ -820,7 +820,8 @@ describe('TealchartWidget', () => {
         expect(chart.drawingIds()).toEqual([]);
         chart.widget.setSymbol(bybitSymbol);
         expect(chart.drawingIds()).toEqual([bybitLine.id]);
-        expect(chart.layoutId()).toBe(id === 'startup' ? 'startup' : null);
+        // The next save makes a new layout rather than writing over the unreadable one.
+        expect(chart.layoutId()).toBeNull();
         chart.widget.remove();
       });
     });
@@ -1183,7 +1184,7 @@ describe('TealchartWidget', () => {
       /** A widget over real layout storage, so a second one is a page reload. */
       function open(chartKey: string, symbol = 'BTCUSDT', autoSaveDelay = 0.001) {
         const adapter = new StorageSaveLoadAdapter(localStorage);
-        const saveChart = vi.spyOn(adapter, 'saveChart');
+        const updateChart = vi.spyOn(adapter, 'updateChart');
         const datafeed = createMockDatafeed();
         const widget = createWidget(datafeed, {
           chartKey,
@@ -1192,7 +1193,7 @@ describe('TealchartWidget', () => {
           auto_save_delay: autoSaveDelay,
         });
         const access = widget as unknown as LayoutAccess & { _handleLoadLayoutById(id: string): void };
-        return { access, adapter, datafeed, saveChart, widget };
+        return { access, adapter, datafeed, updateChart, widget };
       }
 
       const draw = (widget: TealchartWidget, line: UserDrawing) =>
@@ -1219,9 +1220,9 @@ describe('TealchartWidget', () => {
         await vi.waitFor(() => expect(chart.widget.getUserDrawingState()).toMatchObject(preferences));
         expect(drawingIds(chart.widget)).toEqual([]);
 
-        chart.saveChart.mockClear();
+        chart.updateChart.mockClear();
         draw(chart.widget, earlyLine);
-        await vi.waitFor(() => expect(chart.saveChart).toHaveBeenCalled());
+        await vi.waitFor(() => expect(chart.updateChart).toHaveBeenCalled());
         const reloaded = (await loadAsTealchart(id, chart.adapter)).data;
         expect(reloaded.userDrawingState).toMatchObject({ ...preferences, drawings: [earlyLine] });
         chart.widget.setSymbol(bybitSymbol);
@@ -1304,13 +1305,13 @@ describe('TealchartWidget', () => {
           const chart = open(chartKey);
           draw(chart.widget, earlyLine);
           await new Promise((resolve) => setTimeout(resolve, 20));
-          expect(chart.saveChart).not.toHaveBeenCalled();
+          expect(chart.updateChart).not.toHaveBeenCalled();
           if (path === 'stays') completeInit(chart.datafeed, undefined, bybitInfo);
           else {
             chart.widget.setSymbol('ETHUSDT');
             completeInit(chart.datafeed, undefined, { name: 'ETHUSDT', exchange: 'BYBITV5' });
           }
-          await vi.waitFor(() => expect(chart.saveChart).toHaveBeenCalled());
+          await vi.waitFor(() => expect(chart.updateChart).toHaveBeenCalled());
           if (path !== 'stays') {
             chart.widget.setSymbol('BTCUSDT');
             completeInit(chart.datafeed, undefined, bybitInfo);
@@ -1321,6 +1322,122 @@ describe('TealchartWidget', () => {
           chart.widget.remove();
         },
       );
+    });
+
+    describe('a layout save that finishes late', () => {
+      type SaveAccess = LayoutAccess & {
+        _handleDeleteLayout(id: string): void;
+        _handleLoadLayoutById(id: string): void;
+        _handleSaveAsLayout(name: string): void;
+        _handleSaveCurrentLayout(): void;
+      };
+      const line = (id: string): UserDrawing => ({ ...bybitLine, id });
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+      /** A chart on layout A, with a saved layout B, whose next write waits for `release`. */
+      async function setup(chartKey: string) {
+        const adapter = new StorageSaveLoadAdapter(localStorage, { namespace: chartKey });
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { chartKey, symbol: bybitSymbol, save_load_adapter: adapter });
+        const access = widget as unknown as SaveAccess;
+        completeInit(datafeed);
+        const layout = (id: string) => ({
+          ...access._getCurrentSettings(),
+          userDrawingState: createUserDrawingState({ drawings: [line(id)] }),
+          marketDrawings: { 'BINANCE:BTCUSDT': [line(`${id}-other`)] },
+        });
+        const a = await saveTealchartLayout(layout('a'), 'A', adapter);
+        const b = await saveTealchartLayout(layout('b'), 'B', adapter);
+        const store = getChartStore(chartKey);
+        const pick = async (id: string) => {
+          access._handleLoadLayoutById(id);
+          await vi.waitFor(() => expect(store.currentLayout.get().layoutId).toBe(id));
+        };
+        await pick(a);
+        let release = () => undefined as void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { saveChart, updateChart } = adapter;
+        const write = vi.fn();
+        adapter.saveChart = async (...args) => {
+          write();
+          await gate;
+          return saveChart.apply(adapter, args);
+        };
+        adapter.updateChart = async (...args) => {
+          write();
+          await gate;
+          return updateChart.apply(adapter, args);
+        };
+        const draw = (id: string) =>
+          widget.setUserDrawingState({
+            ...widget.getUserDrawingState(),
+            drawings: [...widget.getUserDrawingState().drawings, line(id)],
+          });
+        const savedMarkets = async (id: string) => (await loadAsTealchart(id, adapter)).data.marketDrawings;
+        return { a, access, adapter, b, draw, pick, release: () => release(), savedMarkets, store, widget, write };
+      }
+
+      it.each(['save', 'save as'])('leaves a newer pick alone after a %s', async (kind) => {
+        const chart = await setup(`late-${kind}`);
+        if (kind === 'save') chart.access._handleSaveCurrentLayout();
+        else chart.access._handleSaveAsLayout('Copy');
+        await vi.waitFor(() => expect(chart.write).toHaveBeenCalled());
+        await chart.pick(chart.b);
+        chart.draw('b-edit');
+        chart.release();
+        await settle();
+
+        expect(chart.store.currentLayout.get()).toEqual({ layoutId: chart.b, layoutName: 'B' });
+        expect(chart.store.isDirty.get()).toBe(true);
+        expect(chart.store.saveStatus.get()).toBe('idle');
+        chart.access._handleSaveCurrentLayout();
+        await vi.waitFor(() => expect(chart.store.isDirty.get()).toBe(false));
+        expect(Object.values((await chart.savedMarkets(chart.a))!).flat()).toMatchObject([{ id: 'a-other' }]);
+        expect(Object.values((await chart.savedMarkets(chart.b))!).flat()).toMatchObject([{ id: 'b-other' }]);
+        chart.widget.remove();
+      });
+
+      it('keeps an edit made while saving unsaved', async () => {
+        const chart = await setup('late-edit');
+        chart.access._handleSaveCurrentLayout();
+        await vi.waitFor(() => expect(chart.write).toHaveBeenCalled());
+        chart.draw('during-save');
+        chart.release();
+        await vi.waitFor(() => expect(chart.store.saveStatus.get()).toBe('success'));
+        expect(chart.store.isDirty.get()).toBe(true);
+        chart.widget.remove();
+      });
+
+      it('does not bring back a layout deleted meanwhile', async () => {
+        const chart = await setup('late-delete');
+        chart.access._handleSaveCurrentLayout();
+        await vi.waitFor(() => expect(chart.write).toHaveBeenCalled());
+        chart.access._handleDeleteLayout(chart.a);
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutId).toBeNull());
+        chart.release();
+        await vi.waitFor(() => expect(chart.store.saveStatus.get()).toBe('error'));
+        expect(chart.store.currentLayout.get().layoutId).toBeNull();
+        expect((await chart.adapter.getAllCharts()).map(({ id }) => id)).toEqual([chart.b]);
+        chart.widget.remove();
+      });
+    });
+
+    it('does not write over a startup layout that is still loading', async () => {
+      const chartKey = 'save-before-startup';
+      const adapter = {
+        saveChart: vi.fn(async () => 'saved'),
+        getChartContent: () => new Promise<string>(() => undefined),
+        getAllCharts: async () => [],
+        removeChart: async () => undefined,
+      };
+      const store = getChartStore(chartKey);
+      store.currentLayout.set({ layoutId: 'saved', layoutName: 'Saved' });
+      const widget = createWidget(createMockDatafeed(), { chartKey, save_load_adapter: adapter });
+      (widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(adapter.saveChart).not.toHaveBeenCalled();
+      expect(store.saveStatus.get()).toBe('error');
+      widget.remove();
     });
 
     it('previews a bare symbol before it resolves when the feed reports no source', () => {

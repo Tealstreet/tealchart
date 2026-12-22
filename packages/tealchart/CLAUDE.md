@@ -193,8 +193,25 @@ Picked layouts apply only while their captured market request is current.
 A pick retires a pending startup restore, survives its bare market gaining a venue,
 and hands back to the startup layout if it never applies. A layout with missing or
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
-`updateTealchartLayout` carries stored `marketDrawings` over for hosts that omit it,
-such as native.
+Rule for every layout write: when it is not certain what is stored, or who owns it, do
+not write. `updateTealchartLayout` and `renameTealchartLayout` reject on unreadable
+content or a deleted id. A chart whose startup layout is unreadable lets go of its id, so
+the next save makes a new layout. A save that finishes after another layout was picked,
+saved as, or deleted never changes the current layout, and clears only the edits it wrote.
+Settings without `marketDrawings` come from a host that does not track markets, so an
+update keeps the stored drawings of every other market, including the layout's own.
+`ISaveLoadAdapter.updateChart` makes that read and write one step; `StorageSaveLoadAdapter`
+has it. An adapter without it leaves a gap between the two. Two devices saving the same
+layout are still last-write-wins.
+Native keeps markets apart only for a layout that has `marketDrawings`
+(`useNativeMarketDrawings`). Layouts saved only by native never recorded an owner and stay
+chart-wide.
+**Rollout and rollback of `marketDrawings`:** builds from before TEAL-859 can open these
+layouts, but show only the top-level drawings and drop `marketDrawings` when they save.
+An open tab on an old build, or a rollback, can therefore delete other markets' drawings
+from a shared layout store. Before a host with a shared store ships this, stop old builds
+from writing or have the store keep the field when a write omits it. Back up the layouts
+before a rollback. Reverting the code or upgrading again does not restore overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.
 A failed reset can re-arm only a subscription resolved against the current source.
 
