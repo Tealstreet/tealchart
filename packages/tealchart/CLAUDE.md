@@ -190,7 +190,10 @@ its themed, hosted `ContextMenu` and each visible tag's exact Konva rectangle.
 Chart labels keep their original price throughout packing and selection.
 Web overflow IDs include the resolved pane ID, including fallback-to-main lines.
 If no gap can fit an overflow tag, fixed readouts move or yield to reserve a
-whole slot. Clipped indicator readouts do not paint. Direct canvas-only
+whole slot. When only one side of the last-trade tag is too short for its orders' slot,
+that tag moves just far enough to give them one; orders cross it only in a pane too
+short for a slot on each side that needs one. The stack orders tags by source position, never by
+stacked centre, so tags cannot swap prices (TEAL-1008). Clipped indicator readouts do not paint. Direct canvas-only
 `render` / `renderWithLayout` calls retain the non-collapsing stack and each
 price label: without the DOM picker, a `+N` tag cannot expose its prices.
 Dense canvas-only stacks retain the existing overflow behavior.
@@ -2136,7 +2139,7 @@ onto one axis it was most of the UI thread. Keep it linear per pass:
 
 - **The settle loop stops on a repeat.** An overflowing stack moves tags and moves them back,
   reporting a change every pass; it used to run all n passes, each with two comparator sorts.
-  A pass reads only the tags' order and centres, so one that ends where it began ends the loop.
+  Tags are sorted once, by price, and a pass reads only their centres, so one that ends where it began ends the loop.
 - **The readout-free stack is not resolved twice.** With no readouts to drop, the second stack
   in `resolveNativeAxisTagsKeepingTradeTags` would be the first one again.
 - **Lookups by id use a `Map` or `Set`**, never a scan per tag. Per-frame consumers of the stack
