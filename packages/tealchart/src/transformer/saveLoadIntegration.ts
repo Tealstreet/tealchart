@@ -103,7 +103,7 @@ export async function saveTealchartLayout(
 }
 
 /**
- * Update an existing layout. Settings without `marketContents` come from a host that
+ * Update an existing layout. Settings without `marketDrawings` come from a host that
  * does not track other markets, so the stored entries are carried over.
  *
  * @param chartId - Existing chart ID to update
@@ -118,8 +118,8 @@ export async function updateTealchartLayout(
   adapter: ISaveLoadAdapter,
 ): Promise<string> {
   // Transform to TV format with existing ID
-  const marketContents = settings.marketContents ?? (await loadAsTealchart(chartId, adapter)).data.marketContents;
-  const tvData = toTvFormat({ ...settings, marketContents }, layoutName);
+  const marketDrawings = settings.marketDrawings ?? (await loadAsTealchart(chartId, adapter)).data.marketDrawings;
+  const tvData = toTvFormat({ ...settings, marketDrawings }, layoutName);
   tvData.id = chartId;
 
   // Save via adapter (will upsert)

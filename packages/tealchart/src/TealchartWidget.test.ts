@@ -1050,7 +1050,7 @@ describe('TealchartWidget', () => {
           {
             ...state._getCurrentSettings(),
             symbol: 'BTCUSDT',
-            marketContents: undefined,
+            marketDrawings: undefined,
             indicators: [bybitIndicator],
             userDrawingState: createUserDrawingState({ drawings: [bybitLine] }),
           },
@@ -1161,10 +1161,167 @@ describe('TealchartWidget', () => {
           expect.arrayContaining([expect.objectContaining({ id: 'tv-only' })]),
         );
         expect(saved.userDrawingState?.drawings).toMatchObject([{ id: 'next-level' }]);
-        expect(saved.marketContents?.[bybitSymbol]?.userDrawingState?.drawings).toMatchObject([bybitLine]);
+        expect(saved.marketDrawings?.[bybitSymbol]).toMatchObject([bybitLine]);
         widget.remove();
       },
     );
+
+    describe('drawing preferences and early drawings', () => {
+      const preferences = {
+        favoriteTools: ['trendLine', 'horizontalLine'] as UserDrawing['kind'][],
+        favoriteToolbarPosition: { x: 12, y: 34 },
+        magnetMode: 'strong' as const,
+        stayInDrawingMode: true,
+        defaultStylesByKind: {
+          trendLine: { lineColor: '#ff0000', lineWidth: 3 as const, lineStyle: 'dashed' as const },
+        },
+      };
+      const earlyLine = { ...bybitLine, id: 'early-level' };
+      const bybitInfo = { name: 'BTCUSDT', exchange: 'BYBITV5' };
+      const drawingIds = (widget: TealchartWidget) => widget.getUserDrawingState().drawings.map(({ id }) => id);
+
+      /** A widget over real layout storage, so a second one is a page reload. */
+      function open(chartKey: string, symbol = 'BTCUSDT', autoSaveDelay = 0.001) {
+        const adapter = new StorageSaveLoadAdapter(localStorage);
+        const saveChart = vi.spyOn(adapter, 'saveChart');
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, {
+          chartKey,
+          symbol,
+          save_load_adapter: adapter,
+          auto_save_delay: autoSaveDelay,
+        });
+        const access = widget as unknown as LayoutAccess & { _handleLoadLayoutById(id: string): void };
+        return { access, adapter, datafeed, saveChart, widget };
+      }
+
+      const draw = (widget: TealchartWidget, line: UserDrawing) =>
+        widget.setUserDrawingState({
+          ...widget.getUserDrawingState(),
+          drawings: [...widget.getUserDrawingState().drawings, line],
+        });
+
+      it.each(['pick', 'cold start'])('keeps the preferences of a layout from another market on %s', async (how) => {
+        const saved = open('preferences-source', bybitSymbol, 0);
+        completeInit(saved.datafeed);
+        const settings = {
+          ...saved.access._getCurrentSettings(),
+          userDrawingState: createUserDrawingState({ ...preferences, drawings: [bybitLine] }),
+        };
+        const id = await saveTealchartLayout(settings, 'Main', saved.adapter);
+        saved.widget.remove();
+
+        const chartKey = `preferences-${how}`;
+        if (how === 'cold start') getChartStore(chartKey).currentLayout.set({ layoutId: id, layoutName: 'Main' });
+        const chart = open(chartKey, 'BYBITV5:ETHUSDT');
+        completeInit(chart.datafeed, undefined, { name: 'ETHUSDT', exchange: 'BYBITV5' });
+        if (how === 'pick') chart.access._handleLoadLayoutById(id);
+        await vi.waitFor(() => expect(chart.widget.getUserDrawingState()).toMatchObject(preferences));
+        expect(drawingIds(chart.widget)).toEqual([]);
+
+        chart.saveChart.mockClear();
+        draw(chart.widget, earlyLine);
+        await vi.waitFor(() => expect(chart.saveChart).toHaveBeenCalled());
+        const reloaded = (await loadAsTealchart(id, chart.adapter)).data;
+        expect(reloaded.userDrawingState).toMatchObject({ ...preferences, drawings: [earlyLine] });
+        chart.widget.setSymbol(bybitSymbol);
+        expect(drawingIds(chart.widget)).toEqual([bybitLine.id]);
+        expect(chart.widget.getUserDrawingState()).toMatchObject(preferences);
+        chart.widget.remove();
+      });
+
+      it('saves one copy of the preferences however many markets are visited', async () => {
+        const chart = open('one-preferences-copy', bybitSymbol, 0);
+        completeInit(chart.datafeed);
+        chart.widget.setUserDrawingState(createUserDrawingState({ ...preferences, drawings: [bybitLine] }));
+        for (const base of ['ETH', 'SOL', 'XRP']) chart.widget.setSymbol(`BYBITV5:${base}USDT`);
+
+        const { content } = toTvFormat(chart.access._getCurrentSettings(), 'Layout');
+        expect(content.match(/"favoriteTools"/g)).toHaveLength(1);
+        expect(content).toContain(bybitLine.id);
+        expect(content).not.toContain('BYBITV5:ETHUSDT');
+        expect(content).not.toContain('BYBITV5:SOLUSDT');
+        chart.widget.remove();
+      });
+
+      it.each(['stays', 'switches away before resolving'])(
+        'keeps a drawing made before the market resolves when the chart %s',
+        async (path) => {
+          const chart = open('early-drawing');
+          draw(chart.widget, earlyLine);
+          if (path !== 'stays') {
+            chart.widget.setSymbol('ETHUSDT');
+            completeInit(chart.datafeed, undefined, { name: 'ETHUSDT', exchange: 'BYBITV5' });
+            expect(drawingIds(chart.widget)).toEqual([]);
+          } else {
+            completeInit(chart.datafeed, undefined, bybitInfo);
+            expect(drawingIds(chart.widget)).toEqual([earlyLine.id]);
+          }
+          draw(chart.widget, bybitLine);
+          await vi.waitFor(() => expect(getChartStore('early-drawing').isDirty.get()).toBe(false));
+          const id = getChartStore('early-drawing').currentLayout.get().layoutId!;
+          chart.widget.remove();
+          clearChartStoreCache();
+
+          getChartStore('early-drawing').currentLayout.set({ layoutId: id, layoutName: 'Default' });
+          const reloaded = open('early-drawing', bybitSymbol);
+          completeInit(reloaded.datafeed, undefined, bybitInfo);
+          const expected = path === 'stays' ? [earlyLine.id, bybitLine.id] : [earlyLine.id];
+          await vi.waitFor(() => expect(drawingIds(reloaded.widget)).toEqual(expected));
+          reloaded.widget.remove();
+        },
+      );
+
+      it('adds an early drawing to those already stored for the resolved market', () => {
+        const chart = open('early-merge', bybitSymbol, 0);
+        completeInit(chart.datafeed);
+        draw(chart.widget, bybitLine);
+        chart.widget.setSymbol('BTCUSDT');
+        draw(chart.widget, earlyLine);
+        draw(chart.widget, { ...bybitLine, price: 1 });
+        completeInit(chart.datafeed, undefined, bybitInfo);
+
+        expect(drawingIds(chart.widget)).toEqual([bybitLine.id, earlyLine.id]);
+        expect(chart.widget.getUserDrawingState().drawings[0]).toMatchObject({ price: bybitLine.price });
+        chart.widget.remove();
+      });
+
+      it.each(['stays', 'switches away'])(
+        'keeps a saved startup layout and a drawing made before it loads when the chart %s',
+        async (path) => {
+          const chartKey = `early-startup-${path}`;
+          const source = open('early-startup-source', bybitSymbol, 0);
+          completeInit(source.datafeed);
+          const settings = {
+            ...source.access._getCurrentSettings(),
+            indicators: [bybitIndicator],
+            userDrawingState: createUserDrawingState({ ...preferences, drawings: [bybitLine] }),
+          };
+          const id = await saveTealchartLayout(settings, 'Main', source.adapter);
+          source.widget.remove();
+
+          getChartStore(chartKey).currentLayout.set({ layoutId: id, layoutName: 'Main' });
+          const chart = open(chartKey);
+          draw(chart.widget, earlyLine);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(chart.saveChart).not.toHaveBeenCalled();
+          if (path === 'stays') completeInit(chart.datafeed, undefined, bybitInfo);
+          else {
+            chart.widget.setSymbol('ETHUSDT');
+            completeInit(chart.datafeed, undefined, { name: 'ETHUSDT', exchange: 'BYBITV5' });
+          }
+          await vi.waitFor(() => expect(chart.saveChart).toHaveBeenCalled());
+          if (path !== 'stays') {
+            chart.widget.setSymbol('BTCUSDT');
+            completeInit(chart.datafeed, undefined, bybitInfo);
+          }
+          expect(drawingIds(chart.widget)).toEqual([bybitLine.id, earlyLine.id]);
+          expect(chart.widget.getUserDrawingState()).toMatchObject(preferences);
+          expect((await loadAsTealchart(id, chart.adapter)).data.indicators).toMatchObject([{ id: bybitIndicator.id }]);
+          chart.widget.remove();
+        },
+      );
+    });
 
     it('previews a bare symbol before it resolves when the feed reports no source', () => {
       const datafeed = createMockDatafeed();

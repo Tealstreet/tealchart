@@ -60,7 +60,6 @@ import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
 import type {
-  ChartMarketContent,
   ChartSettings,
   ChartStore,
   ChartUiPreferences,
@@ -231,6 +230,22 @@ const normalizeMarketSymbol = (symbol: string): string => {
   return separator === -1 ? symbol : `${symbol.slice(0, separator).toUpperCase()}${symbol.slice(separator)}`;
 };
 
+/** Keeps every saved drawing, then appends the others whose ids are new. */
+const mergeDrawings = (saved: readonly UserDrawing[], added: readonly UserDrawing[]): UserDrawing[] => {
+  const ids = new Set(saved.map(({ id }) => id));
+  return [...saved, ...added.filter(({ id }) => !ids.has(id))];
+};
+
+const readMarketDrawings = (stored: ChartSettings['marketDrawings']): Map<string, UserDrawing[]> => {
+  const result = new Map<string, UserDrawing[]>();
+  for (const [symbol, value] of Object.entries(stored ?? {})) {
+    const market = normalizeMarketSymbol(symbol);
+    const drawings = deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [];
+    if (drawings.length > 0) result.set(market, mergeDrawings(result.get(market) ?? [], drawings));
+  }
+  return result;
+};
+
 const getSourceVenue = (source: string | undefined): string | undefined =>
   source?.trim()
     .replace(/:live$/i, '')
@@ -393,7 +408,10 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _plots: PlotOutput[] = [];
   private _drawings: DrawingOutput[] = [];
   private _userDrawingState: UserDrawingState;
-  private _marketContents = new Map<string, ChartMarketContent>();
+  /** Other markets' drawings. Preferences are not per market: they stay in `_userDrawingState`. */
+  private _marketDrawings = new Map<string, UserDrawing[]>();
+  /** Drawings present before the startup layout loads. Any others were added by the user meanwhile. */
+  private _startupDrawingIds = new Set<string>();
   private _userDrawingHistory: UserDrawingCommandHistory = createUserDrawingCommandHistory();
   private _userDrawingClipboard: UserDrawingClipboard | null = null;
   private _userDrawingEditDrag: UserDrawingEditDrag | null = null;
@@ -514,18 +532,16 @@ export class TealchartWidget implements ITealchartWebWidget {
       defaultUiPreferences: resolveWebChartUiDefaults(container.ownerDocument?.defaultView),
     });
     const retainedSettings = this._chartStore.settings.get();
-    this._marketContents = new Map(
-      Object.entries(retainedSettings.marketContents ?? {}).map(([symbol, content]) => [normalizeMarketSymbol(symbol), content]),
-    );
-    let marketContent: ChartMarketContent | undefined = retainedSettings;
+    this._marketDrawings = readMarketDrawings(retainedSettings.marketDrawings);
+    let retainedDrawingState = retainedSettings.userDrawingState;
     const retainedMarket = normalizeMarketSymbol(retainedSettings.symbol);
     if (hadPersistedStore && retainedMarket !== this._currentMarketSymbol()) {
-      this._marketContents.set(retainedMarket, {
-        userDrawingState: retainedSettings.userDrawingState,
+      this._addMarketDrawings(retainedMarket, retainedDrawingState?.drawings ?? []);
+      retainedDrawingState = createUserDrawingState({
+        ...retainedDrawingState,
+        drawings: this._takeMarketDrawings(),
       });
-      marketContent = this._takeMarketContent();
     }
-    this._setMarketContentInStore(marketContent);
 
     // Interval resolution: explicit option wins; otherwise restore the interval
     // a prior widget persisted for this chartKey; otherwise default to '60' (1h).
@@ -580,7 +596,11 @@ export class TealchartWidget implements ITealchartWebWidget {
       };
     });
     this._setRenderOptions(mergeChartThemeRenderOptions(options.theme, options.renderOptions));
-    this._userDrawingState = createUserDrawingState(options.userDrawingState ?? marketContent?.userDrawingState);
+    this._userDrawingState = createUserDrawingState(options.userDrawingState ?? retainedDrawingState);
+    this._storeMarketDrawings(this._userDrawingState);
+    for (const drawings of [this._userDrawingState.drawings, ...this._marketDrawings.values()]) {
+      for (const { id } of drawings) this._startupDrawingIds.add(id);
+    }
 
     // Apply initial overrides if provided
     if (options.overrides) {
@@ -926,6 +946,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             // An unreadable layout owns nothing. The next save rewrites it from this chart.
             this._logger?.warn(LogCategory.Layout, 'Saved layout has no readable content', result.warnings);
             this._ui?.setCurrentLayout(layoutId, name);
+            if (this._chartStore?.isDirty.get()) this._scheduleAutoSave();
             return;
           }
           this._handleLoadLayout(result.data, result.warnings, layoutId, name, { coldStart: true, ownerMarket });
@@ -937,8 +958,13 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._logger?.warn(LogCategory.Layout, 'Failed to load saved layout, starting fresh', error);
           layoutStore.set({ layoutId: null, layoutName: null });
           this._ui?.setCurrentLayout(null, null);
+          if (this._chartStore?.isDirty.get()) this._scheduleAutoSave();
         });
     });
+  }
+
+  private _isStartupLayoutOwed(): boolean {
+    return !this._initialLayoutLoaded && Boolean(this._chartStore?.currentLayout.get().layoutId);
   }
 
   // Number of bars to request initially - enough to fill viewport with buffer
@@ -1016,17 +1042,18 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _adoptMarketSymbol(resolved: string): void {
     const previousMarket = this._currentMarketSymbol();
     if (resolved === previousMarket) return;
-    const request = this._requestedSymbol;
-    this._resolvedSymbolNames.set(request, resolved);
-    if (previousMarket !== request) {
-      this._switchMarketContent(previousMarket);
+    this._resolvedSymbolNames.set(this._requestedSymbol, resolved);
+    if (previousMarket.includes(':')) {
+      this._switchMarketDrawings(previousMarket);
       return;
     }
-    // The first venue identity promotes the provisional bare slot.
-    if (this._barsMarketKey === `${request}\n${this._interval}`) this._barsMarketKey = this._currentMarketKey();
-    const saved = this._takeMarketContent();
-    if (saved) this._applyMarketContent(saved, { keepDrawingPreferences: true });
-    else this._setMarketContentInStore(this._getMarketContent());
+    // The first venue identity promotes the provisional bare slot, with anything drawn on it.
+    if (this._barsMarketKey === `${previousMarket}\n${this._interval}`) this._barsMarketKey = this._currentMarketKey();
+    const stored = this._takeMarketDrawings();
+    const early = this._userDrawingState;
+    const state = stored.length > 0 ? { ...early, drawings: mergeDrawings(stored, early.drawings) } : early;
+    this._storeMarketDrawings(state);
+    this.setUserDrawingState(state, { markLayoutDirty: false, notifyCommand: false, source: 'layout' });
   }
 
   private _barsAreForRequestedMarket(): boolean {
@@ -2762,6 +2789,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!isDirty) {
       return;
     }
+    // Saving now would replace a layout this chart has not read yet. Its load saves afterwards.
+    if (this._isStartupLayoutOwed()) return;
 
     // Get current settings and save
     const settings = this._getCurrentSettings();
@@ -3238,7 +3267,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._symbol = options.newSymbol;
       this._requestedSymbol = request;
       if (sourceMarket) this._resolvedSymbolNames.set(request, sourceMarket);
-      this._switchMarketContent(previousMarket);
+      this._switchMarketDrawings(previousMarket);
       this._ui?.setSymbol(options.newSymbol);
     } else if (sourceMarket) {
       this._adoptMarketSymbol(sourceMarket);
@@ -4972,57 +5001,63 @@ export class TealchartWidget implements ITealchartWebWidget {
   // Layout Selector Handlers
   // ============================================================================
 
-  private _getMarketContent(): ChartMarketContent {
-    return { userDrawingState: this.exportUserDrawingStateForLayout() };
+  /** Adds to a market's stored drawings, which win over an added drawing with the same id. */
+  private _addMarketDrawings(market: string, drawings: readonly UserDrawing[]): void {
+    const merged = mergeDrawings(this._marketDrawings.get(market) ?? [], drawings);
+    if (merged.length > 0) this._marketDrawings.set(market, merged);
   }
 
-  private _takeMarketContent(): ChartMarketContent | undefined {
-    let key = this._currentMarketSymbol();
-    const bareSymbol = getCleanSymbol(key);
-    if (!this._marketContents.has(key) && bareSymbol && this._marketContents.get(bareSymbol)?.legacyUnqualified) {
-      key = bareSymbol;
-    }
-    const content = this._marketContents.get(key);
-    this._marketContents.delete(key);
-    return content;
+  /** Removes and returns the current market's drawings, claiming any still waiting for a venue. */
+  private _takeMarketDrawings(): UserDrawing[] {
+    const market = this._currentMarketSymbol();
+    const drawings = this._marketDrawings.get(market) ?? [];
+    this._marketDrawings.delete(market);
+    const bareSymbol = getCleanSymbol(market);
+    const unclaimed = bareSymbol ? this._marketDrawings.get(bareSymbol) : undefined;
+    if (!bareSymbol || !unclaimed) return drawings;
+    this._marketDrawings.delete(bareSymbol);
+    return mergeDrawings(drawings, unclaimed);
   }
 
-  private _switchMarketContent(previousMarket: string): void {
+  private _switchMarketDrawings(previousMarket: string): void {
     if (previousMarket === this._currentMarketSymbol()) return;
-    this._marketContents.set(previousMarket, this._getMarketContent());
-    this._applyMarketContent(this._takeMarketContent(), { keepDrawingPreferences: true });
+    this._addMarketDrawings(previousMarket, this._userDrawingState.drawings);
+    this._replaceMarketDrawings(this._userDrawingState, { notifyCommand: false });
   }
 
-  private _setMarketContentInStore(content: ChartMarketContent | undefined): void {
+  private _drawingsAddedSinceStartup(): Array<[string, UserDrawing[]]> {
+    return [...this._marketDrawings, [this._currentMarketSymbol(), this._userDrawingState.drawings] as const]
+      .map(([market, drawings]): [string, UserDrawing[]] => [
+        market,
+        drawings.filter(({ id }) => !this._startupDrawingIds.has(id)),
+      ])
+      .filter(([, drawings]) => drawings.length > 0);
+  }
+
+  private _storeMarketDrawings(state: UserDrawingState): void {
     const store = this._chartStore?.settings;
     if (!store) return;
     store.set({
       ...store.get(),
       symbol: this._currentMarketSymbol(),
-      marketContents: Object.fromEntries(this._marketContents),
-      userDrawingState: content?.userDrawingState,
+      marketDrawings: Object.fromEntries(this._marketDrawings),
+      userDrawingState: serializeUserDrawingStateForLayout(state),
     });
   }
 
-  private _applyMarketContent(content?: ChartMarketContent, { keepDrawingPreferences = false } = {}): void {
-    const savedDrawingState = deserializeUserDrawingStateFromLayout(content?.userDrawingState);
-    const drawingState = keepDrawingPreferences
-      ? createUserDrawingState({
-          ...this._userDrawingState,
-          drawings: savedDrawingState?.drawings ?? [],
-          selection: null,
-          draft: null,
-          textEdit: null,
-          measure: null,
-        })
-      : (savedDrawingState ?? createUserDrawingState());
-    this._setMarketContentInStore(content);
-    this._handleUserDrawingEditEnd();
-    this.setUserDrawingState(drawingState, {
-      markLayoutDirty: false,
-      notifyCommand: !keepDrawingPreferences,
-      source: 'layout',
+  /** Shows the current market's drawings with the given state's preferences. */
+  private _replaceMarketDrawings(preferences: UserDrawingState, { notifyCommand }: { notifyCommand: boolean }): void {
+    const state = createUserDrawingState({
+      ...preferences,
+      drawings: this._takeMarketDrawings(),
+      selection: null,
+      draft: null,
+      textEdit: null,
+      measure: null,
     });
+    this._storeMarketDrawings(state);
+    this._handleUserDrawingEditEnd();
+    this.setUserDrawingState(state, { markLayoutDirty: false, notifyCommand, source: 'layout' });
   }
 
   /**
@@ -5043,13 +5078,13 @@ export class TealchartWidget implements ITealchartWebWidget {
     const savedMarket =
       settings.symbol === getCleanSymbol(ownerMarket) ? ownerMarket : normalizeMarketSymbol(settings.symbol);
     const legacyUnqualified = !savedMarket.includes(':');
-    this._marketContents = new Map(
-      Object.entries(settings.marketContents ?? {}).map(([symbol, content]) => [normalizeMarketSymbol(symbol), content]),
-    );
-    this._marketContents.set(savedMarket, {
-      legacyUnqualified: legacyUnqualified || undefined,
-      userDrawingState: settings.userDrawingState,
-    });
+    const early = coldStart ? this._drawingsAddedSinceStartup() : [];
+    const savedDrawingState = deserializeUserDrawingStateFromLayout(settings.userDrawingState);
+    this._marketDrawings = readMarketDrawings(settings.marketDrawings);
+    // A layout saved under its qualified market is the latest word on that market.
+    if (normalizeMarketSymbol(settings.symbol) === savedMarket) this._marketDrawings.delete(savedMarket);
+    this._addMarketDrawings(savedMarket, savedDrawingState?.drawings ?? []);
+    for (const [market, drawings] of early) this._addMarketDrawings(market, drawings);
 
     // Update interval if different
     if (settings.interval && settings.interval !== this._interval) {
@@ -5066,7 +5101,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore.settings.setKey('chartProperties', settings.chartProperties);
       this._chartStore.settings.setKey('preservedTvProperties', settings.preservedTvProperties);
       this._chartStore.settings.setKey('interval', settings.interval || this._interval);
-      this._chartStore.settings.setKey('indicators', settings.indicators);
+      this._chartStore.settings.setKey('indicators', settings.indicators || []);
       this._chartStore.settings.setKey('preservedTradingViewStudies', settings.preservedTradingViewStudies);
     }
 
@@ -5082,8 +5117,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       showVolume: settings.showVolume,
       showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
     });
-    this._replaceRuntimeIndicators(settings.indicators);
-    this._applyMarketContent(this._takeMarketContent());
+    this._replaceRuntimeIndicators(settings.indicators || []);
+    this._replaceMarketDrawings(savedDrawingState ?? createUserDrawingState(), { notifyCommand: true });
+    if (early.length > 0 || (coldStart && this._chartStore?.isDirty.get())) this._markDirty();
 
     // Both ways: the chart may be on the other setting from before this layout.
     if (settings.autoScale) this._viewportController.enableAutoScale('main');
@@ -5402,7 +5438,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Gather settings from persisted state
     const storeSettings = this._chartStore?.settings.get();
     return {
-      ...this._getMarketContent(),
+      userDrawingState: this.exportUserDrawingStateForLayout(),
       indicators: storeSettings?.indicators ?? [],
       preservedTradingViewStudies: storeSettings?.preservedTradingViewStudies,
       symbol: this._currentMarketSymbol(),
@@ -5424,7 +5460,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             priceMax: this._viewport.priceMax,
           }
         : undefined,
-      marketContents: Object.fromEntries(this._marketContents),
+      marketDrawings: Object.fromEntries(this._marketDrawings),
       chartProperties: storeSettings?.chartProperties,
       preservedTvProperties: storeSettings?.preservedTvProperties,
       version: 1,

@@ -173,15 +173,18 @@ Web resets, interval changes, and cached previews preserve the exchange prefix
 from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
 and subscription generation so rapid replacements and widgets sharing a feed
 keep their listeners distinct.
-Web layouts save the active qualified market and retain drawings for other visited
-markets in their metadata. Indicators and preserved TradingView studies belong to the
-layout: a symbol or account change never removes them. The feed's source identity qualifies a
-bare ticker before cache lookup and takes precedence over resolved metadata.
+Web layouts save the active qualified market and keep other markets' drawings in
+`marketDrawings`; markets without drawings store nothing. Drawing preferences are not
+per market: the layout has one copy, in `userDrawingState`. Indicators and preserved
+TradingView studies belong to the layout: a symbol or account change never removes
+them. The feed's source identity qualifies a bare ticker before cache lookup and takes
+precedence over resolved metadata.
 Venue changes retire the old bars and restore the new market's content. A bare
-request stays bare when sent to `resolveSymbol`. Without a source identity
-a bare symbol previews its cache at once; a feed that reports its source previews only
-that market. The first matching
-market claims a layout saved without a venue.
+request stays bare when sent to `resolveSymbol`. Without a source identity a bare
+symbol previews its cache at once; a feed that reports its source previews only that
+market. The first matching market claims drawings saved or made without a venue, and
+adds them to its own.
+Autosave waits for a pending startup layout, which keeps drawings made before it loads.
 Resolve, history, and subscription callbacks keep the market and source captured
 at dispatch. A source change restarts the current load before stale history can
 seed a resampled bucket or a stale resolve can select layout content.
@@ -190,7 +193,7 @@ Picked layouts apply only while their captured market request is current.
 A pick retires a pending startup restore, survives its bare market gaining a venue,
 and hands back to the startup layout if it never applies. A layout with missing or
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
-`updateTealchartLayout` carries stored `marketContents` over for hosts that omit it,
+`updateTealchartLayout` carries stored `marketDrawings` over for hosts that omit it,
 such as native.
 Repeating the current symbol retries a settled load failure as a reset.
 A failed reset can re-arm only a subscription resolved against the current source.

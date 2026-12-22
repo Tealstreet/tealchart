@@ -1,5 +1,5 @@
 import type { MapStore, WritableAtom } from 'nanostores';
-import type { UserDrawingState } from '../drawings';
+import type { UserDrawing, UserDrawingState } from '../drawings';
 import type { TealchartKeyValueStorage } from '../transformer/storageSaveLoadAdapter';
 import type { ChartProperties, PreservedTvProperties, ResolutionString } from '../types';
 
@@ -98,14 +98,7 @@ export interface PreservedTradingViewStudy {
 // Chart Settings Interface
 // ============================================================================
 
-export interface ChartMarketContent {
-  /** Content saved without a venue, waiting for its first matching market. */
-  legacyUnqualified?: boolean;
-  /** Persisted user drawing markup for this market. */
-  userDrawingState?: UserDrawingState;
-}
-
-export interface ChartSettings extends ChartMarketContent {
+export interface ChartSettings {
   /** Current interval/timeframe */
   interval: ResolutionString;
   /** Current symbol */
@@ -129,8 +122,10 @@ export interface ChartSettings extends ChartMarketContent {
   };
   /** Persisted indicators. They belong to the layout and follow the chart across markets. */
   indicators: IndicatorInstance[];
-  /** Drawings for the other markets in this layout. */
-  marketContents?: Record<string, ChartMarketContent>;
+  /** Persisted drawing preferences, with the drawings of `symbol`. */
+  userDrawingState?: UserDrawingState;
+  /** Drawings for the other markets in this layout. A bare key is waiting for its venue. */
+  marketDrawings?: Record<string, UserDrawing[]>;
   /**
    * Sparse TradingView-keyed chart properties the user has changed.
    *

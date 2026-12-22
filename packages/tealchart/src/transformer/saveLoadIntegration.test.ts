@@ -86,17 +86,17 @@ describe('save/load indicator engine interop', () => {
       indicators: [],
       version: 1,
     };
-    const marketContents = { 'BINANCE:BTCUSDT': { legacyUnqualified: true } };
+    const marketDrawings = { 'BINANCE:BTCUSDT': [] };
     const source = createAdapter();
-    await saveTealchartLayout({ ...settings, marketContents }, 'Shared', source);
+    await saveTealchartLayout({ ...settings, marketDrawings }, 'Shared', source);
 
     const adapter = createAdapter(source.saved!.content);
     await updateTealchartLayout('saved-1', settings, 'Shared', adapter);
-    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketContents).toEqual(
-      marketContents,
+    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketDrawings).toEqual(
+      marketDrawings,
     );
 
-    await updateTealchartLayout('saved-1', { ...settings, marketContents: {} }, 'Shared', adapter);
-    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketContents).toEqual({});
+    await updateTealchartLayout('saved-1', { ...settings, marketDrawings: {} }, 'Shared', adapter);
+    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketDrawings).toEqual({});
   });
 });
