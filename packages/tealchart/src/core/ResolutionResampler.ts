@@ -112,21 +112,14 @@ function mondayOnOrBefore(timeMs: number): number {
   return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
 }
 
-/** The first bucket open at or after `timeMs`. */
+/** The first bucket open at or after `timeMs`. Buckets are at most twice their nominal length. */
 function bucketStartAtOrAfter(timeMs: number, resolution: ParsedResolution): number {
   const start = resampleBucketStart(timeMs, resolution);
-  return start === timeMs ? start : nextBucketStart(start, resolution);
-}
-
-function nextBucketStart(start: number, { unit, count }: ParsedResolution): number {
-  if (unit === 'S' || unit === 'm') return start + count * (unit === 'S' ? SECOND_MS : MINUTE_MS);
-
-  // The last calendar bucket ends at the next year's anchor even if it is short.
-  const date = new Date(start);
-  const year = date.getUTCFullYear();
-  if (unit === 'M') return Date.UTC(year, Math.min(date.getUTCMonth() + count, 12), 1);
-  if (unit === 'W') return Math.min(start + count * WEEK_MS, firstFullWeek(year + 1));
-  return Math.min(start + count * DAY_MS, Date.UTC(year + 1, 0, 1));
+  if (start === timeMs) return start;
+  const unitMs = { S: SECOND_MS, m: MINUTE_MS, D: DAY_MS, W: WEEK_MS, M: 31 * DAY_MS }[resolution.unit];
+  const nominal = resolution.count * unitMs;
+  const next = resampleBucketStart(start + nominal, resolution);
+  return next > start ? next : resampleBucketStart(start + 2 * nominal, resolution);
 }
 
 /** The year's first Monday on or after Jan 1: TradingView's first full week. */
@@ -239,10 +232,11 @@ export class ResolutionResampler {
     return this.plan(resolution) !== null;
   }
 
-  closeTimeMs(resolution: ResolutionString, barTimeMs: number): number {
+  /** The current bar closes at the first bucket open strictly after its own. */
+  getResampledBarCloseTime(resolution: ResolutionString): ((barOpenMs: number) => number) | undefined {
     const plan = this.plan(resolution);
-    if (!plan) return barCloseTimeMs(resolution, barTimeMs);
-    return nextBucketStart(resampleBucketStart(barTimeMs, plan.target), plan.target);
+    if (plan) return (barOpenMs) => bucketStartAtOrAfter(barOpenMs + 1, plan.target);
+    return undefined;
   }
 
   private plan(resolution: ResolutionString): { base: ResolutionString; target: ParsedResolution } | null {

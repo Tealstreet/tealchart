@@ -2428,8 +2428,9 @@ the venue list alone left the custom-interval dialog nothing it could add.
   year (3D opens Jan 1, 4, 7, …). Multi-week counts start at the year's first full week
   (its first Monday on or after Jan 1); the days before it belong to the previous
   year's last bar. Every anchor is idempotent (`start(start(t)) === start(t)`).
-  Both last-trade countdown targets use the next bucket open, including after a
-  short year-end bucket (TEAL-860).
+- The last-trade countdown uses the next bucket open for each resampled bar's
+  close. The widget keeps that bucket alignment with the displayed bars while
+  a market or interval switch loads.
 - Native bars are normalized and deduplicated on the native resolution before
   aggregating. A leading bucket whose first bar opens a whole base bar after the bucket
   is partial and dropped, so paging fetches it whole; a lone one (a new listing) is
@@ -2462,10 +2463,8 @@ intervalToMs(interval)`) reached back a few hours and loaded empty. The month
 is a nominal 30 days for DURATION math only (fetch ranges, viewport, gap
 timeouts); `normalizeDatafeedBars` never re-buckets bars of a day or longer, so
 calendar-month bar times are kept as the venue sends them.
-Anything that needs when a month bar CLOSES uses `barCloseTimeMs`, which adds
-whole calendar months (the last-trade countdown counted 30 days, so it ran out
-on October 31st and three days into March). Weekly and shorter bars are a
-fixed duration there.
+Native intervals use `barCloseTimeMs` for close times. It adds whole calendar
+months for monthly bars and a fixed duration for weekly and shorter bars.
 
 Native v102's extend.both arrow-both line keeps heads on the supplied endpoints.
 The shared painter extends its shaft independently. Other captured lines/boxes

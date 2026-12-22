@@ -836,22 +836,6 @@ describe('TealchartWidget', () => {
     widget.remove();
   });
 
-  it.each([
-    ['3W', '1W', Date.UTC(2025, 11, 29), Date.UTC(2026, 0, 5), Date.UTC(2026, 0, 26)],
-    ['3D', '1D', Date.UTC(2025, 11, 30), Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 4)],
-  ])('counts a resampled %s year-end candle down to the next bucket open', (interval, base, open, close, nextClose) => {
-    const datafeed = createMockDatafeed();
-    const widget = createWidget(datafeed, { interval });
-    completeInit(datafeed, makeBars(1, open), { ...defaultSymbolInfo, supported_resolutions: [base] });
-
-    expect(datafeed._getBarsCalls[0]?.resolution).toBe(base);
-    expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
-      countdownToTime: close,
-      countdownThenTime: nextClose,
-    });
-    widget.remove();
-  });
-
   // Re-review r5 of #1661: a missed hour reset in a 4h bar's last hour; the reload lagged the
   // feed, and the widget kept that incomplete candle after the next bar opened.
   it('keeps the repaired resampled candle across a rollover after a reset in its last hour', () => {
@@ -895,6 +879,54 @@ describe('TealchartWidget', () => {
     datafeed._subscribeCb?.({ time: start + 7 * HOUR, open: 1, high: 1, low: 1, close: 1, volume: 1 });
     expect(updateBarCalls.at(-1)?.bar.time).toBe(start + 4 * HOUR);
     widget.remove();
+  });
+
+  it.each([
+    ['2W', '1W', Date.UTC(2024, 11, 30), Date.UTC(2025, 0, 6), Date.UTC(2025, 0, 20)],
+    ['3W', '1W', Date.UTC(2025, 11, 29), Date.UTC(2026, 0, 5), Date.UTC(2026, 0, 26)],
+    ['3D', '1D', Date.UTC(2025, 11, 30), Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 4)],
+    ['5M', '1M', Date.UTC(2026, 10, 1), Date.UTC(2027, 0, 1), Date.UTC(2027, 5, 1)],
+  ] as const)(
+    'counts a resampled %s bar down to the next bucket across a year boundary',
+    (interval, base, open, close, followingClose) => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval });
+      const bar = { time: open, open: 100, high: 105, low: 99, close: 104, volume: 1 };
+      try {
+        completeInit(datafeed, [bar], { ...defaultSymbolInfo, supported_resolutions: [base] });
+        expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe(base);
+        expect(setBarsCalls.at(-1)?.at(-1)?.time).toBe(open);
+        expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
+          countdownToTime: close,
+          countdownThenTime: followingClose,
+        });
+
+        datafeed._subscribeCb?.({ ...bar, time: close });
+        expect(updateBarCalls.at(-1)?.bar.time).toBe(close);
+        expect(setPriceLinesCalls.at(-1)?.[0]?.countdownToTime).toBe(followingClose);
+      } finally {
+        widget.remove();
+      }
+    },
+  );
+
+  it('uses the feed bar open and duration for a native multi-week interval', () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '3W' });
+    const open = Date.UTC(2025, 11, 29);
+    try {
+      completeInit(datafeed, [{ time: open, open: 100, high: 105, low: 99, close: 104, volume: 1 }], {
+        ...defaultSymbolInfo,
+        supported_resolutions: ['1W', '3W'],
+      });
+      expect(datafeed._getBarsCalls.at(-1)?.resolution).toBe('3W');
+      expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
+        countdownToTime: Date.UTC(2026, 0, 19),
+        countdownThenTime: Date.UTC(2026, 1, 9),
+      });
+    } finally {
+      widget.remove();
+    }
   });
 
   describe('loaded analysis ownership', () => {
