@@ -143,14 +143,18 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
     const canvas = layer.getCanvas()._canvas;
     return Buffer.from(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data);
   };
-  const buttons = (index = 0) => {
-    const groups = [...probe.priceLineManager.cachedLineGroups.values()]
-      .map((group) => (group.getAttr('contentRefs') as { buttonRects?: Konva.Rect[] } | undefined)?.buttonRects ?? [])
-      .filter((rects) => rects.length > 0);
-    return groups[index].map((rect) => rect.getClientRect({ skipStroke: true }));
+  const buttonsOf = (lineId: string) => {
+    const refs = probe.priceLineManager.cachedLineGroups.get(lineId)!.getAttr('contentRefs') as { buttonRects: Konva.Rect[] };
+    return refs.buttonRects.map((rect) => rect.getClientRect({ skipStroke: true }));
+  };
+  const lines = getTealchartApiLineRenderSnapshot(api);
+  const buttons = () => buttonsOf([...lines.orderLines, ...lines.positionLines][0].id);
+  const drawnAbove = (lineId: string, other: string) => {
+    const groups = probe.priceLineManager.cachedLineGroups;
+    return groups.get(lineId)!.zIndex() > groups.get(other)!.zIndex();
   };
   const update = () => { pushLines(); core.paint(DIRTY.LINES); };
-  return { moveTo, boxes, buttons, flashes, paintTick, press, screen, update, layer, orders, positionLine, cancel, close, reverse };
+  return { moveTo, boxes, buttons, buttonsOf, drawnAbove, flashes, paintTick, press, screen, update, layer, orders, positionLine, cancel, close, reverse };
 }
 
 // TEAL-1007: the mouse tooltip and crosshair flashed over an order label on small moves.
@@ -228,7 +232,8 @@ describe('hovering a trade label', () => {
       const [cx, cy] = [Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)];
       for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1], [cx, y0], [cx, y1], [x0, cy], [x1, cy]])
         expect([x, y, moveTo(x, y, { withTick: true }).visible]).toEqual([x, y, false]);
-      for (const [x, y] of [[x0 - 1, cy], [x1 + 1, cy], [cx, y0 - 1], [cx, y1 + 1], [x0 - 1, y0 - 1], [x1 + 1, y1 + 1]])
+      for (const [x, y] of [[x0 - 1, cy], [x1 + 1, cy], [cx, y0 - 1], [cx, y1 + 1], [x0 - 1, y0 - 1], [x1 + 1, y0 - 1],
+        [x0 - 1, y1 + 1], [x1 + 1, y1 + 1]])
         expect([x, y, moveTo(x, y, { withTick: true }).visible]).toEqual([x, y, !onLabel(x, y)]);
     }
   });
@@ -248,39 +253,47 @@ describe('hovering a trade label', () => {
 
 // Cancel, close and reverse act on press, so what a press hits must be what is on screen.
 describe('a press in the frame a rebuild moved the controls', () => {
-  it('acts on the position button drawn under it after the PnL text got shorter', async () => {
+  it('closes the position when a shorter PnL text put the ✕ where ⇄ was', async () => {
     const { buttons, press, screen, update, positionLine, close, reverse } = await harness({ position: true });
-    const before = buttons();
-    const [reverseIndex, closeIndex] = [0, 1];
-    const old = before[reverseIndex];
-    const point = { x: old.x + old.width - 1, y: old.y + old.height / 2 };
-    positionLine!.setText('+$9');
+    const [oldReverse] = buttons();
+    const point = { x: oldReverse.x + oldReverse.width - 1, y: oldReverse.y + oldReverse.height / 2 };
+    positionLine!.setText('+$234.56');
     update();
     const drawn = screen();
-    const under = buttons().findIndex((r) => point.x >= r.x && point.x < r.x + r.width);
-    expect(buttons()[reverseIndex].x).not.toBe(old.x);
+    const [, newClose] = buttons();
+    // On the drawn ✕ itself, clear of its edges and of the ⇄ beside it.
+    expect(point.x).toBeGreaterThan(newClose.x + 1);
+    expect(point.x).toBeLessThan(newClose.x + newClose.width - 1);
     press(point.x, point.y);
-    expect(reverse).toHaveBeenCalledTimes(under === reverseIndex ? 1 : 0);
-    expect(close).toHaveBeenCalledTimes(under === closeIndex ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(reverse).not.toHaveBeenCalled();
     // The screen the press was resolved against is the final one: no draw was still owed.
     vi.advanceTimersByTime(FRAME * 3);
     expect(drawn.equals(screen())).toBe(true);
   });
 
-  it('cancels only the order drawn under it after stacked labels swapped places', async () => {
-    const { boxes, buttons, press, screen, update, orders, cancel } = await harness({ prices: [50, 60] });
-    const [a, b] = [buttons(0)[0], buttons(1)[0]];
-    const ids = getTealchartApiLineRenderSnapshot(api).orderLines.map((line) => line.id);
-    orders[0].setPrice(60).setQuantity('0.1 BTC');
-    orders[1].setPrice(50).setQuantity('0.1 BTC');
+  // Two overlapping labels: A's line below, B's above. They trade prices, so A's old ✕ is B's.
+  it.each([
+    { where: 'the row only one label covers', dy: 0 },
+    { where: 'the rows both labels cover', dy: -7 },
+  ])('cancels the order drawn on top after stacked labels swapped, on $where', async ({ dy }) => {
+    const { buttonsOf, drawnAbove, press, screen, update, orders, cancel } = await harness({ prices: [50, 53] });
+    const [idA, idB] = getTealchartApiLineRenderSnapshot(api).orderLines.map((line) => line.id);
+    const [oldA] = buttonsOf(idA);
+    const [oldB] = buttonsOf(idB);
+    expect(oldA.y - oldB.y).toBeGreaterThan(0);
+    expect(oldA.y - oldB.y).toBeLessThan(oldA.height);
+    const point = { x: oldA.x + oldA.width / 2, y: oldA.y + oldA.height / 2 + dy };
+    orders[0].setPrice(53).setQuantity('0.04 BTC');
+    orders[1].setPrice(50).setQuantity('0.04 BTC');
     update();
     const drawn = screen();
-    expect(boxes()).toHaveLength(2);
-    press(a.x + a.width / 2, a.y + a.height / 2);
-    // The second order's label is what the screen now shows at the first one's old ✕.
-    const second = buttons(1)[0].y === a.y ? 1 : 0;
-    expect(b.y).not.toBe(a.y);
-    expect(cancel.mock.calls.map(([id]) => id)).toEqual([ids[second]]);
+    const contains = (r: { x: number; y: number; width: number; height: number }) =>
+      point.x > r.x && point.x < r.x + r.width && point.y > r.y && point.y < r.y + r.height;
+    expect([contains(buttonsOf(idA)[0]), contains(buttonsOf(idB)[0])]).toEqual([dy !== 0, true]);
+    expect(drawnAbove(idB, idA)).toBe(true);
+    press(point.x, point.y);
+    expect(cancel.mock.calls.map(([id]) => id)).toEqual([idB]);
     vi.advanceTimersByTime(FRAME * 3);
     expect(drawn.equals(screen())).toBe(true);
   });
