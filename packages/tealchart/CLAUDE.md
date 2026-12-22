@@ -173,12 +173,14 @@ Web resets, interval changes, and cached previews preserve the exchange prefix
 from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
 and subscription generation so rapid replacements and widgets sharing a feed
 keep their listeners distinct.
-Web layouts save the active qualified market and retain drawings and studies for
-other visited markets in their metadata. The feed's source identity qualifies a
+Web layouts save the active qualified market and retain drawings for other visited
+markets in their metadata. Indicators and preserved TradingView studies belong to the
+layout: a symbol or account change never removes them. The feed's source identity qualifies a
 bare ticker before cache lookup and takes precedence over resolved metadata.
 Venue changes retire the old bars and restore the new market's content. A bare
-request stays bare when sent to `resolveSymbol`. Cached previews require a
-qualified market and skip a cache bound to another venue. The first matching
+request stays bare when sent to `resolveSymbol`. Without a source identity
+a bare symbol previews its cache at once; a feed that reports its source previews only
+that market. The first matching
 market claims a layout saved without a venue.
 Resolve, history, and subscription callbacks keep the market and source captured
 at dispatch. A source change restarts the current load before stale history can

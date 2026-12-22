@@ -521,9 +521,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const retainedMarket = normalizeMarketSymbol(retainedSettings.symbol);
     if (hadPersistedStore && retainedMarket !== this._currentMarketSymbol()) {
       this._marketContents.set(retainedMarket, {
-        indicators: retainedSettings.indicators,
         userDrawingState: retainedSettings.userDrawingState,
-        preservedTradingViewStudies: retainedSettings.preservedTradingViewStudies,
       });
       marketContent = this._takeMarketContent();
     }
@@ -1052,7 +1050,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   /**
-   * Paints cached history as soon as the market has a venue.
+   * Paints cached history before the symbol resolves.
    *
    * Loading stays on: these bars are one request behind, and the live response
    * replaces them.
@@ -1063,8 +1061,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const market = request.marketSymbol;
     const separator = market.indexOf(':');
     const sourceVenue = getSourceVenue(request.source);
-    // A feed may read its bound venue's cache even when the request names another venue.
-    if (separator === -1 || (sourceVenue && sourceVenue !== market.slice(0, separator))) return;
+    // A feed that reports its source paints only that market. Without one, a bare symbol
+    // still previews at once, and the resolved venue then claims those bars.
+    if (separator === -1 ? request.source !== undefined : sourceVenue && sourceVenue !== market.slice(0, separator)) {
+      return;
+    }
     const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(request.resolution);
     const cached = this._barSource.getCachedBars(
       market,
@@ -4972,12 +4973,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   // ============================================================================
 
   private _getMarketContent(): ChartMarketContent {
-    const settings = this._chartStore?.settings.get();
-    return {
-      indicators: settings?.indicators ?? [],
-      userDrawingState: this.exportUserDrawingStateForLayout(),
-      preservedTradingViewStudies: settings?.preservedTradingViewStudies,
-    };
+    return { userDrawingState: this.exportUserDrawingStateForLayout() };
   }
 
   private _takeMarketContent(): ChartMarketContent | undefined {
@@ -5004,9 +5000,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       ...store.get(),
       symbol: this._currentMarketSymbol(),
       marketContents: Object.fromEntries(this._marketContents),
-      indicators: content?.indicators ?? [],
       userDrawingState: content?.userDrawingState,
-      preservedTradingViewStudies: content?.preservedTradingViewStudies,
     });
   }
 
@@ -5023,7 +5017,6 @@ export class TealchartWidget implements ITealchartWebWidget {
         })
       : (savedDrawingState ?? createUserDrawingState());
     this._setMarketContentInStore(content);
-    this._replaceRuntimeIndicators(content?.indicators);
     this._handleUserDrawingEditEnd();
     this.setUserDrawingState(drawingState, {
       markLayoutDirty: false,
@@ -5055,9 +5048,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     );
     this._marketContents.set(savedMarket, {
       legacyUnqualified: legacyUnqualified || undefined,
-      indicators: settings.indicators,
       userDrawingState: settings.userDrawingState,
-      preservedTradingViewStudies: settings.preservedTradingViewStudies,
     });
 
     // Update interval if different
@@ -5075,6 +5066,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore.settings.setKey('chartProperties', settings.chartProperties);
       this._chartStore.settings.setKey('preservedTvProperties', settings.preservedTvProperties);
       this._chartStore.settings.setKey('interval', settings.interval || this._interval);
+      this._chartStore.settings.setKey('indicators', settings.indicators);
+      this._chartStore.settings.setKey('preservedTradingViewStudies', settings.preservedTradingViewStudies);
     }
 
     // The store alone does not render. Volume is drawn from _renderOptions, so a
@@ -5089,6 +5082,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       showVolume: settings.showVolume,
       showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
     });
+    this._replaceRuntimeIndicators(settings.indicators);
     this._applyMarketContent(this._takeMarketContent());
 
     // Both ways: the chart may be on the other setting from before this layout.
@@ -5409,6 +5403,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     const storeSettings = this._chartStore?.settings.get();
     return {
       ...this._getMarketContent(),
+      indicators: storeSettings?.indicators ?? [],
+      preservedTradingViewStudies: storeSettings?.preservedTradingViewStudies,
       symbol: this._currentMarketSymbol(),
       interval: this._interval,
       showVolume: storeSettings?.showVolume ?? this._renderOptions.showVolume ?? true,

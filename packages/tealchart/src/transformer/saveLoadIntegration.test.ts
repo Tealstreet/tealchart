@@ -86,7 +86,7 @@ describe('save/load indicator engine interop', () => {
       indicators: [],
       version: 1,
     };
-    const marketContents = { 'BINANCE:BTCUSDT': { indicators: [] } };
+    const marketContents = { 'BINANCE:BTCUSDT': { legacyUnqualified: true } };
     const source = createAdapter();
     await saveTealchartLayout({ ...settings, marketContents }, 'Shared', source);
 
