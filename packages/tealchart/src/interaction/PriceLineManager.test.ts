@@ -78,6 +78,8 @@ function stubCanvasContext(measureFontSize = false): void {
     setTransform: () => {},
     scale: () => {},
     translate: () => {},
+    rotate: () => {},
+    drawImage: () => {},
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

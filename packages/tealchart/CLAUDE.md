@@ -214,7 +214,10 @@ its themed, hosted `ContextMenu` and each visible tag's exact Konva rectangle.
 Chart labels keep their original price throughout packing and selection.
 Web overflow IDs include the resolved pane ID, including fallback-to-main lines.
 If no gap can fit an overflow tag, fixed readouts move or yield to reserve a
-whole slot. Clipped indicator readouts do not paint. Direct canvas-only
+whole slot. When only one side of the last-trade tag is too short for its orders' slot,
+that tag moves just far enough to give them one; orders cross it only in a pane too
+short for a slot on each side that needs one. The stack orders tags by source position, never by
+stacked centre, so tags cannot swap prices (TEAL-1008). Clipped indicator readouts do not paint. Direct canvas-only
 `render` / `renderWithLayout` calls retain the non-collapsing stack and each
 price label: without the DOM picker, a `+N` tag cannot expose its prices.
 Dense canvas-only stacks retain the existing overflow behavior.
@@ -2160,7 +2163,7 @@ onto one axis it was most of the UI thread. Keep it linear per pass:
 
 - **The settle loop stops on a repeat.** An overflowing stack moves tags and moves them back,
   reporting a change every pass; it used to run all n passes, each with two comparator sorts.
-  A pass reads only the tags' order and centres, so one that ends where it began ends the loop.
+  Tags are sorted once, by price, and a pass reads only their centres, so one that ends where it began ends the loop.
 - **The readout-free stack is not resolved twice.** With no readouts to drop, the second stack
   in `resolveNativeAxisTagsKeepingTradeTags` would be the first one again.
 - **Lookups by id use a `Map` or `Set`**, never a scan per tag. Per-frame consumers of the stack
@@ -2302,6 +2305,13 @@ back as a direct child of a plain `GestureDetector`.
 - All crosshair rendering is canvas-drawn (+ button, price label, time label) — zero DOM mutations for performance
 - Event handlers (mousemove, drag, touch) defer all processing to RAF — event handler itself is near-zero cost
 - `style.cursor` writes are guarded (`this.cursor !== cursor`) to avoid triggering style recalculation
+- **A trade label hides the hover crosshair by its drawn bounds (TEAL-1007).** `PriceLineManager.isOverTradeLabel` covers a
+  label edge to edge, the gaps beside its TP/SL chips and a body that does not drag included; an armed drawing tool turns
+  it off. It is hover-only: a press in a gap is the canvas's, so it must never feed a tap, a drag or the cursor.
+- **A trade-line rebuild draws the scene and the hit canvas together, at once (TEAL-1007).** `PriceLineManager.render`
+  destroys the nodes the hit canvas points at, and the last-trade tag's text alone rebuilds it on a price tick. Leaving the
+  draw to Konva's next frame flashed the tooltip and lost presses. Never refresh the hit canvas alone: cancel, close and
+  reverse act on press, so they would act on a control not on screen yet. Moves and re-orders may batch: both canvases lag alike.
 - **Per-chart interval persistence**: the interval lives in the chartKey-scoped `chartStore.settings`. A widget created with an explicit `interval` uses (and persists) it; created without one, it restores the interval a prior widget with the same `chartKey` persisted, else defaults to `'60'`. `setResolution` writes the new interval back to the store (via `_handleIntervalChange` → `_startDataLoad`, which persists `newInterval`). The store is held in a **process-lifetime** `chartStoreCache` (`getChartStore`), so tests must call `clearChartStoreCache()` (from `state/chartState`) in `afterEach` to avoid interval bleed across tests.
 - Resolution inputs are normalized at Tealchart API boundaries and in shared viewport math. Accept string resolutions (`'1h'`, `'60'`) and legacy numeric minute resolutions (`60`); keep missing interval semantics intact where `undefined`/`null` means "not provided" (for example, widget construction and `setSymbol`).
 

@@ -101,6 +101,8 @@ export interface EventManagerCallbacks {
   isAutoScale?: (paneId: string) => boolean;
   /** Check if position is over interactive Konva element */
   isOverInteractiveElement?: (x: number, y: number) => boolean;
+  /** On a drawn trade label. Hover crosshair only: it never routes a press or sets the cursor. */
+  isOverTradeLabel?: (x: number, y: number) => boolean;
   /**
    * The press belongs to a plot layer that no EventManager gesture may start from
    * (PLOT_INPUT_LAYERS.md): Konva drags an editable TP/SL band itself, and a trade label Konva does
@@ -539,7 +541,8 @@ export class EventManager {
       isOverPaneDivider,
       isOverInteractive,
       inDeadZone,
-      shouldShowCrosshair: !isOverChrome && !isOverInteractive,
+      shouldShowCrosshair:
+        !isOverChrome && !isOverInteractive && (isOverCrosshairChrome || !this.callbacks.isOverTradeLabel?.(x, y)),
       divider,
     };
   }

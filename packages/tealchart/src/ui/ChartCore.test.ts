@@ -129,6 +129,7 @@ function stubCanvasContext(overrides: Record<string, unknown> = {}): Record<stri
     setTransform: () => {},
     scale: () => {},
     translate: () => {},
+    drawImage: () => {},
     rotate: () => {},
     ...overrides,
   };
