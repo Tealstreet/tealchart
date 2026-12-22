@@ -4,7 +4,7 @@ import type { DatafeedBar, IBasicDataFeed, IOrderLineAdapter, LibrarySymbolInfo 
 import React from 'react';
 
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
 
@@ -86,6 +86,12 @@ afterEach(() => {
   captured.onOpen = null;
   captured.gesture = null;
   captured.input = null;
+});
+
+// Unmounting does not cancel the api's 250ms line-removal timer; let the last test's fire
+// while jsdom still provides requestAnimationFrame.
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 300));
 });
 
 const start = 1_700_000_000_000;
