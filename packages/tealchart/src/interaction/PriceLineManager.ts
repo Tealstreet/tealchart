@@ -536,8 +536,6 @@ export class PriceLineManager {
       // Fast path: only update positions via priceToY transform
       this.updatePositions();
     }
-    this.pruneFloatingLineIds();
-    this.applyFloatingLineOrder();
   }
 
   selectLine(lineId: string | null): void {
@@ -603,6 +601,18 @@ export class PriceLineManager {
   /** Only a painted label or axis tag is a trade-layer tap target; a bare line is the canvas's (TEAL-667). */
   isTradeLayerTargetAtPoint(x: number, y: number): boolean {
     return this.getTradingLineIdAtPoint(x, y) !== null;
+  }
+
+  /**
+   * On a drawn trade label, edge to edge: its body, its controls and the gaps beside its TP/SL chips.
+   * For the hover crosshair only. A press in a gap is the canvas's, so taps never ask this.
+   */
+  isOverTradeLabel(x: number, y: number): boolean {
+    x = Math.floor(x);
+    y = Math.floor(y);
+    return this.getPaintedTradeLabels().some(({ pieces }) =>
+      x >= Math.min(...pieces.map((piece) => piece.x0)) && x < Math.max(...pieces.map((piece) => piece.x1)) &&
+      y >= Math.min(...pieces.map((piece) => piece.y0)) && y < Math.max(...pieces.map((piece) => piece.y1)));
   }
 
   clearHover(): void {
@@ -704,9 +714,8 @@ export class PriceLineManager {
 
     // Update crosshair
     this.updateCrosshair();
+    this.pruneFloatingLineIds();
     this.applyFloatingLineOrder();
-
-    this.layer.batchDraw();
   }
 
   /**
@@ -1243,7 +1252,23 @@ export class PriceLineManager {
     this.resolveTradeLabelSlots();
   }
 
+  /**
+   * A rebuild destroys the nodes the hit canvas points at, so it draws at once (TEAL-1007). Left to Konva's
+   * next frame, hovers and presses until then miss; refreshing the hit canvas alone would let a press act
+   * on a control the screen does not show yet. Konva's automatic draw would only repeat this one.
+   */
   private render(): void {
+    const autoDraw = Konva.autoDrawEnabled;
+    Konva.autoDrawEnabled = false;
+    try {
+      this.rebuildLines();
+    } finally {
+      Konva.autoDrawEnabled = autoDraw;
+    }
+    this.layer.draw();
+  }
+
+  private rebuildLines(): void {
     // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
     // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
     this.unslottedOrderLineIds.clear();
@@ -1284,9 +1309,7 @@ export class PriceLineManager {
     // Render crosshair vertical line
     this.updateCrosshair();
     this.pruneFloatingLineIds();
-    this.applyFloatingLineOrder();
-
-    this.layer.batchDraw();
+    this.orderFloatingLines();
   }
 
   private pruneFloatingLineIds(): void {
@@ -1532,6 +1555,11 @@ export class PriceLineManager {
   }
 
   private applyFloatingLineOrder(): void {
+    this.orderFloatingLines();
+    this.layer.batchDraw();
+  }
+
+  private orderFloatingLines(): void {
     // Rebuilt from the base order every time rather than stacking moveToTop
     // calls: a hover used to leave the order permanently above the positions
     // it had covered, because nothing ever moved it back down.
@@ -1557,7 +1585,6 @@ export class PriceLineManager {
 
     this.crosshairVertical?.moveToTop();
     this.crosshairHorizontal?.moveToTop();
-    this.layer.batchDraw();
   }
 
   private getStagePointerPosition(node: Konva.Node): { x: number; y: number } | null {
