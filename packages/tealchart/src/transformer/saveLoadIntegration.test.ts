@@ -4,7 +4,7 @@ import type { TvChartContent, TvChartData } from './types';
 
 import { describe, expect, it } from 'vitest';
 
-import { loadAsTealchart, saveTealchartLayout } from './saveLoadIntegration';
+import { loadAsTealchart, saveTealchartLayout, updateTealchartLayout } from './saveLoadIntegration';
 
 function createAdapter(initialContent = ''): ISaveLoadAdapter & { saved?: TvChartData } {
   return {
@@ -72,5 +72,31 @@ describe('save/load indicator engine interop', () => {
       createForeignTvLayout().sources[1],
     );
     expect(savedContent.panes.some((pane) => pane.sources.includes('tv_only_1'))).toBe(true);
+  });
+
+  it('keeps other markets when a host that does not track them updates the layout', async () => {
+    const settings: ChartSettings = {
+      symbol: 'BYBITV5:BTCUSDT',
+      interval: '60' as ChartSettings['interval'],
+      showVolume: true,
+      showIndicatorOutputAxisLabels: true,
+      volumeHeight: 0.2,
+      chartType: 'candle',
+      autoScale: true,
+      indicators: [],
+      version: 1,
+    };
+    const marketContents = { 'BINANCE:BTCUSDT': { indicators: [] } };
+    const source = createAdapter();
+    await saveTealchartLayout({ ...settings, marketContents }, 'Shared', source);
+
+    const adapter = createAdapter(source.saved!.content);
+    await updateTealchartLayout('saved-1', settings, 'Shared', adapter);
+    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketContents).toEqual(
+      marketContents,
+    );
+
+    await updateTealchartLayout('saved-1', { ...settings, marketContents: {} }, 'Shared', adapter);
+    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketContents).toEqual({});
   });
 });

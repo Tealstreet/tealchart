@@ -381,8 +381,11 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _loadBarsRequestId = 0;
   private _resolveSymbolRequestId = 0;
   private _initialLayoutLoaded = false;
-  private _initialLayoutRequest: { layoutId: string | number; generation: number; ownerMarket: string } | undefined;
+  private _initialLayoutRequest:
+    | { layoutId: string | number; generation: number; marketSymbol: string; ownerMarket: string }
+    | undefined;
   private _layoutSelectionRequestId = 0;
+  private _layoutSelectionPending = false;
   private _disposed = false;
 
   // Tealscript indicator support
@@ -886,7 +889,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    * If no layoutId stored or adapter unavailable, chart starts with defaults.
    */
   private _loadLayoutFromAdapter(request: MarketRequest): void {
-    if (this._initialLayoutLoaded) return;
+    if (this._initialLayoutLoaded || this._layoutSelectionPending) return;
     const adapter = this._options.save_load_adapter;
     const layoutStore = this._chartStore?.currentLayout;
     if (!adapter || !layoutStore || !this._isCurrentLayoutMarket(request)) return;
@@ -897,10 +900,16 @@ export class TealchartWidget implements ITealchartWebWidget {
       return;
     }
     const previous = this._initialLayoutRequest;
-    if (previous?.layoutId === layoutId && previous.generation === request.generation) return;
+    if (
+      previous?.layoutId === layoutId &&
+      previous.generation === request.generation &&
+      previous.marketSymbol === request.marketSymbol
+    )
+      return;
     // A retry can reread the same legacy bytes on another venue. Keep their original owner.
     const ownerMarket = previous?.layoutId === layoutId ? previous.ownerMarket : request.marketSymbol;
-    const layoutRequest = { layoutId, ownerMarket, generation: request.generation };
+    const { generation, marketSymbol } = request;
+    const layoutRequest = { layoutId, generation, marketSymbol, ownerMarket };
     this._initialLayoutRequest = layoutRequest;
     const isCurrent = () =>
       !this._initialLayoutLoaded &&
@@ -915,6 +924,12 @@ export class TealchartWidget implements ITealchartWebWidget {
           if (!isCurrent()) return;
           this._initialLayoutLoaded = true;
           const name = layoutName || DEFAULT_LAYOUT_NAME;
+          if (result.contentUnavailable) {
+            // An unreadable layout owns nothing. The next save rewrites it from this chart.
+            this._logger?.warn(LogCategory.Layout, 'Saved layout has no readable content', result.warnings);
+            this._ui?.setCurrentLayout(layoutId, name);
+            return;
+          }
           this._handleLoadLayout(result.data, result.warnings, layoutId, name, { coldStart: true, ownerMarket });
           this._ui?.setCurrentLayout(layoutId, name);
         })
@@ -3331,9 +3346,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     // but our internal _symbol should be the clean symbol for comparisons.
     const cleanSymbol = getCleanSymbol(symbol) ?? '';
 
-    // Skip if symbol hasn't actually changed — prevents reload on click. A failed load
-    // is retried: switching back after a failed switch must load again.
-    if (!this._loadFailure && this._requestedSymbol === symbol) {
+    // Skip if symbol hasn't actually changed — prevents reload on click. A settled
+    // failure is retried as a reset, so bars it kept get their subscription back.
+    if (this._requestedSymbol === symbol) {
+      if (this._loadFailure && !this._isLoadingBars) this._handleResetData();
       return;
     }
 
@@ -5214,7 +5230,16 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!adapter) return;
     const selectionId = ++this._layoutSelectionRequestId;
     const request = this._captureMarketRequest(this._datafeed.getSourceIdentity?.());
-    const isCurrent = () => selectionId === this._layoutSelectionRequestId && this._isCurrentLayoutMarket(request);
+    const isCurrent = () => {
+      // Within one generation, a bare market only gains the venue its own resolve reported.
+      const marketSymbol = request.marketSymbol.includes(':') ? request.marketSymbol : this._currentMarketSymbol();
+      return (
+        selectionId === this._layoutSelectionRequestId && this._isCurrentLayoutMarket({ ...request, marketSymbol })
+      );
+    };
+    // The pick outranks a pending startup restore, which could change the interval under it.
+    this._layoutSelectionPending = true;
+    if (this._initialLayoutRequest) this._initialLayoutRequest = { ...this._initialLayoutRequest, generation: -1 };
 
     import('./transformer')
       .then(async ({ loadAsTealchart, getAllLayouts }) => {
@@ -5224,8 +5249,9 @@ export class TealchartWidget implements ITealchartWebWidget {
         const layoutName = layouts.find((layout) => layout.id === layoutId)?.name || 'Untitled';
         const result = await loadAsTealchart(layoutId, adapter);
         if (!isCurrent()) return;
+        if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
         this._initialLayoutLoaded = true;
-        this._handleLoadLayout(result.data, result.warnings, layoutId, layoutName, { ownerMarket: request.marketSymbol });
+        this._handleLoadLayout(result.data, result.warnings, layoutId, layoutName);
 
         // Update layout selector state
         if (this._chartStore) {
@@ -5236,6 +5262,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       })
       .catch((error) => {
         if (isCurrent()) this._logger?.error(LogCategory.Layout, 'Failed to load layout', error);
+      })
+      .then(() => {
+        if (this._disposed || selectionId !== this._layoutSelectionRequestId) return;
+        this._layoutSelectionPending = false;
+        // A pick that never applied leaves the startup layout owed. A pending resolve restores it itself.
+        if (this._symbolInfoIsRequested()) {
+          this._loadLayoutFromAdapter(this._captureMarketRequest(this._symbolInfoSource));
+        }
       });
   }
 

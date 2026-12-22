@@ -696,6 +696,135 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    it('retries an initial pinned-market failure when the host repeats the symbol', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { symbol: bybitSymbol });
+      datafeed._resolveSymbolErrCb?.('Venue still connecting');
+
+      widget.setSymbol(bybitSymbol);
+      widget.setSymbol(bybitSymbol);
+      expect(datafeed._resolveSymbolCalls).toEqual([bybitSymbol, bybitSymbol]);
+      completeInit(datafeed, undefined, { name: 'BTCUSDT', exchange: 'BYBITV5' });
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+
+      widget.setSymbol(bybitSymbol);
+      expect(datafeed._resolveSymbolCalls).toHaveLength(2);
+      widget.remove();
+    });
+
+    it('clears a failed load when the feed rebinds a bare ticker to another venue', () => {
+      const datafeed = createMockDatafeed();
+      let source = 'BYBITV5:live';
+      datafeed.getSourceIdentity = () => source;
+      const widget = createWidget(datafeed);
+      completeInit(datafeed);
+      datafeed._resetCb?.();
+      datafeed._getBarsErrCb?.('Bybit history failed');
+
+      source = 'BINANCE:live';
+      widget.chart().resetData();
+      expect(setBarsCalls.at(-1)).toEqual([]);
+      expect(dataUnavailableCalls.at(-1)).toBeNull();
+      widget.remove();
+    });
+
+    describe('layout picks', () => {
+      type PickAccess = LayoutAccess & { _handleLoadLayoutById(id: string): void };
+      const startupLine = { ...bybitLine, id: 'startup-level' };
+      const pickedLine = { ...bybitLine, id: 'picked-level' };
+
+      function setup(chartKey: string, { symbol = 'BTCUSDT', startup = true } = {}) {
+        const datafeed = createMockDatafeed();
+        const replies = new Map<string, (content: string) => void>();
+        const adapter = {
+          saveChart: async () => 'saved',
+          getChartContent: (id: string | number) =>
+            new Promise<string>((resolve) => replies.set(String(id), resolve)),
+          getAllCharts: async () => [],
+          removeChart: async () => undefined,
+        };
+        if (startup) getChartStore(chartKey).currentLayout.set({ layoutId: 'startup', layoutName: 'Startup' });
+        const widget = createWidget(datafeed, { chartKey, symbol, save_load_adapter: adapter });
+        const access = widget as unknown as PickAccess;
+        const content = (line: UserDrawing, interval = '60') =>
+          toTvFormat(
+            {
+              ...access._getCurrentSettings(),
+              symbol,
+              interval: interval as ResolutionString,
+              userDrawingState: createUserDrawingState({ drawings: [line] }),
+            },
+            'Layout',
+          ).content;
+        const reply = async (id: string, body: string) => {
+          await vi.waitFor(() => expect(replies.has(id)).toBe(true));
+          replies.get(id)!(body);
+          replies.delete(id);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        const drawingIds = () => widget.getUserDrawingState().drawings.map(({ id }) => id);
+        const layoutId = () => getChartStore(chartKey).currentLayout.get().layoutId;
+        return { access, content, datafeed, drawingIds, layoutId, replies, reply, widget };
+      }
+
+      it('outranks a startup restore on another interval that answers first', async () => {
+        const chart = setup('pick-over-startup', { symbol: bybitSymbol });
+        completeInit(chart.datafeed);
+        await vi.waitFor(() => expect(chart.replies.has('startup')).toBe(true));
+        chart.access._handleLoadLayoutById('picked');
+        await chart.reply('startup', chart.content(startupLine, '5'));
+        expect(chart.widget.resolution()).toBe('60');
+        await chart.reply('picked', chart.content(pickedLine));
+
+        expect(chart.drawingIds()).toEqual([pickedLine.id]);
+        expect(chart.layoutId()).toBe('picked');
+        chart.widget.remove();
+      });
+
+      it.each(['', '{broken'])('restores the startup layout after a pick with content %j', async (unreadable) => {
+        const chart = setup(`failed-pick-${unreadable}`, { symbol: bybitSymbol });
+        completeInit(chart.datafeed);
+        await vi.waitFor(() => expect(chart.replies.has('startup')).toBe(true));
+        const startup = chart.content(startupLine);
+        chart.access._handleLoadLayoutById('picked');
+        await chart.reply('startup', startup);
+        expect(chart.drawingIds()).toEqual([]);
+        await chart.reply('picked', unreadable);
+        await chart.reply('startup', startup);
+
+        expect(chart.drawingIds()).toEqual([startupLine.id]);
+        expect(chart.layoutId()).toBe('startup');
+        chart.widget.remove();
+      });
+
+      it('survives its bare market resolving to a venue', async () => {
+        const chart = setup('pick-before-resolve', { startup: false });
+        chart.access._handleLoadLayoutById('picked');
+        completeInit(chart.datafeed, undefined, { name: 'BTCUSDT', exchange: 'BYBITV5' });
+        await chart.reply('picked', chart.content(pickedLine));
+
+        expect(chart.drawingIds()).toEqual([pickedLine.id]);
+        expect(chart.access._getCurrentSettings().symbol).toBe(bybitSymbol);
+        chart.widget.remove();
+      });
+
+      it.each(['startup', 'picked'])('keeps every market when the %s layout has no content', async (id) => {
+        const chart = setup(`unreadable-${id}`, { symbol: bybitSymbol, startup: id === 'startup' });
+        completeInit(chart.datafeed);
+        chart.widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
+        if (id === 'picked') chart.access._handleLoadLayoutById(id);
+        await chart.reply(id, '');
+        expect(chart.drawingIds()).toEqual([bybitLine.id]);
+
+        chart.widget.setSymbol('BINANCE:BTCUSDT');
+        expect(chart.drawingIds()).toEqual([]);
+        chart.widget.setSymbol(bybitSymbol);
+        expect(chart.drawingIds()).toEqual([bybitLine.id]);
+        expect(chart.layoutId()).toBe(id === 'startup' ? 'startup' : null);
+        chart.widget.remove();
+      });
+    });
+
     it('isolates drawings and 240-minute candles when a new source returns bare metadata', () => {
       const datafeed = createMockDatafeed();
       let source = 'BYBITV5:live';

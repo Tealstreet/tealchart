@@ -85,6 +85,7 @@ export function fromTvFormat(chartData: TvChartData | string): TransformResult<C
     return {
       data: getDefaultSettings(),
       warnings,
+      contentUnavailable: true,
     };
   }
 
