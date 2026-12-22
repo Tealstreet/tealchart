@@ -206,10 +206,17 @@ layout are still last-write-wins.
 Native keeps markets apart only for a layout that has `marketDrawings`
 (`useNativeMarketDrawings`). Layouts saved only by native never recorded an owner and stay
 chart-wide.
+A client that tracks markets always sends the `marketDrawings` key, `{}` when no other market
+has drawings. A store may read a missing key as "keep the stored map", so leaving it out would
+bring deleted drawings back. Only a chart-wide layout leaves it out, because `{}` would claim
+that `symbol` owns its drawings. Map entries carry no schema version and are read as version 1,
+the only one; a schema bump must version them.
 **Rollout and rollback of `marketDrawings`:** builds from before TEAL-859 can open these
 layouts, but show only the top-level drawings and drop `marketDrawings` when they save.
 An open tab on an old build, or a rollback, can therefore delete other markets' drawings
-from a shared layout store. Before a host with a shared store ships this, stop old builds
+from a shared layout store. `SkiaTealchart` writes to a shared store only when its host passes
+`save_load_adapter`; otherwise layouts stay in the device's `uiPreferencesStorage`.
+Before a host with a shared store ships this, stop old builds
 from writing or have the store keep the field when a write omits it. Back up the layouts
 before a rollback. Reverting the code or upgrading again does not restore overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.

@@ -1422,6 +1422,74 @@ describe('TealchartWidget', () => {
       });
     });
 
+    // A store may keep the stored map when a save has no `marketDrawings` key.
+    it.each(['autosave', 'save', 'save as', 'rename'])(
+      'sends an empty market map on %s after the last drawing is deleted',
+      async (path) => {
+        const chartKey = `empty-map-${path}`;
+        const adapter = new StorageSaveLoadAdapter(localStorage, { namespace: chartKey });
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, {
+          chartKey,
+          symbol: 'BINANCE:BTCUSDT',
+          save_load_adapter: adapter,
+          auto_save_delay: path === 'autosave' ? 0.001 : 0,
+        });
+        completeInit(datafeed);
+        const access = widget as unknown as LayoutAccess & {
+          _handleLoadLayoutById(id: string): void;
+          _handleRenameLayout(id: string, name: string): void;
+          _handleSaveAsLayout(name: string): void;
+          _handleSaveCurrentLayout(): void;
+        };
+        const id = await saveTealchartLayout(
+          { ...access._getCurrentSettings(), marketDrawings: { [bybitSymbol]: [bybitLine] } },
+          'Main',
+          adapter,
+        );
+        const store = getChartStore(chartKey);
+        access._handleLoadLayoutById(id);
+        await vi.waitFor(() => expect(store.currentLayout.get().layoutId).toBe(id));
+        widget.setSymbol(bybitSymbol);
+        completeInit(datafeed);
+        expect(widget.getUserDrawingState().drawings).toMatchObject([bybitLine]);
+        widget.setUserDrawingState(createUserDrawingState());
+
+        if (path === 'save as') access._handleSaveAsLayout('Copy');
+        else if (path !== 'autosave') access._handleSaveCurrentLayout();
+        await vi.waitFor(() => expect(store.isDirty.get()).toBe(false));
+        if (path === 'rename') {
+          access._handleRenameLayout(id, 'Renamed');
+          await vi.waitFor(() => expect(store.currentLayout.get().layoutName).toBe('Renamed'));
+        }
+        const content = JSON.parse(await adapter.getChartContent(store.currentLayout.get().layoutId!));
+        expect(content._tealstreetOriginalSettings.marketDrawings).toEqual({});
+        expect(content._tealstreetOriginalSettings.userDrawingState).toBeUndefined();
+        widget.remove();
+      },
+    );
+
+    it('keeps autosaving after a save as made while the startup layout loads', async () => {
+      const chartKey = 'save-as-before-startup';
+      const adapter = {
+        saveChart: vi.fn(async (_chart: { content: string; id?: string | number }) => 'copy'),
+        getChartContent: () => new Promise<string>(() => undefined),
+        getAllCharts: async () => [],
+        removeChart: async () => undefined,
+      };
+      const store = getChartStore(chartKey);
+      store.currentLayout.set({ layoutId: 'saved', layoutName: 'Saved' });
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { chartKey, save_load_adapter: adapter, auto_save_delay: 0.001 });
+      completeInit(datafeed);
+      (widget as unknown as { _handleSaveAsLayout(name: string): void })._handleSaveAsLayout('Copy');
+      await vi.waitFor(() => expect(store.currentLayout.get().layoutId).toBe('copy'));
+      widget.setUserDrawingState(createUserDrawingState({ drawings: [bybitLine] }));
+      await vi.waitFor(() => expect(adapter.saveChart).toHaveBeenCalledTimes(2));
+      expect(adapter.saveChart.mock.calls.map(([chart]) => chart.id)).toEqual([undefined, 'copy']);
+      widget.remove();
+    });
+
     it('does not write over a startup layout that is still loading', async () => {
       const chartKey = 'save-before-startup';
       const adapter = {

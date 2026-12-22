@@ -52,7 +52,7 @@ function createAdapter() {
 }
 
 /** The native chart's layout wiring, without its renderer. */
-function openNative(chartKey: string, adapter: ISaveLoadAdapter, initialSymbol: string) {
+function openNative(chartKey: string, adapter: ISaveLoadAdapter, initialSymbol: string, autoSaveDelay = 0) {
   const chartStore = getChartStore(chartKey);
   const view = renderHook(
     ({ symbol }) => {
@@ -62,6 +62,7 @@ function openNative(chartKey: string, adapter: ISaveLoadAdapter, initialSymbol: 
       );
       const markets = useNativeMarketDrawings({ replaceUserDrawingState: replace, symbol, userDrawingState: state });
       const persistence = useNativeLayoutPersistence({
+        autoSaveDelay,
         chartStore,
         currentLayoutStorage: null,
         currentLayoutStorageKey: null,
@@ -74,7 +75,11 @@ function openNative(chartKey: string, adapter: ISaveLoadAdapter, initialSymbol: 
         setState((previous) => ({ ...previous, drawings: [...previous.drawings, line(id)] }));
         persistence.markNativeLayoutDirty();
       };
-      return { draw, persistence, state };
+      const clear = () => {
+        setState((previous) => ({ ...previous, drawings: [] }));
+        persistence.markNativeLayoutDirty();
+      };
+      return { clear, draw, persistence, state };
     },
     { initialProps: { symbol: initialSymbol } },
   );
@@ -128,6 +133,26 @@ describe('native layouts that record which market owns a drawing (TEAL-859)', ()
     expect(ids(data.marketDrawings?.[B])).toEqual(['b']);
     native.rerender({ symbol: A });
     expect(ids(native.result.current.state.drawings)).toEqual(['a', 'a2']);
+  });
+
+  // A store may keep the stored map when a save has no `marketDrawings` key.
+  it.each(['autosave', 'save', 'save as', 'rename'])('sends an empty market map on %s', async (path) => {
+    const { adapter } = createAdapter();
+    const id = await saveTealchartLayout({ ...base, marketDrawings: { [B]: [line('b')] } }, 'Shared', adapter);
+    const native = openNative(`native-empty-${path}`, adapter, B, path === 'autosave' ? 0.001 : 0);
+    await waitFor(() => expect(native.result.current.persistence.initialLayoutLoaded).toBe(true));
+    await act(() => native.result.current.persistence.loadNativeLayout(id));
+    act(() => native.result.current.clear());
+
+    const { persistence } = native.result.current;
+    if (path === 'save') await act(() => persistence.saveNativeLayoutNow());
+    if (path === 'save as') await act(() => persistence.saveNativeLayoutAs('Copy'));
+    if (path === 'rename') await act(() => persistence.renameNativeLayout(id, 'Renamed'));
+    if (path === 'autosave') await waitFor(() => expect(native.chartStore.isDirty.get()).toBe(false));
+    const savedId = native.chartStore.currentLayout.get().layoutId!;
+    const content = JSON.parse(await adapter.getChartContent(savedId));
+    expect(content._tealstreetOriginalSettings.marketDrawings).toEqual({});
+    expect(content._tealstreetOriginalSettings.userDrawingState).toBeUndefined();
   });
 
   it('leaves a layout without recorded owners chart-wide', async () => {
