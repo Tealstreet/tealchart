@@ -729,6 +729,8 @@ export class ChartCore {
       // The + button is canvas-drawn, so it has no element to take the press
       // and this is what keeps a click on it from starting a pan.
       isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
+      isOverTradeLabel: (x, y) =>
+        !isPlotDrawingInputArmed(this.userDrawingState) && (this.priceLineManager?.isOverTradeLabel(x, y) ?? false),
       onPlotHover: (x, y) => {
         this.updateResetButtonReveal(x, y);
         this.trackUserDrawingMeasureAt(x, y);
@@ -1331,15 +1333,19 @@ export class ChartCore {
     });
   }
 
+  /** The only way to read the Konva hit canvas: a line rebuild leaves it stale until its next draw. */
+  private konvaHitAt(x: number, y: number): Konva.Node | null {
+    this.priceLineManager?.syncHitGraph();
+    return this.stage?.getIntersection({ x, y }) ?? null;
+  }
+
   private isOverKonvaInteractiveElement(x: number, y: number): boolean {
-    if (!this.stage) return false;
-    const hit = this.stage.getIntersection({ x, y });
+    const hit = this.konvaHitAt(x, y);
     return hit !== null && hit.listening() && !this.isPassiveCrosshairHit(hit);
   }
 
   private getKonvaCursorAt(x: number, y: number): string | null {
-    if (!this.stage) return null;
-    const hit = this.stage.getIntersection({ x, y });
+    const hit = this.konvaHitAt(x, y);
     if (hit === null || !hit.listening() || this.isPassiveCrosshairHit(hit)) return null;
 
     let node: Konva.Node | null = hit;
@@ -1374,7 +1380,7 @@ export class ChartCore {
 
   /** A node that only starts drags (a TP/SL line band). */
   private isOverKonvaDragOnlyElement(x: number, y: number): boolean {
-    const hit = this.stage?.getIntersection({ x, y }) ?? null;
+    const hit = this.konvaHitAt(x, y);
     return hit !== null && hit.listening() && this.hasKonvaAncestorAttr(hit, 'tealchartDragOnly');
   }
 

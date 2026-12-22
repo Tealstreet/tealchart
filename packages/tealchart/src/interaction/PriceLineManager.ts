@@ -494,6 +494,7 @@ export class PriceLineManager {
    * an order covered at the same price is reached on web.
    */
   private axisTagHoveredLineId: string | null = null;
+  private hitGraphStale = false;
 
   constructor(options: PriceLineManagerOptions) {
     this.layer = options.layer;
@@ -603,6 +604,28 @@ export class PriceLineManager {
   /** Only a painted label or axis tag is a trade-layer tap target; a bare line is the canvas's (TEAL-667). */
   isTradeLayerTargetAtPoint(x: number, y: number): boolean {
     return this.getTradingLineIdAtPoint(x, y) !== null;
+  }
+
+  /**
+   * On a drawn trade label, edge to edge: its body, its controls and the gaps beside its TP/SL chips.
+   * Read from the label geometry, so it holds in the frame a rebuild leaves the hit canvas behind.
+   */
+  isOverTradeLabel(x: number, y: number): boolean {
+    x = Math.floor(x);
+    y = Math.floor(y);
+    return this.getPaintedTradeLabels().some(({ pieces }) =>
+      x >= Math.min(...pieces.map((piece) => piece.x0)) && x < Math.max(...pieces.map((piece) => piece.x1)) &&
+      y >= Math.min(...pieces.map((piece) => piece.y0)) && y < Math.max(...pieces.map((piece) => piece.y1)));
+  }
+
+  /**
+   * A rebuild destroys the nodes the hit canvas points at, and Konva redraws it a frame later. Until
+   * then every hit test misses, so a caller about to read it redraws it first (TEAL-1007).
+   */
+  syncHitGraph(): void {
+    if (!this.hitGraphStale) return;
+    this.hitGraphStale = false;
+    this.layer.drawHit();
   }
 
   clearHover(): void {
@@ -1286,6 +1309,7 @@ export class PriceLineManager {
     this.pruneFloatingLineIds();
     this.applyFloatingLineOrder();
 
+    this.hitGraphStale = true;
     this.layer.batchDraw();
   }
 

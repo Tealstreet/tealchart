@@ -2278,6 +2278,12 @@ back as a direct child of a plain `GestureDetector`.
 - All crosshair rendering is canvas-drawn (+ button, price label, time label) — zero DOM mutations for performance
 - Event handlers (mousemove, drag, touch) defer all processing to RAF — event handler itself is near-zero cost
 - `style.cursor` writes are guarded (`this.cursor !== cursor`) to avoid triggering style recalculation
+- **A trade label hides the hover crosshair by its drawn bounds (TEAL-1007).** `PriceLineManager.isOverTradeLabel` covers a
+  label edge to edge, the gaps beside its TP/SL chips and a body that does not drag included; an armed drawing tool turns
+  it off. `PriceLineManager.render` destroys the nodes the Konva hit canvas points at, and Konva redraws that canvas a
+  frame later, so until then every raw `getIntersection` misses. The last-trade tag's text alone rebuilds it on each
+  price tick: moves flashed the tooltip and presses on a ✕ were lost. Read hits only through `ChartCore.konvaHitAt`,
+  which redraws a stale hit canvas first.
 - **Per-chart interval persistence**: the interval lives in the chartKey-scoped `chartStore.settings`. A widget created with an explicit `interval` uses (and persists) it; created without one, it restores the interval a prior widget with the same `chartKey` persisted, else defaults to `'60'`. `setResolution` writes the new interval back to the store (via `_handleIntervalChange` → `_startDataLoad`, which persists `newInterval`). The store is held in a **process-lifetime** `chartStoreCache` (`getChartStore`), so tests must call `clearChartStoreCache()` (from `state/chartState`) in `afterEach` to avoid interval bleed across tests.
 - Resolution inputs are normalized at Tealchart API boundaries and in shared viewport math. Accept string resolutions (`'1h'`, `'60'`) and legacy numeric minute resolutions (`60`); keep missing interval semantics intact where `undefined`/`null` means "not provided" (for example, widget construction and `setSymbol`).
 
