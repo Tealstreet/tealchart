@@ -8,7 +8,6 @@ import {
   addMarketDrawings,
   normalizeMarketSymbol,
   readLayoutDrawings,
-  readMarketDrawings,
   takeMarketDrawings,
 } from '../drawings/marketDrawings';
 
@@ -64,7 +63,7 @@ export function useNativeMarketDrawings({
   // Computed in render, so a save between a symbol change and the effect below stays consistent.
   const switched = useMemo(() => {
     if (!owned || owned.market === market) return null;
-    const markets = readMarketDrawings(owned.others);
+    const markets = new Map(Object.entries(owned.others));
     addMarketDrawings(markets, owned.market, userDrawingState.drawings);
     return showMarket(markets, market, userDrawingState);
   }, [market, owned, userDrawingState]);

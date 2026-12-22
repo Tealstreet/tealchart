@@ -133,7 +133,6 @@ import {
   mergeDrawings,
   normalizeMarketSymbol,
   readLayoutDrawings,
-  readMarketDrawings,
   takeMarketDrawings,
 } from './drawings/marketDrawings';
 import { EventEmitter } from './events/EventEmitter';
@@ -523,11 +522,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       defaultUiPreferences: resolveWebChartUiDefaults(container.ownerDocument?.defaultView),
     });
     const retainedSettings = this._chartStore.settings.get();
-    this._marketDrawings = readMarketDrawings(retainedSettings.marketDrawings);
     let retainedDrawingState = retainedSettings.userDrawingState;
-    const retainedMarket = normalizeMarketSymbol(retainedSettings.symbol);
-    if (hadPersistedStore && retainedMarket !== this._currentMarketSymbol()) {
-      addMarketDrawings(this._marketDrawings, retainedMarket, retainedDrawingState?.drawings ?? []);
+    if (hadPersistedStore) {
+      this._marketDrawings = readLayoutDrawings(retainedSettings);
       retainedDrawingState = createUserDrawingState({
         ...retainedDrawingState,
         drawings: this._takeMarketDrawings(),

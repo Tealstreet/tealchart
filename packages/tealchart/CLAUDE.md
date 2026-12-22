@@ -194,8 +194,9 @@ A pick retires a pending startup restore, survives its bare market gaining a ven
 and hands back to the startup layout if it never applies. A layout with missing or
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do
-not write. `updateTealchartLayout` and `renameTealchartLayout` reject on unreadable
-content or a deleted id. A chart whose startup layout is unreadable lets go of its id, so
+not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
+An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both
+for a deleted id. A chart whose startup layout is unreadable lets go of its id, so
 the next save makes a new layout. A save that finishes after another layout was picked,
 saved as, or deleted never changes the current layout, and clears only the edits it wrote.
 Settings without `marketDrawings` come from a host that does not track markets, so an
@@ -216,9 +217,17 @@ layouts, but show only the top-level drawings and drop `marketDrawings` when the
 An open tab on an old build, or a rollback, can therefore delete other markets' drawings
 from a shared layout store. `SkiaTealchart` writes to a shared store only when its host passes
 `save_load_adapter`; otherwise layouts stay in the device's `uiPreferencesStorage`.
-Before a host with a shared store ships this, stop old builds
-from writing or have the store keep the field when a write omits it. Back up the layouts
-before a rollback. Reverting the code or upgrading again does not restore overwritten drawings.
+Before a host with a shared store ships this, its store must do two things when a write omits
+`marketDrawings`: keep the stored map, and, when the layout's market changed, add the previous
+top-level drawings to the map under their own market. It should skip ids the map already files
+under another market. The store does nothing else; `readLayoutDrawings` does the reconciling,
+and every reader of a stored layout must use it. This version never files the owner's own
+market, so an owner entry means an old build saved over the layout: it is merged with the top
+level by id, and a top-level drawing filed under another market stays there. The next save
+writes the clean form. If a store files one id under two markets, the first entry keeps it and
+a venue beats a bare symbol; nothing is lost, but the drawing can end up on the wrong one.
+Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
+overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.
 A failed reset can re-arm only a subscription resolved against the current source.
 

@@ -135,6 +135,23 @@ describe('native layouts that record which market owns a drawing (TEAL-859)', ()
     expect(ids(native.result.current.state.drawings)).toEqual(['a', 'a2']);
   });
 
+  it('repairs a layout an older build saved over', async () => {
+    const { adapter } = createAdapter();
+    const userDrawingState = createUserDrawingState({ drawings: [line('b')] });
+    const marketDrawings = { [A]: [line('a')], [B]: [line('b')] };
+    const id = await saveTealchartLayout({ ...base, userDrawingState, marketDrawings }, 'Shared', adapter);
+    const native = openNative('native-old-build', adapter, A);
+    await waitFor(() => expect(native.result.current.persistence.initialLayoutLoaded).toBe(true));
+    await act(() => native.result.current.persistence.loadNativeLayout(id));
+    expect(ids(native.result.current.state.drawings)).toEqual(['a']);
+
+    await act(() => native.result.current.persistence.saveNativeLayoutNow());
+    const { data } = await loadAsTealchart(id, adapter);
+    expect(ids(data.userDrawingState?.drawings)).toEqual(['a']);
+    expect(Object.keys(data.marketDrawings!)).toEqual([B]);
+    expect(ids(data.marketDrawings?.[B])).toEqual(['b']);
+  });
+
   // A store may keep the stored map when a save has no `marketDrawings` key.
   it.each(['autosave', 'save', 'save as', 'rename'])('sends an empty market map on %s', async (path) => {
     const { adapter } = createAdapter();

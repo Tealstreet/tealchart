@@ -19,15 +19,6 @@ export const mergeDrawings = (kept: readonly UserDrawing[], added: readonly User
   return [...kept, ...added.filter(({ id }) => !ids.has(id))];
 };
 
-export const readMarketDrawings = (stored: ChartSettings['marketDrawings']): Map<string, UserDrawing[]> => {
-  const result = new Map<string, UserDrawing[]>();
-  for (const [symbol, value] of Object.entries(stored ?? {})) {
-    const drawings = deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [];
-    addMarketDrawings(result, normalizeMarketSymbol(symbol), drawings);
-  }
-  return result;
-};
-
 /** Adds to a market's stored drawings, which win over an added drawing with the same id. */
 export const addMarketDrawings = (
   markets: Map<string, UserDrawing[]>,
@@ -49,16 +40,35 @@ export const takeMarketDrawings = (markets: Map<string, UserDrawing[]>, market: 
   return mergeDrawings(drawings, unclaimed);
 };
 
-/** Every market's drawings in a layout, with the top-level ones under the market that owns them. */
+/**
+ * The one reader of a stored layout: every market's drawings, each drawing under one market.
+ *
+ * This version never files the owner's own market in `marketDrawings`. An entry for it means a
+ * build from before the map saved over the layout, with drawings it carried from another market.
+ * So that entry is merged in, and a top-level drawing filed under another market stays there.
+ */
 export const readLayoutDrawings = (
   settings: Pick<ChartSettings, 'symbol' | 'userDrawingState' | 'marketDrawings'>,
   ownerMarket: string = normalizeMarketSymbol(settings.symbol),
 ): Map<string, UserDrawing[]> => {
-  const markets = readMarketDrawings(settings.marketDrawings);
-  // A layout saved under its qualified market is the latest word on that market.
-  if (normalizeMarketSymbol(settings.symbol) === ownerMarket) markets.delete(ownerMarket);
-  const saved = deserializeUserDrawingStateFromLayout(settings.userDrawingState);
-  addMarketDrawings(markets, ownerMarket, saved?.drawings ?? []);
+  const markets = new Map<string, UserDrawing[]>();
+  const filed = new Set<string>();
+  const file = (market: string, drawings: readonly UserDrawing[]) => {
+    const unfiled = drawings.filter(({ id }) => !filed.has(id));
+    for (const { id } of unfiled) filed.add(id);
+    addMarketDrawings(markets, market, unfiled);
+  };
+  const entries = Object.entries(settings.marketDrawings ?? {}).map(
+    ([symbol, drawings]) => [normalizeMarketSymbol(symbol), drawings] as const,
+  );
+  // A venue is a better owner than a bare symbol still waiting for one.
+  const byVenue = [
+    ...entries.filter(([market]) => market.includes(':')),
+    ...entries.filter(([market]) => !market.includes(':')),
+  ];
+  for (const [market, drawings] of byVenue)
+    file(market, deserializeUserDrawingStateFromLayout({ drawings })?.drawings ?? []);
+  file(ownerMarket, deserializeUserDrawingStateFromLayout(settings.userDrawingState)?.drawings ?? []);
   return markets;
 };
 
@@ -79,8 +89,9 @@ export const keepStoredMarketDrawings = (settings: ChartSettings, stored: ChartS
   );
   const owned = markets.get(owner);
   if (owner !== market && owned) others[owner] = owned;
-  // The settings are the latest word on the market the layout was last saved for, and only on that one.
-  const unseen = owner === market ? [] : (markets.get(market) ?? []);
+  // The settings are the latest word only on the top-level drawings they replace.
+  const replaced = new Set(owner === market ? stored.userDrawingState?.drawings.map(({ id }) => id) : []);
+  const unseen = (markets.get(market) ?? []).filter(({ id }) => !replaced.has(id));
   return {
     ...settings,
     marketDrawings: others,

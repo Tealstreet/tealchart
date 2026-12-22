@@ -1422,6 +1422,44 @@ describe('TealchartWidget', () => {
       });
     });
 
+    it.each(['pick', 'cold start'])('repairs a layout an older build saved over on %s', async (how) => {
+      const chartKey = `old-build-${how}`;
+      const binance = 'BINANCE:BTCUSDT';
+      const line = (id: string): UserDrawing => ({ ...bybitLine, id });
+      const adapter = new StorageSaveLoadAdapter(localStorage, { namespace: chartKey });
+      const { data: base } = fromTvFormat('{"sources":[]}');
+      // A new build saved b1 on Binance, then an old one saved the same drawings on Bybit.
+      const id = await saveTealchartLayout(
+        {
+          ...base,
+          symbol: 'BTCUSDT',
+          userDrawingState: createUserDrawingState({ drawings: [line('b1')] }),
+          marketDrawings: { [bybitSymbol]: [line('a1')], [binance]: [line('b1')] },
+        },
+        'Main',
+        adapter,
+      );
+      const store = getChartStore(chartKey);
+      if (how === 'cold start') store.currentLayout.set({ layoutId: id, layoutName: 'Main' });
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { chartKey, symbol: bybitSymbol, save_load_adapter: adapter });
+      completeInit(datafeed);
+      const access = widget as unknown as { _handleLoadLayoutById(id: string): void; _handleSaveCurrentLayout(): void };
+      const drawingIds = () => widget.getUserDrawingState().drawings.map(({ id }) => id);
+      if (how === 'pick') access._handleLoadLayoutById(id);
+      await vi.waitFor(() => expect(drawingIds()).toEqual(['a1']));
+
+      access._handleSaveCurrentLayout();
+      await vi.waitFor(() => expect(store.saveStatus.get()).toBe('success'));
+      const { data: saved } = await loadAsTealchart(id, adapter);
+      expect(saved.userDrawingState?.drawings).toMatchObject([{ id: 'a1' }]);
+      expect(saved.marketDrawings).toMatchObject({ [binance]: [{ id: 'b1' }] });
+      expect(saved.marketDrawings).not.toHaveProperty(bybitSymbol);
+      widget.setSymbol(binance);
+      expect(drawingIds()).toEqual(['b1']);
+      widget.remove();
+    });
+
     // A store may keep the stored map when a save has no `marketDrawings` key.
     it.each(['autosave', 'save', 'save as', 'rename'])(
       'sends an empty market map on %s after the last drawing is deleted',
