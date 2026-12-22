@@ -332,6 +332,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _barsMarketKey: string | null = null;
   /** The interval of the bars that framed the viewport (AGT-416). */
   private _barsInterval: ResolutionString | null = null;
+  /** Keep the bucket alignment with the displayed bars during market switches. */
+  private _resampledBarCloseTime: ((barOpenMs: number) => number) | undefined;
   private _wasLoadingBars = false;
   /** The value `_symbol` had when `_symbolInfo` was resolved. `ChartWidgetCore`
    *  carries the same field for the same reason: it is the only exact way to ask
@@ -930,6 +932,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _paintCachedBars(): void {
     if (!this._barSource.hasCachedBars()) return;
 
+    const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(this._interval);
     const cached = this._barSource.getCachedBars(
       this._symbol,
       this._interval as ResolutionString,
@@ -943,6 +946,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._bars = normalizedBars;
     this._barsMarketKey = this._currentMarketKey();
     this._barsInterval = this._interval;
+    this._resampledBarCloseTime = resampledBarCloseTime;
     this._placedEmptyViewport = false;
     this._plots = [];
     this._drawings = [];
@@ -1011,6 +1015,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       firstDataRequest: true,
     };
 
+    const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(this._interval);
     this._barSource.getBars(
       this._symbolInfo,
       this._interval,
@@ -1040,6 +1045,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         // Atomic data transition: set all state before markDirty so it renders in one frame
         this._bars = normalizedBars;
         this._barsMarketKey = this._currentMarketKey();
+        this._resampledBarCloseTime = resampledBarCloseTime;
 
         // Clear old plots — they belong to the old symbol/interval.
         // New visual outputs will arrive async via Tealscript callbacks.
@@ -1172,6 +1178,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Capture guid for stale-check in the callback — if the subscription
     // is replaced before the datafeed fully unsubscribes, late ticks are discarded.
     const subscriptionGuid = this._barSubscriptionGuid;
+    const resampledBarCloseTime = this._barSource.getResampledBarCloseTime(this._interval);
 
     this._barSource.subscribeBars(
       this._symbolInfo,
@@ -1180,6 +1187,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (this._disposed || subscriptionGuid !== this._barSubscriptionGuid) {
           return;
         }
+        if (this._bars.length === 0) this._resampledBarCloseTime = resampledBarCloseTime;
         this._handleNewBar(normalizeDatafeedBar(bar, this._interval));
       },
       this._barSubscriptionGuid,
@@ -2395,6 +2403,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const lastTradeLine = buildLastTradePriceLine({
       latestBar,
       interval: this._displayedInterval(),
+      resampledBarCloseTime: this._resampledBarCloseTime,
       pricePrecision: this._renderOptions?.pricePrecision,
       upColor: this._renderOptions?.upColor,
       downColor: this._renderOptions?.downColor,
