@@ -188,4 +188,18 @@ describe('hovering a trade label', () => {
     press(box.x1 - 8, middle);
     expect(cancel).toHaveBeenCalledTimes(1);
   });
+
+  it('gives a press on the ✕ to the order in the frame its line moved', async () => {
+    const { moveTo, boxes, press, cancel } = await harness();
+    const before = boxes()[0];
+    moveTo(EMPTY.x, EMPTY.y);
+    const rebuild = vi.spyOn((core as unknown as { priceLineManager: { render(): void } }).priceLineManager, 'render');
+    core.setViewport({ ...VIEWPORT, priceMin: 25, priceMax: 95 });
+    core.paint(DIRTY.VIEWPORT);
+    expect(rebuild).not.toHaveBeenCalled();
+    const after = boxes()[0];
+    expect(after.y0 - before.y1).toBeGreaterThan(44);
+    press(after.x1 - 8, (after.y0 + after.y1) / 2);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 });

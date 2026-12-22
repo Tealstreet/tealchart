@@ -618,9 +618,15 @@ export class PriceLineManager {
       y >= Math.min(...pieces.map((piece) => piece.y0)) && y < Math.max(...pieces.map((piece) => piece.y1)));
   }
 
+  /** Lines were rebuilt, moved or re-ordered: Konva redraws them, and the hit canvas, a frame later. */
+  private drawChangedLines(): void {
+    this.hitGraphStale = true;
+    this.layer.batchDraw();
+  }
+
   /**
-   * A rebuild destroys the nodes the hit canvas points at, and Konva redraws it a frame later. Until
-   * then every hit test misses, so a caller about to read it redraws it first (TEAL-1007).
+   * Until that frame the hit canvas has the old lines, and after a rebuild it points at destroyed nodes
+   * and every hit misses, so a caller about to read it redraws it first (TEAL-1007).
    */
   syncHitGraph(): void {
     if (!this.hitGraphStale) return;
@@ -729,7 +735,7 @@ export class PriceLineManager {
     this.updateCrosshair();
     this.applyFloatingLineOrder();
 
-    this.layer.batchDraw();
+    this.drawChangedLines();
   }
 
   /**
@@ -786,7 +792,7 @@ export class PriceLineManager {
     activeDrag.onCancel?.();
     this.activeDrag = null;
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
-    this.layer.batchDraw();
+    this.drawChangedLines();
     this.options.onCursorChange?.('crosshair');
     if (activeDrag.type === 'order') this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
   }
@@ -1309,8 +1315,7 @@ export class PriceLineManager {
     this.pruneFloatingLineIds();
     this.applyFloatingLineOrder();
 
-    this.hitGraphStale = true;
-    this.layer.batchDraw();
+    this.drawChangedLines();
   }
 
   private pruneFloatingLineIds(): void {
@@ -1581,7 +1586,7 @@ export class PriceLineManager {
 
     this.crosshairVertical?.moveToTop();
     this.crosshairHorizontal?.moveToTop();
-    this.layer.batchDraw();
+    this.drawChangedLines();
   }
 
   private getStagePointerPosition(node: Konva.Node): { x: number; y: number } | null {
@@ -2146,7 +2151,7 @@ export class PriceLineManager {
         this.updateDragPriceAxisLabel(activeDrag.group, currentBound, movingPrice);
         this.options.onOrderMoving?.(currentBound.lineId, movingPrice);
         this.applyFloatingLineOrder();
-        this.layer.batchDraw();
+        this.drawChangedLines();
       });
 
       dragRect.on('dragend', (e) => {
@@ -2184,7 +2189,7 @@ export class PriceLineManager {
         } finally {
           this.options.onOrderMoveEnd?.(currentBound.lineId, committed);
         }
-        this.layer.batchDraw();
+        this.drawChangedLines();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it
         this.options.onCursorChange?.('crosshair');
