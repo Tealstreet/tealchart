@@ -58,30 +58,44 @@ const lastTrade = (price: number): PriceLine =>
   ({ id: 'last-trade', type: 'price', price, color: '#00ff00', lineStyle: 'dashed', renderLineOnCanvas: true,
     label: { primaryText: price.toFixed(2), backgroundColor: '#00ff00', textColor: '#000000', filled: true } }) as PriceLine;
 
-async function harness({ prices = [50], editable = true, brackets = false }: { prices?: number[]; editable?: boolean; brackets?: boolean } = {}) {
+async function harness({ prices = [50], editable = true, brackets = false, cancellable = true, position = false }: {
+  prices?: number[]; editable?: boolean; brackets?: boolean; cancellable?: boolean; position?: boolean;
+} = {}) {
   const container = document.createElement('div');
   document.body.append(container);
   const cancel = vi.fn();
+  const close = vi.fn();
+  const reverse = vi.fn();
   core = new ChartCore({ container, width: 600, height: 480, margins: { left: 8, top: 0, right: 76, bottom: 32 },
-    renderOptions: { showVolume: false, pricePrecision: 0.01 }, isAutoScale: () => false, onOrderCancel: cancel });
+    renderOptions: { showVolume: false, pricePrecision: 0.01 }, isAutoScale: () => false, onOrderCancel: cancel, onPositionClose: close, onPositionReverse: reverse });
   const bars = (close: number) =>
     Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: i === 29 ? close : 60, volume: 1 }));
   core.setBars(bars(60));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
-  for (const price of prices) {
+  const orders: Awaited<ReturnType<TealchartApi['createOrderLine']>>[] = [];
+  const positionLine = position ? await api.createPositionLine() : null;
+  positionLine?.onClose(vi.fn()).onReverse(vi.fn()).setPrice(50).setText('+$1,234.56').setQuantity('0.044').setLineLength(50);
+  for (const price of position ? [] : prices) {
     const order = await api.createOrderLine();
     if (editable) order.onMove(vi.fn());
     if (brackets) order.setBrackets({ takeProfit: 70, stopLoss: 30 }).onTPClick(vi.fn());
-    order.setCancellable(true).onCancel(cancel).setPrice(price).setText('Limit').setQuantity('0.044 BTC').setLineLength(50);
+    orders.push(order);
+    if (cancellable) order.setCancellable(true).onCancel(vi.fn());
+    order.setPrice(price).setText('Limit').setQuantity('0.044 BTC').setLineLength(50);
   }
-  core.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
+  const pushLines = () => {
+    core.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
+    core.setPositionLines(getTealchartApiLineRenderSnapshot(api).positionLines);
+  };
+  pushLines();
   core.setPriceLines([lastTrade(60)]);
   core.paint(DIRTY.FULL);
   vi.advanceTimersByTime(FRAME * 4);
 
   const probe = core as unknown as {
     crosshair: { visible: boolean };
+    stage: Konva.Stage;
     priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
     _drawJailbreakTooltips(): void;
   };
@@ -123,7 +137,20 @@ async function harness({ prices = [50], editable = true, brackets = false }: { p
         }
     return shown;
   };
-  return { moveTo, boxes, flashes, paintTick, press, cancel };
+  const layer = probe.stage.getLayers()[0];
+  /** The labels' pixels as they are on screen now. */
+  const screen = () => {
+    const canvas = layer.getCanvas()._canvas;
+    return Buffer.from(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data);
+  };
+  const buttons = (index = 0) => {
+    const groups = [...probe.priceLineManager.cachedLineGroups.values()]
+      .map((group) => (group.getAttr('contentRefs') as { buttonRects?: Konva.Rect[] } | undefined)?.buttonRects ?? [])
+      .filter((rects) => rects.length > 0);
+    return groups[index].map((rect) => rect.getClientRect({ skipStroke: true }));
+  };
+  const update = () => { pushLines(); core.paint(DIRTY.LINES); };
+  return { moveTo, boxes, buttons, flashes, paintTick, press, screen, update, layer, orders, positionLine, cancel, close, reverse };
 }
 
 // TEAL-1007: the mouse tooltip and crosshair flashed over an order label on small moves.
@@ -189,17 +216,88 @@ describe('hovering a trade label', () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('gives a press on the ✕ to the order in the frame its line moved', async () => {
-    const { moveTo, boxes, press, cancel } = await harness();
-    const before = boxes()[0];
-    moveTo(EMPTY.x, EMPTY.y);
-    const rebuild = vi.spyOn((core as unknown as { priceLineManager: { render(): void } }).priceLineManager, 'render');
+  // A label with no control has no reach past its box, so one pixel outside it is bare line.
+  it.each([{ prices: [50] }, { prices: [50, 53] }])('ends exactly at the drawn edges, for labels at $prices', async ({ prices }) => {
+    const { moveTo, boxes } = await harness({ prices, editable: false, cancellable: false });
+    const labels = boxes().map((box) => ({
+      x0: Math.round(box.x0), x1: Math.round(box.x1) - 1, y0: Math.round(box.y0), y1: Math.round(box.y1) - 1,
+    }));
+    expect(labels).toHaveLength(prices.length);
+    const onLabel = (x: number, y: number) => labels.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
+    for (const { x0, x1, y0, y1 } of labels) {
+      const [cx, cy] = [Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)];
+      for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1], [cx, y0], [cx, y1], [x0, cy], [x1, cy]])
+        expect([x, y, moveTo(x, y, { withTick: true }).visible]).toEqual([x, y, false]);
+      for (const [x, y] of [[x0 - 1, cy], [x1 + 1, cy], [cx, y0 - 1], [cx, y1 + 1], [x0 - 1, y0 - 1], [x1 + 1, y1 + 1]])
+        expect([x, y, moveTo(x, y, { withTick: true }).visible]).toEqual([x, y, !onLabel(x, y)]);
+    }
+  });
+
+  it('draws a rebuild once', async () => {
+    const { moveTo, boxes, layer } = await harness();
+    const [box] = boxes();
+    moveTo(box.x1 - 8, box.y0 + 5);
+    vi.advanceTimersByTime(FRAME * 3);
+    const hitDraws = vi.spyOn(layer, 'drawHit');
+    moveTo(box.x1 - 9, box.y0 + 5, { withTick: true });
+    moveTo(box.x1 - 8, box.y0 + 5);
+    vi.advanceTimersByTime(FRAME * 3);
+    expect(hitDraws).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Cancel, close and reverse act on press, so what a press hits must be what is on screen.
+describe('a press in the frame a rebuild moved the controls', () => {
+  it('acts on the position button drawn under it after the PnL text got shorter', async () => {
+    const { buttons, press, screen, update, positionLine, close, reverse } = await harness({ position: true });
+    const before = buttons();
+    const [reverseIndex, closeIndex] = [0, 1];
+    const old = before[reverseIndex];
+    const point = { x: old.x + old.width - 1, y: old.y + old.height / 2 };
+    positionLine!.setText('+$9');
+    update();
+    const drawn = screen();
+    const under = buttons().findIndex((r) => point.x >= r.x && point.x < r.x + r.width);
+    expect(buttons()[reverseIndex].x).not.toBe(old.x);
+    press(point.x, point.y);
+    expect(reverse).toHaveBeenCalledTimes(under === reverseIndex ? 1 : 0);
+    expect(close).toHaveBeenCalledTimes(under === closeIndex ? 1 : 0);
+    // The screen the press was resolved against is the final one: no draw was still owed.
+    vi.advanceTimersByTime(FRAME * 3);
+    expect(drawn.equals(screen())).toBe(true);
+  });
+
+  it('cancels only the order drawn under it after stacked labels swapped places', async () => {
+    const { boxes, buttons, press, screen, update, orders, cancel } = await harness({ prices: [50, 60] });
+    const [a, b] = [buttons(0)[0], buttons(1)[0]];
+    const ids = getTealchartApiLineRenderSnapshot(api).orderLines.map((line) => line.id);
+    orders[0].setPrice(60).setQuantity('0.1 BTC');
+    orders[1].setPrice(50).setQuantity('0.1 BTC');
+    update();
+    const drawn = screen();
+    expect(boxes()).toHaveLength(2);
+    press(a.x + a.width / 2, a.y + a.height / 2);
+    // The second order's label is what the screen now shows at the first one's old ✕.
+    const second = buttons(1)[0].y === a.y ? 1 : 0;
+    expect(b.y).not.toBe(a.y);
+    expect(cancel.mock.calls.map(([id]) => id)).toEqual([ids[second]]);
+    vi.advanceTimersByTime(FRAME * 3);
+    expect(drawn.equals(screen())).toBe(true);
+  });
+
+  it('acts on the label still on screen when the line only moved', async () => {
+    const { buttons, press, screen, cancel } = await harness();
+    vi.advanceTimersByTime(FRAME * 3);
+    const [old] = buttons();
+    const shown = screen();
     core.setViewport({ ...VIEWPORT, priceMin: 25, priceMax: 95 });
     core.paint(DIRTY.VIEWPORT);
-    expect(rebuild).not.toHaveBeenCalled();
-    const after = boxes()[0];
-    expect(after.y0 - before.y1).toBeGreaterThan(44);
-    press(after.x1 - 8, (after.y0 + after.y1) / 2);
+    const [moved] = buttons();
+    expect(Math.abs(moved.y - old.y)).toBeGreaterThan(44);
+    expect(shown.equals(screen())).toBe(true);
+    press(moved.x + 8, moved.y + 9);
+    expect(cancel).not.toHaveBeenCalled();
+    press(old.x + 8, old.y + 9);
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

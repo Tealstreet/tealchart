@@ -494,7 +494,6 @@ export class PriceLineManager {
    * an order covered at the same price is reached on web.
    */
   private axisTagHoveredLineId: string | null = null;
-  private hitGraphStale = false;
 
   constructor(options: PriceLineManagerOptions) {
     this.layer = options.layer;
@@ -537,8 +536,6 @@ export class PriceLineManager {
       // Fast path: only update positions via priceToY transform
       this.updatePositions();
     }
-    this.pruneFloatingLineIds();
-    this.applyFloatingLineOrder();
   }
 
   selectLine(lineId: string | null): void {
@@ -608,7 +605,7 @@ export class PriceLineManager {
 
   /**
    * On a drawn trade label, edge to edge: its body, its controls and the gaps beside its TP/SL chips.
-   * Read from the label geometry, so it holds in the frame a rebuild leaves the hit canvas behind.
+   * For the hover crosshair only. A press in a gap is the canvas's, so taps never ask this.
    */
   isOverTradeLabel(x: number, y: number): boolean {
     x = Math.floor(x);
@@ -616,22 +613,6 @@ export class PriceLineManager {
     return this.getPaintedTradeLabels().some(({ pieces }) =>
       x >= Math.min(...pieces.map((piece) => piece.x0)) && x < Math.max(...pieces.map((piece) => piece.x1)) &&
       y >= Math.min(...pieces.map((piece) => piece.y0)) && y < Math.max(...pieces.map((piece) => piece.y1)));
-  }
-
-  /** Lines were rebuilt, moved or re-ordered: Konva redraws them, and the hit canvas, a frame later. */
-  private drawChangedLines(): void {
-    this.hitGraphStale = true;
-    this.layer.batchDraw();
-  }
-
-  /**
-   * Until that frame the hit canvas has the old lines, and after a rebuild it points at destroyed nodes
-   * and every hit misses, so a caller about to read it redraws it first (TEAL-1007).
-   */
-  syncHitGraph(): void {
-    if (!this.hitGraphStale) return;
-    this.hitGraphStale = false;
-    this.layer.drawHit();
   }
 
   clearHover(): void {
@@ -733,9 +714,8 @@ export class PriceLineManager {
 
     // Update crosshair
     this.updateCrosshair();
+    this.pruneFloatingLineIds();
     this.applyFloatingLineOrder();
-
-    this.drawChangedLines();
   }
 
   /**
@@ -792,7 +772,7 @@ export class PriceLineManager {
     activeDrag.onCancel?.();
     this.activeDrag = null;
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
-    this.drawChangedLines();
+    this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
     if (activeDrag.type === 'order') this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
   }
@@ -1272,7 +1252,23 @@ export class PriceLineManager {
     this.resolveTradeLabelSlots();
   }
 
+  /**
+   * A rebuild destroys the nodes the hit canvas points at, so it draws at once (TEAL-1007). Left to Konva's
+   * next frame, hovers and presses until then miss; refreshing the hit canvas alone would let a press act
+   * on a control the screen does not show yet. Konva's automatic draw would only repeat this one.
+   */
   private render(): void {
+    const autoDraw = Konva.autoDrawEnabled;
+    Konva.autoDrawEnabled = false;
+    try {
+      this.rebuildLines();
+    } finally {
+      Konva.autoDrawEnabled = autoDraw;
+    }
+    this.layer.draw();
+  }
+
+  private rebuildLines(): void {
     // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
     // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
     this.unslottedOrderLineIds.clear();
@@ -1313,9 +1309,7 @@ export class PriceLineManager {
     // Render crosshair vertical line
     this.updateCrosshair();
     this.pruneFloatingLineIds();
-    this.applyFloatingLineOrder();
-
-    this.drawChangedLines();
+    this.orderFloatingLines();
   }
 
   private pruneFloatingLineIds(): void {
@@ -1561,6 +1555,11 @@ export class PriceLineManager {
   }
 
   private applyFloatingLineOrder(): void {
+    this.orderFloatingLines();
+    this.layer.batchDraw();
+  }
+
+  private orderFloatingLines(): void {
     // Rebuilt from the base order every time rather than stacking moveToTop
     // calls: a hover used to leave the order permanently above the positions
     // it had covered, because nothing ever moved it back down.
@@ -1586,7 +1585,6 @@ export class PriceLineManager {
 
     this.crosshairVertical?.moveToTop();
     this.crosshairHorizontal?.moveToTop();
-    this.drawChangedLines();
   }
 
   private getStagePointerPosition(node: Konva.Node): { x: number; y: number } | null {
@@ -2151,7 +2149,7 @@ export class PriceLineManager {
         this.updateDragPriceAxisLabel(activeDrag.group, currentBound, movingPrice);
         this.options.onOrderMoving?.(currentBound.lineId, movingPrice);
         this.applyFloatingLineOrder();
-        this.drawChangedLines();
+        this.layer.batchDraw();
       });
 
       dragRect.on('dragend', (e) => {
@@ -2189,7 +2187,7 @@ export class PriceLineManager {
         } finally {
           this.options.onOrderMoveEnd?.(currentBound.lineId, committed);
         }
-        this.drawChangedLines();
+        this.layer.batchDraw();
         // Reset to crosshair - the mouse position may have changed during drag
         // and the rect position was reset, so we can't assume mouse is still over it
         this.options.onCursorChange?.('crosshair');

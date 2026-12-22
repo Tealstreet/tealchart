@@ -1333,19 +1333,15 @@ export class ChartCore {
     });
   }
 
-  /** The only way to read the Konva hit canvas: a line rebuild leaves it stale until its next draw. */
-  private konvaHitAt(x: number, y: number): Konva.Node | null {
-    this.priceLineManager?.syncHitGraph();
-    return this.stage?.getIntersection({ x, y }) ?? null;
-  }
-
   private isOverKonvaInteractiveElement(x: number, y: number): boolean {
-    const hit = this.konvaHitAt(x, y);
+    if (!this.stage) return false;
+    const hit = this.stage.getIntersection({ x, y });
     return hit !== null && hit.listening() && !this.isPassiveCrosshairHit(hit);
   }
 
   private getKonvaCursorAt(x: number, y: number): string | null {
-    const hit = this.konvaHitAt(x, y);
+    if (!this.stage) return null;
+    const hit = this.stage.getIntersection({ x, y });
     if (hit === null || !hit.listening() || this.isPassiveCrosshairHit(hit)) return null;
 
     let node: Konva.Node | null = hit;
@@ -1380,7 +1376,7 @@ export class ChartCore {
 
   /** A node that only starts drags (a TP/SL line band). */
   private isOverKonvaDragOnlyElement(x: number, y: number): boolean {
-    const hit = this.konvaHitAt(x, y);
+    const hit = this.stage?.getIntersection({ x, y }) ?? null;
     return hit !== null && hit.listening() && this.hasKonvaAncestorAttr(hit, 'tealchartDragOnly');
   }
 
