@@ -9,6 +9,7 @@ import type {
   PlotOutput,
   TealscriptRuntimeOptions,
 } from '@tealstreet/tealscript';
+import type { FillTooltipOptions } from './fills/fillMarkerTooltip';
 import type { AnalysisRequestIntent } from './analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from './core/historyBackfill';
 import type {
@@ -3487,6 +3488,19 @@ export class TealchartWidget implements ITealchartWebWidget {
    */
   setJailbreakTooltipContext(context: Record<string, unknown>): void {
     this._jailbreakManager?.setTooltipContext(context);
+  }
+
+  /**
+   * Update the hover tooltip on fill arrows, e.g. when privacy mode or the market's size step changes.
+   * Merged into the current values; pass a field as undefined to clear it.
+   */
+  setFillTooltip(options: FillTooltipOptions): void {
+    if (this._disposed) return;
+    const fillTooltip = { ...this._renderOptions.fillTooltip, ...options };
+    // Kept with the host's options, which theme changes and layout loads rebuild from.
+    this._options = { ...this._options, renderOptions: { ...this._options.renderOptions, fillTooltip } };
+    this._mergeRenderOptions({ fillTooltip });
+    if (this._ui) this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
   }
 
   /**

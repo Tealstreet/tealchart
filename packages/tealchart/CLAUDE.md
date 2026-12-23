@@ -2414,6 +2414,8 @@ fills; an order belongs to the bar of its first fill) and passes the group as `f
   the crosshair, so an order label hides this tooltip like every other (TEAL-1007). An external host draws the
   groups with `drawJailbreakTooltipGroups`.
 - `RenderOptions.fillTooltip` carries the host's wording, time zone, size step and privacy (`hideSize`).
+  `TealchartWidget.setFillTooltip` merges changes in without a rebuild, and they outlive `changeTheme` and
+  layout loads, which rebuild the render options from the host's.
 - `fill` is plain data so it survives a frame bridge. An icon without it draws exactly as before.
 - The native Skia chart paints no execution markers at all yet, so none of this shows there.
 
