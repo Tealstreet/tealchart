@@ -221,27 +221,29 @@ Before a host with a shared store ships this, its store must do two things when 
 `marketDrawings`: keep the stored map, and, when the layout's market changed, add the previous
 top-level drawings to the map under their own market. The store does nothing else;
 `readLayoutDrawings` does the reconciling, and every reader of a stored layout must use it.
-This version never files the owner's own market, so an owner entry means an old build saved
-over the layout. The next save writes the clean form. The rules:
+A chart never files the owner's own market. An owner entry means that an old build saved over the
+layout, or that a host that does not track markets did and had not seen those drawings
+(`keepStoredMarketDrawings`). The next save from a chart writes the clean form. The rules:
 1. A bare symbol is the same market as that ticker on any venue. Two symbols with different
    venues are always two markets, so a bare owner never joins two venues' entries: each
    venue keeps its own, and the first matching market claims the rest.
-2. For the layout's own market the top level is newer than any entry: it wins per drawing id,
-   and drawings only in an entry are kept. A venue's entry wins over a bare one.
-A drawing's `id` alone identifies it, across the whole layout, and stores merge by it. New ids
-are random (`createUserDrawingId`). A drawing made before the layout loaded gets a fresh id if a
-different drawing on any market has its id; stored ids never change. Only that step compares
-`createdAt`, to tell the same drawing loaded again from a different one. Builds from before
-TEAL-859 number drawings per chart, so one can reuse an id from a market it does not show; the
-reader takes the two for copies and keeps one.
-A store may leave one drawing under several markets, and may reorder the map, so entry order means
-nothing. Only the reader stops it showing twice. The owner's entries keep it first, then the
-other markets', and the top level comes last. Between other markets the copy edited last
-(`updatedAt`) keeps it, then a venue before a bare symbol, then the entry with fewer drawings,
-then the symbol. A drawing an old build carried through several markets is never lost, but can
-end up on the wrong one. An edit an old build makes to a drawing filed only under another
-market is not shown until the build leaves the market it was made on; the drawing then stays
-on that market. A drawing deleted on an old build comes back if the map still has a copy.
+2. For the layout's own market, the top level and every entry are merged, and drawings only in
+   an entry are kept.
+3. An `id` is unique across the whole layout, because stores merge by it. New ids are random
+   (`createUserDrawingId`), but builds from before TEAL-859 number drawings per chart. So when one
+   `id` turns up twice, `createdAt` decides:
+   - The same, or missing on either: one drawing, with the content edited last (`updatedAt`; the
+     top level on a tie). It stays on the market it is filed under. If that is several, the owner
+     comes first, then the copy edited last, a venue before a bare symbol, the entry with fewer
+     drawings, and the symbol.
+   - Different: two drawings. Both are kept, and the one in the top level, or not on the owner's
+     market, gets a fresh id built from `createdAt`, so every read agrees.
+   A drawing made before the layout loaded follows the same rule. Nothing else compares
+   `createdAt` or changes a stored id.
+A store may leave one drawing under several markets and may reorder the map, so entry order means
+nothing. Only the reader stops a drawing showing twice. Two limits are accepted: an old build's
+save does not record deletions, so a deleted drawing comes back if the map still has a copy; and
+a store that merges by `id` can drop one of two different drawings before the reader sees them.
 Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
 overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.

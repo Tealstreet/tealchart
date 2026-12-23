@@ -22,16 +22,16 @@ const C = 'BINANCE:SOLUSDT';
 const D = 'BINANCE:XRPUSDT';
 const A_ELSEWHERE = 'BINANCE:ETHUSDT';
 
-/** `id@price`: the price stands for a drawing's content, so an edit is a new price, made later. */
+/** `id@price`: the price stands for a drawing's content, so an edit is a new price, made later. `~n` sets `createdAt`. */
 const line = (drawing: string): UserDrawing => ({
   id: drawing.split('@')[0]!,
   kind: 'horizontalLine',
   paneId: 'main',
-  price: Number(drawing.split('@')[1]),
+  price: parseInt(drawing.split('@')[1]!),
   visible: true,
   locked: false,
-  createdAt: 1,
-  updatedAt: Number(drawing.split('@')[1]),
+  createdAt: Number(drawing.split('~')[1] ?? 1),
+  updatedAt: parseInt(drawing.split('@')[1]!),
   style: { lineColor: '#38bdf8', lineWidth: 1, lineStyle: 'solid' },
 });
 const short = (drawings: readonly UserDrawing[] = []) =>
@@ -276,7 +276,102 @@ describe('drawing ids (TEAL-859)', () => {
 
   it("keep the other market's drawing when an older build goes there and back", () => {
     // The trigger's real output for ETH, BTC, ETH, once the drawing on ETH has an id of its own.
-    const layout = stored(A, ['fresh@2'], { [A]: ['fresh@2'], [B]: ['fresh@2', 'd1@1'] });
+    const layout = stored(A, ['fresh@2~2'], { [A]: ['fresh@2~2'], [B]: ['fresh@2~2', 'd1@1'] });
     for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual({ [A]: ['fresh@2'], [B]: ['d1@1'] });
+  });
+});
+
+/** The first four layouts are the store trigger's real output. */
+const sharedIds: [string, ChartSettings, Drawings][] = [
+  [
+    'an older build reuses an id on another market',
+    stored(A, ['d1@2~2'], { [B]: ['d1@1'] }),
+    { [A]: ['d1_2@2'], [B]: ['d1@1'] },
+  ],
+  [
+    'an older build without venues reuses an id',
+    stored('ETHUSDT', ['d1@2~2'], { [B]: ['d1@1'] }),
+    { ETHUSDT: ['d1_2@2'], [B]: ['d1@1'] },
+  ],
+  [
+    'it then goes to the market that had the id',
+    stored(B, ['d1@2~2'], { [B]: ['d1@1'], [A]: ['d1@2~2'] }),
+    { [A]: ['d1_2@2'], [B]: ['d1@1'] },
+  ],
+  ['two drawings on one market share an id', stored(A, ['d1@2~2'], { [A]: ['d1@1'] }), { [A]: ['d1_2@2', 'd1@1'] }],
+  [
+    'three entries share an id, one a copy',
+    stored(D, [], { [A]: ['d1@1'], [B]: ['d1@2~2', 'b1@1'], [C]: ['d1@1', 'c1@1', 'c2@1'] }),
+    { [A]: ['d1@1'], [B]: ['d1_2@2', 'b1@1'], [C]: ['c1@1', 'c2@1'] },
+  ],
+  [
+    'the fresh id is taken by a third drawing',
+    stored(A, ['d1@2~2'], { [B]: ['d1@1', 'd1_2@3~3'] }),
+    { [A]: ['d1_2_2@2'], [B]: ['d1@1', 'd1_2@3'] },
+  ],
+];
+
+describe('one id on two drawings (TEAL-859)', () => {
+  it.each(sharedIds)('keeps both when %s, for every order of the map', (_name, layout, expected) => {
+    for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual(expected);
+  });
+
+  it.each(sharedIds)('loads and saves the same layout twice when %s', (_name, layout) => {
+    const save = (from: ChartSettings) => {
+      const { [from.symbol]: top = [], ...others } = Object.fromEntries(readLayoutDrawings(from));
+      const next = { ...from, userDrawingState: createUserDrawingState({ drawings: top }), marketDrawings: others };
+      return fromTvFormat(toTvFormat(next, 'Layout')).data;
+    };
+    const once = save(layout);
+    const all = [once.userDrawingState?.drawings ?? [], ...Object.values(once.marketDrawings!)].flat();
+    expect(new Set(all.map(({ id }) => id)).size).toBe(all.length);
+    expect(save(once)).toEqual(once);
+  });
+
+  it.each(sharedIds)('keeps both when %s and a host that does not track markets saves twice', (_name, layout) => {
+    const count = Object.values(read(layout)).flat().length;
+    const first = keepStoredMarketDrawings(settings('BINANCE:NEWUSDT', ['d1@9~9']), layout);
+    const second = keepStoredMarketDrawings(settings('BINANCE:NEWUSDT', ['d1@9~9']), first);
+    expect(Object.values(read(first)).flat()).toHaveLength(count + 1);
+    expect(read(second)).toEqual(read(first));
+  });
+});
+
+describe('copies of one drawing', () => {
+  it('stay on their market with an edit made just before an older build switched markets', () => {
+    // The trigger's real output: A's entry is from before the edit, which only C's top level has.
+    const layout = stored(C, ['a1@2'], { [B]: ['b1@1'], [A]: ['a1@1'] });
+    for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual({ [A]: ['a1@2'], [B]: ['b1@1'] });
+  });
+
+  it.each([
+    ['the owner', A],
+    ['another market', C],
+  ])('keep the newer content of an entry over an older top level, on %s', (_name, owner) => {
+    expect(read(stored(owner, ['a1@1'], { [A]: ['a1@2'] }))).toEqual({ [A]: ['a1@2'] });
+  });
+
+  it('take the content of the top level when it is not clear which was edited last', () => {
+    const layout = stored(C, ['a1@1'], { [A]: ['a1@1'] });
+    const [top] = layout.userDrawingState!.drawings;
+    const settings = { ...layout, userDrawingState: createUserDrawingState({ drawings: [{ ...top!, name: 'top' }] }) };
+    expect(readLayoutDrawings(settings).get(A)).toMatchObject([{ id: 'a1', name: 'top' }]);
+  });
+
+  it.each([
+    ['the top level', 'a1@2~0', 'a1@1~5'],
+    ['the entry', 'a1@2~5', 'a1@1~0'],
+    ['both', 'a1@2~0', 'a1@1~0'],
+  ])('are still one drawing when %s has no creation time', (_name, top, entry) => {
+    const withoutZero = (drawings: readonly UserDrawing[]) =>
+      drawings.map(({ createdAt, ...drawing }) => (createdAt ? { ...drawing, createdAt } : drawing)) as UserDrawing[];
+    const layout = stored(C, [top], { [A]: [entry] });
+    const drawings = readLayoutDrawings({
+      ...layout,
+      userDrawingState: createUserDrawingState({ drawings: withoutZero(layout.userDrawingState!.drawings) }),
+      marketDrawings: { [A]: withoutZero(layout.marketDrawings![A]!) },
+    });
+    expect(shortMap(drawings)).toEqual({ [A]: ['a1@2'] });
+    expect(drawings.get(A)![0]!.createdAt).toBe(_name === 'both' ? 0 : 5);
   });
 });

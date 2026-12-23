@@ -7,6 +7,7 @@ import type { TvChartContent, TvChartData } from './types';
 import { describe, expect, it } from 'vitest';
 
 import { createUserDrawingState } from '../drawings';
+import { readLayoutDrawings } from '../drawings/marketDrawings';
 import {
   loadAsTealchart,
   renameTealchartLayout,
@@ -157,10 +158,21 @@ describe('rewriting a stored layout (TEAL-859)', () => {
 
     const { data } = await loadAsTealchart(id, adapter);
     expect(data.symbol).toBe(B);
-    expect(ids(data.userDrawingState?.drawings)).toEqual(['native', 'b']);
+    expect(ids(data.userDrawingState?.drawings)).toEqual(['native']);
     expect(ids(data.marketDrawings?.[A])).toEqual(['a']);
     expect(ids(data.marketDrawings?.[C])).toEqual(['c']);
-    expect(data.marketDrawings?.[B]).toBeUndefined();
+    expect(ids(data.marketDrawings?.[B])).toEqual(['b']);
+    expect(ids(readLayoutDrawings(data).get(B))).toEqual(['native', 'b']);
+  });
+
+  it('still has a drawing the host never saw after that host saves again', async () => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [line('a')], { [B]: [line('b')] }), 'L', adapter);
+    for (let save = 0; save < 3; save++) await updateTealchartLayout(id, settings(B, [line('native')]), 'L', adapter);
+
+    const markets = readLayoutDrawings((await loadAsTealchart(id, adapter)).data);
+    expect(ids(markets.get(B))).toEqual(['native', 'b']);
+    expect(ids(markets.get(A))).toEqual(['a']);
   });
 
   it('does not invent owners for a layout that never recorded any', async () => {

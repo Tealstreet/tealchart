@@ -4,7 +4,6 @@ import type { ChartSettings } from '../state/chartState';
 import type { UserDrawing } from './types';
 
 import { createUserDrawingId } from './drawingId';
-import { createUserDrawingState } from './input';
 import { deserializeUserDrawingStateFromLayout } from './serialization';
 
 export const normalizeMarketSymbol = (symbol: string): string => {
@@ -31,19 +30,21 @@ export const getDrawingKey = ({ id, createdAt }: UserDrawing): string => `${id}@
 
 /**
  * Prepares drawings made before a layout loaded to join the ones it holds, on any market. Drawings
- * it already has are left out. A different one with a taken id gets a fresh id; held ids never change.
+ * it already has are left out. A different one with a taken id gets a fresh id.
  */
 export const renewTakenIds = (
   added: readonly UserDrawing[],
   held: readonly UserDrawing[],
 ): { drawings: UserDrawing[]; renewed: Map<string, string> } => {
-  const heldIds = new Set(held.map(({ id }) => id));
-  const heldKeys = new Set(held.map(getDrawingKey));
+  const heldMade = new Map(held.map(({ id, createdAt }) => [id, createdAt]));
   const renewed = new Map<string, string>();
   const drawings = added
-    .filter((drawing) => !heldKeys.has(getDrawingKey(drawing)))
+    .filter(({ id, createdAt }) => {
+      const made = heldMade.get(id);
+      return made === undefined || (made && createdAt && made !== createdAt);
+    })
     .map((drawing) => {
-      if (!heldIds.has(drawing.id)) return drawing;
+      if (!heldMade.has(drawing.id)) return drawing;
       const id = createUserDrawingId();
       renewed.set(drawing.id, id);
       return { ...drawing, id };
@@ -72,31 +73,50 @@ export const takeMarketDrawings = (markets: Map<string, UserDrawing[]>, market: 
   return mergeDrawings(drawings, unclaimed);
 };
 
+interface DrawingCopy {
+  drawing: UserDrawing;
+  /** Where this copy is filed; the owner for the top level. */
+  market: string;
+  source: 'owned' | 'other' | 'top';
+}
+
 /**
- * The one reader of a stored layout: every market's drawings, each drawing under one market.
- *
- * This version never files the owner's own market in `marketDrawings`. An entry for it means a
- * client that does not track markets saved over the layout, so the entry is older than the top
- * level. The rules are in CLAUDE.md.
+ * Tells copies of one drawing from different drawings with one id, by creation time. The first
+ * drawing keeps the id. The others get one built from the creation time, so every read agrees.
  */
-export const readLayoutDrawings = (
+const separateSharedIds = (copies: readonly DrawingCopy[]): Map<string, DrawingCopy[]> => {
+  const made = new Map<string, number>();
+  for (const { id, createdAt } of copies.map(({ drawing }) => drawing)) if (!made.get(id)) made.set(id, createdAt);
+  const byId = new Map<string, DrawingCopy[]>();
+  for (const copy of copies) {
+    const { createdAt } = copy.drawing;
+    let { id } = copy.drawing;
+    // No creation time (0) cannot tell them apart, so they count as one drawing.
+    while (createdAt && made.get(id) && made.get(id) !== createdAt) id += `_${createdAt.toString(36)}`;
+    if (!made.get(id)) made.set(id, createdAt);
+    byId.set(id, [...(byId.get(id) ?? []), copy]);
+  }
+  return byId;
+};
+
+const lastEdited = (copies: readonly DrawingCopy[]): DrawingCopy =>
+  copies.reduce((last, copy) => (copy.drawing.updatedAt > last.drawing.updatedAt ? copy : last));
+
+/** Every market's drawings, each under one market and one id, and the ids the top level's drawings have there. */
+const resolveLayoutDrawings = (
   settings: Pick<ChartSettings, 'symbol' | 'userDrawingState' | 'marketDrawings'>,
-  ownerMarket: string = normalizeMarketSymbol(settings.symbol),
-): Map<string, UserDrawing[]> => {
-  const markets = new Map<string, UserDrawing[]>();
-  const filed = new Set<string>();
-  const file = (market: string, drawings: readonly UserDrawing[]) => {
-    const unfiled = drawings.filter(({ id }) => !filed.has(id));
-    for (const { id } of unfiled) filed.add(id);
-    addMarketDrawings(markets, market, unfiled);
-  };
-  const topLevel = deserializeUserDrawingStateFromLayout(settings.userDrawingState)?.drawings ?? [];
-  const newest = new Map(topLevel.map((drawing) => [drawing.id, drawing]));
-  const entries = Object.entries(settings.marketDrawings ?? {}).map(([symbol, value]) => ({
-    symbol,
-    drawings: deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [],
-    owned: isSameMarket(symbol, settings.symbol) || isSameMarket(symbol, ownerMarket),
-  }));
+  ownerMarket: string,
+): { markets: Map<string, UserDrawing[]>; topLevelIds: Set<string> } => {
+  const entries = Object.entries(settings.marketDrawings ?? {}).map(([symbol, value]) => {
+    const owned = isSameMarket(symbol, settings.symbol) || isSameMarket(symbol, ownerMarket);
+    return {
+      symbol,
+      owned,
+      drawings: deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [],
+      // A bare owner has no venue to give a venue's drawings, so they stay where they are.
+      market: owned && !symbol.includes(':') ? ownerMarket : normalizeMarketSymbol(symbol),
+    };
+  });
   // Stores reorder the map, so its order says nothing. Older builds carry drawings along, so the
   // entry with fewer is likelier to be where a shared one was drawn. The symbol only breaks ties.
   entries.sort(
@@ -106,35 +126,48 @@ export const readLayoutDrawings = (
       a.drawings.length - b.drawings.length ||
       (a.symbol < b.symbol ? -1 : 1),
   );
-  // Between other markets, the copy edited last wins, so a carried copy never undoes an edit.
-  const lastEdit = new Map<string, number>();
-  for (const { id, updatedAt } of entries.flatMap(({ owned, drawings }) => (owned ? [] : drawings)))
-    lastEdit.set(id, Math.max(updatedAt, lastEdit.get(id) ?? updatedAt));
-  for (const { symbol, drawings, owned } of entries) {
-    // A bare owner has no venue to give a venue's drawings, so they stay where they are.
-    const market = owned && !symbol.includes(':') ? ownerMarket : normalizeMarketSymbol(symbol);
-    file(
-      market,
-      owned
-        ? drawings.map((drawing) => newest.get(drawing.id) ?? drawing)
-        : drawings.filter(({ id, updatedAt }) => updatedAt === lastEdit.get(id)),
-    );
+  const topLevel = deserializeUserDrawingStateFromLayout(settings.userDrawingState)?.drawings ?? [];
+  const byId = separateSharedIds([
+    ...entries.flatMap(({ drawings, market, owned }) =>
+      drawings.map((drawing): DrawingCopy => ({ drawing, market, source: owned ? 'owned' : 'other' })),
+    ),
+    // Last, so a drawing another market already holds is not shown under the owner too.
+    ...topLevel.map((drawing): DrawingCopy => ({ drawing, market: ownerMarket, source: 'top' })),
+  ]);
+
+  const topLevelOrder = new Map(topLevel.map((drawing, index) => [drawing, index]));
+  const markets = new Map<string, UserDrawing[]>();
+  const topLevelIds = new Set<string>();
+  const resolved = [...byId].map(([id, copies]) => {
+    const top = copies.filter(({ source }) => source === 'top');
+    const filed = copies.filter(({ source }) => source !== 'top');
+    if (top.length > 0) topLevelIds.add(id);
+    const { market } = filed.find(({ source }) => source === 'owned') ?? lastEdited(filed.length > 0 ? filed : top);
+    // The top level is the newest save, so it wins when both were edited at the same time.
+    const { drawing } = lastEdited([...top, ...filed]);
+    const createdAt = copies.find((copy) => copy.drawing.createdAt)?.drawing.createdAt ?? 0;
+    const shownFirst = market === ownerMarket && top[0] ? topLevelOrder.get(top[0].drawing) : undefined;
+    return { market, drawing: { ...drawing, id, createdAt }, order: shownFirst ?? topLevel.length };
+  });
+  // The owner's drawings keep their top-level order, and those only in an entry follow.
+  resolved.sort((a, b) => a.order - b.order);
+  for (const { market, drawing } of resolved) {
+    const drawings = markets.get(market);
+    if (drawings) drawings.push(drawing);
+    else markets.set(market, [drawing]);
   }
-  // Last, so a drawing another market already holds is not shown under the owner too.
-  file(ownerMarket, topLevel);
-  const owned = markets.get(ownerMarket);
-  if (owned) {
-    const ids = new Set(owned.map(({ id }) => id));
-    markets.set(
-      ownerMarket,
-      mergeDrawings(
-        topLevel.filter(({ id }) => ids.has(id)),
-        owned,
-      ),
-    );
-  }
-  return markets;
+  return { markets, topLevelIds };
 };
+
+/**
+ * The one reader of a stored layout. A chart never files the owner's own market in
+ * `marketDrawings`; an entry for it comes from a save that does not track markets. The rules are
+ * in CLAUDE.md.
+ */
+export const readLayoutDrawings = (
+  settings: Pick<ChartSettings, 'symbol' | 'userDrawingState' | 'marketDrawings'>,
+  ownerMarket: string = normalizeMarketSymbol(settings.symbol),
+): Map<string, UserDrawing[]> => resolveLayoutDrawings(settings, ownerMarket).markets;
 
 /**
  * Adds the drawings of a stored layout's other markets to settings that do not track them.
@@ -146,36 +179,36 @@ export const keepStoredMarketDrawings = (settings: ChartSettings, stored: ChartS
   const owner = normalizeMarketSymbol(stored.symbol);
   const sameMarket = isSameMarket(market, owner);
   const readOwner = sameMarket && market.includes(':') ? market : owner;
-  const markets = readLayoutDrawings(stored, readOwner);
-  const own = takeMarketDrawings(markets, sameMarket ? readOwner : market);
-  const isInvolved = (symbol: string) => isSameMarket(symbol, market) || isSameMarket(symbol, owner);
-  const involved = [...markets].filter(([symbol]) => isInvolved(symbol));
-  const claimed = new Set([...own, ...involved.flatMap(([, drawings]) => drawings)].map(({ id }) => id));
-  const others = Object.fromEntries(involved);
-  for (const [symbol, drawings] of Object.entries(stored.marketDrawings)) {
-    // What this version cannot read is copied as stored, so it survives the rewrite.
-    if (!isInvolved(symbol)) {
-      others[symbol] = Array.isArray(drawings) ? drawings.filter((drawing) => !claimed.has(drawing?.id)) : drawings;
-    } else if (Array.isArray(drawings)) {
-      const unreadable = drawings.filter(
+  const { markets: kept, topLevelIds } = resolveLayoutDrawings(stored, readOwner);
+  if (sameMarket) {
+    // The settings are the latest word only on the top-level drawings they replace.
+    const unseen = (kept.get(readOwner) ?? []).filter(({ id }) => !topLevelIds.has(id));
+    kept.set(readOwner, unseen);
+  }
+
+  // Read together, so a drawing in the settings never shares an id with a different stored one.
+  const next = resolveLayoutDrawings({ ...settings, marketDrawings: Object.fromEntries(kept) }, market);
+  const own = takeMarketDrawings(next.markets, market);
+  // What the host has not seen stays in the map. In its top level, the next save would delete it.
+  const drawings = own.filter(({ id }) => next.topLevelIds.has(id));
+  addMarketDrawings(
+    next.markets,
+    market,
+    own.filter(({ id }) => !next.topLevelIds.has(id)),
+  );
+  const marketDrawings = Object.fromEntries(next.markets);
+  // What this version cannot read is copied as stored, so it survives the rewrite.
+  for (const [symbol, value] of Object.entries(stored.marketDrawings)) {
+    const key = normalizeMarketSymbol(symbol);
+    if (!Array.isArray(value)) marketDrawings[key] ??= value;
+    else {
+      const unreadable = value.filter(
         (drawing) => !deserializeUserDrawingStateFromLayout({ drawings: [drawing] })?.drawings.length,
       );
-      const key = normalizeMarketSymbol(symbol);
-      if (unreadable.length > 0) others[key] = [...(others[key] ?? []), ...unreadable];
+      const entry = [...(marketDrawings[key] ?? []), ...unreadable];
+      if (entry.length > 0 || value.length === 0) marketDrawings[key] = entry;
     }
   }
-  // The settings are the latest word only on the top-level drawings they replace.
-  const replaced = new Set(sameMarket ? stored.userDrawingState?.drawings.map(({ id }) => id) : []);
-  const unseen = own.filter(({ id }) => !replaced.has(id));
-  return {
-    ...settings,
-    marketDrawings: others,
-    userDrawingState:
-      unseen.length === 0
-        ? settings.userDrawingState
-        : createUserDrawingState({
-            ...settings.userDrawingState,
-            drawings: mergeDrawings(settings.userDrawingState?.drawings ?? [], unseen),
-          }),
-  };
+  const { userDrawingState } = settings;
+  return { ...settings, marketDrawings, userDrawingState: userDrawingState && { ...userDrawingState, drawings } };
 };

@@ -1532,6 +1532,39 @@ describe('TealchartWidget', () => {
       widget.remove();
     });
 
+    it('loads and saves the same layout twice after an older build reused an id', async () => {
+      const chartKey = 'old-build-shared-id';
+      const binance = 'BINANCE:BTCUSDT';
+      const made = (createdAt: number): UserDrawing => ({ ...bybitLine, id: 'drawing_1', createdAt });
+      const adapter = new StorageSaveLoadAdapter(localStorage, { namespace: chartKey });
+      const { data: base } = fromTvFormat('{"sources":[]}');
+      const layout = {
+        ...base,
+        symbol: 'BTCUSDT',
+        userDrawingState: createUserDrawingState({ drawings: [made(2)] }),
+        marketDrawings: { [binance]: [made(1)] },
+      };
+      const id = await saveTealchartLayout(layout, 'Main', adapter);
+      const loadAndSave = async () => {
+        clearChartStoreCache();
+        getChartStore(chartKey).currentLayout.set({ layoutId: id, layoutName: 'Main' });
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { chartKey, symbol: bybitSymbol, save_load_adapter: adapter });
+        completeInit(datafeed);
+        await vi.waitFor(() => expect(widget.getUserDrawingState().drawings).toHaveLength(1));
+        (widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+        await vi.waitFor(() => expect(getChartStore(chartKey).saveStatus.get()).toBe('success'));
+        widget.remove();
+        const { userDrawingState, marketDrawings } = (await loadAsTealchart(id, adapter)).data;
+        return { drawings: userDrawingState?.drawings, marketDrawings };
+      };
+
+      const once = await loadAndSave();
+      expect(once.drawings).toMatchObject([{ id: 'drawing_1_2', createdAt: 2 }]);
+      expect(once.marketDrawings).toMatchObject({ [binance]: [{ id: 'drawing_1', createdAt: 1 }] });
+      expect(await loadAndSave()).toEqual(once);
+    });
+
     // A store may keep the stored map when a save has no `marketDrawings` key.
     it.each(['autosave', 'save', 'save as', 'rename'])(
       'sends an empty market map on %s after the last drawing is deleted',
