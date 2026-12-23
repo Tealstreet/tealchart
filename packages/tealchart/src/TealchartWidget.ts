@@ -1211,7 +1211,10 @@ export class TealchartWidget implements ITealchartWebWidget {
           }
         }
         // Repair history can run past the live bar; a following view moves with it.
-        if (repair) this._followLiveEdge();
+        if (repair) {
+          if (history.length > 0) this._barsAreLiveOnly = false;
+          this._followLiveEdge();
+        }
 
         this._isLoadingBars = false;
         if (!repair) this._loadFailure = null;

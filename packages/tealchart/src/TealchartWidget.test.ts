@@ -6969,6 +6969,29 @@ describe('TealchartWidget', () => {
         widget.remove();
       });
 
+      it.each([
+        ['replaces live bars that a gap repair added history to', [NOW + HALF], []],
+        ['keeps live bars after a gap repair that found no history', [], [NOW, NOW + 5 * HALF]],
+      ])('on an empty reset, %s', async (_, repaired, kept) => {
+        const { GapDetectionManager } =
+          await vi.importActual<typeof import('./GapDetectionManager')>('./GapDetectionManager');
+        const { datafeed, widget } = switchToEmptySeconds();
+        const gap = new GapDetectionManager(() => {});
+        gap.setInterval(HALF);
+        Object.assign(widget, { _gapDetectionManager: gap });
+        datafeed._subscribeCb?.(live(NOW));
+        const calls = datafeed._getBarsCalls.length;
+        datafeed._subscribeCb?.(live(NOW + 5 * HALF));
+        expect(datafeed._getBarsCalls).toHaveLength(calls + 1);
+        datafeed._getBarsCb?.(repaired.map(live), {});
+        expect(barTimes(widget)).toEqual([NOW, ...repaired, NOW + 5 * HALF]);
+        datafeed._resetCb?.();
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(barTimes(widget)).toEqual(kept);
+        widget.remove();
+      });
+
       it('carries the pending placement through a switch made before the live bar was placed', () => {
         const { datafeed, widget, internals } = switchToEmptySeconds();
         datafeed._resetCb?.();
