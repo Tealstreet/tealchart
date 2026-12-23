@@ -182,7 +182,7 @@ export interface ChartCoreOptions {
   /** Mouse down callback */
   onMouseDown?: () => void;
   /** Mouse up callback */
-  onMouseUp?: () => void;
+  onMouseUp?: (event?: MouseEvent) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
   /**
@@ -806,7 +806,7 @@ export class ChartCore {
         if (!visible) this.options.onIndicatorReadoutTimeChange?.();
       },
       onMouseDown: () => this.options.onMouseDown?.(),
-      onMouseUp: () => this.options.onMouseUp?.(),
+      onMouseUp: (event) => this.options.onMouseUp?.(event),
       onPlotTap: (x, y, source, options) => this.handlePlotTap(x, y, source, options),
       onContextMenu: (x, y, price, time, client) =>
         this.handleContextMenu(client.x, client.y, price, time, 'default', { x, y }),

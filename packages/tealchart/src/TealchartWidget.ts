@@ -2078,8 +2078,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       onMouseDown: () => {
         this._eventEmitter.emit('mouse_down');
       },
-      onMouseUp: () => {
-        this._eventEmitter.emit('mouse_up');
+      onMouseUp: (event) => {
+        this._eventEmitter.emit('mouse_up', event);
       },
       onCrossHairMoved: (price, time) => {
         const now = Date.now();

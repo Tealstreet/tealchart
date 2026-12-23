@@ -526,6 +526,7 @@ function runNative(fixture: Fixture): Effects {
     tradeLineTapTarget: shared(''),
     tradeLineTapBand: shared(''),
     tradeLineTapBandStartSequence: shared(-1),
+    canvasPressSequence: shared(0),
     tradeLinesInFront: fixture.tradeLinesInFront,
     bracketDragState: bracketDragState(),
   } as unknown as Parameters<typeof createNativeCanvasTapCallbacks>[0];

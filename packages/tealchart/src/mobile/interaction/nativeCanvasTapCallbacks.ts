@@ -1,4 +1,5 @@
-import type { NativeCanvasTapGestureInput } from './nativeTapGestures';
+import type { MouseEventParams } from '../../types';
+import type { NativeCanvasPress, NativeCanvasTapGestureInput } from './nativeTapGestures';
 
 import { useMemo } from 'react';
 
@@ -15,7 +16,7 @@ import { useNativeCallback } from './useNativeCallback';
 
 export interface NativeCanvasTapCallbacks {
   /** A plot tap with no label under it. `candle`: the UI thread found a candle at the point. */
-  onPlotTap(x: number, y: number, candle: boolean): void;
+  onPlotTap(x: number, y: number, candle: boolean, press: NativeCanvasPress): void;
 }
 
 export type NativeCanvasTapCallbackInput = Pick<
@@ -38,6 +39,20 @@ export type NativeCanvasTapCallbackInput = Pick<
   | 'onTradeLayerTap'
 >;
 
+/**
+ * The `mouse_up` params of each press. `runOnJS` copies its arguments, so the object whose
+ * identity names the press is made here, once per touch-down.
+ */
+export function createNativePressEvents(): (press: NativeCanvasPress) => MouseEventParams {
+  let last: { sequence: number; event: MouseEventParams } | null = null;
+  return ({ sequence, x, y }) => {
+    if (last?.sequence !== sequence) {
+      last = { sequence, event: { clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y } };
+    }
+    return last.event;
+  };
+}
+
 export function createNativeCanvasTapCallbacks({
   crosshair,
   frame,
@@ -59,7 +74,7 @@ export function createNativeCanvasTapCallbacks({
   return {
     // The rest of the plot layer engine on native: a label under the finger was resolved on the UI
     // thread, so the drawings, candles and canvas are resolved here, where drawings hit-test.
-    onPlotTap(x, y, candle) {
+    onPlotTap(x, y, candle, press) {
       if (!frame) return;
       const inFront = tradeLinesInFront !== false;
       const tap = resolvePlotTap(
@@ -95,7 +110,7 @@ export function createNativeCanvasTapCallbacks({
       if (!isNativeCrosshairOverMainPane(frame, y)) return;
       const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, x, barSlotGrid);
       const price = snapPriceToTick(nativeCrosshairYToPrice(y, sharedViewport, frame), pricePrecision);
-      onCanvasClick(time, price);
+      onCanvasClick(time, price, press);
     },
   };
 }

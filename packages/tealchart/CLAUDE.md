@@ -1349,6 +1349,17 @@ viewport effect stands down while a data-load restore is pending, or a first
 load would overwrite the restore in the same commit.
 `nativeFirstLoadViewport.test.tsx` is the regression test.
 
+## `mouse_up` names its press (TEAL-91)
+
+`subscribe('mouse_up', (event) => ...)` passes TradingView's `MouseEventParams`. Hosts place
+orders from it and recognise a press delivered twice by the object's IDENTITY, so pass the same
+object on, never a copy. Web passes the browser's own release event. Native's `runOnJS` copies its
+arguments, so the tap sends a touch-down count (`canvasPressSequence`) and `createNativePressEvents`
+keeps one object per count; client, page and screen coordinates are all the window's there. `event`
+is undefined when Escape, blur or a pointer cancel ends the press: nothing was released. A web touch
+tap on the plot emits no `mouse_up` (`touchend` is consumed), and `mouse_down` still passes nothing.
+`TealchartWidget.mouseUp.test.ts` and `nativeMouseUpPress.test.tsx` pin both platforms.
+
 ## TradingView Compatibility
 
 Implements TradingView-compatible interfaces:
