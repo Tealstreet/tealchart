@@ -2109,6 +2109,56 @@ describe('TealchartWidget', () => {
     widget.remove();
   });
 
+  // TEAL-863: the feed opened the next buckets before the reset's reload landed, and the
+  // reload's lagging copy of the older candle stayed on the chart.
+  it.each([1, 2])('keeps live bars a reset reload lacks when it lands %i rollovers late', async (rollovers) => {
+    const { GapDetectionManager } =
+      await vi.importActual<typeof import('./GapDetectionManager')>('./GapDetectionManager');
+    const MINUTE = 60_000;
+    const start = 2 * MINUTE * 10_000_000;
+    const minuteBar = (minute: number, high: number, volume: number) => ({
+      time: start + minute * MINUTE,
+      open: 10,
+      high,
+      low: 9,
+      close: 10,
+      volume,
+    });
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '2' as ResolutionString });
+    const gap = new GapDetectionManager(() => {});
+    (widget as unknown as { _gapDetectionManager: typeof gap })._gapDetectionManager = gap;
+    try {
+      completeInit(datafeed, [minuteBar(-1, 11, 1)], { ...defaultSymbolInfo, supported_resolutions: ['1'] });
+      datafeed._subscribeCb?.(minuteBar(1, 15, 8));
+      const reload = datafeed._getBarsCb;
+      const live = Array.from({ length: rollovers * 2 }, (_, index) => minuteBar(index + 2, 12, 16));
+      for (const bar of live) datafeed._subscribeCb?.(bar);
+      reload?.([minuteBar(-1, 11, 1), minuteBar(0, 11, 4)], {});
+
+      const bars = () => (widget as unknown as { _bars: Bar[] })._bars;
+      const repaired = { time: start, high: 15, volume: 12 };
+      expect(bars().at(-1)).toMatchObject(repaired);
+
+      // The next tick restores the live candle; gap repair refills any bucket between them.
+      const requests = datafeed._getBarsCalls.length;
+      datafeed._subscribeCb?.({ ...live.at(-1)!, volume: 17 });
+      if (rollovers > 1) {
+        expect(datafeed._getBarsCalls.length).toBeGreaterThan(requests);
+        datafeed._getBarsCb?.([minuteBar(0, 11, 4), minuteBar(1, 15, 8), ...live], {});
+      }
+      expect(bars().slice(-1 - rollovers)).toMatchObject([
+        repaired,
+        ...Array.from({ length: rollovers }, (_, index) => ({
+          time: start + (index + 1) * 2 * MINUTE,
+          volume: index === rollovers - 1 ? 33 : 32,
+        })),
+      ]);
+    } finally {
+      widget.remove();
+    }
+  });
+
   // TEAL-850: a resolution the datafeed lacks is built from a native one, history and live.
   it('builds a 4h chart from the 1h bars of a feed that serves only 1h', () => {
     const HOUR = 3_600_000;
@@ -2132,6 +2182,9 @@ describe('TealchartWidget', () => {
     ['2W', '1W', Date.UTC(2024, 11, 30), Date.UTC(2025, 0, 6), Date.UTC(2025, 0, 20)],
     ['3W', '1W', Date.UTC(2025, 11, 29), Date.UTC(2026, 0, 5), Date.UTC(2026, 0, 26)],
     ['3D', '1D', Date.UTC(2025, 11, 30), Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 4)],
+    // 2024's first full week starts on Jan 1.
+    ['3W', '1W', Date.UTC(2023, 11, 25), Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 22)],
+    ['3D', '1D', Date.UTC(2023, 11, 30), Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 4)],
     ['5M', '1M', Date.UTC(2026, 10, 1), Date.UTC(2027, 0, 1), Date.UTC(2027, 5, 1)],
   ] as const)(
     'counts a resampled %s bar down to the next bucket across a year boundary',

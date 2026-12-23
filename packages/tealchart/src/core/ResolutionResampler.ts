@@ -39,6 +39,8 @@ const WEEK_MS = 7 * DAY_MS;
 export const MAX_RESOLUTION_COUNT: Record<ResolutionUnit, number> = { S: 59, m: 1440, D: 365, W: 52, M: 12 };
 /** Native bars one resampled history request may ask for. */
 export const MAX_RESAMPLED_BASE_BARS = 5000;
+/** Buckets kept so a slow reload can still be reconciled after live rollovers (32 s on a 2S chart). */
+export const MAX_HELD_BUCKETS = 16;
 
 /** TradingView resolution string: `15` (minutes), `30S`, `1D`/`D`, `2W`/`W`, `3M`/`M`. */
 export function parseResolution(resolution: string): ParsedResolution | null {
@@ -224,7 +226,8 @@ interface BarMarketRequest {
 }
 
 export class ResolutionResampler {
-  private readonly buckets = new Map<string, { current: BucketState; previous?: BucketState }>();
+  /** Per market and resolution, the newest buckets, oldest first; the last one is live. */
+  private readonly buckets = new Map<string, BucketState[]>();
   private historySeq = 0;
   private activeListenerGuid: string | null = null;
 
@@ -366,19 +369,19 @@ export class ResolutionResampler {
   }
 
   /**
-   * History seeds the current bucket or repairs the previous one by request order.
-   * Live bars that history has yet to catch up with stay in the reconciled candle.
+   * History opens a newer bucket or repairs a held one, by request order. Live bars that
+   * history has yet to catch up with stay in the reconciled candle. An older bucket than
+   * those held (a history page) or a superseded response changes nothing.
    */
   private seed(key: string, state: BucketState | null): DatafeedBar | null {
     if (!state) return null;
-    const buckets = this.buckets.get(key);
-    if (!buckets || state.bucket > buckets.current.bucket) {
-      this.buckets.set(key, { current: state, previous: buckets?.current });
+    const live = this.buckets.get(key)?.at(-1);
+    if (!live || state.bucket > live.bucket) {
+      this.openBucket(key, state);
       return bucketCandle(state);
     }
-
-    const held = state.bucket === buckets.current.bucket ? buckets.current : buckets.previous;
-    if (!held || state.bucket !== held.bucket || state.seededSeq < held.seededSeq) return null;
+    const held = this.buckets.get(key)?.find((candidate) => candidate.bucket === state.bucket);
+    if (!held || state.seededSeq < held.seededSeq) return null;
     for (const [time, bar] of state.bars) {
       const heldBar = held.bars.get(time);
       // A base bar's volume only grows: a REST copy with less is older than the live one.
@@ -386,6 +389,10 @@ export class ResolutionResampler {
     }
     held.seededSeq = state.seededSeq;
     return bucketCandle(held);
+  }
+
+  private openBucket(key: string, state: BucketState): void {
+    this.buckets.set(key, [...(this.buckets.get(key) ?? []), state].slice(-MAX_HELD_BUCKETS));
   }
 
   getCachedBars(symbol: string, resolution: ResolutionString, params: PeriodParams): DatafeedBar[] | undefined {
@@ -438,7 +445,7 @@ export class ResolutionResampler {
         if (!acceptsTick()) return;
         const bar = normalizeDatafeedBar(raw, plan.base);
         const bucket = resampleBucketStart(bar.time, plan.target);
-        let live = this.buckets.get(key)?.current;
+        let live = this.buckets.get(key)?.at(-1);
         const newest = live ? newestBaseBar(live) : null;
         if (live && bucket < live.bucket) return;
         if (newest && bucket === live!.bucket && bar.time < newest.time) return;
@@ -446,9 +453,8 @@ export class ResolutionResampler {
         // derived time hardly moves for gap detection to see, across a rollover included.
         const missedConstituent = newest && bar.time > barCloseTimeMs(plan.base, newest.time);
         if (!live || bucket > live.bucket) {
-          const previous = live;
           live = { bucket, bars: new Map(), seededSeq: 0 };
-          this.buckets.set(key, { current: live, previous });
+          this.openBucket(key, live);
         }
         live.bars.set(bar.time, bar);
         onTick(bucketCandle(live)!);
