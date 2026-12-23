@@ -219,13 +219,19 @@ from a shared layout store. `SkiaTealchart` writes to a shared store only when i
 `save_load_adapter`; otherwise layouts stay in the device's `uiPreferencesStorage`.
 Before a host with a shared store ships this, its store must do two things when a write omits
 `marketDrawings`: keep the stored map, and, when the layout's market changed, add the previous
-top-level drawings to the map under their own market. It should skip ids the map already files
-under another market. The store does nothing else; `readLayoutDrawings` does the reconciling,
-and every reader of a stored layout must use it. This version never files the owner's own
-market, so an owner entry means an old build saved over the layout: it is merged with the top
-level by id, and a top-level drawing filed under another market stays there. The next save
-writes the clean form. If a store files one id under two markets, the first entry keeps it and
-a venue beats a bare symbol; nothing is lost, but the drawing can end up on the wrong one.
+top-level drawings to the map under their own market. The store does nothing else;
+`readLayoutDrawings` does the reconciling, and every reader of a stored layout must use it.
+This version never files the owner's own market, so an owner entry means an old build saved
+over the layout. The next save writes the clean form. The rules:
+1. A bare symbol is the same market as that ticker on any venue. Two symbols with different
+   venues are always two markets, so a bare owner never joins two venues' entries: each
+   venue keeps its own, and the first matching market claims the rest.
+2. For the layout's own market the top level is newer than any entry: it wins per drawing id,
+   and drawings only in an entry are kept. A venue's entry wins over a bare one.
+A store may leave one id under several markets. Only the reader stops it showing twice: the
+first entry keeps it, a venue before a bare symbol, and the top level comes last. A drawing
+an old build carried through several markets is never lost, but can end up on the wrong one.
+An edit an old build makes to another market's drawing is dropped: that market's entry stands.
 Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
 overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.

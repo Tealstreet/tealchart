@@ -1,5 +1,4 @@
 import type { ChartSettings } from '../state/chartState';
-import type { TvChartData } from '../transformer/types';
 import type { ResolutionString } from '../types';
 import type { UserDrawing } from './types';
 
@@ -8,23 +7,32 @@ import { describe, expect, it } from 'vitest';
 import { fromTvFormat } from '../transformer/fromTvFormat';
 import { toTvFormat } from '../transformer/toTvFormat';
 import { createUserDrawingState } from './input';
-import { keepStoredMarketDrawings, mergeDrawings, readLayoutDrawings, takeMarketDrawings } from './marketDrawings';
+import { isSameMarket, keepStoredMarketDrawings, readLayoutDrawings, takeMarketDrawings } from './marketDrawings';
 
 const A = 'BYBITV5:ETHUSDT';
 const B = 'BINANCE:BTCUSDT';
 const C = 'BINANCE:SOLUSDT';
-const line = (id: string): UserDrawing => ({
-  id,
+const A_ELSEWHERE = 'BINANCE:ETHUSDT';
+
+/** `id@price`: the price stands for a drawing's content, so an edit is a new price. */
+const line = (drawing: string): UserDrawing => ({
+  id: drawing.split('@')[0]!,
   kind: 'horizontalLine',
   paneId: 'main',
-  price: 90_000,
+  price: Number(drawing.split('@')[1]),
   visible: true,
   locked: false,
   createdAt: 1,
   updatedAt: 1,
   style: { lineColor: '#38bdf8', lineWidth: 1, lineStyle: 'solid' },
 });
-const settings = (symbol: string, top: string[], marketDrawings?: Record<string, UserDrawing[]>): ChartSettings => ({
+const short = (drawings: readonly UserDrawing[] = []) =>
+  drawings.map((drawing) => `${drawing.id}@${drawing.kind === 'horizontalLine' ? drawing.price : '?'}`);
+const shortMap = (markets: Iterable<[string, UserDrawing[]]>) =>
+  Object.fromEntries([...markets].map(([market, drawings]) => [market, short(drawings)]));
+
+type Drawings = Record<string, string[]>;
+const settings = (symbol: string, top: string[], map?: Drawings): ChartSettings => ({
   symbol,
   interval: '60' as ResolutionString,
   showVolume: true,
@@ -34,65 +42,121 @@ const settings = (symbol: string, top: string[], marketDrawings?: Record<string,
   autoScale: true,
   indicators: [],
   userDrawingState: createUserDrawingState({ drawings: top.map(line) }),
-  marketDrawings,
+  marketDrawings:
+    map && Object.fromEntries(Object.entries(map).map(([market, drawings]) => [market, drawings.map(line)])),
   version: 1,
 });
-const read = (stored: TvChartData, owner?: string) => readLayoutDrawings(fromTvFormat(stored).data, owner);
-const ids = (markets: Iterable<[string, UserDrawing[]]>) =>
-  Object.fromEntries([...markets].map(([market, drawings]) => [market, drawings.map(({ id }) => id)]));
+const stored = (symbol: string, top: string[], map: Drawings) =>
+  fromTvFormat(toTvFormat(settings(symbol, top, map), 'Layout')).data;
+const read = (layout: ChartSettings, owner?: string) => shortMap(readLayoutDrawings(layout, owner));
 
-/** What a shared store does with a save that has no map, as documented in CLAUDE.md. */
-function storeOldSave(stored: TvChartData, symbol: string, top: string[], skipsFiled: boolean): TvChartData {
-  const previous = fromTvFormat(stored).data;
-  const { [previous.symbol]: own = [], ...others } = previous.marketDrawings!;
-  const filed = new Set(Object.values(others).flatMap((drawings) => drawings.map(({ id }) => id)));
-  const added = (previous.userDrawingState?.drawings ?? []).filter(({ id }) => !skipsFiled || !filed.has(id));
-  const map =
-    previous.symbol === symbol
-      ? previous.marketDrawings
-      : { ...others, [previous.symbol]: mergeDrawings(own, added) };
-  return toTvFormat(settings(symbol, top, map), 'Layout');
-}
+describe('isSameMarket', () => {
+  it.each([
+    ['ETHUSDT', A, true],
+    [A, 'ETHUSDT', true],
+    ['ETHUSDT', 'ETHUSDT', true],
+    ['bybitv5:ETHUSDT', A, true],
+    [A, A_ELSEWHERE, false],
+    ['BTCUSDT', A, false],
+  ])('%s and %s: %s', (a, b, expected) => expect(isSameMarket(a, b)).toBe(expected));
+});
 
+/**
+ * Layouts exactly as a shared store's database trigger left them after saves from an older build,
+ * which sends no map and shows its drawings on every market. Entry order is the trigger's own.
+ */
 describe('reading a layout an older build saved over (TEAL-859)', () => {
-  const start = () => toTvFormat(settings(B, ['b1'], { [A]: [line('a1')] }), 'Layout');
-  const clean = { [A]: ['a1'], [B]: ['b1'] };
+  const apart = { [A]: ['a1@1'], [B]: ['b1@1'] };
 
-  describe.each([true, false])('when the store skips filed ids: %s', (skipsFiled) => {
-    it.each([
-      ['once', [A]],
-      ['on two markets', [A, C]],
-      ['on two markets, the owner last', [C, A]],
-      ['on another market and back', [A, B]],
-      ['twice on one market', [A, A]],
-      ['on two markets without venues', ['ETHUSDT', 'SOLUSDT']],
-    ])('gives every drawing back to its market after it saved %s', (_name, symbols) => {
-      const stored = symbols.reduce((layout, symbol) => storeOldSave(layout, symbol, ['b1'], skipsFiled), start());
-      expect(ids(read(stored))).toEqual(clean);
+  it.each<[string, ChartSettings, Drawings]>([
+    ['on A', stored(A, ['b1@1'], { [A]: ['a1@1'], [B]: ['b1@1'] }), apart],
+    ['on A, then C', stored(C, ['b1@1'], { [B]: ['b1@1'], [A]: ['b1@1', 'a1@1'] }), apart],
+    ['on C, then A', stored(A, ['b1@1'], { [A]: ['a1@1'], [B]: ['b1@1'], [C]: ['b1@1'] }), apart],
+    ['on bare A', stored('ETHUSDT', ['b1@1'], { [A]: ['a1@1'], [B]: ['b1@1'] }), apart],
+    ['on bare A, then bare C', stored('SOLUSDT', ['b1@1'], { [B]: ['b1@1'], [A]: ['b1@1', 'a1@1'] }), apart],
+  ])('gives every drawing back to its market after a save %s', (_name, layout, expected) => {
+    expect(read(layout)).toEqual(expected);
+  });
+
+  it.each([
+    ['qualified', B, A],
+    ['bare', 'BTCUSDT', 'ETHUSDT'],
+  ])('keeps an edit made after going to A and back to B, with a %s owner', (_name, ownerB, ownerA) => {
+    const map = { [B]: ['b1@1'], [A]: ['b1@1', 'a1@1'] };
+    expect(read(stored(ownerB, ['b1@2'], map))).toEqual({ [A]: ['a1@1'], [B]: ['b1@2'] });
+
+    // Back on A, its entry holds b1 too. Nothing is lost or doubled, but b1 is now on A.
+    const back = stored(ownerA, ['b1@2'], { [A]: ['b1@1', 'a1@1'], [B]: ['b1@2'] });
+    expect(read(back)).toEqual({ [A]: ['b1@2', 'a1@1'] });
+  });
+
+  it.each([
+    ['qualified', stored(A, ['a1@2'], { [A]: ['a1@1'], [B]: ['a1@1'] })],
+    ['bare', stored('ETHUSDT', ['a1@2'], { [A]: ['a1@1'], BTCUSDT: ['a1@1'] })],
+  ])("keeps the owner's own edit after going to B and back, with a %s owner", (_name, layout) => {
+    expect(read(layout)).toEqual({ [A]: ['a1@2'] });
+  });
+});
+
+describe("the layout's own market", () => {
+  it('wins over its entries, a venue entry wins over a bare one, and all are merged', () => {
+    const map = { ETHUSDT: ['x@1', 'y@1', 'z@1'], [A]: ['x@2', 'y@2'] };
+    expect(read(stored(A, ['x@3'], map))).toEqual({ [A]: ['x@3', 'y@2', 'z@1'] });
+  });
+
+  it('keeps an edit to a drawing filed under the bare symbol', () => {
+    const layout = stored(A, ['b1@1', 'a1@2'], { ETHUSDT: ['a1@1'] });
+    expect(read(layout)).toEqual({ [A]: ['b1@1', 'a1@2'] });
+  });
+
+  it('is the bare symbol until a venue claims it', () => {
+    const layout = stored('ETHUSDT', ['a1@2', 'new@1'], { [A]: ['a1@1'], ETHUSDT: ['old@1'] });
+    const markets = readLayoutDrawings(layout);
+    expect(short(takeMarketDrawings(markets, A))).toEqual(['a1@2', 'new@1', 'old@1']);
+    expect(markets.size).toBe(0);
+  });
+
+  it.each([undefined, A, A_ELSEWHERE])('never joins two venues when it is bare, claimed by %s', (owner) => {
+    const layout = stored('ETHUSDT', ['a1@2', 'n1@2'], { [A]: ['a1@1'], [A_ELSEWHERE]: ['n1@1'] });
+    expect(read(layout, owner)).toEqual({ [A]: ['a1@2'], [A_ELSEWHERE]: ['n1@2'] });
+  });
+
+  it('leaves the same ticker on another venue alone when it has a venue', () => {
+    const layout = stored(A, ['a1@2'], { [A_ELSEWHERE]: ['n1@1'] });
+    expect(read(layout)).toEqual({ [A]: ['a1@2'], [A_ELSEWHERE]: ['n1@1'] });
+  });
+});
+
+describe('a save from a host that does not track markets', () => {
+  it('keeps the drawings of an owner entry it never saw', () => {
+    const layout = stored(A, ['b1@1'], { [A]: ['a1@1'], [B]: ['b1@1'] });
+    expect(read(keepStoredMarketDrawings(settings(A, ['native@1']), layout))).toEqual({
+      [A]: ['native@1', 'a1@1'],
+      [B]: ['b1@1'],
     });
+  });
 
-    it('loses and doubles nothing when it keeps returning to the same markets', () => {
-      const stored = [A, B, A, C].reduce((layout, symbol) => storeOldSave(layout, symbol, ['b1'], skipsFiled), start());
-      const markets = ids(read(stored));
-      expect(Object.values(markets).flat().sort()).toEqual(['a1', 'b1']);
-      if (skipsFiled) expect(markets).toEqual(clean);
+  it.each([A, 'ETHUSDT'])('keeps an edit stored under %s when it saves another market', (owner) => {
+    const layout = stored(owner, ['a1@2'], { [A]: ['a1@1'] });
+    expect(read(keepStoredMarketDrawings(settings(C, ['c1@1']), layout))).toEqual({ [A]: ['a1@2'], [C]: ['c1@1'] });
+  });
+
+  it.each([
+    [A, 'ETHUSDT'],
+    ['ETHUSDT', A],
+  ])('lets a save on %s delete what a layout on %s held', (symbol, owner) => {
+    const layout = stored(owner, ['a1@1', 'a2@1'], { [B]: ['b1@1'] });
+    const next = keepStoredMarketDrawings(settings(symbol, ['a1@1']), layout);
+    expect(read(next)).toEqual({ [symbol]: ['a1@1'], [B]: ['b1@1'] });
+  });
+
+  it('keeps two venues apart when it saves without one', () => {
+    const layout = stored(B, ['b1@1'], { [A]: ['a1@1'], [A_ELSEWHERE]: ['n1@1'] });
+    expect(read(keepStoredMarketDrawings(settings('ETHUSDT', ['new@1']), layout))).toEqual({
+      ETHUSDT: ['new@1'],
+      [A]: ['a1@1'],
+      [A_ELSEWHERE]: ['n1@1'],
+      [B]: ['b1@1'],
     });
-  });
-
-  it('keeps a drawing the older build added with the market it was made on', () => {
-    const stored = storeOldSave(start(), A, ['b1', 'new'], true);
-    expect(ids(read(stored))).toEqual({ [A]: ['a1', 'new'], [B]: ['b1'] });
-  });
-
-  it('claims a venue for the drawings of a save without one', () => {
-    const markets = read(storeOldSave(start(), 'ETHUSDT', ['b1', 'new'], true), A);
-    expect(takeMarketDrawings(markets, A).map(({ id }) => id)).toEqual(['a1', 'new']);
-    expect(ids(markets)).toEqual({ [B]: ['b1'] });
-  });
-
-  it('keeps an owner entry when a host that does not track markets saves next', () => {
-    const stored = fromTvFormat(storeOldSave(start(), A, ['b1'], true)).data;
-    const next = keepStoredMarketDrawings(settings(A, ['native']), stored);
-    expect(ids(readLayoutDrawings(next))).toEqual({ [B]: ['b1'], [A]: ['native', 'a1'] });
   });
 });

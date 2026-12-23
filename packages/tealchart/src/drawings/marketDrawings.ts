@@ -13,6 +13,12 @@ export const normalizeMarketSymbol = (symbol: string): string => {
 
 const getBareSymbol = (market: string): string | undefined => market.split(':')[1] || undefined;
 
+/** A bare symbol is that ticker on any venue. Two symbols with different venues are two markets. */
+export const isSameMarket = (a: string, b: string): boolean =>
+  a.includes(':') && b.includes(':')
+    ? normalizeMarketSymbol(a) === normalizeMarketSymbol(b)
+    : (getBareSymbol(a) ?? a) === (getBareSymbol(b) ?? b);
+
 /** Keeps every drawing in `kept`, then appends the others whose ids are new. */
 export const mergeDrawings = (kept: readonly UserDrawing[], added: readonly UserDrawing[]): UserDrawing[] => {
   const ids = new Set(kept.map(({ id }) => id));
@@ -44,8 +50,8 @@ export const takeMarketDrawings = (markets: Map<string, UserDrawing[]>, market: 
  * The one reader of a stored layout: every market's drawings, each drawing under one market.
  *
  * This version never files the owner's own market in `marketDrawings`. An entry for it means a
- * build from before the map saved over the layout, with drawings it carried from another market.
- * So that entry is merged in, and a top-level drawing filed under another market stays there.
+ * client that does not track markets saved over the layout, so the entry is older than the top
+ * level. The rules are in CLAUDE.md.
  */
 export const readLayoutDrawings = (
   settings: Pick<ChartSettings, 'symbol' | 'userDrawingState' | 'marketDrawings'>,
@@ -58,17 +64,34 @@ export const readLayoutDrawings = (
     for (const { id } of unfiled) filed.add(id);
     addMarketDrawings(markets, market, unfiled);
   };
-  const entries = Object.entries(settings.marketDrawings ?? {}).map(
-    ([symbol, drawings]) => [normalizeMarketSymbol(symbol), drawings] as const,
-  );
+  const topLevel = deserializeUserDrawingStateFromLayout(settings.userDrawingState)?.drawings ?? [];
+  const newest = new Map(topLevel.map((drawing) => [drawing.id, drawing]));
+  const entries = Object.entries(settings.marketDrawings ?? {});
   // A venue is a better owner than a bare symbol still waiting for one.
   const byVenue = [
-    ...entries.filter(([market]) => market.includes(':')),
-    ...entries.filter(([market]) => !market.includes(':')),
+    ...entries.filter(([symbol]) => symbol.includes(':')),
+    ...entries.filter(([symbol]) => !symbol.includes(':')),
   ];
-  for (const [market, drawings] of byVenue)
-    file(market, deserializeUserDrawingStateFromLayout({ drawings })?.drawings ?? []);
-  file(ownerMarket, deserializeUserDrawingStateFromLayout(settings.userDrawingState)?.drawings ?? []);
+  for (const [symbol, value] of byVenue) {
+    const drawings = deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [];
+    const owned = isSameMarket(symbol, settings.symbol) || isSameMarket(symbol, ownerMarket);
+    // A bare owner has no venue to give a venue's drawings, so they stay where they are.
+    const market = owned && !symbol.includes(':') ? ownerMarket : normalizeMarketSymbol(symbol);
+    file(market, owned ? drawings.map((drawing) => newest.get(drawing.id) ?? drawing) : drawings);
+  }
+  // Last, so a drawing another market already holds is not shown under the owner too.
+  file(ownerMarket, topLevel);
+  const owned = markets.get(ownerMarket);
+  if (owned) {
+    const ids = new Set(owned.map(({ id }) => id));
+    markets.set(
+      ownerMarket,
+      mergeDrawings(
+        topLevel.filter(({ id }) => ids.has(id)),
+        owned,
+      ),
+    );
+  }
   return markets;
 };
 
@@ -80,18 +103,19 @@ export const keepStoredMarketDrawings = (settings: ChartSettings, stored: ChartS
   if (!stored.marketDrawings) return settings;
   const market = normalizeMarketSymbol(settings.symbol);
   const owner = normalizeMarketSymbol(stored.symbol);
-  const markets = readLayoutDrawings(stored);
-  // Copied as stored, so a drawing this version cannot read survives the rewrite.
-  const others = Object.fromEntries(
-    Object.entries(stored.marketDrawings).filter(
-      ([symbol]) => ![market, owner].includes(normalizeMarketSymbol(symbol)),
-    ),
-  );
-  const owned = markets.get(owner);
-  if (owner !== market && owned) others[owner] = owned;
+  const sameMarket = isSameMarket(market, owner);
+  const readOwner = sameMarket && market.includes(':') ? market : owner;
+  const markets = readLayoutDrawings(stored, readOwner);
+  const own = takeMarketDrawings(markets, sameMarket ? readOwner : market);
+  const isInvolved = (symbol: string) => isSameMarket(symbol, market) || isSameMarket(symbol, owner);
+  const others = Object.fromEntries([
+    // Copied as stored, so a drawing this version cannot read survives the rewrite.
+    ...Object.entries(stored.marketDrawings).filter(([symbol]) => !isInvolved(symbol)),
+    ...[...markets].filter(([symbol]) => isInvolved(symbol)),
+  ]);
   // The settings are the latest word only on the top-level drawings they replace.
-  const replaced = new Set(owner === market ? stored.userDrawingState?.drawings.map(({ id }) => id) : []);
-  const unseen = (markets.get(market) ?? []).filter(({ id }) => !replaced.has(id));
+  const replaced = new Set(sameMarket ? stored.userDrawingState?.drawings.map(({ id }) => id) : []);
+  const unseen = own.filter(({ id }) => !replaced.has(id));
   return {
     ...settings,
     marketDrawings: others,
