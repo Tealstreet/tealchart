@@ -172,6 +172,10 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
   },
 }));
 
+/** Predictable drawing ids. The real ones are random. */
+const drawingIdCounter = vi.hoisted(() => ({ value: 0 }));
+vi.mock('./drawings/drawingId', () => ({ createUserDrawingId: () => `drawing_${++drawingIdCounter.value}` }));
+
 vi.mock('./GapDetectionManager', () => ({
   GapDetectionManager: class {
     setInterval() {}
@@ -413,6 +417,7 @@ describe('volume settings persistence', () => {
 });
 
 function createWidget(datafeed: MockDatafeed, overrides: Partial<TealchartWidgetOptions> = {}): TealchartWidget {
+  drawingIdCounter.value = 0;
   const container = document.createElement('div');
   return new TealchartWidget(container, {
     container,
@@ -1273,35 +1278,71 @@ describe('TealchartWidget', () => {
         },
       );
 
-      it('keeps a drawing made before the startup layout loads when another market has its id', async () => {
-        const chartKey = 'early-shared-id';
-        const other = { ...bybitLine, id: 'drawing_1', createdAt: 1 };
-        const early = { ...earlyLine, id: 'drawing_1', createdAt: 2 };
-        const source = open(chartKey, bybitSymbol, 0);
-        completeInit(source.datafeed);
-        draw(source.widget, other);
-        const id = await saveTealchartLayout(source.access._getCurrentSettings(), 'Main', source.adapter);
-        source.widget.remove();
+      describe('a drawing made before the startup layout loads, whose id is taken', () => {
+        const eth = { name: 'ETHUSDT', exchange: 'BYBITV5' };
+        const ethSymbol = 'BYBITV5:ETHUSDT';
+        const taken = { ...bybitLine, id: 'taken', createdAt: 1 };
+        const early = { ...earlyLine, id: 'taken', createdAt: 2 };
 
-        getChartStore(chartKey).currentLayout.set({ layoutId: id, layoutName: 'Main' });
-        const chart = open(chartKey, 'BYBITV5:ETHUSDT');
-        draw(chart.widget, early);
-        completeInit(chart.datafeed, undefined, { name: 'ETHUSDT', exchange: 'BYBITV5' });
-        await vi.waitFor(() => expect(chart.updateChart).toHaveBeenCalled());
-        expect(chart.widget.getUserDrawingState().drawings).toMatchObject([{ id: 'drawing_1', createdAt: 2 }]);
-        chart.widget.setSymbol(bybitSymbol);
-        expect(chart.widget.getUserDrawingState().drawings).toMatchObject([{ id: 'drawing_1', createdAt: 1 }]);
-        chart.widget.remove();
-      });
+        /** Every id in the saved layout, on any market. */
+        const savedIds = async (id: string, adapter: StorageSaveLoadAdapter) => {
+          const { userDrawingState, marketDrawings } = (await loadAsTealchart(id, adapter)).data;
+          return [userDrawingState?.drawings ?? [], ...Object.values(marketDrawings ?? {})].flat().map((d) => d.id);
+        };
 
-      it('never gives a new drawing an id another market uses', () => {
-        const chart = open('new-drawing-id', bybitSymbol, 0);
-        completeInit(chart.datafeed);
-        draw(chart.widget, { ...bybitLine, id: 'drawing_1' });
-        chart.widget.setSymbol('BYBITV5:ETHUSDT');
-        const access = chart.widget as unknown as { _createUserDrawingId(): string };
-        expect(access._createUserDrawingId()).toBe('drawing_2');
-        chart.widget.remove();
+        it.each([
+          ['another market', ethSymbol],
+          ['its own market', bybitSymbol],
+        ])('gets a fresh id when %s has it, and both survive', async (_name, symbol) => {
+          const chartKey = `early-taken-${symbol}`;
+          const source = open(chartKey, bybitSymbol, 0);
+          completeInit(source.datafeed);
+          draw(source.widget, taken);
+          const id = await saveTealchartLayout(source.access._getCurrentSettings(), 'Main', source.adapter);
+          source.widget.remove();
+          clearChartStoreCache();
+
+          getChartStore(chartKey).currentLayout.set({ layoutId: id, layoutName: 'Main' });
+          const chart = open(chartKey, symbol);
+          draw(chart.widget, early);
+          completeInit(chart.datafeed, undefined, symbol === ethSymbol ? eth : bybitInfo);
+          await vi.waitFor(() => expect(chart.updateChart).toHaveBeenCalled());
+
+          const shown = chart.widget.getUserDrawingState().drawings;
+          expect(shown.map(({ createdAt }) => createdAt)).toEqual(symbol === ethSymbol ? [2] : [1, 2]);
+          expect(shown.at(-1)).toEqual({ ...early, id: 'drawing_1' });
+          expect((await savedIds(id, chart.adapter)).sort()).toEqual(['drawing_1', 'taken']);
+          chart.widget.setSymbol(bybitSymbol);
+          expect(chart.widget.getUserDrawingState().drawings[0]).toEqual(taken);
+          chart.widget.remove();
+        });
+
+        it('keeps its selection, text edit and open properties when the market resolves', () => {
+          const chart = open('early-taken-selected', bybitSymbol, 0);
+          completeInit(chart.datafeed);
+          draw(chart.widget, taken);
+          chart.widget.setSymbol('ETHUSDT');
+          draw(chart.widget, early);
+          chart.widget.setUserDrawingState({
+            ...chart.widget.getUserDrawingState(),
+            selection: { drawingId: 'taken', drawingIds: ['taken'] },
+            textEdit: { drawingId: 'taken', value: 'a', originalValue: '', startedAt: 1 },
+          });
+          const panel = chart.widget as unknown as { _userDrawingPropertiesPanelDrawingId?: string };
+          panel._userDrawingPropertiesPanelDrawingId = 'taken';
+          completeInit(chart.datafeed, undefined, eth);
+
+          expect(chart.widget.getUserDrawingState()).toMatchObject({
+            drawings: [{ id: 'drawing_1', createdAt: 2 }],
+            selection: { drawingId: 'drawing_1', drawingIds: ['drawing_1'] },
+            textEdit: { drawingId: 'drawing_1' },
+          });
+          expect(panel._userDrawingPropertiesPanelDrawingId).toBe('drawing_1');
+          expect(chart.widget.canUndoUserDrawingCommand()).toBe(false);
+          chart.widget.setSymbol(bybitSymbol);
+          expect(chart.widget.getUserDrawingState().drawings).toEqual([taken]);
+          chart.widget.remove();
+        });
       });
 
       it('adds an early drawing to those already stored for the resolved market', () => {
@@ -3647,41 +3688,6 @@ describe('TealchartWidget', () => {
 
         widget.remove();
       }
-    });
-
-    it('generates drawing IDs without colliding with restored drawing state', () => {
-      const datafeed = createMockDatafeed();
-      const widget = createWidget(datafeed);
-      const initial = widget.getUserDrawingState();
-      widget.setUserDrawingState({
-        ...initial,
-        activeTool: 'trendLine',
-        drawings: [
-          {
-            id: 'drawing_1',
-            kind: 'horizontalLine',
-            paneId: 'main',
-            visible: true,
-            locked: false,
-            createdAt: 1,
-            updatedAt: 1,
-            style: {
-              lineColor: '#f5c542',
-              lineWidth: 1,
-              lineStyle: 'solid',
-            },
-            price: 10,
-          },
-        ],
-      });
-
-      const testWidget = widget as unknown as {
-        _handleUserDrawingInput(point: { paneId: string; anchor: { time: number; price: number } }): boolean;
-      };
-
-      expect(testWidget._handleUserDrawingInput({ paneId: 'main', anchor: { time: 1, price: 10 } })).toBe(true);
-      expect(testWidget._handleUserDrawingInput({ paneId: 'main', anchor: { time: 2, price: 20 } })).toBe(true);
-      expect(widget.getUserDrawingState().drawings.map((drawing) => drawing.id)).toEqual(['drawing_1', 'drawing_2']);
     });
 
     it('selects drawings from chart-surface input in select mode', () => {

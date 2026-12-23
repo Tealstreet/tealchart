@@ -6,12 +6,13 @@ import { describe, expect, it } from 'vitest';
 
 import { fromTvFormat } from '../transformer/fromTvFormat';
 import { toTvFormat } from '../transformer/toTvFormat';
+import { createUserDrawingId } from './drawingId';
 import { createUserDrawingState } from './input';
 import {
   isSameMarket,
   keepStoredMarketDrawings,
-  mergeDrawings,
   readLayoutDrawings,
+  renewTakenIds,
   takeMarketDrawings,
 } from './marketDrawings';
 
@@ -184,6 +185,15 @@ it('copies map entries it cannot read as they are when a host that does not trac
   expect(next.marketDrawings).toEqual(unreadable);
 });
 
+it.each([A, 'ETHUSDT', C])('keeps drawings it cannot read under every venue when such a host saves on %s', (symbol) => {
+  const future = { id: 'f1', kind: 'future' } as unknown as UserDrawing;
+  const layout = stored(A, ['a1@1'], { [A_ELSEWHERE]: ['n1@1'] });
+  const marketDrawings = { [A]: [future], [A_ELSEWHERE]: [...layout.marketDrawings![A_ELSEWHERE]!, future] };
+  const next = keepStoredMarketDrawings(settings(symbol, []), { ...layout, marketDrawings });
+  expect(next.marketDrawings![A]).toContainEqual(future);
+  expect(next.marketDrawings![A_ELSEWHERE]!.map(({ id }) => id)).toEqual(['n1', 'f1']);
+});
+
 describe("the layout's own market", () => {
   it('wins over its entries, a venue entry wins over a bare one, and all are merged', () => {
     const map = { ETHUSDT: ['x@1', 'y@1', 'z@1'], [A]: ['x@2', 'y@2'] };
@@ -247,33 +257,26 @@ describe('a save from a host that does not track markets', () => {
   });
 });
 
-describe('different drawings that share an id', () => {
-  const made = (createdAt: number, price = createdAt): UserDrawing => ({ ...line(`drawing_1@${price}`), createdAt });
-  const layout = (symbol: string, top: UserDrawing[], marketDrawings: Record<string, UserDrawing[]>) => ({
-    ...settings(symbol, []),
-    userDrawingState: createUserDrawingState({ drawings: top }),
-    marketDrawings,
+describe('drawing ids (TEAL-859)', () => {
+  const made = (drawing: string, createdAt: number): UserDrawing => ({ ...line(drawing), createdAt });
+
+  it('never repeat, whichever chart makes them', () => {
+    const all = Array.from({ length: 1000 }, createUserDrawingId);
+    expect(new Set(all).size).toBe(1000);
   });
 
-  it('stay on their own markets', () => {
-    expect(read(layout(A, [made(5)], { [B]: [made(3)] }))).toEqual({ [A]: ['drawing_1@5'], [B]: ['drawing_1@3'] });
+  it('are renewed only for a different drawing with a taken id', () => {
+    const held = [made('d1@1', 1), made('d2@1', 1)];
+    const { drawings, renewed } = renewTakenIds([made('d1@2', 2), made('d2@9', 1), made('d3@3', 3)], held);
+    const fresh = renewed.get('d1')!;
+    expect(short(drawings)).toEqual([`${fresh}@2`, 'd3@3']);
+    expect(renewed.size).toBe(1);
+    expect(short(held)).toEqual(['d1@1', 'd2@1']);
   });
 
-  it('are not taken for a carried copy after an older build saved over the layout', () => {
-    const stored = layout(A, [made(3)], { [A]: [made(5)], [B]: [made(3)] });
-    for (const reordered of everyOrder(stored))
-      expect(read(reordered)).toEqual({ [A]: ['drawing_1@5'], [B]: ['drawing_1@3'] });
-  });
-
-  it('are both kept, under two ids, when they end up on one market', () => {
-    const stored = layout(A, [made(5)], { [A]: [made(3)] });
-    const once = readLayoutDrawings(stored).get(A)!;
-    expect(short(once)).toEqual(['drawing_1@3', 'drawing_1_5@5']);
-    expect(short(mergeDrawings(once, [made(5)]))).toEqual(short(once));
-  });
-
-  it('are both kept when a host that does not track markets saves', () => {
-    const next = keepStoredMarketDrawings(layout(A, [made(5, 6)], {}), layout(A, [made(5)], { [B]: [made(3)] }));
-    expect(read(next)).toEqual({ [A]: ['drawing_1@6'], [B]: ['drawing_1@3'] });
+  it("keep the other market's drawing when an older build goes there and back", () => {
+    // The trigger's real output for ETH, BTC, ETH, once the drawing on ETH has an id of its own.
+    const layout = stored(A, ['fresh@2'], { [A]: ['fresh@2'], [B]: ['fresh@2', 'd1@1'] });
+    for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual({ [A]: ['fresh@2'], [B]: ['d1@1'] });
   });
 });

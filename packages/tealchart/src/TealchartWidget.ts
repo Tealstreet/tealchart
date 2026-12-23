@@ -128,12 +128,14 @@ import {
   serializeUserDrawingStateForLayout,
   undoUserDrawingCommand as undoUserDrawingCommandHistory,
 } from './drawings';
+import { createUserDrawingId } from './drawings/drawingId';
 import {
   addMarketDrawings,
   getDrawingKey,
   mergeDrawings,
   normalizeMarketSymbol,
   readLayoutDrawings,
+  renewTakenIds,
   takeMarketDrawings,
 } from './drawings/marketDrawings';
 import { EventEmitter } from './events/EventEmitter';
@@ -409,7 +411,6 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _userDrawingEditDragTransactionKey = 'edit-drag';
   private _userDrawingEditDragTransactionCounter = 0;
   private _userDrawingDuplicateEditDragEnabled = false;
-  private _userDrawingIdCounter = 0;
   private _userDrawingTextMeasureCtx: CanvasRenderingContext2D | null = null;
 
   // Jailbreak (canvas-drawing) indicator support
@@ -587,9 +588,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._setRenderOptions(mergeChartThemeRenderOptions(options.theme, options.renderOptions));
     this._userDrawingState = createUserDrawingState(options.userDrawingState ?? retainedDrawingState);
     this._storeMarketDrawings(this._userDrawingState);
-    for (const drawings of [this._userDrawingState.drawings, ...this._marketDrawings.values()]) {
-      for (const drawing of drawings) this._startupDrawingKeys.add(getDrawingKey(drawing));
-    }
+    const startupDrawings = [this._userDrawingState.drawings, ...this._marketDrawings.values()].flat();
+    this._startupDrawingKeys = new Set(startupDrawings.map(getDrawingKey));
 
     // Apply initial overrides if provided
     if (options.overrides) {
@@ -1035,7 +1035,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // The first venue identity promotes the provisional bare slot, with anything drawn on it.
     if (this._barsMarketKey === `${previousMarket}\n${this._interval}`) this._barsMarketKey = this._currentMarketKey();
     const stored = this._takeMarketDrawings();
-    const early = this._userDrawingState;
+    const early = this._renewTakenIds(this._userDrawingState, [stored, ...this._marketDrawings.values()].flat());
     const state = stored.length > 0 ? { ...early, drawings: mergeDrawings(stored, early.drawings) } : early;
     this._storeMarketDrawings(state);
     this.setUserDrawingState(state, { markLayoutDirty: false, notifyCommand: false, source: 'layout' });
@@ -3841,7 +3841,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       type: 'duplicate',
       options: {
         drawingId,
-        createId: () => this._createUserDrawingId(),
+        createId: createUserDrawingId,
       },
       meta: { source: 'api' },
     });
@@ -3874,7 +3874,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       type: 'paste',
       clipboard: this._userDrawingClipboard,
       options: {
-        createId: () => this._createUserDrawingId(),
+        createId: createUserDrawingId,
       },
       meta: { source: 'keyboard' },
     });
@@ -4071,7 +4071,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   dispatchUserDrawingObjectTreeAction(action: UserDrawingObjectTreeDispatchAction): boolean {
     const commands = resolveUserDrawingObjectTreeDispatchActionCommands(this._userDrawingState, action, {
-      createId: () => this._createUserDrawingId(),
+      createId: createUserDrawingId,
       now: () => Date.now(),
     });
     let changed = false;
@@ -4163,17 +4163,6 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _refreshUserDrawingObjectTreePanel(): void {
     this._userDrawingObjectTreePanel?.updateModel(this.getUserDrawingObjectTreeModel());
-  }
-
-  private _createUserDrawingId(): string {
-    // Every market's ids: a shared store may merge two markets' drawings by id alone.
-    const drawings = [this._userDrawingState.drawings, ...this._marketDrawings.values()].flat();
-    const existingIds = new Set(drawings.map((drawing) => drawing.id));
-    let id = '';
-    do {
-      id = `drawing_${++this._userDrawingIdCounter}`;
-    } while (existingIds.has(id));
-    return id;
   }
 
   private dispatchUserDrawingCommand(command: Parameters<typeof dispatchUserDrawingCommand>[1]): boolean {
@@ -4270,7 +4259,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       type: 'handleInput',
       point,
       options: {
-        createId: () => this._createUserDrawingId(),
+        createId: createUserDrawingId,
       },
       meta: { source: 'pointer' },
     });
@@ -4333,7 +4322,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this.dispatchUserDrawingCommand({
       type: 'commitPathDrag',
       options: {
-        createId: () => this._createUserDrawingId(),
+        createId: createUserDrawingId,
       },
       meta: { source: 'pointer' },
     });
@@ -4385,7 +4374,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           point,
           spacesByPaneId,
           options: {
-            createId: () => this._createUserDrawingId(),
+            createId: createUserDrawingId,
             hitTest: this._getUserDrawingHitTestOptions(),
           },
           meta: { source: 'pointer', transactionKey },
@@ -4508,7 +4497,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         this.dispatchUserDrawingCommand({
           type: 'duplicate',
           options: {
-            createId: () => this._createUserDrawingId(),
+            createId: createUserDrawingId,
           },
           meta: { source: 'contextMenu' },
         });
@@ -4992,6 +4981,27 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._replaceMarketDrawings(this._userDrawingState, { notifyCommand: false });
   }
 
+  /** `renewTakenIds` for a whole state, with everything outside the undo history that names a renewed drawing. */
+  private _renewTakenIds(state: UserDrawingState, held: readonly UserDrawing[]): UserDrawingState {
+    const { drawings, renewed } = renewTakenIds(state.drawings, held);
+    if (renewed.size === 0) return drawings.length === state.drawings.length ? state : { ...state, drawings };
+    const renew = (id: string) => renewed.get(id) ?? id;
+    if (this._userDrawingPropertiesPanelDrawingId)
+      this._userDrawingPropertiesPanelDrawingId = renew(this._userDrawingPropertiesPanelDrawingId);
+    this._handleUserDrawingEditEnd();
+    const { selection, textEdit } = state;
+    return {
+      ...state,
+      drawings,
+      selection: selection && {
+        ...selection,
+        drawingId: renew(selection.drawingId),
+        ...(selection.drawingIds && { drawingIds: selection.drawingIds.map(renew) }),
+      },
+      textEdit: textEdit && { ...textEdit, drawingId: renew(textEdit.drawingId) },
+    };
+  }
+
   private _drawingsAddedSinceStartup(): Array<[string, UserDrawing[]]> {
     return [...this._marketDrawings, [this._currentMarketSymbol(), this._userDrawingState.drawings] as const]
       .map(([market, drawings]): [string, UserDrawing[]] => [
@@ -5048,7 +5058,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const early = coldStart ? this._drawingsAddedSinceStartup() : [];
     const savedDrawingState = deserializeUserDrawingStateFromLayout(settings.userDrawingState);
     this._marketDrawings = readLayoutDrawings(settings, savedMarket);
-    for (const [market, drawings] of early) addMarketDrawings(this._marketDrawings, market, drawings);
+    for (const [market, drawings] of early) {
+      const held = [...this._marketDrawings.values()].flat();
+      const added = this._renewTakenIds(createUserDrawingState({ drawings }), held);
+      addMarketDrawings(this._marketDrawings, market, added.drawings);
+    }
 
     // Update interval if different
     if (settings.interval && settings.interval !== this._interval) {

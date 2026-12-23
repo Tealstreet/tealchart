@@ -228,8 +228,12 @@ over the layout. The next save writes the clean form. The rules:
    venue keeps its own, and the first matching market claims the rest.
 2. For the layout's own market the top level is newer than any entry: it wins per drawing id,
    and drawings only in an entry are kept. A venue's entry wins over a bare one.
-Two drawings are the same only if `id` and `createdAt` both match: ids like `drawing_1` repeat
-across markets and sessions. Two different ones on one market are both kept; one gets a new id.
+A drawing's `id` alone identifies it, across the whole layout, and stores merge by it. New ids
+are random (`createUserDrawingId`). A drawing made before the layout loaded gets a fresh id if a
+different drawing on any market has its id; stored ids never change. Only that step compares
+`createdAt`, to tell the same drawing loaded again from a different one. Builds from before
+TEAL-859 number drawings per chart, so one can reuse an id from a market it does not show; the
+reader takes the two for copies and keeps one.
 A store may leave one drawing under several markets, and may reorder the map, so entry order means
 nothing. Only the reader stops it showing twice. The owner's entries keep it first, then the
 other markets', and the top level comes last. Between other markets the copy edited last
@@ -237,7 +241,7 @@ other markets', and the top level comes last. Between other markets the copy edi
 then the symbol. A drawing an old build carried through several markets is never lost, but can
 end up on the wrong one. An edit an old build makes to a drawing filed only under another
 market is not shown until the build leaves the market it was made on; the drawing then stays
-on that market.
+on that market. A drawing deleted on an old build comes back if the map still has a copy.
 Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
 overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.
