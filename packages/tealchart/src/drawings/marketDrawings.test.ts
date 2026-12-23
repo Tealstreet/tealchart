@@ -157,6 +157,14 @@ it("moves another market's drawing to the market an older build edited it on, on
   for (const layout of everyOrder(stored(C, ['b1@2'], map))) expect(read(layout)).toEqual({ [A]: ['b1@2', 'a1@1'] });
 });
 
+it('reads the same whether a writer keeps the key of the market it left in place or moves it last', () => {
+  // An older build left b1 in A's entry too. Two writers then file A while saving on C.
+  const inPlace = stored(C, [], { [A]: ['b1@1', 'a1@1'], [B]: ['b1@1'] });
+  const movedLast = stored(C, [], { [B]: ['b1@1'], [A]: ['b1@1', 'a1@1'] });
+  expect(read(inPlace)).toEqual({ [A]: ['a1@1'], [B]: ['b1@1'] });
+  expect(read(movedLast)).toEqual(read(inPlace));
+});
+
 it('reads carried copies without edits the same for every order of the map', () => {
   const layout = stored(D, ['b1@1'], {
     [A]: ['b1@1', 'a1@1'],
