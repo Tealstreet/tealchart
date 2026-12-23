@@ -56,8 +56,9 @@ export class ViewportController {
    * a default viewport (first load). Then applies auto-scale and captures state.
    *
    * `withoutHistory`: the bars are live bars of a market whose history came back empty
-   * (TEAL-847). A scrolled-back time has nothing to scroll to, so it lands on the newest
-   * candle, and with nothing to restore the chart opens at the live edge.
+   * (TEAL-847). A window that would leave the newest candle off screen has nothing to
+   * scroll to, so it recentres on that candle, unless it is a picked layout's. With
+   * nothing to restore the chart opens at the live edge.
    */
   handleBarsLoaded(
     bars: Bar[],
@@ -66,14 +67,17 @@ export class ViewportController {
   ): Viewport {
     const pending = this._pendingSwitch;
     if (pending) {
-      this._viewScale =
-        withoutHistory && pending.rightEdge.kind === 'time' && !pending.layout
-          ? createNewestCandleViewScale(pending.visibleBarCount)
-          : resolveMarketSwitchViewScale(pending, bars, intervalMs);
+      this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
       if (!cachedPreview) {
         this._pendingSwitch = null;
         this._pendingSwitchPinned = false;
+      }
+    }
+    if (withoutHistory && this._viewScale && !pending?.layout) {
+      const { rightOffsetBars, visibleBarCount } = this._viewScale;
+      if (rightOffsetBars < 0 || rightOffsetBars > visibleBarCount) {
+        this._viewScale = createNewestCandleViewScale(visibleBarCount);
       }
     }
     // Sparse seconds bars span far more than DEFAULT_VISIBLE_BARS slots (TEAL-847).
@@ -133,6 +137,11 @@ export class ViewportController {
   placeNextLoad(placement: MarketSwitchPlacement): void {
     this._pendingSwitch = placement;
     this._pendingSwitchPinned = true;
+  }
+
+  /** A switch or a picked layout is still waiting for its bars. */
+  hasPendingPlacement(): boolean {
+    return this._pendingSwitch !== null;
   }
 
   /** A window applied to the bars on screen now replaces any queued placement. */

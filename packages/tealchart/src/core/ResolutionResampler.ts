@@ -218,9 +218,15 @@ function bucketCandle(state: BucketState): DatafeedBar | null {
     .reduce<DatafeedBar | null>((acc, bar) => mergeBar(acc, bar, state.bucket), null);
 }
 
+interface BarMarketRequest {
+  marketSymbol: string;
+  isCurrent(): boolean;
+}
+
 export class ResolutionResampler {
   private readonly buckets = new Map<string, { current: BucketState; previous?: BucketState }>();
   private historySeq = 0;
+  private activeListenerGuid: string | null = null;
 
   constructor(
     private readonly datafeed: IBasicDataFeed,
@@ -294,13 +300,26 @@ export class ResolutionResampler {
     params: PeriodParams,
     onResult: HistoryCallback,
     onError: (reason: string) => void,
+    request?: BarMarketRequest,
   ): void {
+    const isCurrent = () => request?.isCurrent() ?? true;
+    if (!isCurrent()) return;
+    const onCurrentError = request
+      ? (reason: string) => {
+          if (isCurrent()) onError(reason);
+        }
+      : onError;
     const plan = this.plan(resolution);
     if (!plan) {
-      this.datafeed.getBars(symbolInfo, resolution, params, onResult, onError);
+      const onCurrentResult: HistoryCallback = request
+        ? (bars, meta) => {
+            if (isCurrent()) onResult(bars, meta);
+          }
+        : onResult;
+      this.datafeed.getBars(symbolInfo, resolution, params, onCurrentResult, onCurrentError);
       return;
     }
-    const key = marketKey(symbolInfo, resolution);
+    const key = marketKey(symbolInfo, resolution, request?.marketSymbol);
     const seq = ++this.historySeq;
     const requestedFrom = Math.floor(resampleBucketStart(params.from * 1000, plan.target) / 1000);
     // The cap can cut a window with no bars out of a range that has some further back:
@@ -326,7 +345,7 @@ export class ResolutionResampler {
         windowParams,
         (raw, meta) => {
           // A feed can answer a window twice (DefaultDatafeed's exchange-change abort).
-          if (answered) return;
+          if (answered || !isCurrent()) return;
           answered = true;
           const { bars, native } = this.resample(raw, plan.base, plan.target);
           if (bars.length === 0 && windowParams.from > requestedFrom) {
@@ -340,7 +359,7 @@ export class ResolutionResampler {
           if (reconciled && last && last.time === reconciled.time) bars[bars.length - 1] = reconciled;
           onResult(bars, meta);
         },
-        onError,
+        onCurrentError,
       );
     };
     walk();
@@ -387,19 +406,28 @@ export class ResolutionResampler {
     onTick: SubscribeBarsCallback,
     listenerGuid: string,
     onResetCacheNeeded: () => void,
+    request?: BarMarketRequest,
   ): void {
+    if (request && !request.isCurrent()) return;
+    this.activeListenerGuid = listenerGuid;
+    const acceptsTick = () => this.activeListenerGuid === listenerGuid && (request?.isCurrent() ?? true);
     const plan = this.plan(resolution);
     if (!plan) {
-      this.datafeed.subscribeBars(symbolInfo, resolution, onTick, listenerGuid, onResetCacheNeeded);
+      const onCurrentTick: SubscribeBarsCallback = request
+        ? (bar) => {
+            if (acceptsTick()) onTick(bar);
+          }
+        : onTick;
+      this.datafeed.subscribeBars(symbolInfo, resolution, onCurrentTick, listenerGuid, onResetCacheNeeded);
       return;
     }
-    const key = marketKey(symbolInfo, resolution);
+    const key = marketKey(symbolInfo, resolution, request?.marketSymbol);
     // One chart, one market: another market's state is never resumed.
     for (const held of [...this.buckets.keys()]) if (held !== key) this.buckets.delete(held);
     // One reset per subscription, whether a missed bar or the feed itself asks for it.
     let resetRequested = false;
     const resetOnce = () => {
-      if (resetRequested) return;
+      if (resetRequested || this.activeListenerGuid !== listenerGuid) return;
       resetRequested = true;
       onResetCacheNeeded();
     };
@@ -407,6 +435,7 @@ export class ResolutionResampler {
       symbolInfo,
       plan.base,
       (raw) => {
+        if (!acceptsTick()) return;
         const bar = normalizeDatafeedBar(raw, plan.base);
         const bucket = resampleBucketStart(bar.time, plan.target);
         let live = this.buckets.get(key)?.current;
@@ -431,10 +460,12 @@ export class ResolutionResampler {
   }
 
   unsubscribeBars(listenerGuid: string): void {
+    if (this.activeListenerGuid === listenerGuid) this.activeListenerGuid = null;
     this.datafeed.unsubscribeBars(listenerGuid);
   }
 }
 
-function marketKey(symbolInfo: LibrarySymbolInfo, resolution: ResolutionString): string {
-  return `${symbolInfo.full_name ?? symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
+function marketKey(symbolInfo: LibrarySymbolInfo, resolution: ResolutionString, marketSymbol?: string): string {
+  if (marketSymbol?.includes(':')) return `${marketSymbol}\n${resolution}`;
+  return `${symbolInfo.exchange}\n${symbolInfo.full_name ?? symbolInfo.ticker ?? symbolInfo.name}\n${resolution}`;
 }

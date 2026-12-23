@@ -729,6 +729,8 @@ export class ChartCore {
       // The + button is canvas-drawn, so it has no element to take the press
       // and this is what keeps a click on it from starting a pan.
       isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
+      isOverTradeLabel: (x, y) =>
+        !isPlotDrawingInputArmed(this.userDrawingState) && (this.priceLineManager?.isOverTradeLabel(x, y) ?? false),
       onPlotHover: (x, y) => {
         this.updateResetButtonReveal(x, y);
         this.trackUserDrawingMeasureAt(x, y);

@@ -648,6 +648,58 @@ describe('ResolutionResampler', () => {
     expect(onReset).toHaveBeenCalledTimes(1);
   });
 
+  it('discards stale history before it can seed a resampled bucket', () => {
+    const { getBars, resampler } = setup(['60']);
+    const params = { from: 0, to: fourHours / 1000 + 86_400 };
+    const marketSymbol = 'BYBIT:BTCUSDT';
+    const staleResult = vi.fn();
+    let current = true;
+    resampler.getBars(symbolInfo, '240', params, staleResult, vi.fn(), {
+      marketSymbol,
+      isCurrent: () => current,
+    });
+    current = false;
+    getBars.mock.calls[0]![3]([bar(fourHours, 10, 15, 9, 11, 40)], {});
+
+    const onResult = vi.fn();
+    const currentBar = bar(fourHours, 20, 25, 19, 22, 20);
+    resampler.getBars(symbolInfo, '240', params, onResult, vi.fn(), { marketSymbol, isCurrent: () => true });
+    getBars.mock.calls[1]![3]([currentBar], {});
+    expect(staleResult).not.toHaveBeenCalled();
+    expect(onResult).toHaveBeenCalledWith([currentBar], {});
+  });
+
+  it('keeps history buckets separate for exchanges that share a bare symbol', () => {
+    const { getBars, resampler } = setup(['60']);
+    const params = { from: 0, to: fourHours / 1000 + 86_400 };
+    const bybit = { ...symbolInfo, full_name: undefined, exchange: 'BYBITV5' };
+    const binance = { ...bybit, exchange: 'BINANCE' };
+    const bybitBar = bar(fourHours, 10, 15, 9, 11, 40);
+    const binanceBar = bar(fourHours, 20, 25, 19, 22, 20);
+    resampler.getBars(bybit, '240', params, vi.fn(), vi.fn());
+    getBars.mock.calls[0]![3]([bybitBar], {});
+
+    const onResult = vi.fn();
+    resampler.getBars(binance, '240', params, onResult, vi.fn());
+    getBars.mock.calls[1]![3]([binanceBar], {});
+
+    expect(onResult).toHaveBeenCalledWith([binanceBar], {});
+  });
+
+  it('ignores retired base ticks before updating the current bucket', () => {
+    const { getBars, subscribeBars, resampler } = setup(['60']);
+    history(resampler, getBars, '240', [bar(fourHours, 10, 12, 9, 11)]);
+    resampler.subscribeBars(symbolInfo, '240', vi.fn(), 'first', vi.fn());
+    resampler.unsubscribeBars('first');
+    const onTick = vi.fn();
+    resampler.subscribeBars(symbolInfo, '240', onTick, 'second', vi.fn());
+
+    subscribeBars.mock.calls[0]![2](bar(fourHours + HOUR, 11, 99, 10, 12));
+    subscribeBars.mock.calls[1]![2](bar(fourHours + 2 * HOUR, 11, 13, 10, 12));
+
+    expect(onTick).toHaveBeenCalledWith(bar(fourHours, 10, 13, 9, 12, 2));
+  });
+
   it('unsubscribes the base subscription under the same guid', () => {
     const { unsubscribeBars, resampler } = setup();
     resampler.unsubscribeBars('guid');

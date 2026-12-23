@@ -629,8 +629,9 @@ export class TealchartApi {
       this._symbol = symbol;
       this._symbolInfo = null;
       this._symbolChangedSubscription.emit();
-      this._onSymbolChange?.(symbol);
     }
+    // The widget decides whether an identical request retries a failed load.
+    this._onSymbolChange?.(symbol);
   }
 
   /**

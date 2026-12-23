@@ -619,6 +619,7 @@ export type {
   XabcdPatternDrawing,
   XabcdPatternLabel,
 } from './drawings';
+export { readLayoutDrawings, takeMarketDrawings } from './drawings/marketDrawings';
 
 // Gap detection (for advanced usage)
 export { GapDetectionManager } from './GapDetectionManager';
@@ -808,6 +809,7 @@ export {
   // SaveLoad integration
   saveTealchartLayout,
   updateTealchartLayout,
+  renameTealchartLayout,
   loadAsTealchart,
   isTealchartLayout,
   getAllLayouts,
