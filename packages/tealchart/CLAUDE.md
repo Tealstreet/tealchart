@@ -2540,14 +2540,13 @@ the venue list alone left the custom-interval dialog nothing it could add.
   as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
   from/to and ignores countBack. A capped window with no bars walks back (in a loop,
   not recursion) through the rest of the requested range before reporting no history.
-- The live bucket keeps its base bars by open time and recomputes the candle from them;
-  nothing is folded, so nothing double counts. History seeds it by request order: an
-  older bucket or a superseded response for the same bucket is ignored. A newer one is
-  the repair a missed bar asked for: its bars replace their own timestamps (unless the
-  held copy has more volume, which only grows, so is newer), live bars it
-  has not caught up with (REST lagging by any number of bars) stay, and the reconciled
-  candle is what the reload hands back. One reset per subscription covers a missed bar
-  and the feed's own reset; a window answered twice is reported once.
+- The newest `MAX_HELD_BUCKETS` buckets keep base bars by open time and recompute
+  candles from them. This lets a reset reload that lands after live rollovers repair
+  the older candle it ends on (TEAL-863). A superseded response for the same bucket leaves its state alone. A newer
+  response replaces the bars at its own timestamps unless the held copy has more
+  volume. Live bars that REST has yet to catch up with stay in the returned candle.
+  One reset per subscription covers both missed bars and feed resets. A window
+  answered twice is reported once.
 
 Native (`ChartWidgetCore`) still offers native resolutions only.
 

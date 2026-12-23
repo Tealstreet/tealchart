@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createCustomTimeframeOption,
+  MAX_HELD_BUCKETS,
   MAX_RESAMPLED_BASE_BARS,
   parseResolution,
   resampleBars,
@@ -514,6 +515,58 @@ describe('ResolutionResampler', () => {
       bar(fourHours + 2 * HOUR, 11, 12, 10, 12, 4),
     ]);
     expect(reload.at(-1)).toEqual(bar(fourHours, 10, 13, 9, 13, 15));
+  });
+
+  it('reconciles a reset reload for the previous 2m candle after the live feed rolls over', () => {
+    const { getBars, subscribeBars, resampler } = setup(['1']);
+    const minute = 60_000;
+    history(resampler, getBars, '2', [bar(fourHours - minute, 8, 9, 7, 8)]);
+    const onResult = vi.fn();
+    const onTick = vi.fn();
+    const onReset = vi.fn(() => {
+      resampler.getBars(
+        symbolInfo,
+        '2',
+        { from: (fourHours - 2 * minute) / 1000, to: (fourHours + minute) / 1000 },
+        onResult,
+        vi.fn(),
+      );
+    });
+    resampler.subscribeBars(symbolInfo, '2', onTick, 'guid', onReset);
+    const tick = subscribeBars.mock.calls[0]![2];
+
+    tick(bar(fourHours + minute, 11, 15, 10, 13, 8));
+    expect(onReset).toHaveBeenCalledTimes(1);
+    const reload = getBars.mock.calls[1]![3];
+    tick(bar(fourHours + 2 * minute, 13, 14, 12, 13, 16));
+    reload([bar(fourHours, 10, 12, 9, 11, 4)], {});
+
+    expect(onResult).toHaveBeenCalledWith([bar(fourHours, 10, 15, 9, 13, 12)], {});
+    tick(bar(fourHours + 3 * minute, 13, 16, 12, 15, 32));
+    expect(onTick).toHaveBeenLastCalledWith(bar(fourHours + 2 * minute, 13, 16, 12, 15, 48));
+  });
+
+  it.each([2, MAX_HELD_BUCKETS - 1])('reconciles a reset reload that lands %i rollovers late', (rollovers) => {
+    const { getBars, subscribeBars, resampler } = setup(['1']);
+    const minute = 60_000;
+    history(resampler, getBars, '2', [bar(fourHours - minute, 8, 9, 7, 8)]);
+    const onResult = vi.fn();
+    const onTick = vi.fn();
+    const range = { from: (fourHours - 2 * minute) / 1000, to: (fourHours + minute) / 1000 };
+    resampler.subscribeBars(symbolInfo, '2', onTick, 'guid', () =>
+      resampler.getBars(symbolInfo, '2', range, onResult, vi.fn()),
+    );
+    const tick = subscribeBars.mock.calls[0]![2];
+    tick(bar(fourHours + minute, 11, 15, 10, 13, 8));
+    const reload = getBars.mock.calls[1]![3];
+    for (let index = 1; index <= rollovers; index++) tick(bar(fourHours + 2 * index * minute, 13, 14, 12, 13, 16));
+    reload([bar(fourHours, 10, 12, 9, 11, 4)], {});
+
+    expect(onResult).toHaveBeenCalledWith([bar(fourHours, 10, 15, 9, 13, 12)], {});
+    // The live bucket is untouched by the older one's repair.
+    const liveOpen = fourHours + 2 * rollovers * minute;
+    tick(bar(liveOpen + minute, 13, 16, 12, 15, 32));
+    expect(onTick).toHaveBeenLastCalledWith(bar(liveOpen, 13, 16, 12, 15, 48));
   });
 
   it('takes a reload that finds no bars without losing the live bucket', () => {
