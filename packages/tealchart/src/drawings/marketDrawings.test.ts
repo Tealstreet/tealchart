@@ -12,9 +12,10 @@ import { isSameMarket, keepStoredMarketDrawings, readLayoutDrawings, takeMarketD
 const A = 'BYBITV5:ETHUSDT';
 const B = 'BINANCE:BTCUSDT';
 const C = 'BINANCE:SOLUSDT';
+const D = 'BINANCE:XRPUSDT';
 const A_ELSEWHERE = 'BINANCE:ETHUSDT';
 
-/** `id@price`: the price stands for a drawing's content, so an edit is a new price. */
+/** `id@price`: the price stands for a drawing's content, so an edit is a new price, made later. */
 const line = (drawing: string): UserDrawing => ({
   id: drawing.split('@')[0]!,
   kind: 'horizontalLine',
@@ -23,7 +24,7 @@ const line = (drawing: string): UserDrawing => ({
   visible: true,
   locked: false,
   createdAt: 1,
-  updatedAt: 1,
+  updatedAt: Number(drawing.split('@')[1]),
   style: { lineColor: '#38bdf8', lineWidth: 1, lineStyle: 'solid' },
 });
 const short = (drawings: readonly UserDrawing[] = []) =>
@@ -49,6 +50,20 @@ const settings = (symbol: string, top: string[], map?: Drawings): ChartSettings 
 const stored = (symbol: string, top: string[], map: Drawings) =>
   fromTvFormat(toTvFormat(settings(symbol, top, map), 'Layout')).data;
 const read = (layout: ChartSettings, owner?: string) => shortMap(readLayoutDrawings(layout, owner));
+
+/** The same layout with its map entries in every possible order. */
+const everyOrder = (layout: ChartSettings): ChartSettings[] => {
+  const orders = <T>(items: T[]): T[][] =>
+    items.length < 2
+      ? [items]
+      : items.flatMap((item, index) =>
+          orders(items.filter((_, other) => other !== index)).map((rest) => [item, ...rest]),
+        );
+  return orders(Object.entries(layout.marketDrawings ?? {})).map((entries) => ({
+    ...layout,
+    marketDrawings: Object.fromEntries(entries),
+  }));
+};
 
 describe('isSameMarket', () => {
   it.each([
@@ -96,6 +111,63 @@ describe('reading a layout an older build saved over (TEAL-859)', () => {
   ])("keeps the owner's own edit after going to B and back, with a %s owner", (_name, layout) => {
     expect(read(layout)).toEqual({ [A]: ['a1@2'] });
   });
+});
+
+describe('a layout an older build took through three markets (A, B, A, C, A)', () => {
+  // The trigger moves the market just left to the end, so a carried copy of a1 comes first.
+  const five = { [B]: ['a1@1'], [A]: ['a1@1'], [C]: ['a1@1', 'c1@1'] };
+  const bareFive = { BTCUSDT: ['a1@1'], [A]: ['a1@1'], [C]: ['a1@1', 'c1@1'] };
+  const layouts: [string, ChartSettings][] = [
+    ['qualified', stored(A, ['a1@2'], five)],
+    ['bare', stored('ETHUSDT', ['a1@2'], bareFive)],
+  ];
+  const expected = { [A]: ['a1@2'], [C]: ['c1@1'] };
+
+  it.each(layouts)("keeps the owner's edit on the owner, with a %s owner", (_name, layout) => {
+    expect(read(layout)).toEqual(expected);
+  });
+
+  it.each(layouts)('reads the same for every order of the map, with a %s owner', (_name, layout) => {
+    const all = everyOrder(layout);
+    expect(all).toHaveLength(6);
+    for (const reordered of all) expect(read(reordered)).toEqual(expected);
+  });
+
+  it.each([
+    ['qualified', stored(D, ['a1@2'], { [B]: ['a1@1'], [C]: ['a1@1', 'c1@1'], [A]: ['a1@2'] })],
+    ['bare', stored('XRPUSDT', ['a1@2'], { BTCUSDT: ['a1@1'], [C]: ['a1@1', 'c1@1'], [A]: ['a1@2'] })],
+  ])('still has the edit after it goes on to a fourth market, with a %s owner', (_name, layout) => {
+    for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual(expected);
+  });
+
+  it.each(layouts)('keeps the edit when a host that does not track markets saves, with a %s owner', (_name, layout) => {
+    expect(read(keepStoredMarketDrawings(settings(A, ['a1@3']), layout))).toEqual({ [A]: ['a1@3'], [C]: ['c1@1'] });
+    expect(read(keepStoredMarketDrawings(settings(D, ['d1@1']), layout))).toEqual({ ...expected, [D]: ['d1@1'] });
+  });
+});
+
+it("moves another market's drawing to the market an older build edited it on, once it leaves", () => {
+  const map = { [B]: ['b1@1'], [A]: ['b1@2', 'a1@1'] };
+  for (const layout of everyOrder(stored(C, ['b1@2'], map))) expect(read(layout)).toEqual({ [A]: ['b1@2', 'a1@1'] });
+});
+
+it('reads carried copies without edits the same for every order of the map', () => {
+  const layout = stored(D, ['b1@1'], {
+    [A]: ['b1@1', 'a1@1'],
+    [B]: ['b1@1'],
+    [C]: ['b1@1', 'c1@1'],
+    SOLUSDT: ['b1@1'],
+  });
+  const all = everyOrder(layout);
+  expect(all).toHaveLength(24);
+  for (const reordered of all) expect(read(reordered)).toEqual({ [A]: ['a1@1'], [B]: ['b1@1'], [C]: ['c1@1'] });
+});
+
+it('copies map entries it cannot read as they are when a host that does not track markets saves', () => {
+  const layout = stored(A, ['a1@1'], {});
+  const unreadable = { [B]: null, [C]: [null, { kind: 'future' }] } as unknown as ChartSettings['marketDrawings'];
+  const next = keepStoredMarketDrawings(settings(A, ['a1@2']), { ...layout, marketDrawings: unreadable });
+  expect(next.marketDrawings).toEqual(unreadable);
 });
 
 describe("the layout's own market", () => {

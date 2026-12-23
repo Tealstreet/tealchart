@@ -66,18 +66,33 @@ export const readLayoutDrawings = (
   };
   const topLevel = deserializeUserDrawingStateFromLayout(settings.userDrawingState)?.drawings ?? [];
   const newest = new Map(topLevel.map((drawing) => [drawing.id, drawing]));
-  const entries = Object.entries(settings.marketDrawings ?? {});
-  // A venue is a better owner than a bare symbol still waiting for one.
-  const byVenue = [
-    ...entries.filter(([symbol]) => symbol.includes(':')),
-    ...entries.filter(([symbol]) => !symbol.includes(':')),
-  ];
-  for (const [symbol, value] of byVenue) {
-    const drawings = deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [];
-    const owned = isSameMarket(symbol, settings.symbol) || isSameMarket(symbol, ownerMarket);
+  const entries = Object.entries(settings.marketDrawings ?? {}).map(([symbol, value]) => ({
+    symbol,
+    drawings: deserializeUserDrawingStateFromLayout({ drawings: value })?.drawings ?? [],
+    owned: isSameMarket(symbol, settings.symbol) || isSameMarket(symbol, ownerMarket),
+  }));
+  // Stores reorder the map, so its order says nothing. Older builds carry drawings along, so the
+  // entry with fewer is likelier to be where a shared one was drawn. The symbol only breaks ties.
+  entries.sort(
+    (a, b) =>
+      Number(b.owned) - Number(a.owned) ||
+      Number(b.symbol.includes(':')) - Number(a.symbol.includes(':')) ||
+      a.drawings.length - b.drawings.length ||
+      (a.symbol < b.symbol ? -1 : 1),
+  );
+  // Between other markets, the copy edited last wins, so a carried copy never undoes an edit.
+  const lastEdit = new Map<string, number>();
+  for (const { id, updatedAt } of entries.flatMap(({ owned, drawings }) => (owned ? [] : drawings)))
+    lastEdit.set(id, Math.max(updatedAt, lastEdit.get(id) ?? updatedAt));
+  for (const { symbol, drawings, owned } of entries) {
     // A bare owner has no venue to give a venue's drawings, so they stay where they are.
     const market = owned && !symbol.includes(':') ? ownerMarket : normalizeMarketSymbol(symbol);
-    file(market, owned ? drawings.map((drawing) => newest.get(drawing.id) ?? drawing) : drawings);
+    file(
+      market,
+      owned
+        ? drawings.map((drawing) => newest.get(drawing.id) ?? drawing)
+        : drawings.filter(({ id, updatedAt }) => updatedAt === lastEdit.get(id)),
+    );
   }
   // Last, so a drawing another market already holds is not shown under the owner too.
   file(ownerMarket, topLevel);
@@ -108,10 +123,17 @@ export const keepStoredMarketDrawings = (settings: ChartSettings, stored: ChartS
   const markets = readLayoutDrawings(stored, readOwner);
   const own = takeMarketDrawings(markets, sameMarket ? readOwner : market);
   const isInvolved = (symbol: string) => isSameMarket(symbol, market) || isSameMarket(symbol, owner);
+  const involved = [...markets].filter(([symbol]) => isInvolved(symbol));
+  const claimed = new Set([...own, ...involved.flatMap(([, drawings]) => drawings)].map(({ id }) => id));
   const others = Object.fromEntries([
     // Copied as stored, so a drawing this version cannot read survives the rewrite.
-    ...Object.entries(stored.marketDrawings).filter(([symbol]) => !isInvolved(symbol)),
-    ...[...markets].filter(([symbol]) => isInvolved(symbol)),
+    ...Object.entries(stored.marketDrawings)
+      .filter(([symbol]) => !isInvolved(symbol))
+      .map(([symbol, drawings]) => [
+        symbol,
+        Array.isArray(drawings) ? drawings.filter((drawing) => !claimed.has(drawing?.id)) : drawings,
+      ]),
+    ...involved,
   ]);
   // The settings are the latest word only on the top-level drawings they replace.
   const replaced = new Set(sameMarket ? stored.userDrawingState?.drawings.map(({ id }) => id) : []);

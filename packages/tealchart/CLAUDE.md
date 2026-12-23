@@ -228,10 +228,14 @@ over the layout. The next save writes the clean form. The rules:
    venue keeps its own, and the first matching market claims the rest.
 2. For the layout's own market the top level is newer than any entry: it wins per drawing id,
    and drawings only in an entry are kept. A venue's entry wins over a bare one.
-A store may leave one id under several markets. Only the reader stops it showing twice: the
-first entry keeps it, a venue before a bare symbol, and the top level comes last. A drawing
-an old build carried through several markets is never lost, but can end up on the wrong one.
-An edit an old build makes to another market's drawing is dropped: that market's entry stands.
+A store may leave one id under several markets, and may reorder the map, so entry order means
+nothing. Only the reader stops an id showing twice. The owner's entries keep it first, then the
+other markets', and the top level comes last. Between other markets the copy edited last
+(`updatedAt`) keeps it, then a venue before a bare symbol, then the entry with fewer drawings,
+then the symbol. A drawing an old build carried through several markets is never lost, but can
+end up on the wrong one. An edit an old build makes to a drawing filed only under another
+market is not shown until the build leaves the market it was made on; the drawing then stays
+on that market.
 Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
 overwritten drawings.
 Repeating the current symbol retries a settled load failure as a reset.
