@@ -191,7 +191,7 @@ export interface TealchartWidgetUIOptions {
   /** Mouse down callback */
   onMouseDown?: () => void;
   /** Mouse up callback */
-  onMouseUp?: () => void;
+  onMouseUp?: (event?: MouseEvent) => void;
   /** Crosshair moved callback */
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */

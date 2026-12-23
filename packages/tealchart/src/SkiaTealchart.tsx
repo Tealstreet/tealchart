@@ -25,6 +25,7 @@ import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
+import type { NativeCanvasPress } from './mobile/interaction/nativeTapGestures';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
 import type {
   NativeAnalysisSelectionLayout,
@@ -113,6 +114,7 @@ import {
   ORDER_LINE_CONTEXT_MENU_LABEL,
   POSITION_LINE_CONTEXT_MENU_LABEL,
 } from './interaction/orderLineContextMenu';
+import { createNativePressEvents } from './mobile/interaction/nativeCanvasTapCallbacks';
 import { publishNativePriceAxisTagSources } from './mobile/interaction/nativeInteractionSharedValues';
 import {
   createNativePaneGeometrySignature,
@@ -2552,13 +2554,14 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
 
   // The crosshair lands first so a click consumer reads the tapped price, as
   // web's mouse_up does after its crosshair move.
+  const [nativePressEvent] = useState(createNativePressEvents);
   const handleNativeCanvasClick = useCallback(
-    (time: number, price: number) => {
+    (time: number, price: number, press: NativeCanvasPress) => {
       chartApi.emitCrossHairMoved({ time, price });
       widgetEmitter.emit('mouse_down');
-      widgetEmitter.emit('mouse_up');
+      widgetEmitter.emit('mouse_up', nativePressEvent(press));
     },
-    [chartApi, widgetEmitter],
+    [chartApi, nativePressEvent, widgetEmitter],
   );
   const handleNativeCrossHairMoved = useCallback(
     (time: number, price: number) => chartApi.emitCrossHairMoved({ time, price }),

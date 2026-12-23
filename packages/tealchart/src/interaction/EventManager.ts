@@ -46,8 +46,8 @@ export interface EventManagerCallbacks {
   snapCrosshairPoint?: (x: number, y: number) => { x: number; y: number };
   /** Called on mouse down (for hotkey integration) */
   onMouseDown?: () => void;
-  /** Called on mouse up (for hotkey integration) */
-  onMouseUp?: () => void;
+  /** Called on mouse up with the release's own event; none when Escape, blur or a cancel ends the press. */
+  onMouseUp?: (event?: MouseEvent) => void;
   /** Raw chart and client points for the menu, with snapped price and time for its actions. */
   onContextMenu?: (x: number, y: number, price: number, time: number, client: { x: number; y: number }) => void;
   /**
@@ -1071,7 +1071,7 @@ export class EventManager {
 
   private handleWindowPointerUp(e: PointerEvent): void {
     if (e.pointerId !== this.activeDrawingPointerId) return;
-    this.callbacks.onMouseUp?.();
+    this.callbacks.onMouseUp?.(e);
 
     const rect = this.container.getBoundingClientRect();
     const pointerX = e.clientX - rect.left;
@@ -1147,7 +1147,7 @@ export class EventManager {
         e.stopPropagation();
         this.callbacks.onViewportChange?.(this.callbacks.getViewport());
       }
-      this.callbacks.onMouseUp?.();
+      this.callbacks.onMouseUp?.(e);
       this.priceAxisTagDrag = 'none';
       this.resetDragState();
       this.detachWindowDragListeners();
@@ -1155,7 +1155,7 @@ export class EventManager {
       this.scheduleRender();
       return;
     }
-    this.callbacks.onMouseUp?.();
+    this.callbacks.onMouseUp?.(e);
 
     // Double-click detection — only if mouse didn't move (click, not drag)
     const rect = this.container.getBoundingClientRect();

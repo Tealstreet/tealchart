@@ -649,6 +649,22 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
+  it('passes a touch or pen release on a drawing to onMouseUp, one event per press', () => {
+    const container = createContainer();
+    const onMouseUp = vi.fn();
+    const manager = new EventManager(container, createCallbacks({ onDrawingDragPending: () => true, onMouseUp }));
+
+    for (const pointerType of ['touch', 'touch', 'pen']) {
+      dispatchPointerEvent(container, 'pointerdown', { pointerType, clientX: 100, clientY: 100 });
+      dispatchPointerEvent(window, 'pointerup', { pointerType, clientX: 100, clientY: 100 });
+    }
+
+    const events = onMouseUp.mock.calls.map(([event]) => event);
+    expect(events.map((event) => event.type)).toEqual(['pointerup', 'pointerup', 'pointerup']);
+    expect(new Set(events).size).toBe(3);
+    manager.dispose();
+  });
+
   it('does not promote pending mouse drawing drags on window blur', () => {
     const container = createContainer();
     const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);

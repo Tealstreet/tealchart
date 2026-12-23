@@ -277,6 +277,7 @@ function canvasTapInput(overrides: Record<string, unknown> = {}) {
     tradeLineTapTarget: shared(''),
     tradeLineTapBand: shared(''),
     tradeLineTapBandStartSequence: shared(-1),
+    canvasPressSequence: shared(0),
     drawingsClaimTapAt: () => false,
     onResetViewReveal: vi.fn(),
     bracketDragState: createBracketDragState(),
@@ -2813,7 +2814,7 @@ describe('canvas tap vs pane maximize double tap', () => {
     const callbacks = { onPlotTap: vi.fn() };
     const plain = createNativeCanvasTapGesture(canvasTapInput({ callbacks })) as any;
     plain.handlers.onEnd({ x: 150, y: 60 }, true);
-    expect(callbacks.onPlotTap).toHaveBeenCalledWith(150, 60, false);
+    expect(callbacks.onPlotTap).toHaveBeenCalledWith(150, 60, false, expect.objectContaining({ sequence: 0 }));
     const drawing = createNativeCanvasTapGesture(canvasTapInput({ callbacks, drawingSelectionEnabled: true })) as any;
     drawing.handlers.onEnd({ x: 150, y: 60 }, true);
     expect(callbacks.onPlotTap).toHaveBeenCalledTimes(2);

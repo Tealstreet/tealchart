@@ -620,13 +620,26 @@ export type WidgetEvent =
   | 'mouse_up'
   | 'user_drawing_command';
 
+/**
+ * TradingView's `mouse_up` params. The object's identity names the press: one press
+ * delivered twice passes the same object, two presses never do. Pass it on, never a copy.
+ */
+export interface MouseEventParams {
+  clientX: number;
+  clientY: number;
+  pageX: number;
+  pageY: number;
+  screenX: number;
+  screenY: number;
+}
+
 export interface WidgetEventMap {
   onAutoSaveNeeded: [];
   layout_about_to_be_changed: [];
   chart_loaded: [];
   layout_changed: [];
   mouse_down: [];
-  mouse_up: [];
+  mouse_up: [event?: MouseEventParams];
   user_drawing_command: [UserDrawingCommandEvent];
 }
 

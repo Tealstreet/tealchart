@@ -669,6 +669,7 @@ export type {
   WidgetEvent,
   WidgetEventCallback,
   WidgetEventMap,
+  MouseEventParams,
   ResolutionString,
   CrossHairMovedEventParams,
   EnhancedCrossHairState,
