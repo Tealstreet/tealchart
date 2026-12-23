@@ -105,11 +105,13 @@ const TOOLTIP = ['Buy · 2 orders', 'Avg 50.00', 'Size 3.00', 'Taker'];
 
 describe('hovering a fill arrow', () => {
   it('shows the orders behind it while the pointer is on it, at its own time between two bars', async () => {
-    const { hover, arrow, probe } = await harness(5.4);
+    const { hover, arrow, probe } = await harness(5.3);
     expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);
     // Still on the arrow, though the crosshair has snapped to a bar beyond it.
     expect(hover(arrow.x + 9, arrow.y)).toEqual(TOOLTIP);
-    expect(Math.abs(probe.crosshair.x - arrow.x)).toBeGreaterThan(11);
+    expect(Math.abs(probe.crosshair.x - arrow.x)).toBeGreaterThan(13);
+    // The base corner of the 22px arrow.
+    expect(hover(arrow.x + 10, arrow.y + 6)).toEqual(TOOLTIP);
     expect(hover(arrow.x + 40, arrow.y)).toEqual([]);
     expect(hover(arrow.x, arrow.y - 40)).toEqual([]);
     expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);

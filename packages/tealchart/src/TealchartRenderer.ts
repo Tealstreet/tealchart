@@ -672,6 +672,7 @@ export class TealchartRenderer {
 
     if (frame.bars.length === 0) {
       this.scriptDrawingRenderers.clear();
+      this.placedFillMarkers = [];
       if (passSet.has('background')) {
         this.drawNoDataMessage();
       }

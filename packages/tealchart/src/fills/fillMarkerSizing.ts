@@ -51,18 +51,20 @@ const toFit = (available: number, maxSize: number): Pick<FillMarkerFit, 'size' |
 export function fitFillMarkers(placed: readonly FillMarkerPlacement[]): FillMarkerFit[] {
   const available = placed.map(({ maxSize }) => maxSize);
   const isCrowded = (index: number) => available[index] < Math.min(MIN_FILL_ARROW_SIZE, placed[index].maxSize);
+  const largest = placed.reduce((max, { maxSize }) => Math.max(max, maxSize), 0);
   const order = placed.map((_, index) => index).sort((a, b) => placed[a].x - placed[b].x);
   for (let i = 0; i < order.length; i++) {
     const a = placed[order[i]];
     for (let j = i + 1; j < order.length; j++) {
       const b = placed[order[j]];
       const dx = roundPx(b.x - a.x);
-      if (dx >= a.maxSize) break;
+      if (dx >= (a.maxSize + largest) / 2) break;
       if (a.side !== b.side) continue;
       // Both are dots already, and a dot has one size.
       if (isCrowded(order[i]) && isCrowded(order[j])) continue;
       // Two boxes of width s and height 0.62s clear each other once either gap is wide enough.
       const room = Math.max(dx, roundPx(Math.abs(b.y - a.y) / CARET_HEIGHT_RATIO));
+      if (room >= (a.maxSize + b.maxSize) / 2) continue;
       available[order[i]] = Math.min(available[order[i]], room);
       available[order[j]] = Math.min(available[order[j]], room);
     }

@@ -129,7 +129,7 @@ describe('fill arrows on a host projection (hosted frames)', () => {
     expect(renderer.getFillTooltips(99, 200)[0].some(({ text }) => text.startsWith('Size'))).toBe(false);
   });
 
-  it('forgets arrows that were removed or whose pane was collapsed', async () => {
+  it('forgets arrows that were removed, whose pane was collapsed or whose chart was emptied', async () => {
     const { renderer, paint, pane } = makeRenderer();
     const lines = await executionLines([{ minute: 0, fill: data() }]);
     paint(lines, 40);
@@ -137,6 +137,10 @@ describe('fill arrows on a host projection (hosted frames)', () => {
     expect(renderer.getFillTooltips(100, 200)).toEqual([]);
     paint(lines, 40);
     paint(lines, 40, [{ ...pane, height: 0 }]);
+    expect(renderer.getFillTooltips(100, 200)).toEqual([]);
+    paint(lines, 40);
+    expect(renderer.getFillTooltips(100, 200)).toHaveLength(1);
+    renderer.renderWithLayout([], { startTime: 0, endTime: 1, priceMin: 0, priceMax: 1 }, { panes: [] } as never);
     expect(renderer.getFillTooltips(100, 200)).toEqual([]);
   });
 

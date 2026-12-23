@@ -23,6 +23,12 @@ describe('arrow size', () => {
     expect(sizes(at(0), at(18), at(28))).toEqual([18, 10, 10]);
   });
 
+  it('compares arrows of different sizes by the room both need', () => {
+    expect(sizes(at(0, 100, 'buy', 10), at(12))).toEqual([10, 12]);
+    expect(sizes(at(0), at(18, 100, 'buy', 10))).toEqual([22, 10]);
+    expect(sizes(at(0, 100, 'buy', 10), at(11, 100, 'sell', 10), at(12))).toEqual([10, 10, 12]);
+  });
+
   it('turns into a dot only below the smallest arrow', () => {
     expect(sizes(at(0), at(8))).toEqual([8, 8]);
     expect(sizes(at(0), at(6.9), at(300))).toEqual(['dot', 'dot', 22]);

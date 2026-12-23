@@ -7,6 +7,8 @@ import { CARET_HEIGHT_RATIO, getFillCountLayout } from './fillMarkerSizing';
 /** A tiny arrow still needs a target the cursor can land on. */
 const MIN_HIT_RADIUS = 7;
 const DOT_RADIUS = 2;
+/** From a caret's centre to its base corners, per px of size. */
+const CARET_REACH = Math.hypot(1, CARET_HEIGHT_RATIO) / 2;
 
 export interface PlacedFillMarker {
   line: ExecutionLineRenderData;
@@ -77,7 +79,7 @@ export function hitFillMarkers(placed: readonly PlacedFillMarker[], x: number, y
   const nearest = new Map<string, { marker: PlacedFillMarker; distance: number }>();
   for (const marker of placed) {
     const distance = Math.hypot(marker.x - x, marker.y - y);
-    if (!(distance <= Math.max(MIN_HIT_RADIUS, marker.fit.size / 2))) continue;
+    if (!(distance <= Math.max(MIN_HIT_RADIUS, marker.fit.size * CARET_REACH))) continue;
     const current = nearest.get(marker.line.direction);
     if (!current || distance < current.distance) nearest.set(marker.line.direction, { marker, distance });
   }
