@@ -12,6 +12,7 @@ import type {
   SimilarPatternsRequest,
   SimilarPatternsResult,
 } from './analysis/types';
+import type { FillMarkerData } from './fills/fillGrouping';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
 import type { ResolutionInput } from './utils/normalizeResolution';
 
@@ -443,6 +444,8 @@ export interface CreateMultipointShapeOptions<TOverrides extends object> {
   zOrder?: string;
   icon?: number;
   overrides?: TOverrides;
+  /** Tealchart only: the orders behind a fill arrow, for its count badge, tooltip and crowding. */
+  fill?: FillMarkerData;
 }
 
 export type EntityId = string & { __entityId?: never };
@@ -915,7 +918,7 @@ export class TealchartApi {
     // Passed at construction, not assigned afterwards: `_getRenderData()`
     // returns a COPY, so mutating its result is silently discarded and the
     // caret never reaches the renderer.
-    const adapter = this._createExecutionLineAdapter(id, 'caret');
+    const adapter = this._createExecutionLineAdapter(id, 'caret', options.fill);
 
     adapter
       .setPrice(point.price)
@@ -2013,6 +2016,7 @@ export class TealchartApi {
   private _createExecutionLineAdapter(
     id: string,
     markerShape: ExecutionMarkerShape = 'arrow',
+    fill?: FillMarkerData,
   ): InternalExecutionLineAdapter {
     const data: ExecutionLineRenderData = {
       id,
@@ -2027,6 +2031,7 @@ export class TealchartApi {
       font: `11px sans-serif`,
       textColor: '#ffffff',
       arrowColor: DEFAULT_BUY_CANDLE_COLOR,
+      ...(fill ? { fill: { ...fill } } : {}),
     };
 
     const executionLines = this._executionLines;

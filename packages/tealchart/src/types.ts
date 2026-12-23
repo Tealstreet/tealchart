@@ -14,6 +14,8 @@ import type {
 } from '@tealstreet/tealscript';
 import type { ReactNode } from 'react';
 import type { AnalysisRequestIntent } from './analysis/analysisSelection';
+import type { FillMarkerData } from './fills/fillGrouping';
+import type { FillTooltipOptions } from './fills/fillMarkerTooltip';
 import type {
   UserDrawingCommandEvent,
   UserDrawingCommandEventListener,
@@ -148,6 +150,8 @@ export interface RenderOptions {
   exchange?: string;
   symbol?: string;
   resolutionString?: string;
+  /** Formatting and wording of the hover tooltip on fill arrows that carry `fill`. */
+  fillTooltip?: FillTooltipOptions;
 }
 
 // Last trade info for rendering the current price line (legacy - use PriceLine instead)
@@ -1544,6 +1548,11 @@ export interface ExecutionLineRenderData {
    * what the web app's fill markers use. Defaults to `arrow`.
    */
   markerShape?: ExecutionMarkerShape;
+  /**
+   * The orders behind a caret. Carets that have it get the order-count badge and
+   * the hover tooltip, and shrink where they would overlap; `arrowHeight` is then a maximum.
+   */
+  fill?: FillMarkerData;
 }
 
 export type ExecutionMarkerShape = 'arrow' | 'caret';

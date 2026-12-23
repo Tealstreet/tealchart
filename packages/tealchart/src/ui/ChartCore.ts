@@ -439,6 +439,8 @@ export class ChartCore {
     return this.tradingRuntime.getPositionLines();
   }
   private executionLines: ExecutionLineRenderData[] = [];
+  /** Where the pointer is while the crosshair shows. Fill arrows sit at their own time, not at the bar it snaps to. */
+  private crosshairPointer = { x: 0, y: 0 };
   private plots: PlotOutput[] = [];
   private codedPlots: PlotOutput[] = [];
   private drawings: DrawingOutput[] = [];
@@ -779,7 +781,10 @@ export class ChartCore {
           this.options.onRequestMoreBars?.(dir, hint);
         }
       },
-      snapCrosshairPoint: (x, y) => this.resolveSnappedCrosshairPoint(x, y),
+      snapCrosshairPoint: (x, y) => {
+        this.crosshairPointer = { x, y };
+        return this.resolveSnappedCrosshairPoint(x, y);
+      },
       onCrossHairMoved: (x, y, options) => {
         this.crosshair = { visible: true, x, y };
         // Preview the in-progress click-placed drawing following the cursor between clicks.
@@ -2987,12 +2992,14 @@ export class ChartCore {
 
   /**
    * Draw jailbreak indicator tooltips near the crosshair.
-   * Collects tooltips from all visible indicators and renders grouped text boxes.
+   * Collects tooltips from all visible indicators and from the fill arrows under
+   * the pointer, and renders them as one box of groups.
    */
   private _drawJailbreakTooltips(ctx: CanvasRenderingContext2D, cursorX: number, cursorY: number): void {
     const jailbreakManager = this.renderer.getJailbreakManager();
-    if (!jailbreakManager || jailbreakManager.size === 0) return;
     if (!this.viewport || this.bars.length === 0) return;
+    const fillTooltips = this.renderer.getFillTooltips(this.crosshairPointer.x, this.crosshairPointer.y);
+    if (!jailbreakManager?.size && fillTooltips.length === 0) return;
 
     const width = this.options.width;
 
@@ -3020,7 +3027,7 @@ export class ChartCore {
     const exchange = this.options.renderOptions?.exchange ?? '';
     const symbol = this.options.renderOptions?.symbol ?? '';
 
-    const tooltipGroups = jailbreakManager.getTooltips({
+    const indicatorTooltips = jailbreakManager?.getTooltips({
       bars: this.getJailbreakTooltipBarsInSeconds(bars),
       mouseX: cursorX,
       mouseY: cursorY,
@@ -3030,7 +3037,7 @@ export class ChartCore {
       symbol,
     });
 
-    drawJailbreakTooltipGroups(ctx, tooltipGroups, {
+    drawJailbreakTooltipGroups(ctx, [...(indicatorTooltips ?? []), ...fillTooltips], {
       cursorX,
       cursorY,
       chartWidth: width,

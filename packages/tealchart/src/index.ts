@@ -860,6 +860,7 @@ export { TranslationProvider, useChartTranslations, getTranslation, DEFAULT_TRAN
 export type { ChartTranslations, PartialChartTranslations, TranslationProviderProps } from './i18n';
 
 // Core widget logic (platform-agnostic)
+export * from './fills';
 export { ChartWidgetCore, getIntervalMs, INITIAL_BAR_COUNT } from './core';
 export type { ChartWidgetCoreOptions, IIndicatorManager } from './core';
 

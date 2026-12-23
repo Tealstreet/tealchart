@@ -1,5 +1,7 @@
 import type { DrawingOutput, PlotOutput, PlotStyle } from '@tealstreet/tealscript';
+import type { PlacedFillMarker } from './fills/fillMarkerPaint';
 import type { JailbreakIndicatorManager } from './jailbreak/JailbreakIndicatorManager';
+import type { CrossHairTooltip } from './jailbreak/types';
 import type { TimeAxisMarker } from './rendering/axisMarkers';
 import type { CanvasContext } from './rendering/CanvasContext';
 import type {
@@ -23,6 +25,9 @@ import {
 } from './constants';
 import { isTealchartPlotDebugEnabled, summarizePlotsForDebug } from './debug/plotDebug';
 import { orderTealScriptPlots } from './rendering/tealScriptPlotOrder';
+import { drawCaret, drawFillCount, drawFillMarker, hitFillMarkers } from './fills/fillMarkerPaint';
+import { fitFillMarkers } from './fills/fillMarkerSizing';
+import { getFillTooltip } from './fills/fillMarkerTooltip';
 import { computeCandleCoordinates } from './jailbreak/computeCandleCoordinates';
 import { computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from './layout/chartGeometry';
 import {
@@ -374,12 +379,16 @@ function getCachedTextWidth(ctx: CanvasContext, text: string, font: string): num
   return width;
 }
 
+const isFillMarker = (line: ExecutionLineRenderData): boolean => line.markerShape === 'caret' && !!line.fill;
+
 export class TealchartRenderer {
   private ctx: CanvasContext;
   private options: RenderOptions;
   private margins: ChartMargins;
   private readonly scriptDrawingRenderers = new Map<string, TealScriptDrawingRenderer>();
   private jailbreakManager: JailbreakIndicatorManager | null = null;
+  /** Hover targets, replaced on every content draw. */
+  private placedFillMarkers: PlacedFillMarker[] = [];
   private readonly priceLineAxisTagWidthCache = new PriceAxisTagWidthCache();
   private readonly indicatorOutputAxisTagWidthCache = new PriceAxisTagWidthCache();
   private valueAxisCommonLabelWidth = 0;
@@ -3629,7 +3638,7 @@ export class TealchartRenderer {
       Object.fromEntries((input.plots ?? []).map((plot) => [plot.scriptId ?? 'unknown', { overlay: true }]));
     const routedDrawings = routeTealScriptDrawings(input.drawings ?? [], input.projection.panes);
     try {
-      this.retireScriptDrawingRenderers(input.projection.panes);
+      this.retireHiddenPaneHoverTargets(input.projection.panes);
       for (const pane of input.projection.panes) {
         if (pane.height <= 0) continue;
         this.scriptDrawingRenderers.delete(pane.id);
@@ -4015,7 +4024,7 @@ export class TealchartRenderer {
       !!frame.precomputedPriceLineBounds,
     );
 
-    this.retireScriptDrawingRenderers(computedPanes);
+    this.retireHiddenPaneHoverTargets(computedPanes);
 
     // Render each pane with its specific price lines and TealScript drawings
     for (const pane of computedPanes) {
@@ -4212,6 +4221,7 @@ export class TealchartRenderer {
       // Draw overlay indicator plots (plots that share main pane Y-axis)
       this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'time');
 
+      this.placedFillMarkers = [];
       if (executionLines && executionLines.length > 0) {
         this.drawExecutionMarkersInPane(executionLines, viewport, pane);
       }
@@ -4341,11 +4351,12 @@ export class TealchartRenderer {
     }
   }
 
-  private retireScriptDrawingRenderers(panes: readonly ComputedPane[]): void {
+  private retireHiddenPaneHoverTargets(panes: readonly ComputedPane[]): void {
     const visiblePaneIds = new Set(panes.filter((pane) => pane.height > 0).map((pane) => pane.id));
     for (const paneId of this.scriptDrawingRenderers.keys()) {
       if (!visiblePaneIds.has(paneId)) this.scriptDrawingRenderers.delete(paneId);
     }
+    if (!panes.some((pane) => pane.type === 'main' && pane.height > 0)) this.placedFillMarkers = [];
   }
 
   /** Script drawing hover belongs on the crosshair canvas, without repainting plots. */
@@ -4392,7 +4403,10 @@ export class TealchartRenderer {
       return;
     }
 
+    this.drawFillMarkersInPane(executionLines, viewport, pane, chartWidth);
+
     for (const execution of executionLines) {
+      if (isFillMarker(execution)) continue;
       const timeMs = execution.time < 1_000_000_000_000 ? execution.time * 1000 : execution.time;
       if (timeMs < viewport.startTime || timeMs > viewport.endTime) {
         continue;
@@ -4409,24 +4423,7 @@ export class TealchartRenderer {
       const markerCenterY = anchorY + (isBuy ? arrowSpacing : -arrowSpacing);
 
       if (execution.markerShape === 'caret') {
-        // A caret sits ON the price rather than beside it: wide, short, and
-        // centred on `anchorY`. This is the glyph `createMultipointShape` with
-        // `shape: 'icon'` draws, so fill markers look the same here as they do
-        // on TradingView.
-        const halfWidth = arrowHeight * 0.5;
-        const height = arrowHeight * 0.62;
-        const baseY = isBuy ? anchorY + height / 2 : anchorY - height / 2;
-        const apexY = isBuy ? anchorY - height / 2 : anchorY + height / 2;
-
-        ctx.save();
-        ctx.fillStyle = execution.arrowColor;
-        ctx.beginPath();
-        ctx.moveTo(x, apexY);
-        ctx.lineTo(x + halfWidth, baseY);
-        ctx.lineTo(x - halfWidth, baseY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        drawCaret(ctx, { x, y: anchorY, size: arrowHeight, direction: execution.direction, color: execution.arrowColor });
         continue;
       }
 
@@ -4466,6 +4463,59 @@ export class TealchartRenderer {
       ctx.fillText(execution.text, x, textY);
       ctx.restore();
     }
+  }
+
+  /** Fill arrows are sized against each other on every paint, so any zoom, resize or price scale is covered. */
+  private drawFillMarkersInPane(
+    executionLines: ExecutionLineRenderData[],
+    viewport: Viewport,
+    pane: ComputedPane,
+    chartWidth: number,
+  ): void {
+    const placed = executionLines.flatMap((line) => {
+      if (!isFillMarker(line)) return [];
+      const timeMs = line.time < 1_000_000_000_000 ? line.time * 1000 : line.time;
+      const x = this.timeToX(timeMs, viewport, chartWidth);
+      const y = this.valueToY(line.price, pane);
+      return Number.isFinite(x) && Number.isFinite(y) ? [{ line, timeMs, x, y }] : [];
+    });
+    if (placed.length === 0) return;
+    const fits = fitFillMarkers(
+      placed.map(({ line, x, y }) => ({
+        side: line.direction,
+        orderCount: line.fill?.orderCount ?? 1,
+        maxSize: line.arrowHeight || 20,
+        x,
+        y,
+      })),
+    );
+    this.placedFillMarkers = placed.flatMap(({ line, timeMs, x, y }, index) =>
+      timeMs >= viewport.startTime &&
+      timeMs <= viewport.endTime &&
+      line.price >= pane.yMin &&
+      line.price <= pane.yMax
+        ? [{ line, fit: fits[index], x, y }]
+        : [],
+    );
+    for (const marker of this.placedFillMarkers) drawFillMarker(this.ctx, marker);
+    for (const marker of this.placedFillMarkers) drawFillCount(this.ctx, marker, this.options.backgroundColor);
+  }
+
+  /**
+   * Tooltip groups for the fill arrows under the pointer, as last painted. Pass the pointer
+   * itself, not the crosshair, which snaps to a bar. Hosts draw them with `drawJailbreakTooltipGroups`.
+   */
+  getFillTooltips(x: number, y: number): CrossHairTooltip[][] {
+    return hitFillMarkers(this.placedFillMarkers, x, y).flatMap(({ line }) =>
+      line.fill
+        ? [
+            getFillTooltip({ ...line.fill, side: line.direction, price: line.price }, line.arrowColor, {
+              pricePrecision: this.options.pricePrecision,
+              ...this.options.fillTooltip,
+            }),
+          ]
+        : [],
+    );
   }
 
   /**

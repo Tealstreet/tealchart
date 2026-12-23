@@ -2400,6 +2400,23 @@ offset `arrowSpacing` px beside the bar, `caret` the squat triangle planted ON
 the price that icon shapes draw. Defaults to `arrow`, so existing execution
 shapes are unchanged.
 
+**Fill arrows are grouped, counted, sized and explained in `src/fills/` (TEAL-996), and nowhere else.**
+A host groups its fills with `groupFills` (one arrow per bar and side; the count is orders, not partial
+fills; an order belongs to the bar of its first fill) and passes the group as `fill` to
+`createMultipointShape`. The renderer does the rest on every web and external-host paint:
+
+- `overrides.size` is the user's maximum. `fitFillMarkers` shrinks an arrow only where it would overlap one
+  on the same side, down to a dot below 8 px. It runs at paint time over every arrow, off-screen ones
+  included, so sizes hold still while scrolling. Gaps are rounded first: they are unrounded floats, and one
+  exactly on a size step flickered.
+- `TealchartRenderer.getFillTooltips(x, y)` reads the arrows as last painted. Pass the POINTER, not the
+  crosshair, which snaps to a bar while an arrow sits at its own time. `ChartCore` asks only while it draws
+  the crosshair, so an order label hides this tooltip like every other (TEAL-1007). An external host draws the
+  groups with `drawJailbreakTooltipGroups`.
+- `RenderOptions.fillTooltip` carries the host's wording, time zone, size step and privacy (`hideSize`).
+- `fill` is plain data so it survives a frame bridge. An icon without it draws exactly as before.
+- The native Skia chart paints no execution markers at all yet, so none of this shows there.
+
 **Pine Style reset persistence:** Applying settings always publishes the override
 list, including an empty list after Reset, so the host clears persisted overrides.
 Background plot arrays use source-bar coordinates. Apply plot.offset during web projection and native offset-bar selection, preserving raw color/value indices and show_last source filtering; never pre-shift samples a second time.
