@@ -7,7 +7,13 @@ import { describe, expect, it } from 'vitest';
 import { fromTvFormat } from '../transformer/fromTvFormat';
 import { toTvFormat } from '../transformer/toTvFormat';
 import { createUserDrawingState } from './input';
-import { isSameMarket, keepStoredMarketDrawings, readLayoutDrawings, takeMarketDrawings } from './marketDrawings';
+import {
+  isSameMarket,
+  keepStoredMarketDrawings,
+  mergeDrawings,
+  readLayoutDrawings,
+  takeMarketDrawings,
+} from './marketDrawings';
 
 const A = 'BYBITV5:ETHUSDT';
 const B = 'BINANCE:BTCUSDT';
@@ -230,5 +236,36 @@ describe('a save from a host that does not track markets', () => {
       [A_ELSEWHERE]: ['n1@1'],
       [B]: ['b1@1'],
     });
+  });
+});
+
+describe('different drawings that share an id', () => {
+  const made = (createdAt: number, price = createdAt): UserDrawing => ({ ...line(`drawing_1@${price}`), createdAt });
+  const layout = (symbol: string, top: UserDrawing[], marketDrawings: Record<string, UserDrawing[]>) => ({
+    ...settings(symbol, []),
+    userDrawingState: createUserDrawingState({ drawings: top }),
+    marketDrawings,
+  });
+
+  it('stay on their own markets', () => {
+    expect(read(layout(A, [made(5)], { [B]: [made(3)] }))).toEqual({ [A]: ['drawing_1@5'], [B]: ['drawing_1@3'] });
+  });
+
+  it('are not taken for a carried copy after an older build saved over the layout', () => {
+    const stored = layout(A, [made(3)], { [A]: [made(5)], [B]: [made(3)] });
+    for (const reordered of everyOrder(stored))
+      expect(read(reordered)).toEqual({ [A]: ['drawing_1@5'], [B]: ['drawing_1@3'] });
+  });
+
+  it('are both kept, under two ids, when they end up on one market', () => {
+    const stored = layout(A, [made(5)], { [A]: [made(3)] });
+    const once = readLayoutDrawings(stored).get(A)!;
+    expect(short(once)).toEqual(['drawing_1@3', 'drawing_1_5@5']);
+    expect(short(mergeDrawings(once, [made(5)]))).toEqual(short(once));
+  });
+
+  it('are both kept when a host that does not track markets saves', () => {
+    const next = keepStoredMarketDrawings(layout(A, [made(5, 6)], {}), layout(A, [made(5)], { [B]: [made(3)] }));
+    expect(read(next)).toEqual({ [A]: ['drawing_1@6'], [B]: ['drawing_1@3'] });
   });
 });

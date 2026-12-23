@@ -1273,6 +1273,37 @@ describe('TealchartWidget', () => {
         },
       );
 
+      it('keeps a drawing made before the startup layout loads when another market has its id', async () => {
+        const chartKey = 'early-shared-id';
+        const other = { ...bybitLine, id: 'drawing_1', createdAt: 1 };
+        const early = { ...earlyLine, id: 'drawing_1', createdAt: 2 };
+        const source = open(chartKey, bybitSymbol, 0);
+        completeInit(source.datafeed);
+        draw(source.widget, other);
+        const id = await saveTealchartLayout(source.access._getCurrentSettings(), 'Main', source.adapter);
+        source.widget.remove();
+
+        getChartStore(chartKey).currentLayout.set({ layoutId: id, layoutName: 'Main' });
+        const chart = open(chartKey, 'BYBITV5:ETHUSDT');
+        draw(chart.widget, early);
+        completeInit(chart.datafeed, undefined, { name: 'ETHUSDT', exchange: 'BYBITV5' });
+        await vi.waitFor(() => expect(chart.updateChart).toHaveBeenCalled());
+        expect(chart.widget.getUserDrawingState().drawings).toMatchObject([{ id: 'drawing_1', createdAt: 2 }]);
+        chart.widget.setSymbol(bybitSymbol);
+        expect(chart.widget.getUserDrawingState().drawings).toMatchObject([{ id: 'drawing_1', createdAt: 1 }]);
+        chart.widget.remove();
+      });
+
+      it('never gives a new drawing an id another market uses', () => {
+        const chart = open('new-drawing-id', bybitSymbol, 0);
+        completeInit(chart.datafeed);
+        draw(chart.widget, { ...bybitLine, id: 'drawing_1' });
+        chart.widget.setSymbol('BYBITV5:ETHUSDT');
+        const access = chart.widget as unknown as { _createUserDrawingId(): string };
+        expect(access._createUserDrawingId()).toBe('drawing_2');
+        chart.widget.remove();
+      });
+
       it('adds an early drawing to those already stored for the resolved market', () => {
         const chart = open('early-merge', bybitSymbol, 0);
         completeInit(chart.datafeed);

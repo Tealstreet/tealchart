@@ -228,8 +228,10 @@ over the layout. The next save writes the clean form. The rules:
    venue keeps its own, and the first matching market claims the rest.
 2. For the layout's own market the top level is newer than any entry: it wins per drawing id,
    and drawings only in an entry are kept. A venue's entry wins over a bare one.
-A store may leave one id under several markets, and may reorder the map, so entry order means
-nothing. Only the reader stops an id showing twice. The owner's entries keep it first, then the
+Two drawings are the same only if `id` and `createdAt` both match: ids like `drawing_1` repeat
+across markets and sessions. Two different ones on one market are both kept; one gets a new id.
+A store may leave one drawing under several markets, and may reorder the map, so entry order means
+nothing. Only the reader stops it showing twice. The owner's entries keep it first, then the
 other markets', and the top level comes last. Between other markets the copy edited last
 (`updatedAt`) keeps it, then a venue before a bare symbol, then the entry with fewer drawings,
 then the symbol. A drawing an old build carried through several markets is never lost, but can

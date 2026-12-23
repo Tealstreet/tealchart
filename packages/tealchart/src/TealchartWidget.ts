@@ -130,6 +130,7 @@ import {
 } from './drawings';
 import {
   addMarketDrawings,
+  getDrawingKey,
   mergeDrawings,
   normalizeMarketSymbol,
   readLayoutDrawings,
@@ -401,7 +402,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   /** Other markets' drawings. Preferences are not per market: they stay in `_userDrawingState`. */
   private _marketDrawings = new Map<string, UserDrawing[]>();
   /** Drawings present before the startup layout loads. Any others were added by the user meanwhile. */
-  private _startupDrawingIds = new Set<string>();
+  private _startupDrawingKeys = new Set<string>();
   private _userDrawingHistory: UserDrawingCommandHistory = createUserDrawingCommandHistory();
   private _userDrawingClipboard: UserDrawingClipboard | null = null;
   private _userDrawingEditDrag: UserDrawingEditDrag | null = null;
@@ -587,7 +588,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._userDrawingState = createUserDrawingState(options.userDrawingState ?? retainedDrawingState);
     this._storeMarketDrawings(this._userDrawingState);
     for (const drawings of [this._userDrawingState.drawings, ...this._marketDrawings.values()]) {
-      for (const { id } of drawings) this._startupDrawingIds.add(id);
+      for (const drawing of drawings) this._startupDrawingKeys.add(getDrawingKey(drawing));
     }
 
     // Apply initial overrides if provided
@@ -4165,7 +4166,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _createUserDrawingId(): string {
-    const existingIds = new Set(this._userDrawingState.drawings.map((drawing) => drawing.id));
+    // Every market's ids: a shared store may merge two markets' drawings by id alone.
+    const drawings = [this._userDrawingState.drawings, ...this._marketDrawings.values()].flat();
+    const existingIds = new Set(drawings.map((drawing) => drawing.id));
     let id = '';
     do {
       id = `drawing_${++this._userDrawingIdCounter}`;
@@ -4993,7 +4996,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     return [...this._marketDrawings, [this._currentMarketSymbol(), this._userDrawingState.drawings] as const]
       .map(([market, drawings]): [string, UserDrawing[]] => [
         market,
-        drawings.filter(({ id }) => !this._startupDrawingIds.has(id)),
+        drawings.filter((drawing) => !this._startupDrawingKeys.has(getDrawingKey(drawing))),
       ])
       .filter(([, drawings]) => drawings.length > 0);
   }
