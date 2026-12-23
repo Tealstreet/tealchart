@@ -364,6 +364,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _loadFailure: ChartLoadFailureReason | null = null;
   /** A first live bar into empty history arrived while a load was in flight (TEAL-847). */
   private _liveBarPlacementOwed = false;
+  /** `_bars` began with a live bar into empty history, so an empty page does not replace them. */
+  private _barsAreLiveOnly = false;
   // The market `_bars` were loaded for. The fade means "these candles are not
   // the market you asked for", not "a request is in flight" — cached history
   // for the requested market is real data and must render at full strength.
@@ -1164,6 +1166,13 @@ export class TealchartWidget implements ITealchartWebWidget {
           ? loaded
           : trimBarsToHistoryAnchor(loaded, intervalMs, this._warmupHistoryStartTime(loaded));
         const historyTime = history.at(-1)?.time ?? 0;
+        // An empty page for the market whose live bars are its only bars replaces nothing (TEAL-867).
+        const keepsLiveBars =
+          !repair &&
+          history.length === 0 &&
+          this._barsAreLiveOnly &&
+          this._barsAreForRequestedMarket() &&
+          this._barsSource === request.source;
         // Repair history may lag live candles that arrived while it was in flight.
         const normalizedBars = repair
           ? dedupeBarsByTime([
@@ -1171,7 +1180,9 @@ export class TealchartWidget implements ITealchartWebWidget {
               ...history,
               ...this._bars.filter((bar) => bar.time >= repair.firstLiveTime),
             ])
-          : history;
+          : keepsLiveBars
+            ? this._bars
+            : history;
 
         // Atomic data transition: set all state before markDirty so it renders in one frame
         this._bars = normalizedBars;
@@ -1185,21 +1196,24 @@ export class TealchartWidget implements ITealchartWebWidget {
         this._drawings = [];
 
         // Restore viewport from viewScale or calculate default (first load)
-        if (!repair && normalizedBars.length > 0) {
-          this._barsInterval = request.resolution;
-          this._placedEmptyViewport = false;
-          const vp = this._viewportController.handleBarsLoaded(normalizedBars, intervalMs);
-          this._viewport = vp;
-          this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
+        if (keepsLiveBars) {
+          if (this._liveBarPlacementOwed || this._viewportController.hasPendingPlacement()) this._placeFirstLiveBar();
+        } else if (!repair) {
+          this._liveBarPlacementOwed = false;
+          if (normalizedBars.length > 0) {
+            this._barsAreLiveOnly = false;
+            this._barsInterval = request.resolution;
+            this._placedEmptyViewport = false;
+            const vp = this._viewportController.handleBarsLoaded(normalizedBars, intervalMs);
+            this._viewport = vp;
+            this._liveEdgeBarTime = normalizedBars.at(-1)?.time;
+          }
         }
         // Repair history can run past the live bar; a following view moves with it.
         if (repair) this._followLiveEdge();
 
         this._isLoadingBars = false;
-        if (!repair) {
-          this._liveBarPlacementOwed = false;
-          this._loadFailure = null;
-        }
+        if (!repair) this._loadFailure = null;
         // Single dirty flag triggers atomic render of viewport + bars + empty plots
         this._scheduler.markDirty(DIRTY.DATA_LOAD);
         if (!isCurrent()) return;
@@ -1360,6 +1374,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     if (this._bars.length === 0) {
       this._bars.push(bar);
+      this._barsAreLiveOnly = true;
       this._barsSource = this._symbolInfoSource;
       this._barsInterval = this._interval;
       this._placedEmptyViewport = false;
@@ -1440,13 +1455,11 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _settleFailedLoad(reason: ChartLoadFailureReason): void {
     this._isLoadingBars = false;
     this._loadFailure = reason;
-    const placementOwed = this._liveBarPlacementOwed;
-    this._liveBarPlacementOwed = false;
     if (this._bars.length === 0) {
       this._barsMarketKey = this._currentMarketKey();
     } else if (!this._barsAreForRequestedMarket() || this._barsSource !== this._datafeed.getSourceIdentity?.()) {
       this._discardStaleMarketBars();
-    } else if (placementOwed) {
+    } else if (this._liveBarPlacementOwed) {
       // Live bars that arrived during the failed load are the market's only bars.
       this._placeFirstLiveBar();
     }
@@ -1456,6 +1469,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _discardStaleMarketBars(): void {
     this._bars = [];
+    this._barsAreLiveOnly = false;
+    this._liveBarPlacementOwed = false;
     this._plots = [];
     this._drawings = [];
     this._barsMarketKey = this._currentMarketKey();
@@ -1471,6 +1486,9 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _captureMarketSwitchPlacement(): MarketSwitchPlacement | null {
     if (!this._viewport || !this._barsInterval) return null;
+    // The window on screen is still the one the pending switch left, on its interval's scale,
+    // not the unplaced live bar's: the controller carries that placement on (TEAL-867).
+    if (this._liveBarPlacementOwed && this._viewportController.hasPendingPlacement()) return null;
     const intervalMs = intervalToMs(this._barsInterval);
     // A failed load dropped the bars (TEAL-848). Untouched, the switch that failed keeps its
     // placement; a pan or zoom since is measured on the dropped bars' scale, which it still is.

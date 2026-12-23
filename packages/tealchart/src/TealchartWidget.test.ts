@@ -22,6 +22,7 @@ import type {
   Viewport,
   WidgetEventCallback,
 } from './types';
+import type { ViewportController } from './viewport/ViewportController';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,6 +40,7 @@ import { PHONE_VIEWPORT_MAX_WIDTH, resolveWebChartUiDefaults, TealchartWidget } 
 import { fromTvFormat, toTvFormat } from './transformer';
 import { loadAsTealchart, saveTealchartLayout } from './transformer/saveLoadIntegration';
 import { StorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
+import { createLayoutPlacement } from './viewport/liveEdge';
 
 // Track calls at module level (survives mockReset)
 const setSymbolCalls: { symbol: string; exchangeName?: string }[] = [];
@@ -6836,6 +6838,188 @@ describe('TealchartWidget', () => {
         const viewport = internals._viewport!;
         expect((viewport.endTime - viewport.startTime) / (30 * SECOND)).toBeCloseTo(60, 6);
         widget.remove();
+      });
+
+      // TEAL-867: placement when the loads around the first live bar come back empty.
+      const live = (time: number): Bar => ({ time, open: 1, high: 2, low: 1, close: 2, volume: 1 });
+      const barTimes = (widget: unknown) => (widget as { _bars: Bar[] })._bars.map((bar) => bar.time);
+      const HALF = 30 * SECOND;
+      const scrollBack = (rightEdge: number, count: number) =>
+        widgetUiOptionsCalls.at(-1)!.onViewportChange!({
+          startTime: rightEdge - count * HALF,
+          endTime: rightEdge,
+          priceMin: 1,
+          priceMax: 2,
+        });
+
+      it('keeps and places a live bar that arrived during a reset that returned no history', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._resetCb?.();
+        datafeed._subscribeCb?.(live(NOW));
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(barTimes(widget)).toEqual([NOW]);
+        expect(setBarsCalls.at(-1)).toHaveLength(1);
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / HALF).toBeCloseTo(60, 6);
+        expect((viewport.endTime - NOW) / HALF).toBeCloseTo(10, 6);
+        widget.remove();
+      });
+
+      it('keeps placed live bars, and the window on them, through a reset that returned no history', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.(live(NOW));
+        datafeed._subscribeCb?.(live(NOW + HALF));
+        scrollBack(NOW, 20);
+        datafeed._resetCb?.();
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(barTimes(widget)).toEqual([NOW, NOW + HALF]);
+        expect(internals._viewport).toMatchObject({ startTime: NOW - 20 * HALF, endTime: NOW });
+        widget.remove();
+      });
+
+      it('lands a layout picked during a reset that returned no history on the live bars it kept', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._subscribeCb?.(live(NOW));
+        datafeed._resetCb?.();
+        const picked = { startTime: NOW - 35 * HALF, endTime: NOW + 5 * HALF, priceMin: 1, priceMax: 2 };
+        (
+          widget as unknown as { _viewportController: ViewportController }
+        )._viewportController.placeNextLoad(createLayoutPlacement(picked, HALF, { keepPrice: false }));
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(internals._viewport).toMatchObject({ startTime: picked.startTime, endTime: picked.endTime });
+        widget.remove();
+      });
+
+      it('drops the live bars of the previous timeframe when the next one has no history', () => {
+        const { datafeed, widget } = switchToEmptySeconds();
+        datafeed._subscribeCb?.(live(NOW));
+        widget.chart().setResolution('15S' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(barTimes(widget)).toEqual([]);
+        widget.remove();
+      });
+
+      it('lets an empty reset replace bars once a history page has landed', () => {
+        const { datafeed, widget } = switchToEmptySeconds();
+        datafeed._subscribeCb?.(live(NOW));
+        datafeed._resetCb?.();
+        datafeed._getBarsCb?.(endingNow(500, HALF), {});
+        datafeed._resetCb?.();
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(barTimes(widget)).toEqual([]);
+        widget.remove();
+      });
+
+      it('lets an empty page replace the cached bars painted after live bars were dropped', () => {
+        const datafeed = createMockDatafeed();
+        const sparseInfo = { name: 'BTCUSDT', supported_resolutions: ['60'] as ResolutionString[] };
+        let source = 'BYBITV5:live';
+        datafeed.getSourceIdentity = () => source;
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, [], sparseInfo);
+        datafeed._subscribeCb?.(live(NOW));
+        datafeed.getCachedBars = () => hours;
+        source = 'BINANCE:live';
+        datafeed._resetCb?.();
+        expect(barTimes(widget)).toHaveLength(hours.length);
+        completeInit(datafeed, [], sparseInfo);
+
+        expect(barTimes(widget)).toEqual([]);
+        widget.remove();
+      });
+
+      it('carries the pending placement through a switch made before the live bar was placed', () => {
+        const { datafeed, widget, internals } = switchToEmptySeconds();
+        datafeed._resetCb?.();
+        datafeed._subscribeCb?.(live(NOW));
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(minutes, {});
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / MINUTE).toBeCloseTo(60, 6);
+        expect((viewport.endTime - minutes.at(-1)!.time) / MINUTE).toBeCloseTo(10, 6);
+        widget.remove();
+      });
+
+      function scrolledBackEmptyReset() {
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, { interval: '30S' as ResolutionString });
+        completeInit(datafeed, endingNow(500, HALF));
+        scrollBack(NOW - 60 * HALF, 40);
+        datafeed._resetCb?.();
+        datafeed._getBarsCb?.([], { noData: true });
+        return { datafeed, widget, internals: widget as unknown as Internals };
+      }
+
+      it('recentres on the first live bar after a scrolled-back reset returned no history', () => {
+        const { datafeed, widget, internals } = scrolledBackEmptyReset();
+        datafeed._subscribeCb?.(live(NOW));
+
+        const viewport = internals._viewport!;
+        expect((viewport.endTime - viewport.startTime) / HALF).toBeCloseTo(40, 6);
+        expect((viewport.endTime - NOW) / HALF).toBeCloseTo(20, 6);
+        widget.remove();
+      });
+
+      // With no switch pending, the unplaced window is still on this timeframe's scale.
+      it('measures the window when a scrolled-back reset owes a placement and no switch is pending', () => {
+        const { datafeed, widget, internals } = scrolledBackEmptyReset();
+        datafeed._resetCb?.();
+        datafeed._subscribeCb?.(live(NOW));
+        widget.chart().setResolution('1' as ResolutionString);
+        datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+        datafeed._getBarsCb?.(minutes, {});
+
+        expect(internals._viewport!.endTime).toBe(NOW - 60 * HALF);
+        widget.remove();
+      });
+
+      // One test per clear of `_liveBarPlacementOwed`: a debt that outlives its bars moves
+      // the user's window on a later failed reset, or hides it from the next switch.
+      describe('settles the owed placement', () => {
+        function oweThen(settle: (datafeed: ReturnType<typeof createMockDatafeed>) => void) {
+          const chart = switchToEmptySeconds();
+          chart.datafeed._resetCb?.();
+          chart.datafeed._subscribeCb?.(live(NOW));
+          settle(chart.datafeed);
+          return chart;
+        }
+
+        it.each([
+          ['a history page', (d: ReturnType<typeof createMockDatafeed>) => d._getBarsCb?.(endingNow(500, HALF), {})],
+          ['an empty reset', (d: ReturnType<typeof createMockDatafeed>) => d._getBarsCb?.([], { noData: true })],
+          ['a failed reset', (d: ReturnType<typeof createMockDatafeed>) => d._getBarsErrCb?.('read failed')],
+        ])('once, by %s', (_, settle) => {
+          const { datafeed, widget, internals } = oweThen(settle);
+          scrollBack(NOW - 60 * HALF, 40);
+          datafeed._resetCb?.();
+          datafeed._getBarsErrCb?.('read failed again');
+
+          expect(internals._viewport).toMatchObject({ startTime: NOW - 100 * HALF, endTime: NOW - 60 * HALF });
+          widget.remove();
+        });
+
+        it('when a failed switch drops the bars', () => {
+          const { datafeed, widget, internals } = oweThen(() => {});
+          widget.chart().setResolution('1' as ResolutionString);
+          datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+          datafeed._getBarsErrCb?.('read failed');
+          const rightEdge = NOW - 100 * MINUTE;
+          scrollBack(rightEdge, 40);
+          widget.chart().setResolution('5' as ResolutionString);
+          datafeed._resolveSymbolCb?.(defaultSymbolInfo);
+          datafeed._getBarsCb?.(endingNow(500, 5 * MINUTE), {});
+
+          expect(internals._viewport!.endTime).toBe(rightEdge);
+          widget.remove();
+        });
       });
 
       // (b): after a failed reset dropped the hourly bars, the window placed on 30s bars

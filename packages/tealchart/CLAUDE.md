@@ -1306,11 +1306,15 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   first live bar into that empty history places the window (`_placeFirstLiveBar`), and
   only that bar: its later updates must not refit a hand-scaled axis. Left in place, the
   previous interval's window drew 30s bars days wide and the next switch measured it.
-  With no history to scroll to, a scrolled-back switch lands on the newest candle, and
-  nothing to restore opens at the live edge (`handleBarsLoaded` `withoutHistory`).
+  With no history to scroll to, a scrolled-back switch or reset that would leave the
+  newest candle off screen recentres on it at the same zoom (a picked layout is exempt),
+  and nothing to restore opens at the live edge (`handleBarsLoaded` `withoutHistory`).
   Placement sets `_barsInterval`, so the next switch measures the placed bars. A first
-  live bar that arrives while a load is in flight is owed a placement, which a failed
-  load pays (`_liveBarPlacementOwed`).
+  live bar that arrives while a load is in flight is owed a placement
+  (`_liveBarPlacementOwed`), which a failed load or an empty page pays. Until then a
+  switch carries the pending placement on, because the window on screen is not on that
+  bar's scale. An empty page for the same market and source keeps bars that are all live
+  (`_barsAreLiveOnly`, TEAL-867); bars that came from history are still replaced by it.
 - **Sparse seconds** (web, TEAL-847): seconds bars are built from trades, so a second
   with no trade has no bar. On a sub-minute interval (`isSubMinuteIntervalMs`) the first
   load and reset window (`defaultViewport`, used by `ViewportController` AND
