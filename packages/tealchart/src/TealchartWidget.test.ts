@@ -6934,6 +6934,41 @@ describe('TealchartWidget', () => {
         widget.remove();
       });
 
+      it('lets an empty page replace cached bars painted after a switch to a market with no history', () => {
+        const datafeed = createMockDatafeed();
+        const eth = { name: 'ETHUSDT', supported_resolutions: ['60'] as ResolutionString[] };
+        let source = 'BYBITV5:live';
+        datafeed.getSourceIdentity = () => source;
+        const widget = createWidget(datafeed, { interval: '60' as ResolutionString });
+        completeInit(datafeed, [], { ...eth, name: 'BTCUSDT' });
+        datafeed._subscribeCb?.(live(NOW));
+        // Bars on screen outlive the switch when the feed reports no new source for it.
+        widget.setSymbol('ETHUSDT');
+        completeInit(datafeed, [], eth);
+        expect(barTimes(widget)).toEqual([]);
+        datafeed.getCachedBars = () => hours;
+        source = 'BINANCE:live';
+        datafeed._resetCb?.();
+        expect(barTimes(widget)).toHaveLength(hours.length);
+        completeInit(datafeed, [], eth);
+
+        expect(barTimes(widget)).toEqual([]);
+        widget.remove();
+      });
+
+      it('lets an empty reset replace live bars that scrolling back added history to', () => {
+        const { datafeed, widget } = switchToEmptySeconds();
+        datafeed._subscribeCb?.(live(NOW));
+        (widget as unknown as { _loadMoreBars(direction: 'left'): void })._loadMoreBars('left');
+        datafeed._getBarsCb?.([live(NOW - HALF)], {});
+        expect(barTimes(widget)).toEqual([NOW - HALF, NOW]);
+        datafeed._resetCb?.();
+        datafeed._getBarsCb?.([], { noData: true });
+
+        expect(barTimes(widget)).toEqual([]);
+        widget.remove();
+      });
+
       it('carries the pending placement through a switch made before the live bar was placed', () => {
         const { datafeed, widget, internals } = switchToEmptySeconds();
         datafeed._resetCb?.();

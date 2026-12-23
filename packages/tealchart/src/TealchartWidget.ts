@@ -1092,6 +1092,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!normalizedBars.length) return;
 
     this._bars = normalizedBars;
+    this._barsAreLiveOnly = false;
     this._barsMarketKey = `${market}\n${request.resolution}`;
     this._barsSource = request.source;
     this._barsInterval = request.resolution;
@@ -1200,8 +1201,8 @@ export class TealchartWidget implements ITealchartWebWidget {
           if (this._liveBarPlacementOwed || this._viewportController.hasPendingPlacement()) this._placeFirstLiveBar();
         } else if (!repair) {
           this._liveBarPlacementOwed = false;
+          this._barsAreLiveOnly = false;
           if (normalizedBars.length > 0) {
-            this._barsAreLiveOnly = false;
             this._barsInterval = request.resolution;
             this._placedEmptyViewport = false;
             const vp = this._viewportController.handleBarsLoaded(normalizedBars, intervalMs);
@@ -1605,6 +1606,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         const newBars = normalizeDatafeedBars(bars, market.resolution).filter((b) => !existingTimes.has(b.time));
 
         if (newBars.length > 0) {
+          this._barsAreLiveOnly = false;
           const merged = dedupeBarsByTime([...newBars, ...this._bars], 'history prepend');
           this._bars = trimBarsToHistoryAnchor(
             merged,
