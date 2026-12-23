@@ -185,6 +185,12 @@ it('copies map entries it cannot read as they are when a host that does not trac
   expect(next.marketDrawings).toEqual(unreadable);
 });
 
+it.each([A, 'ETHUSDT', C])('keeps a map entry that is not a list when such a host saves on %s', (symbol) => {
+  const marketDrawings = { [A_ELSEWHERE]: { future: 1 } } as unknown as ChartSettings['marketDrawings'];
+  const next = keepStoredMarketDrawings(settings(symbol, []), { ...stored(A, ['a1@1'], {}), marketDrawings });
+  expect(next.marketDrawings).toMatchObject(marketDrawings!);
+});
+
 it.each([A, 'ETHUSDT', C])('keeps drawings it cannot read under every venue when such a host saves on %s', (symbol) => {
   const future = { id: 'f1', kind: 'future' } as unknown as UserDrawing;
   const layout = stored(A, ['a1@1'], { [A_ELSEWHERE]: ['n1@1'] });
@@ -344,11 +350,33 @@ describe('copies of one drawing', () => {
     for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual({ [A]: ['a1@2'], [B]: ['b1@1'] });
   });
 
-  it.each([
-    ['the owner', A],
-    ['another market', C],
-  ])('keep the newer content of an entry over an older top level, on %s', (_name, owner) => {
-    expect(read(stored(owner, ['a1@1'], { [A]: ['a1@2'] }))).toEqual({ [A]: ['a1@2'] });
+  it('keep the newer content of another market over an older top level', () => {
+    expect(read(stored(C, ['a1@1'], { [A]: ['a1@2'] }))).toEqual({ [A]: ['a1@2'] });
+  });
+
+  describe.each([
+    ['qualified', A, B],
+    ['bare', 'ETHUSDT', 'BTCUSDT'],
+  ])("take the owner's top level, whatever the edit times, with a %s owner", (_name, owner, other) => {
+    // The trigger's real output for an older build that edits a1 on A, goes to B and comes back.
+    const layout = (top: UserDrawing) => ({
+      ...stored(owner, [], { [owner]: ['a1@2'], [other]: ['a1@2'] }),
+      userDrawingState: createUserDrawingState({ drawings: [top] }),
+    });
+
+    it('after the edit is undone, which brings back the older edit time', () => {
+      for (const reordered of everyOrder(layout(line('a1@1')))) expect(read(reordered)).toEqual({ [owner]: ['a1@1'] });
+    });
+
+    it('after a later edit on a device whose clock runs behind', () => {
+      const late = { ...line('a1@9'), updatedAt: 1 };
+      for (const reordered of everyOrder(layout(late))) expect(read(reordered)).toEqual({ [owner]: ['a1@9'] });
+    });
+  });
+
+  it("take the owner's venue entry over its bare one, whatever the edit times", () => {
+    const layout = stored(A, [], { ETHUSDT: ['a1@2'], [A]: ['a1@1'] });
+    for (const reordered of everyOrder(layout)) expect(read(reordered)).toEqual({ [A]: ['a1@1'] });
   });
 
   it('take the content of the top level when it is not clear which was edited last', () => {

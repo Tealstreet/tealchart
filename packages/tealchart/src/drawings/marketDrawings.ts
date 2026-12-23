@@ -142,9 +142,11 @@ const resolveLayoutDrawings = (
     const top = copies.filter(({ source }) => source === 'top');
     const filed = copies.filter(({ source }) => source !== 'top');
     if (top.length > 0) topLevelIds.add(id);
-    const { market } = filed.find(({ source }) => source === 'owned') ?? lastEdited(filed.length > 0 ? filed : top);
-    // The top level is the newest save, so it wins when both were edited at the same time.
-    const { drawing } = lastEdited([...top, ...filed]);
+    const ownerCopy = filed.find(({ source }) => source === 'owned');
+    const { market } = ownerCopy ?? lastEdited(filed.length > 0 ? filed : top);
+    // On the owner's market the newest save wins, not the last edit: an undo brings back an older
+    // edit time, and device clocks differ. Elsewhere the top level may be a stale carried copy.
+    const { drawing } = ownerCopy ? (top[0] ?? ownerCopy) : lastEdited([...top, ...filed]);
     const createdAt = copies.find((copy) => copy.drawing.createdAt)?.drawing.createdAt ?? 0;
     const shownFirst = market === ownerMarket && top[0] ? topLevelOrder.get(top[0].drawing) : undefined;
     return { market, drawing: { ...drawing, id, createdAt }, order: shownFirst ?? topLevel.length };

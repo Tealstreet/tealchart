@@ -227,15 +227,17 @@ layout, or that a host that does not track markets did and had not seen those dr
 1. A bare symbol is the same market as that ticker on any venue. Two symbols with different
    venues are always two markets, so a bare owner never joins two venues' entries: each
    venue keeps its own, and the first matching market claims the rest.
-2. For the layout's own market, the top level and every entry are merged, and drawings only in
-   an entry are kept.
+2. For the layout's own market the top level is the newest save: it wins per drawing over any
+   entry, and drawings only in an entry are kept. A venue's entry wins over a bare one.
+   `updatedAt` never decides here: an undo brings back an older one, and device clocks differ.
 3. An `id` is unique across the whole layout, because stores merge by it. New ids are random
    (`createUserDrawingId`), but builds from before TEAL-859 number drawings per chart. So when one
    `id` turns up twice, `createdAt` decides:
-   - The same, or missing on either: one drawing, with the content edited last (`updatedAt`; the
-     top level on a tie). It stays on the market it is filed under. If that is several, the owner
-     comes first, then the copy edited last, a venue before a bare symbol, the entry with fewer
-     drawings, and the symbol.
+   - The same, or missing on either: one drawing. If the owner's market has an entry for it, it
+     stays there and rule 2 decides its content. Otherwise it stays on the market it is filed
+     under, with the content edited last (`updatedAt`; the top level on a tie). If that is several
+     markets, the copy edited last keeps it, then a venue before a bare symbol, the entry with
+     fewer drawings, and the symbol.
    - Different: two drawings. Both are kept, and the one in the top level, or not on the owner's
      market, gets a fresh id built from `createdAt`, so every read agrees.
    A drawing made before the layout loaded follows the same rule. Nothing else compares
