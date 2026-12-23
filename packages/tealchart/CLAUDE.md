@@ -169,6 +169,88 @@ Live gap repair does not supersede an in-flight history reset. Ticks still publi
 the reset owns completion and subscription replacement so the datafeed's one-shot
 cache-reset callback is re-armed on both success and failure.
 
+Web resets, interval changes, and cached previews preserve the exchange prefix
+from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
+and subscription generation so rapid replacements and widgets sharing a feed
+keep their listeners distinct.
+Web layouts save the active qualified market and keep other markets' drawings in
+`marketDrawings`; markets without drawings store nothing. Drawing preferences are not
+per market: the layout has one copy, in `userDrawingState`. Indicators and preserved
+TradingView studies belong to the layout: a symbol or account change never removes
+them. The feed's source identity qualifies a bare ticker before cache lookup and takes
+precedence over resolved metadata.
+Venue changes retire the old bars and restore the new market's content. A bare
+request stays bare when sent to `resolveSymbol`. Without a source identity a bare
+symbol previews its cache at once; a feed that reports its source previews only that
+market. The first matching market claims drawings saved or made without a venue, and
+adds them to its own.
+Autosave waits for a pending startup layout, which keeps drawings made before it loads.
+Resolve, history, and subscription callbacks keep the market and source captured
+at dispatch. A source change restarts the current load before stale history can
+seed a resampled bucket or a stale resolve can select layout content.
+Startup layout retries retain the original market for matching legacy content.
+Picked layouts apply only while their captured market request is current.
+A pick retires a pending startup restore, survives its bare market gaining a venue,
+and hands back to the startup layout if it never applies. A layout with missing or
+unreadable content (`contentUnavailable`) never replaces what the chart holds.
+Rule for every layout write: when it is not certain what is stored, or who owns it, do
+not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
+An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both
+for a deleted id. A chart whose startup layout is unreadable lets go of its id, so
+the next save makes a new layout. A save that finishes after another layout was picked,
+saved as, or deleted never changes the current layout, and clears only the edits it wrote.
+Settings without `marketDrawings` come from a host that does not track markets, so an
+update keeps the stored drawings of every other market, including the layout's own.
+`ISaveLoadAdapter.updateChart` makes that read and write one step; `StorageSaveLoadAdapter`
+has it. An adapter without it leaves a gap between the two. Two devices saving the same
+layout are still last-write-wins.
+Native keeps markets apart only for a layout that has `marketDrawings`
+(`useNativeMarketDrawings`). Layouts saved only by native never recorded an owner and stay
+chart-wide.
+A client that tracks markets always sends the `marketDrawings` key, `{}` when no other market
+has drawings. A store may read a missing key as "keep the stored map", so leaving it out would
+bring deleted drawings back. Only a chart-wide layout leaves it out, because `{}` would claim
+that `symbol` owns its drawings. Map entries carry no schema version and are read as version 1,
+the only one; a schema bump must version them.
+**Rollout and rollback of `marketDrawings`:** builds from before TEAL-859 can open these
+layouts, but show only the top-level drawings and drop `marketDrawings` when they save.
+An open tab on an old build, or a rollback, can therefore delete other markets' drawings
+from a shared layout store. `SkiaTealchart` writes to a shared store only when its host passes
+`save_load_adapter`; otherwise layouts stay in the device's `uiPreferencesStorage`.
+Before a host with a shared store ships this, its store must do two things when a write omits
+`marketDrawings`: keep the stored map, and, when the layout's market changed, add the previous
+top-level drawings to the map under their own market. The store does nothing else;
+`readLayoutDrawings` does the reconciling, and every reader of a stored layout must use it.
+A chart never files the owner's own market. An owner entry means that an old build saved over the
+layout, or that a host that does not track markets did and had not seen those drawings
+(`keepStoredMarketDrawings`). The next save from a chart writes the clean form. The rules:
+1. A bare symbol is the same market as that ticker on any venue. Two symbols with different
+   venues are always two markets, so a bare owner never joins two venues' entries: each
+   venue keeps its own, and the first matching market claims the rest.
+2. For the layout's own market the top level is the newest save: it wins per drawing over any
+   entry, and drawings only in an entry are kept. A venue's entry wins over a bare one.
+   `updatedAt` never decides here: an undo brings back an older one, and device clocks differ.
+3. An `id` is unique across the whole layout, because stores merge by it. New ids are random
+   (`createUserDrawingId`), but builds from before TEAL-859 number drawings per chart. So when one
+   `id` turns up twice, `createdAt` decides:
+   - The same, or missing on either: one drawing. If the owner's market has an entry for it, it
+     stays there and rule 2 decides its content. Otherwise it stays on the market it is filed
+     under, with the content edited last (`updatedAt`; the top level on a tie). If that is several
+     markets, the copy edited last keeps it, then a venue before a bare symbol, the entry with
+     fewer drawings, and the symbol.
+   - Different: two drawings. Both are kept, and the one in the top level, or not on the owner's
+     market, gets a fresh id built from `createdAt`, so every read agrees.
+   A drawing made before the layout loaded follows the same rule. Nothing else compares
+   `createdAt` or changes a stored id.
+A store may leave one drawing under several markets and may reorder the map, so entry order means
+nothing. Only the reader stops a drawing showing twice. Two limits are accepted: an old build's
+save does not record deletions, so a deleted drawing comes back if the map still has a copy; and
+a store that merges by `id` can drop one of two different drawings before the reader sees them.
+Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
+overwritten drawings.
+Repeating the current symbol retries a settled load failure as a reset.
+A failed reset can re-arm only a subscription resolved against the current source.
+
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
 trusted DOM event; omitted predicates retain ordinary Tealchart behavior.
@@ -2448,7 +2530,8 @@ the venue list alone left the custom-interval dialog nothing it could add.
 - Live: the newest bucket's state carries from history into ticks and across
   resubscribes. A base bar missed anywhere, across a rollover too, asks for one cache
   reset per subscription; the next base open is `barCloseTimeMs`, so months are no gap.
-  Only the subscribed market's state is kept.
+  Bucket keys use the qualified market request when available, including for feeds
+  with sparse symbol metadata. Retired listeners cannot update the bucket (TEAL-859).
 - Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
   as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
   from/to and ignores countBack. A capped window with no bars walks back (in a loop,

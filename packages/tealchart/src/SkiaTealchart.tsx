@@ -198,6 +198,7 @@ import {
   shouldRestoreNativeLayoutViewport,
   useNativeLayoutPersistence,
 } from './mobile/useNativeLayoutPersistence';
+import { useNativeMarketDrawings } from './mobile/useNativeMarketDrawings';
 import { useNativeTealchartCoreRuntime } from './mobile/useNativeTealchartCoreRuntime';
 import { resolveNativeLeftToolRailToggleHitRect } from './mobile/utils/leftToolRailLayout';
 import {
@@ -1553,6 +1554,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onUserDrawingObjectTreeOpen: openNativeObjectTree,
     onUserDrawingStateChange,
   });
+  const { applyLayoutDrawings, layoutDrawings: nativeLayoutDrawings } = useNativeMarketDrawings({
+    replaceUserDrawingState: replaceNativeUserDrawingState,
+    symbol,
+    userDrawingState: nativeUserDrawingState,
+  });
   const nativeObjectTreeModel = useMemo(
     () => resolveUserDrawingObjectTreeModel(nativeUserDrawingState),
     [nativeUserDrawingState],
@@ -1600,7 +1606,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }
       }
 
-      replaceNativeUserDrawingState(settings.userDrawingState);
+      const layoutDrawingState = applyLayoutDrawings(settings, nextSymbol);
       chartStore.settings.set({
         ...chartStore.settings.get(),
         autoScale: settings.autoScale ?? true,
@@ -1612,7 +1618,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
         showVolume: settings.showVolume,
         symbol: nextSymbol,
-        userDrawingState: settings.userDrawingState,
+        userDrawingState: layoutDrawingState,
         viewport: settings.viewport,
         volumeHeight: settings.volumeHeight,
       });
@@ -1632,7 +1638,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         });
       }
     },
-    [applyNativeViewport, chartApi, chartStore, interval, propSymbol, replaceNativeUserDrawingState, symbol],
+    [applyLayoutDrawings, applyNativeViewport, chartApi, chartStore, interval, propSymbol, symbol],
   );
   // Writes go straight to the store; the store listener above pushes the value
   // into effectiveRenderOptions, so the sheet does not touch rendering itself.
@@ -1658,7 +1664,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         showIndicatorOutputAxisLabels: nativeShowIndicatorOutputAxisLabels,
         showVolume: nativeShowVolume,
         symbol,
-        userDrawingState: nativeUserDrawingState,
+        ...nativeLayoutDrawings,
         viewport: hasDataViewport ? viewport : undefined,
         // The native renderer sizes the volume pane from VOLUME_HEIGHT_RATIO, so
         // persisting anything else would save a height that is never drawn.
@@ -1672,10 +1678,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeAutoScaleEnabled,
       nativeChartProperties,
       nativeIndicatorsRevision,
+      nativeLayoutDrawings,
       nativePreservedTvProperties,
       nativeShowIndicatorOutputAxisLabels,
       nativeShowVolume,
-      nativeUserDrawingState,
       symbol,
       viewport,
     ],

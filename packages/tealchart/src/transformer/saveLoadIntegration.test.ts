@@ -1,10 +1,20 @@
 import type { ChartSettings } from '../state/chartState';
 import type { ISaveLoadAdapter } from './saveLoadIntegration';
+import type { UserDrawing } from '../drawings';
+import type { ResolutionString } from '../types';
 import type { TvChartContent, TvChartData } from './types';
 
 import { describe, expect, it } from 'vitest';
 
-import { loadAsTealchart, saveTealchartLayout } from './saveLoadIntegration';
+import { createUserDrawingState } from '../drawings';
+import { readLayoutDrawings } from '../drawings/marketDrawings';
+import {
+  loadAsTealchart,
+  renameTealchartLayout,
+  saveTealchartLayout,
+  updateTealchartLayout,
+} from './saveLoadIntegration';
+import { StorageSaveLoadAdapter } from './storageSaveLoadAdapter';
 
 function createAdapter(initialContent = ''): ISaveLoadAdapter & { saved?: TvChartData } {
   return {
@@ -72,5 +82,142 @@ describe('save/load indicator engine interop', () => {
       createForeignTvLayout().sources[1],
     );
     expect(savedContent.panes.some((pane) => pane.sources.includes('tv_only_1'))).toBe(true);
+  });
+
+  it('keeps other markets when a host that does not track them updates the layout', async () => {
+    const settings: ChartSettings = {
+      symbol: 'BYBITV5:BTCUSDT',
+      interval: '60' as ChartSettings['interval'],
+      showVolume: true,
+      showIndicatorOutputAxisLabels: true,
+      volumeHeight: 0.2,
+      chartType: 'candle',
+      autoScale: true,
+      indicators: [],
+      version: 1,
+    };
+    const marketDrawings = { 'BINANCE:BTCUSDT': [] };
+    const source = createAdapter();
+    await saveTealchartLayout({ ...settings, marketDrawings }, 'Shared', source);
+
+    const adapter = createAdapter(source.saved!.content);
+    await updateTealchartLayout('saved-1', settings, 'Shared', adapter);
+    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketDrawings).toEqual(
+      marketDrawings,
+    );
+
+    await updateTealchartLayout('saved-1', { ...settings, marketDrawings: {} }, 'Shared', adapter);
+    expect((await loadAsTealchart('saved-1', createAdapter(adapter.saved!.content))).data.marketDrawings).toEqual({});
+  });
+});
+
+describe('rewriting a stored layout (TEAL-859)', () => {
+  const line = (id: string): UserDrawing => ({
+    id,
+    kind: 'horizontalLine',
+    paneId: 'main',
+    price: 90_000,
+    visible: true,
+    locked: false,
+    createdAt: 1,
+    updatedAt: 1,
+    style: { lineColor: '#38bdf8', lineWidth: 1, lineStyle: 'solid' },
+  });
+  const settings = (symbol: string, drawings: UserDrawing[], marketDrawings?: ChartSettings['marketDrawings']) =>
+    ({
+      symbol,
+      interval: '60' as ResolutionString,
+      showVolume: true,
+      showIndicatorOutputAxisLabels: true,
+      volumeHeight: 0.2,
+      chartType: 'candle',
+      autoScale: true,
+      indicators: [],
+      userDrawingState: createUserDrawingState({ drawings }),
+      marketDrawings,
+      version: 1,
+    }) satisfies ChartSettings;
+  const A = 'BYBITV5:BTCUSDT';
+  const B = 'BINANCE:BTCUSDT';
+  const C = 'BINANCE:ETHUSDT';
+  const createStorage = () => {
+    const values = new Map<string, string>();
+    const later = <T>(read: () => T) => new Promise<T>((resolve) => setTimeout(() => resolve(read()), 0));
+    return new StorageSaveLoadAdapter({
+      getItem: (key) => later(() => values.get(key) ?? null),
+      setItem: (key, value) => later(() => void values.set(key, value)),
+      removeItem: (key) => later(() => void values.delete(key)),
+    });
+  };
+  const ids = (drawings: readonly UserDrawing[] | undefined) => drawings?.map(({ id }) => id);
+
+  it("keeps the stored market's own drawings when a host saves another market", async () => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [line('a')], { [B]: [line('b')], [C]: [line('c')] }), 'L', adapter);
+    await updateTealchartLayout(id, settings(B, [line('native')]), 'L', adapter);
+
+    const { data } = await loadAsTealchart(id, adapter);
+    expect(data.symbol).toBe(B);
+    expect(ids(data.userDrawingState?.drawings)).toEqual(['native']);
+    expect(ids(data.marketDrawings?.[A])).toEqual(['a']);
+    expect(ids(data.marketDrawings?.[C])).toEqual(['c']);
+    expect(ids(data.marketDrawings?.[B])).toEqual(['b']);
+    expect(ids(readLayoutDrawings(data).get(B))).toEqual(['native', 'b']);
+  });
+
+  it('still has a drawing the host never saw after that host saves again', async () => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [line('a')], { [B]: [line('b')] }), 'L', adapter);
+    for (let save = 0; save < 3; save++) await updateTealchartLayout(id, settings(B, [line('native')]), 'L', adapter);
+
+    const markets = readLayoutDrawings((await loadAsTealchart(id, adapter)).data);
+    expect(ids(markets.get(B))).toEqual(['native', 'b']);
+    expect(ids(markets.get(A))).toEqual(['a']);
+  });
+
+  it('does not invent owners for a layout that never recorded any', async () => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [line('a')]), 'L', adapter);
+    await updateTealchartLayout(id, settings(B, [line('a'), line('b')]), 'L', adapter);
+
+    const { data } = await loadAsTealchart(id, adapter);
+    expect(data.marketDrawings).toBeUndefined();
+    expect(ids(data.userDrawingState?.drawings)).toEqual(['a', 'b']);
+  });
+
+  it.each(['', '{broken', 'null', '{}'])('writes nothing over stored content %j', async (content) => {
+    const adapter = createAdapter(content);
+    await expect(updateTealchartLayout('saved-1', settings(B, [line('b')]), 'L', adapter)).rejects.toThrow('not changed');
+    await expect(renameTealchartLayout('saved-1', 'Renamed', adapter)).rejects.toThrow('not changed');
+    expect(adapter.saved).toBeUndefined();
+  });
+
+  it('does not lose a map saved while another update is running', async () => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [], {}), 'L', adapter);
+    await Promise.all([
+      updateTealchartLayout(id, settings(A, [line('native')]), 'L', adapter),
+      updateTealchartLayout(id, settings(A, [], { [B]: [line('b')] }), 'L', adapter),
+      updateTealchartLayout(id, settings(A, [line('native')]), 'L', adapter),
+    ]);
+    expect(ids((await loadAsTealchart(id, adapter)).data.marketDrawings?.[B])).toEqual(['b']);
+  });
+
+  it.each([undefined, {}])('does not bring back a deleted layout when the map is %j', async (map) => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [], {}), 'L', adapter);
+    const removed = adapter.removeChart(id);
+    await expect(updateTealchartLayout(id, settings(A, [line('a')], map), 'L', adapter)).rejects.toThrow('no longer exists');
+    await removed;
+    expect(await adapter.getAllCharts()).toEqual([]);
+    expect(await adapter.getChartContent(id)).toBe('');
+  });
+
+  it('does not bring back a layout deleted while an update is running', async () => {
+    const adapter = createStorage();
+    const id = await saveTealchartLayout(settings(A, [], {}), 'L', adapter);
+    await Promise.all([updateTealchartLayout(id, settings(A, [line('a')]), 'L', adapter), adapter.removeChart(id)]);
+    expect(await adapter.getAllCharts()).toEqual([]);
+    expect(await adapter.getChartContent(id)).toBe('');
   });
 });

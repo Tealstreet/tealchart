@@ -1,5 +1,5 @@
 import type { MapStore, WritableAtom } from 'nanostores';
-import type { UserDrawingState } from '../drawings';
+import type { UserDrawing, UserDrawingState } from '../drawings';
 import type { TealchartKeyValueStorage } from '../transformer/storageSaveLoadAdapter';
 import type { ChartProperties, PreservedTvProperties, ResolutionString } from '../types';
 
@@ -120,10 +120,12 @@ export interface ChartSettings {
     priceMin: number;
     priceMax: number;
   };
-  /** Persisted indicators */
+  /** Persisted indicators. They belong to the layout and follow the chart across markets. */
   indicators: IndicatorInstance[];
-  /** Persisted user drawing markup */
+  /** Persisted drawing preferences, with the drawings of `symbol`. */
   userDrawingState?: UserDrawingState;
+  /** Drawings for the other markets in this layout. A bare key is waiting for its venue. */
+  marketDrawings?: Record<string, UserDrawing[]>;
   /**
    * Sparse TradingView-keyed chart properties the user has changed.
    *

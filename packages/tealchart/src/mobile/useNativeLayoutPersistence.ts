@@ -10,6 +10,7 @@ import {
   deleteLayout,
   getAllLayouts,
   loadAsTealchart,
+  renameTealchartLayout,
   saveTealchartLayout,
   updateTealchartLayout,
 } from '../transformer/saveLoadIntegration';
@@ -183,6 +184,9 @@ export function useNativeLayoutPersistence({
   const saveStatusIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyingLayoutRef = useRef(false);
   const dirtyRevisionRef = useRef(0);
+  // Counts changes of which layout the chart holds, so a save begun before one cannot undo it.
+  const selectionRevisionRef = useRef(0);
+  const loadRequestRef = useRef(0);
   const initialLayoutLoadedRef = useRef(false);
   const defaultLayoutEnsuredRef = useRef(false);
 
@@ -240,38 +244,52 @@ export function useNativeLayoutPersistence({
     [chartStore, currentLayoutStorage, currentLayoutStorageKey],
   );
 
+  /** A finished save reports on the chart only while it still holds the layout that was saved. */
+  const trackNativeLayoutSave = useCallback(
+    async (layoutName: string, save: (settings: ChartSettings) => Promise<string>): Promise<void> => {
+      const selection = selectionRevisionRef.current;
+      const edit = dirtyRevisionRef.current;
+      setNativeSaveStatus('saving');
+      try {
+        const layoutId = await save(latestSettingsRef.current);
+        if (selection !== selectionRevisionRef.current) {
+          if (chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
+          return;
+        }
+        setCurrentLayout({ layoutId, layoutName });
+        if (edit === dirtyRevisionRef.current) chartStore.isDirty.set(false);
+        showSaveSuccess();
+      } catch (error) {
+        setNativeSaveStatus('error');
+        throw error;
+      }
+    },
+    [chartStore, setCurrentLayout, setNativeSaveStatus, showSaveSuccess],
+  );
+
+  const saveCurrentNativeLayout = useCallback(
+    async (adapter: ISaveLoadAdapter): Promise<void> => {
+      if (applyingLayoutRef.current || !initialLayoutLoadedRef.current) {
+        setNativeSaveStatus('error');
+        throw new Error('Layout not saved: it is still loading');
+      }
+      const { layoutId, layoutName } = chartStore.currentLayout.get();
+      const name = layoutName ?? DEFAULT_LAYOUT_NAME;
+      await trackNativeLayoutSave(name, (settings) =>
+        layoutId && layoutName
+          ? updateTealchartLayout(String(layoutId), settings, name, adapter)
+          : saveTealchartLayout(settings, name, adapter),
+      );
+    },
+    [chartStore, setNativeSaveStatus, trackNativeLayoutSave],
+  );
+
   const saveNativeLayout = useCallback(async () => {
     saveTimerRef.current = null;
-    if (!saveLoadAdapter || !chartStore.isDirty.get()) return;
-
-    const saveRevision = dirtyRevisionRef.current;
-    const settings = latestSettingsRef.current;
-    const currentLayout = chartStore.currentLayout.get();
-    setNativeSaveStatus('saving');
-
-    try {
-      const layoutId =
-        currentLayout.layoutId && currentLayout.layoutName
-          ? await updateTealchartLayout(
-              String(currentLayout.layoutId),
-              settings,
-              currentLayout.layoutName,
-              saveLoadAdapter,
-            )
-          : await saveTealchartLayout(settings, DEFAULT_LAYOUT_NAME, saveLoadAdapter);
-      const layoutName = currentLayout.layoutName ?? DEFAULT_LAYOUT_NAME;
-
-      if (dirtyRevisionRef.current === saveRevision) {
-        setCurrentLayout({ layoutId, layoutName });
-        chartStore.isDirty.set(false);
-        showSaveSuccess();
-      }
-    } catch {
-      if (dirtyRevisionRef.current === saveRevision) {
-        setNativeSaveStatus('error');
-      }
-    }
-  }, [chartStore, saveLoadAdapter, setCurrentLayout, setNativeSaveStatus, showSaveSuccess]);
+    if (!saveLoadAdapter || applyingLayoutRef.current || !chartStore.isDirty.get()) return;
+    // The save status already shows a failure.
+    await saveCurrentNativeLayout(saveLoadAdapter).catch(() => undefined);
+  }, [chartStore, saveCurrentNativeLayout, saveLoadAdapter]);
 
   const markNativeLayoutDirty = useCallback(() => {
     if (!saveLoadAdapter || applyingLayoutRef.current || !initialLayoutLoadedRef.current) return;
@@ -296,12 +314,15 @@ export function useNativeLayoutPersistence({
     async (layoutId: string | number): Promise<void> => {
       if (!saveLoadAdapter) return;
       clearSaveTimer();
-      dirtyRevisionRef.current += 1;
+      const request = ++loadRequestRef.current;
 
       const layouts = await getAllLayouts(saveLoadAdapter);
       const layoutName = layouts.find((layout) => String(layout.id) === String(layoutId))?.name ?? 'Untitled';
       const result = await loadAsTealchart(layoutId, saveLoadAdapter);
+      if (request !== loadRequestRef.current) return;
+      if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
 
+      selectionRevisionRef.current += 1;
       applyingLayoutRef.current = true;
       try {
         await onApplyLayoutRef.current(result.data);
@@ -312,32 +333,14 @@ export function useNativeLayoutPersistence({
         applyingLayoutRef.current = false;
       }
     },
-    [chartStore, clearSaveTimer, saveLoadAdapter, setNativeSaveStatus],
+    [chartStore, clearSaveTimer, saveLoadAdapter, setCurrentLayout, setNativeSaveStatus],
   );
 
   const saveNativeLayoutNow = useCallback(async (): Promise<void> => {
     if (!saveLoadAdapter) return;
     clearSaveTimer();
-    dirtyRevisionRef.current += 1;
-
-    const settings = latestSettingsRef.current;
-    const currentLayout = chartStore.currentLayout.get();
-    const layoutName = currentLayout.layoutName ?? DEFAULT_LAYOUT_NAME;
-    setNativeSaveStatus('saving');
-
-    try {
-      const layoutId =
-        currentLayout.layoutId && currentLayout.layoutName
-          ? await updateTealchartLayout(String(currentLayout.layoutId), settings, layoutName, saveLoadAdapter)
-          : await saveTealchartLayout(settings, layoutName, saveLoadAdapter);
-      setCurrentLayout({ layoutId, layoutName });
-      chartStore.isDirty.set(false);
-      showSaveSuccess();
-    } catch (error) {
-      setNativeSaveStatus('error');
-      throw error;
-    }
-  }, [chartStore, clearSaveTimer, saveLoadAdapter, setNativeSaveStatus, showSaveSuccess]);
+    await saveCurrentNativeLayout(saveLoadAdapter);
+  }, [clearSaveTimer, saveCurrentNativeLayout, saveLoadAdapter]);
 
   const saveNativeLayoutAs = useCallback(
     async (layoutName: string): Promise<void> => {
@@ -345,20 +348,12 @@ export function useNativeLayoutPersistence({
       const normalizedName = layoutName.trim();
       if (!normalizedName) return;
       clearSaveTimer();
-      dirtyRevisionRef.current += 1;
-      setNativeSaveStatus('saving');
-
-      try {
-        const layoutId = await saveTealchartLayout(latestSettingsRef.current, normalizedName, saveLoadAdapter);
-        setCurrentLayout({ layoutId, layoutName: normalizedName });
-        chartStore.isDirty.set(false);
-        showSaveSuccess();
-      } catch (error) {
-        setNativeSaveStatus('error');
-        throw error;
-      }
+      selectionRevisionRef.current += 1;
+      await trackNativeLayoutSave(normalizedName, (settings) =>
+        saveTealchartLayout(settings, normalizedName, saveLoadAdapter),
+      );
     },
-    [chartStore, clearSaveTimer, saveLoadAdapter, setNativeSaveStatus, showSaveSuccess],
+    [clearSaveTimer, saveLoadAdapter, trackNativeLayoutSave],
   );
 
   const renameNativeLayout = useCallback(
@@ -367,15 +362,15 @@ export function useNativeLayoutPersistence({
       const normalizedName = nextName.trim();
       if (!normalizedName) return;
       clearSaveTimer();
-      dirtyRevisionRef.current += 1;
 
       const currentLayout = chartStore.currentLayout.get();
-      const settings =
-        currentLayout.layoutId && String(currentLayout.layoutId) === String(layoutId)
-          ? latestSettingsRef.current
-          : (await loadAsTealchart(layoutId, saveLoadAdapter)).data;
-      await updateTealchartLayout(String(layoutId), settings, normalizedName, saveLoadAdapter);
-      if (currentLayout.layoutId && String(currentLayout.layoutId) === String(layoutId)) {
+      const isCurrent = currentLayout.layoutId != null && String(currentLayout.layoutId) === String(layoutId);
+      if (isCurrent) selectionRevisionRef.current += 1;
+      const selection = selectionRevisionRef.current;
+      if (isCurrent && initialLayoutLoadedRef.current && !applyingLayoutRef.current)
+        await updateTealchartLayout(String(layoutId), latestSettingsRef.current, normalizedName, saveLoadAdapter);
+      else await renameTealchartLayout(String(layoutId), normalizedName, saveLoadAdapter);
+      if (isCurrent && selection === selectionRevisionRef.current) {
         setCurrentLayout({ layoutId: currentLayout.layoutId, layoutName: normalizedName });
       }
     },
@@ -386,10 +381,10 @@ export function useNativeLayoutPersistence({
     async (layoutId: string | number): Promise<void> => {
       if (!saveLoadAdapter) return;
       clearSaveTimer();
-      dirtyRevisionRef.current += 1;
       await deleteLayout(layoutId, saveLoadAdapter);
       const currentLayout = chartStore.currentLayout.get();
       if (currentLayout.layoutId && String(currentLayout.layoutId) === String(layoutId)) {
+        selectionRevisionRef.current += 1;
         setCurrentLayout({ layoutId: null, layoutName: null });
         markNativeLayoutDirty();
       }
@@ -416,6 +411,7 @@ export function useNativeLayoutPersistence({
     // into loadInitialLayout: it is a nested function over a mutable binding.
     const adapter = saveLoadAdapter;
     let cancelled = false;
+    const selection = ++selectionRevisionRef.current;
 
     async function loadInitialLayout(): Promise<void> {
       try {
@@ -437,7 +433,9 @@ export function useNativeLayoutPersistence({
         }
 
         const result = await loadAsTealchart(layoutId, adapter);
-        if (cancelled) return;
+        if (cancelled || selection !== selectionRevisionRef.current) return;
+        // Letting go of an unreadable layout makes the next save a new one, never a write over it.
+        if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
 
         applyingLayoutRef.current = true;
         await onApplyLayoutRef.current(result.data, { coldLaunch: true });
@@ -447,7 +445,7 @@ export function useNativeLayoutPersistence({
         });
         chartStore.isDirty.set(false);
       } catch {
-        if (!cancelled) {
+        if (!cancelled && selection === selectionRevisionRef.current) {
           setCurrentLayout({ layoutId: null, layoutName: null });
         }
       } finally {
