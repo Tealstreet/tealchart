@@ -323,7 +323,7 @@ export interface ChartLabelSegment {
 export interface ChartLabelButton {
   /** Button type for click handling */
   type: 'cancel' | 'close' | 'reverse' | 'tp' | 'sl';
-  /** Icon character to display (e.g., 'X', '↩', 'TP', 'SL') */
+  /** Symbol for what the press does, from `TRADE_LINE_ACTION_ICONS`: ✓ places orders, × only cancels or removes. */
   icon: string;
   /** Background color */
   backgroundColor: string;

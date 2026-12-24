@@ -93,6 +93,12 @@ import {
 } from './utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle, withPriceAxisTagBackgroundAlpha } from './utils/priceAxisTagStyle';
 import {
+  getTradeLineCheckIconPoints,
+  isTradeLineSubmitIcon,
+  resolveOrderLineButtonAction,
+  TRADE_LINE_ACTION_ICONS,
+} from './utils/tradeLineButtonIcon';
+import {
   layoutTradeLineEdgeMarkers,
   TRADE_LINE_EDGE_MARKER_HEIGHT,
   TRADE_LINE_EDGE_MARKER_RADIUS,
@@ -1314,6 +1320,7 @@ export class TealchartRenderer {
             labelHeight,
             button.backgroundColor,
             button.borderColor,
+            button.icon,
             button.iconColor,
             corners,
           );
@@ -1518,6 +1525,7 @@ export class TealchartRenderer {
         labelHeight,
         line.cancelButtonBackgroundColor,
         line.cancelButtonBorderColor,
+        TRADE_LINE_ACTION_ICONS[resolveOrderLineButtonAction(line)],
         line.cancelButtonIconColor,
       );
       currentX += 16 + 2;
@@ -1703,7 +1711,7 @@ export class TealchartRenderer {
         labelHeight,
         line.reverseButtonBackgroundColor,
         line.reverseButtonBorderColor,
-        '↩',
+        TRADE_LINE_ACTION_ICONS.reverse,
         line.reverseButtonIconColor,
       );
       currentX += reverseButtonWidth + 2;
@@ -1718,6 +1726,7 @@ export class TealchartRenderer {
         labelHeight,
         line.closeButtonBackgroundColor,
         line.closeButtonBorderColor,
+        TRADE_LINE_ACTION_ICONS.close,
         line.closeButtonIconColor,
       );
       currentX += closeButtonWidth + 2;
@@ -1863,7 +1872,7 @@ export class TealchartRenderer {
   }
 
   /**
-   * Helper: Draw cancel/close button (X icon)
+   * Helper: Draw an order's or position's inline button: a check when it submits, else a cross
    * @param corners - Which corners to round: 'all', 'left', 'right', 'none'
    */
   private drawCancelButton(
@@ -1873,6 +1882,7 @@ export class TealchartRenderer {
     height: number,
     backgroundColor: string,
     borderColor: string,
+    icon: string,
     iconColor: string,
     corners: 'all' | 'left' | 'right' | 'none' = 'all',
   ): void {
@@ -1908,7 +1918,6 @@ export class TealchartRenderer {
     ctx.roundRect(x, y, width, height, radii);
     ctx.stroke();
 
-    // X icon
     const centerX = x + width / 2;
     const centerY = y + height / 2;
     const iconSize = 4;
@@ -1916,10 +1925,17 @@ export class TealchartRenderer {
     ctx.strokeStyle = iconColor;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(centerX - iconSize, centerY - iconSize);
-    ctx.lineTo(centerX + iconSize, centerY + iconSize);
-    ctx.moveTo(centerX + iconSize, centerY - iconSize);
-    ctx.lineTo(centerX - iconSize, centerY + iconSize);
+    if (isTradeLineSubmitIcon(icon)) {
+      const [x1, y1, x2, y2, x3, y3] = getTradeLineCheckIconPoints(centerX, centerY);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x3, y3);
+    } else {
+      ctx.moveTo(centerX - iconSize, centerY - iconSize);
+      ctx.lineTo(centerX + iconSize, centerY + iconSize);
+      ctx.moveTo(centerX + iconSize, centerY - iconSize);
+      ctx.lineTo(centerX - iconSize, centerY + iconSize);
+    }
     ctx.stroke();
   }
 
@@ -5989,6 +6005,7 @@ export class TealchartRenderer {
             labelHeight,
             button.backgroundColor,
             button.borderColor,
+            button.icon,
             button.iconColor,
             corners,
           );

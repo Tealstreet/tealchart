@@ -19,6 +19,7 @@ import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '..
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
+import { getTradeLineCheckIconPoints, isTradeLineSubmitIcon } from '../utils/tradeLineButtonIcon';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
 import { splitTradeLineButtonsForDisplay } from '../utils/tradeLineLabel';
 import { calculatePartialBracketPercent } from './partialBrackets';
@@ -281,7 +282,7 @@ function createCheckIcon(x: number, centerY: number, width: number, color: strin
   const centerX = x + width / 2;
   return [
     new Konva.Line({
-      points: [centerX - 5, centerY, centerX - 2, centerY + 3, centerX + 5, centerY - 4],
+      points: getTradeLineCheckIconPoints(centerX, centerY),
       stroke: color,
       strokeWidth: ACTION_ICON_STROKE_WIDTH,
       lineCap: 'round',
@@ -2503,7 +2504,7 @@ export class PriceLineManager {
           refs.buttonIcons.push(undefined);
         } else if (button.type === 'cancel' || button.type === 'close') {
           const icons =
-            button.icon === '✓'
+            isTradeLineSubmitIcon(button.icon)
               ? createCheckIcon(currentX, lineY, buttonWidth, button.iconColor)
               : createCloseIcon(currentX, lineY, buttonWidth, button.iconColor);
           icons.forEach((icon) => buttonGroup.add(icon));

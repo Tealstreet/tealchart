@@ -8,6 +8,7 @@ import type {
 
 import { STOP_LOSS_COLOR, TRADE_LINE_SEGMENT_TINT_ALPHA, TRADE_LINE_WARM_SEGMENT_TINT_ALPHA } from '../constants';
 import { tintOver } from './colorAlpha';
+import { resolveOrderLineButtonAction, TRADE_LINE_ACTION_ICONS } from './tradeLineButtonIcon';
 
 /**
  * Puts the line's side color on the leading edge of the assembled label.
@@ -85,7 +86,7 @@ export function resolveOrderTradeLineLabel(order: OrderLineRenderData, positiveC
         ? [
             {
               type: 'cancel' as const,
-              icon: order.cancelAsSubmit ? '✓' : '×',
+              icon: TRADE_LINE_ACTION_ICONS[resolveOrderLineButtonAction(order)],
               backgroundColor: order.cancelButtonBackgroundColor,
               iconColor: order.cancelButtonIconColor,
               borderColor: order.cancelButtonBorderColor,
@@ -176,7 +177,7 @@ export function resolvePositionTradeLineLabel(
         ? [
             {
               type: 'reverse' as const,
-              icon: '⇄',
+              icon: TRADE_LINE_ACTION_ICONS.reverse,
               backgroundColor: position.reverseButtonBackgroundColor,
               iconColor: position.reverseButtonIconColor,
               borderColor: position.reverseButtonBorderColor,
@@ -188,7 +189,7 @@ export function resolvePositionTradeLineLabel(
         ? [
             {
               type: 'close' as const,
-              icon: '×',
+              icon: TRADE_LINE_ACTION_ICONS.close,
               backgroundColor: position.closeButtonBackgroundColor,
               iconColor: position.closeButtonIconColor,
               borderColor: position.closeButtonBorderColor,
@@ -241,7 +242,7 @@ function buildBracketButtons(
   return [
     {
       type: 'tp',
-      icon: 'TP',
+      icon: TRADE_LINE_ACTION_ICONS.tp,
       backgroundColor: tintOver(labelBackgroundColor, takeProfitColor, TRADE_LINE_SEGMENT_TINT_ALPHA),
       accentColor: takeProfitColor,
       iconColor: takeProfitTextColor,
@@ -252,7 +253,7 @@ function buildBracketButtons(
     },
     {
       type: 'sl',
-      icon: 'SL',
+      icon: TRADE_LINE_ACTION_ICONS.sl,
       backgroundColor: tintOver(labelBackgroundColor, stopLossColor, TRADE_LINE_WARM_SEGMENT_TINT_ALPHA),
       accentColor: stopLossColor,
       iconColor: stopLossTextColor,
