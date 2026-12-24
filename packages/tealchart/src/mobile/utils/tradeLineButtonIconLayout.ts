@@ -1,3 +1,5 @@
+import { getTradeLineCheckIconPoints } from '../../utils/tradeLineButtonIcon';
+
 export interface NativeTradeLineButtonIconLine {
   x1: number;
   y1: number;
@@ -23,6 +25,20 @@ export function createNativeCloseButtonIconLines(input: {
   return [
     { x1: left, y1: top, x2: right, y2: bottom, strokeWidth: 1.8 },
     { x1: right, y1: top, x2: left, y2: bottom, strokeWidth: 1.8 },
+  ];
+}
+
+export function createNativeCheckButtonIconLines(input: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): NativeTradeLineButtonIconLine[] {
+  const [x1, y1, x2, y2, x3, y3] = getTradeLineCheckIconPoints(input.x + input.width / 2, input.y + input.height / 2);
+
+  return [
+    { x1, y1, x2, y2, strokeWidth: 1.8 },
+    { x1: x2, y1: y2, x2: x3, y2: y3, strokeWidth: 1.8 },
   ];
 }
 

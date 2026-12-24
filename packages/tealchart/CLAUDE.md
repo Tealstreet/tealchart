@@ -2297,6 +2297,11 @@ back as a direct child of a plain `GestureDetector`.
   Equal-distance hover ties follow the current painted group's z-index, so a
   covered entry cannot displace a same-price Average Fill label. Selected/drag
   promotions keep their precedence; unequal centers still choose the nearer row.
+- **A trade-line button's symbol comes from its action (TEAL-1186).** `utils/tradeLineButtonIcon.ts` maps
+  each action to its symbol: ✓ places orders (`setCancelAsSubmit`), × only cancels or removes. Every painter
+  (Konva, both canvas passes, native scene) draws `button.icon` and never picks a symbol from `button.type`,
+  which is `cancel` for a submit preview too. `tradeLineButtonIcon.test.ts` presses each line kind's buttons
+  on web and native and fails if the drawn symbol disagrees with what ran.
 - The last-trade tag is king: it is the only `fixed` price line, it never moves
   in collision resolution, nothing is drawn over it, and the crosshair is the
   only thing allowed to cover it. Both halves had holes. Its draw tier sits

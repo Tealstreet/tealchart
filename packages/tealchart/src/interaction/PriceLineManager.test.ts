@@ -2,14 +2,12 @@
 
 import type { PriceLineLabelBounds } from '../types';
 
-import type { Canvas } from '@napi-rs/canvas';
-
-import { createCanvas } from '@napi-rs/canvas';
 import Konva from 'konva';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { computeProjectedPriceLineLabelBounds } from '../rendering/priceLineLayout';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
+import { installRasterCanvas } from '../test/rasterCanvas';
 import { orderLineToPriceLine } from '../utils/tradingPriceLines';
 import { PriceLineManager } from './PriceLineManager';
 
@@ -1670,26 +1668,6 @@ describe('PriceLineManager trade label beside a last-trade tag', () => {
     }
   });
 });
-
-/** Real raster contexts, so Konva's hit canvas answers which shape owns a point. */
-function installRasterCanvas(): void {
-  const backing = new WeakMap<HTMLCanvasElement, Canvas>();
-  for (const dimension of ['width', 'height'] as const) {
-    const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, dimension)!;
-    vi.spyOn(HTMLCanvasElement.prototype, dimension, 'set').mockImplementation(function (
-      this: HTMLCanvasElement,
-      value: number,
-    ) {
-      descriptor.set!.call(this, value);
-      const raster = backing.get(this);
-      if (raster) raster[dimension] = this[dimension];
-    });
-  }
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
-    if (!backing.has(this)) backing.set(this, createCanvas(this.width || 1, this.height || 1));
-    return backing.get(this)!.getContext('2d') as unknown as CanvasRenderingContext2D;
-  } as unknown as HTMLCanvasElement['getContext']);
-}
 
 describe('PriceLineManager stacked label clicks through the hit canvas', () => {
   const cancel = {

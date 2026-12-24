@@ -8,8 +8,10 @@ import type {
 } from '../utils/tradeLineLayout';
 
 import { resolvePriceAxisTagStyle } from '../../utils/priceAxisTagStyle';
+import { isTradeLineSubmitIcon } from '../../utils/tradeLineButtonIcon';
 import { getNativeTradeLineTagId } from '../utils/priceAxisTagSources';
 import {
+  createNativeCheckButtonIconLines,
   createNativeCloseButtonIconLines,
   createNativeReverseButtonIconLines,
 } from '../utils/tradeLineButtonIconLayout';
@@ -34,7 +36,7 @@ export interface NativeTradeLineSceneButton {
   borderColor: string;
   iconColor: string;
   corners: NativeTradeLineCornerStyle;
-  /** Close, cancel and reverse draw strokes; every other button draws `iconText`. */
+  /** Submit, close, cancel and reverse draw strokes; every other button draws `iconText`. */
   iconLines: NativeTradeLineButtonIconLine[];
   iconText: string | null;
   textX: number;
@@ -116,7 +118,9 @@ function toSceneButton(
     button.type === 'reverse'
       ? createNativeReverseButtonIconLines(box)
       : button.type === 'close' || button.type === 'cancel'
-        ? createNativeCloseButtonIconLines(box)
+        ? isTradeLineSubmitIcon(button.icon)
+          ? createNativeCheckButtonIconLines(box)
+          : createNativeCloseButtonIconLines(box)
         : [];
   return {
     x: button.x,
