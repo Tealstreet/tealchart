@@ -40,7 +40,8 @@ const CHIP = { x: 200, y: 100 };
 type Handlers = Record<string, (...args: any[]) => void>;
 const handlers = (gesture: unknown) => (gesture as { handlers: Handlers }).handlers;
 
-function fixture({ config = CONFIG }: { config?: BracketScaleConfig | null } = {}) {
+function fixture({ config = CONFIG, chipX = CHIP.x }: { config?: BracketScaleConfig | null; chipX?: number } = {}) {
+  const chip = { ...CHIP, x: chipX };
   const onBracketScale = vi.fn<(request: unknown) => unknown>(() => true);
   const onTPMoveEnd = vi.fn(() => true);
   const position = {
@@ -103,8 +104,8 @@ function fixture({ config = CONFIG }: { config?: BracketScaleConfig | null } = {
     positionIsLong: true,
     color: '#0f0',
     lineColor: '#0f0',
-    x1: 180,
-    x2: 220,
+    x1: chipX - 20,
+    x2: chipX + 20,
   };
   /** Drags the TP chip by (dx, dy) and lets go. */
   const dragChip = (dx: number, dy: number) => {
@@ -123,8 +124,8 @@ function fixture({ config = CONFIG }: { config?: BracketScaleConfig | null } = {
       } as never),
     );
     act(() => {
-      drag.onTouchesDown({ changedTouches: [CHIP], allTouches: [CHIP] }, { fail: vi.fn() });
-      drag.onBegin(CHIP);
+      drag.onTouchesDown({ changedTouches: [chip], allTouches: [chip] }, { fail: vi.fn() });
+      drag.onBegin(chip);
       drag.onUpdate({ translationX: dx, translationY: dy });
       drag.onEnd({ translationX: dx, translationY: dy }, true);
       drag.onFinalize({}, true);
@@ -196,6 +197,17 @@ describe('native scaled exit', () => {
     f.dragChip(-55, -40);
     expect(f.scale().held).toBeNull();
     expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(140, 75);
+  });
+
+  it('beside the price axis, a drifting drag stays a TP and Scale is still reachable', () => {
+    const f = fixture({ chipX: 390 });
+    f.dragChip(9, -60);
+    expect(f.scale().held).toBeNull();
+    expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(160, 100);
+    const g = fixture({ chipX: 390 });
+    g.dragChip(30, -60);
+    expect(g.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(g.scale().held).toMatchObject({ firstPrice: 160 });
   });
 
   it('offers nothing without the host', () => {
@@ -345,7 +357,7 @@ describe('scaled exit worklets', () => {
     (path) => {
       const file = resolve(__dirname, path);
       const exports: Record<string, unknown> = {};
-      const anything: unknown = new Proxy(() => anything, { get: (_target, key) => (key === '__initData' ? undefined : anything) });
+      const anything: unknown = new Proxy(() => anything, { get: (_target, key) => (key === '__initData' ? undefined : key === Symbol.toPrimitive ? () => 1 : anything) });
       new Function('require', 'exports', transformNativeWorklet(readFileSync(file, 'utf8'), file))(() => anything, exports);
       const worklets = Object.entries(exports).filter(
         ([, value]) => typeof value === 'function' && '__initData' in value && value.__initData,

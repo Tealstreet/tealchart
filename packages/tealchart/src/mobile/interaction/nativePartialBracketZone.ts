@@ -1,6 +1,5 @@
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 
-import { resolveBracketScaleButtonStep } from '../../interaction/bracketScale';
 import {
   PARTIAL_BRACKET_MARKER_INTERVAL,
   PARTIAL_BRACKET_ZONE_HALF_WIDTH,
@@ -37,16 +36,6 @@ export function resolveNativePartialBracketZone(
     boundsRight,
   );
   return { boundsLeft, boundsRight, zoneLeft, zoneRight };
-}
-
-/** Travel to the Scale button, resolved once like the step below. */
-export function resolveNativeBracketScaleButtonStep(frame: NativeChartFrame, dragStartX: number): number {
-  'worklet';
-  return resolveBracketScaleButtonStep(
-    dragStartX,
-    frame.priceAxisLeft - NATIVE_PARTIAL_PREVIEW_INSET_X,
-    PARTIAL_BRACKET_MARKER_INTERVAL,
-  );
 }
 
 /**

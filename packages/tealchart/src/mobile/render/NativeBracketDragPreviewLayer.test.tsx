@@ -416,7 +416,7 @@ describe('AnimatedBracketDragPreview', () => {
 
     it('adds Scale right of 100% while the line offers it, and selects only one chip', () => {
       const dragState = startedPartialDrag(wideFrame);
-      dragState.activeScaleButton = shared({ text: 'Scale', step: 55, selected: true });
+      dragState.activeScaleButton = shared({ text: 'Scale', travelRight: 100, selected: true });
       dragState.activeDragCurrentX.value = dragState.activeDragStartX.value + PARTIAL_BRACKET_MARKER_INTERVAL;
       const { chips } = renderChips(wideFrame, dragState)();
       expect(chips.map((chip) => chip.scale)).toEqual([1, 1, 1, 1, 1, NATIVE_PARTIAL_ACTIVE_MARKER_SCALE]);

@@ -294,11 +294,9 @@ describe('native gesture activation', () => {
     const orderDragGesture = { id: 'orderDragGesture' };
     const orderLineContextMenuGesture = { id: 'orderLineContextMenuGesture' };
     const orderLineMenuDoubleTapGesture = { id: 'orderLineMenuDoubleTapGesture' };
-    const bracketScaleDragGesture = { id: 'bracketScaleDragGesture' };
-    const composed = createNativeChartGesture({
+    const input = {
       bracketDragGesture: { id: 'bracketDragGesture' },
-      bracketScaleDismissTapGesture: { id: 'bracketScaleDismissTapGesture' },
-      bracketScaleDragGesture,
+      bracketScaleGestures: null,
       canvasTapGesture: { id: 'canvasTapGesture' },
       chartAxisPinchGesture: { id: 'chartAxisPinchGesture' },
       chartPanGesture,
@@ -316,12 +314,16 @@ describe('native gesture activation', () => {
       resetViewTapGesture: { id: 'resetViewTapGesture' },
       selectedDrawingActionTapGesture: { id: 'selectedDrawingActionTapGesture' },
       timeScaleGesture: { id: 'timeScaleGesture' },
-    } as never) as any;
+    };
+    const gesture = createNativeChartGesture(input as never) as any;
+    expect(gesture.type).toBe('Simultaneous');
+    expect(gesture.gestures).toHaveLength(16);
 
-    // A held Scale line's grabber outranks everything else on the chart.
-    expect(composed.type).toBe('Exclusive');
-    const [first, gesture] = composed.gestures;
-    expect(first).toBe(bracketScaleDragGesture);
+    // Only a held Scale line puts anything ahead of the chart's gestures or beside them.
+    const scale = { drag: { id: 'scaleDrag' }, dismissTap: { id: 'scaleDismissTap' } };
+    const held = createNativeChartGesture({ ...input, bracketScaleGestures: scale } as never) as any;
+    expect(held.type).toBe('Exclusive');
+    expect(held.gestures).toEqual([scale.drag, { type: 'Simultaneous', gestures: [scale.dismissTap, gesture] }]);
     const exclusive = gesture.gestures.find((candidate: { type?: string }) => candidate.type === 'Exclusive');
     expect(exclusive?.gestures).toEqual([drawingEditDragGesture, crosshairPanGesture, chartPanGesture]);
     expect(gesture.gestures).not.toContain(crosshairPanGesture);

@@ -89,9 +89,9 @@ export function findNativeBracketScaleGrabber({
 }
 
 export interface NativeBracketScaleGestureInput {
-  held: NativeHeldBracketScale | null;
+  held: NativeHeldBracketScale;
   state: NativeBracketScaleSharedValues;
-  frame: NativeChartFrame | null;
+  frame: NativeChartFrame;
   sharedViewport: NativeViewportSharedValues;
   controlZones?: readonly NativeGestureControlZone[];
   resetViewVisible?: SharedValue<boolean>;
@@ -110,7 +110,6 @@ export function createNativeBracketScaleDragGesture({
   beginBracketScale,
   commitBracketScale,
 }: NativeBracketScaleGestureInput): GestureType {
-  if (!held || !frame) return Gesture.Pan().enabled(false);
   const { id, anchorX, config, firstPrice } = held;
   return Gesture.Pan()
     .maxPointers(1)
@@ -188,7 +187,6 @@ export function createNativeBracketScaleDismissTapGesture({
   sharedViewport,
   cancelBracketScale,
 }: Pick<NativeBracketScaleGestureInput, 'held' | 'frame' | 'sharedViewport'> & { cancelBracketScale: () => void }): GestureType {
-  if (!held || !frame) return Gesture.Tap().enabled(false);
   const { anchorX, firstPrice } = held;
   return Gesture.Tap()
     .maxDistance(NATIVE_TAP_MAX_DISTANCE)

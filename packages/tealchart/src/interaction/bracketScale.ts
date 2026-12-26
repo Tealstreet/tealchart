@@ -1,5 +1,7 @@
 import type { PositionLineRenderData } from '../types';
 
+import { PARTIAL_BRACKET_MARKER_INTERVAL } from './partialBrackets';
+
 /**
  * The scaled exit a TP/SL drag can turn into: release on "Scale", then drag one
  * of the count grabbers to a second price. Pure and worklet-safe, so web and
@@ -164,17 +166,19 @@ export function buildBracketScaleLadder(
   return { legs, refusal: null };
 }
 
-/** Whether a drag of `deltaX` with this travel per band sits on the Scale button, one band right of 100%. */
-export function isBracketScaleSelected(deltaX: number, scaleStep: number): boolean {
-  'worklet';
-  return Number.isFinite(deltaX) && deltaX >= scaleStep / 2;
-}
+/** Travel right of the start that picks Scale, however near the price axis the drag began. */
+const SCALE_TRAVEL = PARTIAL_BRACKET_MARKER_INTERVAL / 2;
+const MIN_SCALE_TRAVEL = 16;
 
-/** Travel to the Scale button: a full band, or less when the drag starts near the right edge. */
-export function resolveBracketScaleButtonStep(dragStartX: number, travelRight: number, fullStep: number): number {
+/**
+ * Whether a drag sits on the Scale button, one band right of 100%. `travelRight` is the room from
+ * the start to the chart's outer edge: the finger may cross the price axis. Where even that is
+ * short of the full travel, less will do, but only sideways, so a drifting TP/SL never lands here.
+ */
+export function isBracketScaleSelected(deltaX: number, deltaY: number, travelRight: number): boolean {
   'worklet';
-  const room = travelRight - dragStartX;
-  return Number.isFinite(room) ? Math.min(fullStep, Math.max(16, room)) : fullStep;
+  if (travelRight >= SCALE_TRAVEL) return deltaX >= SCALE_TRAVEL;
+  return deltaX >= Math.max(MIN_SCALE_TRAVEL, travelRight / 2) && deltaX > Math.abs(deltaY);
 }
 
 export interface BracketScaleGrabber {

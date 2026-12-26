@@ -7,8 +7,8 @@ export type NativeChartGesture = ReturnType<typeof Gesture.Simultaneous | typeof
 interface NativeChartGestureInput {
   chartAxisPinchGesture: GestureType;
   bracketDragGesture: GestureType;
-  bracketScaleDismissTapGesture: GestureType;
-  bracketScaleDragGesture: GestureType;
+  /** Only while a Scale line is held; null leaves the chart's own gestures untouched. */
+  bracketScaleGestures: { dismissTap: GestureType; drag: GestureType } | null;
   canvasTapGesture: GestureType;
   chartPanGesture: GestureType;
   crosshairLongPressGesture: GestureType;
@@ -30,8 +30,7 @@ interface NativeChartGestureInput {
 export function createNativeChartGesture({
   chartAxisPinchGesture,
   bracketDragGesture,
-  bracketScaleDismissTapGesture,
-  bracketScaleDragGesture,
+  bracketScaleGestures,
   canvasTapGesture,
   chartPanGesture,
   crosshairLongPressGesture,
@@ -54,7 +53,6 @@ export function createNativeChartGesture({
   // pinches and chrome - none of them competes for a plain tap on the plot.
   const chartGestures = Gesture.Simultaneous(
     bracketDragGesture,
-    bracketScaleDismissTapGesture,
     canvasTapGesture,
     selectedDrawingActionTapGesture,
     overlayActionTapGesture,
@@ -73,7 +71,10 @@ export function createNativeChartGesture({
     priceScaleGesture,
     timeScaleGesture,
   );
-  // Disabled unless a Scale line is held. It fails at touch-down off its grabbers, so only a
-  // touch on one keeps the rest of the chart waiting.
-  return Gesture.Exclusive(bracketScaleDragGesture, chartGestures);
+  if (!bracketScaleGestures) return chartGestures;
+  // The drag fails at touch-down off its grabbers, so only a touch on one keeps the rest of the chart waiting.
+  return Gesture.Exclusive(
+    bracketScaleGestures.drag,
+    Gesture.Simultaneous(bracketScaleGestures.dismissTap, chartGestures),
+  );
 }

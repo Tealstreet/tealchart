@@ -313,7 +313,12 @@ describe('imperative chart API contract', () => {
     expect(extractTopLevelFunctionNames(tealchartDatafeedChart)).toEqual(TRADINGVIEW_DATAFEED_CHART_METHODS);
     expect(extractTopLevelFunctionNames(tealchartDatafeedQuotes)).toEqual(TRADINGVIEW_DATAFEED_QUOTES_METHODS);
     expect(tealchartOrderExtensionMethods).toEqual(TEALSTREET_ORDER_EXTENSION_METHODS);
-    expect(tealchartPositionExtensionMethods).toEqual(TEALSTREET_POSITION_EXTENSION_METHODS);
+    // Declared optional, so a host cannot call one on a TradingView line without `?.`.
+    expect([...tealchartPositionExtensionMethods, ...TEALCHART_BRACKET_SCALE_METHODS].sort()).toEqual(
+      TEALSTREET_POSITION_EXTENSION_METHODS,
+    );
+    const positionExtensions = extractExportedInterface(tealchartTypes, 'TealstreetPositionLineExtensions');
+    for (const method of TEALCHART_BRACKET_SCALE_METHODS) expect(positionExtensions).toContain(`${method}?(`);
 
     for (const method of TEALSTREET_ORDER_EXTENSION_METHODS) {
       expect(tealchartOrder, method).not.toContain(`${method}(`);

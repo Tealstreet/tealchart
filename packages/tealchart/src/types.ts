@@ -1702,9 +1702,10 @@ export interface TealstreetPositionLineExtensions {
   /**
    * Adds the Scale button to the right of 100% while partials are on. Null
    * takes it away and drops a held Scale line, so a host clears it whenever
-   * the position can no longer be traded. A Tealchart-only extension.
+   * the position can no longer be traded. Optional: a TradingView line cast to
+   * this type has neither method, so call both with `?.`.
    */
-  setBracketScale(config: BracketScaleConfig | null): this;
+  setBracketScale?(config: BracketScaleConfig | null): this;
   setPnlCalculator(calculator: BracketPnlCalculator): this;
   // Bracket callbacks
   onTPClick(callback: OemsActionCallback): this;
@@ -1713,7 +1714,7 @@ export interface TealstreetPositionLineExtensions {
   onSLMove(callback: OemsPriceActionCallback): this;
   onTPMoveEnd(callback: OemsPriceActionCallback): this;
   onSLMoveEnd(callback: OemsPriceActionCallback): this;
-  onBracketScale(callback: BracketScaleActionCallback): this;
+  onBracketScale?(callback: BracketScaleActionCallback): this;
   /** Opt in to the line menu; an empty list removes it. */
   setContextMenuItems(items: readonly OrderLineContextMenuItem[]): this;
   getContextMenuItems(): readonly OrderLineContextMenuItem[];

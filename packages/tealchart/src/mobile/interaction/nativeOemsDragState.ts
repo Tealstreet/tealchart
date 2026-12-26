@@ -46,8 +46,8 @@ export function hasNativeOrderTouchState(
 
 export interface NativeBracketScaleButton {
   text: string;
-  /** Finger travel to the button, fixed when the drag begins. */
-  step: number;
+  /** Room from the start to the chart's right edge, fixed when the drag begins. */
+  travelRight: number;
   selected: boolean;
 }
 
@@ -250,7 +250,7 @@ export function beginNativeBracketDragState(
   dragStartX = 0,
   dragStartY = 0,
   partialScaleStep?: number,
-  scaleButtonStep?: number,
+  travelRight = Infinity,
 ): boolean {
   'worklet';
   const scaleStep = partialScaleStep ?? PARTIAL_BRACKET_MARKER_INTERVAL;
@@ -275,7 +275,7 @@ export function beginNativeBracketDragState(
       zone.partialEnabled && zone.bracketScaleText
         ? {
             text: zone.bracketScaleText,
-            step: scaleButtonStep ?? PARTIAL_BRACKET_MARKER_INTERVAL,
+            travelRight,
             selected: false,
           }
         : null;
@@ -302,7 +302,7 @@ export function updateNativeBracketDragState(
     : 100;
   const button = state.activeScaleButton?.value;
   if (state.activeScaleButton && button) {
-    const selected = isBracketScaleSelected(translationX, button.step);
+    const selected = isBracketScaleSelected(translationX, translationY, button.travelRight);
     if (selected !== button.selected) state.activeScaleButton.value = { ...button, selected };
   }
   return true;

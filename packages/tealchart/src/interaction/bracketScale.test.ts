@@ -5,7 +5,6 @@ import {
   buildBracketScaleLadder,
   getBracketScaleCountRefusal,
   isBracketScaleSelected,
-  resolveBracketScaleButtonStep,
   resolveBracketScaleGrabbers,
 } from './bracketScale';
 
@@ -141,15 +140,16 @@ describe('getBracketScaleCountRefusal', () => {
 
 describe('gesture layout', () => {
   it('selects Scale only to the right of 100%', () => {
-    expect(isBracketScaleSelected(27, 55)).toBe(false);
-    expect(isBracketScaleSelected(28, 55)).toBe(true);
-    expect(isBracketScaleSelected(-200, 55)).toBe(false);
+    expect(isBracketScaleSelected(27, 0, 300)).toBe(false);
+    expect(isBracketScaleSelected(28, 200, 300)).toBe(true);
+    expect(isBracketScaleSelected(-200, 0, 300)).toBe(false);
   });
 
-  it('brings the button closer near the right edge', () => {
-    expect(resolveBracketScaleButtonStep(100, 500, 55)).toBe(55);
-    expect(resolveBracketScaleButtonStep(470, 500, 55)).toBe(30);
-    expect(resolveBracketScaleButtonStep(499, 500, 55)).toBe(16);
+  it('takes less travel only where the chart ends first, and then only sideways', () => {
+    expect(isBracketScaleSelected(20, 0, 28)).toBe(false);
+    expect(isBracketScaleSelected(16, 10, 24)).toBe(true);
+    expect(isBracketScaleSelected(16, 40, 24)).toBe(false);
+    expect(isBracketScaleSelected(9, 0, 10)).toBe(false);
   });
 
   it('keeps the grabbers in order and inside the pane', () => {

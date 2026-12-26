@@ -37,7 +37,7 @@ import {
   updateNativeBracketDragState,
   updateNativeOrderDragState,
 } from './nativeOemsDragState';
-import { resolveNativeBracketScaleButtonStep, resolveNativePartialBracketScaleStep } from './nativePartialBracketZone';
+import { resolveNativePartialBracketScaleStep } from './nativePartialBracketZone';
 import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
@@ -345,7 +345,7 @@ export function createNativeBracketDragGesture({
       x,
       y,
       resolveNativePartialBracketScaleStep(frame, x),
-      resolveNativeBracketScaleButtonStep(frame, x),
+      frame.priceAxisRight - x,
     );
     if (hasNativeBracketTouchState(bracketDragInteractionState)) {
       if (bracketDragInteractionState.activeTouchSequence) {

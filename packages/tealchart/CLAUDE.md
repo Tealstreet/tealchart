@@ -1896,14 +1896,19 @@ per order count (1, 2, 5, 10), and dragging a grabber to a second price calls
   a lost connection), another TP/SL drag and disposal all drop it without a callback.
   Panning keeps it. Clear it before any call that could end a Konva drag: `stopDrag`
   fires `dragend` synchronously.
+- **Scale takes half a band (27.5px) of travel right of the start, never less near the price
+  axis**, where chips usually sit: the finger may cross the axis to reach it. Shrinking the travel to
+  the plot's room let a TP/SL drag that drifted 9px swallow the move. Only when the chart's outer edge
+  is nearer than that will less do, and then only for a mostly horizontal drag.
 - While Scale is offered, web reads native's one-row scale below (percentages only to the
   left), because its own ladder uses both directions and Scale needs the right. Without it
   web's ladder is unchanged.
 
 - **Native holds the line in React state** (`useNativeBracketScale`) and re-reads its position
   in every render, so `readSettledLineSnapshot` returns null while one is held. The grabber pan
-  is `Exclusive` ahead of the chart's gestures: disabled unless a line is held, and failing at
-  touch-down off its grabbers. A release spends a touch lease like an order move. Labels are
+  is `Exclusive` ahead of the chart's gestures only while a line is held, and fails at touch-down
+  off its grabbers. With nothing held, `createNativeChartGesture` returns the chart's own
+  `Simultaneous`: never leave a disabled gesture in an `Exclusive` there, every gesture waits on it. A release spends a touch lease like an order move. Labels are
   drawn in the axis font, which has no fallback glyphs, so a native host supplies only text it covers.
 
 ### Native partial TP/SL scale

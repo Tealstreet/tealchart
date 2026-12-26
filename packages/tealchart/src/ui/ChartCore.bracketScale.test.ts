@@ -62,7 +62,7 @@ interface Point {
   y: number;
 }
 
-async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnabled = true, market = 50 } = {}) {
+async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnabled = true, market = 50, lineLength = 50 } = {}) {
   const container = document.createElement('div');
   document.body.append(container);
   core = new ChartCore({
@@ -92,18 +92,18 @@ async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnab
   const position = (await api.createPositionLine()) as unknown as FullPositionLineAdapter;
   const onScale = vi.fn<(request: unknown) => boolean>(() => true);
   const onTPMoveEnd = vi.fn(() => true);
+  const onSLMoveEnd = vi.fn(() => true);
   position
     .setPrice(50)
     .setText('+$1')
     .setQuantity('1')
-    .setLineLength(50)
+    .setLineLength(lineLength)
     .setPositionData({ entryPrice: 50, notional: 50, isLong: true })
     .setBrackets({ takeProfitColor: '#00ff00', stopLossColor: '#ff0000' })
     .setPartialEnabled(partialEnabled)
-    .setBracketScale(config)
     .onTPMoveEnd(onTPMoveEnd)
-    .onSLMoveEnd(vi.fn(() => true))
-    .onBracketScale(onScale);
+    .onSLMoveEnd(onSLMoveEnd);
+  position.setBracketScale!(config).onBracketScale!(onScale);
   const push = () => {
     core.setPositionLines(getTealchartApiLineRenderSnapshot(api).positionLines);
     core.paint(DIRTY.FULL);
@@ -150,7 +150,7 @@ async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnab
     const box = hits.get(count)!.getClientRect({ skipStroke: true });
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
-  return { probe, container, position, onScale, onTPMoveEnd, push, tick, fire, dragTo, chip, hold, grabber };
+  return { probe, container, position, onScale, onTPMoveEnd, onSLMoveEnd, push, tick, fire, dragTo, chip, hold, grabber };
 }
 
 describe('scaled exit from a TP/SL drag', () => {
@@ -184,6 +184,18 @@ describe('scaled exit from a TP/SL drag', () => {
     const grab = grabber(2);
     dragTo(grab, { x: grab.x, y: grab.y + 50 });
     expect(onScale.mock.calls[0][0]).toMatchObject({ side: 'sl', count: 2 });
+  });
+
+  it('beside the price axis, a drifting SL drag stays an SL and Scale is still reachable', async () => {
+    const { probe, chip, dragTo, onSLMoveEnd } = await mount({ lineLength: 0 });
+    const from = chip(1);
+    expect(624 - from.x).toBeLessThan(28);
+    dragTo(from, { x: from.x + 9, y: from.y + 100 });
+    expect(onSLMoveEnd).toHaveBeenCalledTimes(1);
+    expect(probe.bracketScale.getPending()).toBeNull();
+    dragTo(from, { x: from.x + 30, y: from.y + 100 });
+    expect(onSLMoveEnd).toHaveBeenCalledTimes(1);
+    expect(probe.bracketScale.getPending()).toMatchObject({ side: 'sl' });
   });
 
   it('keeps percentages to the left, and one row', async () => {
@@ -259,7 +271,7 @@ describe('scaled exit from a TP/SL drag', () => {
     [
       'the host withdrawing it, as on a lost connection',
       ({ position, push }) => {
-        position.setBracketScale(null);
+        position.setBracketScale!(null);
         push();
       },
     ],
