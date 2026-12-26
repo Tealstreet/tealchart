@@ -272,7 +272,7 @@ const TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS = [
 
 // Tealchart-only: the stop chip (TEAL-632) has no TradingView counterpart.
 const TEALSTREET_SERIALIZABLE_POSITION_METHODS = [...TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS, 'setStopLossText'];
-// Tealchart-only: a TradingView position line has no Scale button to offer (TEAL-1228).
+// Tealchart-only: a TradingView position line has no Scale button to offer.
 const TEALCHART_BRACKET_SCALE_METHODS = ['setBracketScale', 'onBracketScale'];
 const TEALSTREET_POSITION_EXTENSION_METHODS = [
   ...TEALSTREET_SERIALIZABLE_POSITION_METHODS,
