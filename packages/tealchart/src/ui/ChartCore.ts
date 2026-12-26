@@ -697,6 +697,7 @@ export class ChartCore {
           container: this.chartContainer,
           getPosition: (lineId) => this.findPositionLine(lineId),
           getSymbol: () => this.options.renderOptions?.symbol ?? '',
+          getMarketPrice: () => this.getLastClose(),
           getPlotArea: () => this.getBracketScalePlotArea(),
           priceToY: (price) =>
             this.renderer.publicPriceToYWithLayout(
@@ -3164,6 +3165,10 @@ export class ChartCore {
       : (position.brackets?.stopLossColor ?? STOP_LOSS_COLOR);
   }
 
+  private getLastClose(): number | null {
+    return this.bars[this.bars.length - 1]?.close ?? null;
+  }
+
   private getBracketScalePlotArea(): BracketScalePlotArea | null {
     const pane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
@@ -3194,6 +3199,7 @@ export class ChartCore {
       font: this.renderer.getFont(),
       color: this.getPositionBracketColor(position, pending.side),
       grabberSpacing: BRACKET_SCALE_GRABBER_SPACING,
+      marketPrice: this.getLastClose(),
       priceToY: (price) => this.renderer.publicPriceToYWithLayout(price, this.viewport!, this.getUnifiedLayout()),
       drawPriceAxisLabel: (context, price, y, color) =>
         this._drawBracketPreviewPriceAxisLabel(context, price, y, color),

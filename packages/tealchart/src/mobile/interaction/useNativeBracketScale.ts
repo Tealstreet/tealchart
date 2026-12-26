@@ -3,6 +3,7 @@ import type { BracketScaleConfig } from '../../interaction/bracketScale';
 import type { OemsActionManager } from '../../interaction/oemsActionManager';
 import type { PositionLineRenderData } from '../../types';
 import type { NativeBracketScaleView } from '../render/NativeBracketScaleLayer';
+import type { NativeLiveTailChannel } from '../render/nativeLiveTail';
 import type { NativeBracketScaleSharedValues, NativeHeldBracketScale } from './nativeBracketScale';
 import type { NativeOemsTradingLineState } from './nativeOemsLineState';
 import type { NativeOrderMoveGesture } from './nativeOrderMoveLease';
@@ -46,12 +47,15 @@ export interface NativeBracketScaleRuntime {
 export function useNativeBracketScale({
   forceUpdate,
   latestPositionLinesRef,
+  liveTail,
   oemsActions,
   positionLines,
   symbol,
 }: {
   forceUpdate: () => void;
   latestPositionLinesRef: MutableRefObject<PositionLineRenderData[]>;
+  /** The market price: the canvas reads the shared value, a release reads the newest bar on JS. */
+  liveTail: Pick<NativeLiveTailChannel, 'latestPrice' | 'tail'>;
   oemsActions: OemsActionManager<NativeOemsTradingLineState>;
   positionLines: readonly PositionLineRenderData[];
   symbol: string;
@@ -62,6 +66,7 @@ export function useNativeBracketScale({
   const [line, setLineState] = useState<HeldLine | null>(null);
   const lineRef = useRef<HeldLine | null>(null);
   const nextId = useRef(0);
+  const { latestPrice, tail } = liveTail;
   const setLine = useCallback((next: HeldLine | null) => {
     lineRef.current = next;
     setLineState(next);
@@ -113,7 +118,10 @@ export function useNativeBracketScale({
   );
 
   const positionData = position?.positionData;
-  const view = useMemo(() => (held && positionData ? { held, positionData, drag } : null), [drag, held, positionData]);
+  const view = useMemo(
+    () => (held && positionData ? { held, positionData, drag, symbol, tail } : null),
+    [drag, held, positionData, symbol, tail],
+  );
 
   const hold = useCallback(
     (source: PositionLineRenderData, side: 'tp' | 'sl', firstPrice: number, anchorX: number, color: string) => {
@@ -173,7 +181,13 @@ export function useNativeBracketScale({
       if (oemsActions.getAction('position', current.objectId)?.phase === 'awaitingCallback') return;
       const offer = getOfferedBracketScale(source);
       // A refused range keeps the line for another try, as on web.
-      if (!offer || buildBracketScaleLadder(offer, count, current.firstPrice, secondPrice).refusal) return;
+      if (!offer) return;
+      const { refusal } = buildBracketScaleLadder(offer, count, current.firstPrice, secondPrice, {
+        side: current.side,
+        isLong: current.isLong,
+        price: latestPrice(symbol),
+      });
+      if (refusal) return;
       cancel();
       const originalState = getNativePositionLineState(source);
       const result = oemsActions.startAction({
@@ -187,7 +201,7 @@ export function useNativeBracketScale({
       });
       if (result.completedSynchronously) forceUpdate();
     },
-    [cancel, forceUpdate, lease, oemsActions, readPosition],
+    [cancel, forceUpdate, latestPrice, lease, oemsActions, readPosition, symbol],
   );
   const isHeld = useCallback(() => lineRef.current !== null, []);
 

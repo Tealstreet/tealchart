@@ -1883,6 +1883,14 @@ per order count (1, 2, 5, 10), and dragging a grabber to a second price calls
 - The ladder counts whole lots and ticks: sizes add up to the position's whole lots and
   never more, orders 1 and N sit on the two chosen prices, and a count of 1 is one order at
   the second. A count whose smallest order is under the minimum is dimmed with the reason.
+- **One order at or past the market refuses the whole ladder** (`wrongSide`): a long's TP and a
+  short's SL must sit above it, the other two below, entry price aside. The chart passes its
+  newest bar's close to `buildBracketScaleLadder` while dragging and again at release. That is
+  not the price a venue triggers on, and it is null before any bar, which refuses nothing. So
+  **the host must check every order against its own trigger price before it sends the first**,
+  limit take profits included, and refuse them all, never part, with its single TP/SL message.
+- A release is a mouse or touch end. Konva also fires `dragend` for `touchcancel` and
+  `stopDrag`; those keep the line and send nothing, like native's `success: false`.
 - **The held line is chart UI state, never an order line.** Escape, a tap elsewhere, a
   symbol change, the position closing or flipping, `setBracketScale(null)` (hosts use it for
   a lost connection), another TP/SL drag and disposal all drop it without a callback.

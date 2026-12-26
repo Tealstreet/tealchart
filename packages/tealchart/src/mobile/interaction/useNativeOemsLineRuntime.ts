@@ -1,6 +1,7 @@
 import type { OemsActionFailure, OemsActionSettlement } from '../../interaction/oemsActionManager';
 import type { TealchartApi } from '../../TealchartApi';
 import type { ExecutionLineRenderData, OrderLineRenderData, PositionLineRenderData } from '../../types';
+import type { NativeLiveTailChannel } from '../render/nativeLiveTail';
 import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../utils/tradeLineLayout';
 import type {
   NativeBracketDragInteractionState,
@@ -188,6 +189,7 @@ export interface NativeOemsLineRuntimeInput {
   bracketDragInteractionState: NativeBracketDragInteractionState;
   chartApi: TealchartApi;
   forceUpdate: () => void;
+  liveTail: Pick<NativeLiveTailChannel, 'latestPrice' | 'tail'>;
   /** A refused or failed line action the chart caught before the host could report it (TEAL-232). */
   onOemsActionFailed?: (failure: OemsActionFailure) => void;
   orderDragState: NativeOrderDragInteractionState;
@@ -241,6 +243,7 @@ export function useNativeOemsLineRuntime({
   bracketDragInteractionState,
   chartApi,
   forceUpdate,
+  liveTail,
   onOemsActionFailed,
   orderDragState,
   pricePrecision,
@@ -358,6 +361,7 @@ export function useNativeOemsLineRuntime({
   } = useNativeBracketScale({
     forceUpdate,
     latestPositionLinesRef,
+    liveTail,
     oemsActions,
     positionLines: lineSnapshot.positionLines,
     symbol,

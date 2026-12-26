@@ -56,6 +56,39 @@ describe('buildBracketScaleLadder', () => {
   });
 });
 
+describe('the size invariant', () => {
+  it.each([1_000_000, 50_000_000])('never rounds %i lots up to one the position does not have', (lots) => {
+    const { legs } = buildBracketScaleLadder({ size: lots - 0.0005, lotSize: 1, tickSize: 1 }, 10, 100, 200);
+    expect(legs.reduce((sum, leg) => sum + leg.size, 0)).toBe(lots - 1);
+  });
+});
+
+describe('the market side of the ladder', () => {
+  const config = { size: 1, lotSize: 0.01, tickSize: 0.5 };
+  const refusal = (side: 'tp' | 'sl', isLong: boolean, first: number, second: number, price: number | null, count = 5) =>
+    buildBracketScaleLadder(config, count, first, second, { side, isLong, price });
+
+  it.each([
+    ['long TP', 'tp', true, 1],
+    ['short SL', 'sl', false, 1],
+    ['long SL', 'sl', true, -1],
+    ['short TP', 'tp', false, -1],
+  ] as const)('refuses the whole %s ladder when any order is at or past the market', (_name, side, isLong, away) => {
+    expect(refusal(side, isLong, 100 + away, 100 + away * 9, 100).legs).toHaveLength(5);
+    expect(refusal(side, isLong, 100, 100 + away * 9, 100)).toEqual({ legs: [], refusal: 'wrongSide' });
+    expect(refusal(side, isLong, 100 + away * 9, 100 - away, 100)).toEqual({ legs: [], refusal: 'wrongSide' });
+  });
+
+  it('judges the tick an order lands on, and only the second price for one order', () => {
+    expect(refusal('tp', true, 100.2, 110, 100).refusal).toBe('wrongSide');
+    expect(refusal('tp', true, 90, 110, 100, 1).refusal).toBeNull();
+  });
+
+  it.each([null, NaN, 0])('refuses nothing against an unknown market (%s)', (price) => {
+    expect(refusal('tp', true, 90, 80, price).refusal).toBeNull();
+  });
+});
+
 describe('the ends of the ladder', () => {
   const config = { size: 1, lotSize: 0.001, tickSize: 0.1 };
 

@@ -28,6 +28,7 @@ export function describeBracketScaleRefusal(
 ): string {
   'worklet';
   if (refusal === 'tooClose') return labels?.tooClose || DEFAULT_BRACKET_SCALE_LABELS.tooClose;
+  if (refusal === 'wrongSide') return labels?.wrongSide || DEFAULT_BRACKET_SCALE_LABELS.wrongSide;
   return labels?.belowMinimum || DEFAULT_BRACKET_SCALE_LABELS.belowMinimum;
 }
 
@@ -45,17 +46,23 @@ export function resolveBracketScaleSummary({
   positionData,
   firstPrice,
   drag,
+  marketPrice,
 }: {
   side: 'tp' | 'sl';
   config: BracketScaleConfig;
   positionData: PositionData;
   firstPrice: number;
   drag: { count: number; price: number } | null;
+  marketPrice: number | null;
 }): BracketScaleSummary {
   'worklet';
   const label = `${side === 'tp' ? 'TP' : 'SL'} ${config.labels?.scale || DEFAULT_BRACKET_SCALE_LABELS.scale}`;
   if (!drag) return { prices: [], sections: [label], refused: false };
-  const { legs, refusal } = buildBracketScaleLadder(config, drag.count, firstPrice, drag.price);
+  const { legs, refusal } = buildBracketScaleLadder(config, drag.count, firstPrice, drag.price, {
+    side,
+    isLong: positionData.isLong,
+    price: marketPrice,
+  });
   if (refusal) {
     return {
       prices: [drag.price],
@@ -82,6 +89,7 @@ export interface BracketScalePreviewOptions {
   font: string;
   color: string;
   grabberSpacing: number;
+  marketPrice: number | null;
   priceToY: (price: number) => number;
   drawPriceAxisLabel?: (ctx: CanvasRenderingContext2D, price: number, y: number, color: string) => void;
 }
@@ -133,6 +141,7 @@ export function drawBracketScalePreview(
     positionData,
     firstPrice: pending.firstPrice,
     drag: pending.drag,
+    marketPrice: options.marketPrice,
   });
   const line = (price: number): number => {
     const y = Math.round(priceToY(price));

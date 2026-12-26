@@ -62,7 +62,7 @@ interface Point {
   y: number;
 }
 
-async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnabled = true } = {}) {
+async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnabled = true, market = 50 } = {}) {
   const container = document.createElement('div');
   document.body.append(container);
   core = new ChartCore({
@@ -73,9 +73,20 @@ async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnab
     renderOptions: { showVolume: false, pricePrecision: 0.01, symbol: 'BTCUSD' },
     isAutoScale: () => false,
   });
-  core.setBars(
-    Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })),
-  );
+  const bars = Array.from({ length: 30 }, (_, i) => ({
+    time: i * HOUR,
+    open: 40,
+    high: 80,
+    low: 20,
+    close: market,
+    volume: 1,
+  }));
+  core.setBars(bars);
+  const tick = (close: number) => {
+    core.setBars([...bars.slice(0, -1), { ...bars[bars.length - 1], close }]);
+    core.paint(DIRTY.FULL);
+    vi.advanceTimersByTime(FRAME * 4);
+  };
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
   const position = (await api.createPositionLine()) as unknown as FullPositionLineAdapter;
@@ -139,7 +150,7 @@ async function mount({ config = CONFIG as BracketScaleConfig | null, partialEnab
     const box = hits.get(count)!.getClientRect({ skipStroke: true });
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
-  return { probe, container, position, onScale, onTPMoveEnd, push, fire, dragTo, chip, hold, grabber };
+  return { probe, container, position, onScale, onTPMoveEnd, push, tick, fire, dragTo, chip, hold, grabber };
 }
 
 describe('scaled exit from a TP/SL drag', () => {
@@ -271,6 +282,74 @@ describe('scaled exit from a TP/SL drag', () => {
     fire('mouseup', { x: from.x, y: from.y - 80 });
     expect(onScale).not.toHaveBeenCalled();
     expect(probe.bracketScale.getPending()).toBeNull();
+  });
+
+  it('a cancelled touch sends nothing and keeps the line', async () => {
+    const { probe, hold, grabber, onScale, container } = await mount();
+    hold();
+    const from = grabber(10);
+    const target = container.querySelector('.konvajs-content')!;
+    const touch = (type: string, at: Point) => {
+      const point = { identifier: 7, clientX: at.x, clientY: at.y, target };
+      const lifted = type === 'touchend' || type === 'touchcancel';
+      target.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          touches: lifted ? [] : [point],
+          changedTouches: [point],
+        }),
+      );
+      vi.advanceTimersByTime(FRAME);
+    };
+    const drag = (end: string) => {
+      touch('touchstart', from);
+      for (const dy of [20, 40, 80]) touch('touchmove', { x: from.x, y: from.y - dy });
+      expect(probe.bracketScale.isDragging()).toBe(true);
+      touch(end, { x: from.x, y: from.y - 80 });
+    };
+    drag('touchcancel');
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
+    // The same gesture, lifted: only the cancel made the difference.
+    drag('touchend');
+    expect(onScale).toHaveBeenCalledTimes(1);
+  });
+
+  it('a grabber dragged away and back sends nothing and keeps the line', async () => {
+    const { probe, hold, grabber, dragTo, fire, onScale } = await mount();
+    hold();
+    const from = grabber(5);
+    dragTo(from, { x: from.x, y: from.y - 80 }, { release: false });
+    expect(probe.bracketScale.isDragging()).toBe(true);
+    fire('mousemove', from);
+    fire('mouseup', from);
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
+  });
+
+  it('disposing the chart during a grabber drag sends nothing', async () => {
+    const { hold, grabber, dragTo, fire, onScale } = await mount();
+    hold();
+    const from = grabber(5);
+    dragTo(from, { x: from.x, y: from.y - 80 }, { release: false });
+    core.dispose();
+    fire('mouseup', { x: from.x, y: from.y - 80 }, document.body);
+    expect(onScale).not.toHaveBeenCalled();
+  });
+
+  it('refuses the whole ladder once the market passes one of its prices mid-drag', async () => {
+    const { probe, hold, grabber, dragTo, tick, fire, onScale } = await mount();
+    hold();
+    const { firstPrice } = probe.bracketScale.getPending()!;
+    const from = grabber(10);
+    const to = { x: from.x, y: from.y - 80 };
+    dragTo(from, to, { release: false });
+    tick(firstPrice + 1);
+    fire('mouseup', to);
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ firstPrice, drag: null });
+    tick(50);
+    dragTo(from, to);
+    expect(onScale).toHaveBeenCalledTimes(1);
   });
 
   it('panning the chart keeps the held line', async () => {

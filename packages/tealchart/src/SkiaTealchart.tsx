@@ -2011,6 +2011,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     bracketDragInteractionState,
     chartApi,
     forceUpdate,
+    liveTail: nativeLiveTail,
     onOemsActionFailed,
     orderDragState,
     pricePrecision: nativePricePrecision,

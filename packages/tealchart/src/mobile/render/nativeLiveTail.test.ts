@@ -10,6 +10,7 @@ import {
   createNativeLiveLastTrade,
   getNativeLiveTailFittedRange,
   getNativeLiveTailMarket,
+  getNativeLiveTailPrice,
   getNativeLiveTailVisibleBar,
   getNativeLiveViewportMaxVolume,
   isNativeLiveLastTradeCurrent,
@@ -212,6 +213,21 @@ describe('live tail across a bar rollover (AGT-90)', () => {
     expect(frame[1]).toMatchObject({ close: 118, high: 120 });
     expect(frame[2]).toMatchObject({ time: 180_000, close: 118.5 });
     expect(channel.tail.value).toMatchObject({ time: 180_000, close: 118.5 });
+  });
+
+  it('reads the newest price on JS, a deferred bar included, for its own symbol only', () => {
+    const { result } = renderHook(() => useNativeLiveTailChannel());
+    const channel = result.current;
+    const symbol = context.symbol;
+    expect(channel.latestPrice(symbol)).toBeNull();
+    const bars = [ohlc(60_000, 105), ohlc(120_000, 101)];
+    routeNativeLatestBar({ bar: ohlc(120_000, 110), channel, commit: commitFor(bars), context });
+    expect(channel.latestPrice(symbol)).toBe(110);
+    routeNativeLatestBar({ bar: ohlc(180_000, 111), channel, commit: commitFor(bars), context });
+    expect(channel.latestPrice(symbol)).toBe(111);
+    expect(getNativeLiveTailPrice(channel.tail.value, symbol)).toBe(110);
+    expect(channel.latestPrice(symbol.slice(0, -1))).toBeNull();
+    expect(getNativeLiveTailPrice(channel.tail.value, 'ETHUSDT')).toBeNull();
   });
 
   it('holds a deferred bar across a commit that does not carry it yet', () => {

@@ -78,9 +78,11 @@ function fixture({ config = CONFIG }: { config?: BracketScaleConfig | null } = {
     touchSequence: shared(0),
     touchStartedAt: shared(0),
   };
+  const market = { price: 100 as number | null };
   const input = {
     chartApi: {} as TealchartApi,
     forceUpdate: vi.fn(),
+    liveTail: { latestPrice: (symbol: string) => (symbol === 'BTCUSD' ? market.price : null), tail: shared(null) },
     pricePrecision: 0.5,
     symbol: 'BTCUSD',
     orderDragState: { active: shared(false), activeObjectId: shared('') },
@@ -174,7 +176,7 @@ function fixture({ config = CONFIG }: { config?: BracketScaleConfig | null } = {
     source.positions = [{ ...source.positions[0], ...next }];
     hook.rerender(input);
   };
-  return { ...hook, input, state, scale, scaleGesture, dragChip, dragGrabber, grabberPoint, tap, update, onBracketScale, onTPMoveEnd };
+  return { ...hook, input, market, state, scale, scaleGesture, dragChip, dragGrabber, grabberPoint, tap, update, onBracketScale, onTPMoveEnd };
 }
 
 describe('native scaled exit', () => {
@@ -284,6 +286,24 @@ describe('native scaled exit', () => {
     act(() => commit(held!.id, 10, 170, gesture));
     expect(f.onBracketScale).not.toHaveBeenCalled();
     expect(f.scale().held).not.toBeNull();
+  });
+
+  it('judges the market at release, and only a known one', () => {
+    const f = fixture();
+    f.dragChip(55, -20);
+    f.market.price = 120;
+    f.dragGrabber(5, -50);
+    expect(f.onBracketScale).not.toHaveBeenCalled();
+    expect(f.scale().held).not.toBeNull();
+    f.market.price = null;
+    f.dragGrabber(5, -50);
+    expect(f.onBracketScale).toHaveBeenCalledOnce();
+  });
+
+  it('gives the canvas the live price and the market it belongs to', () => {
+    const f = fixture();
+    f.dragChip(55, -20);
+    expect(f.scale().view).toMatchObject({ symbol: 'BTCUSD', tail: f.input.liveTail.tail });
   });
 
   it('refuses a release first delivered after its touch expired, and one after unmount', () => {

@@ -22,7 +22,17 @@ export interface BracketScaleConfig {
     belowMinimum?: string;
     /** Why a release sends nothing: fewer price steps than orders. */
     tooClose?: string;
+    /** Why a release sends nothing: an order would trigger or fill at once. */
+    wrongSide?: string;
   };
+}
+
+/** The market a ladder must stay clear of. */
+export interface BracketScaleMarket {
+  side: 'tp' | 'sl';
+  isLong: boolean;
+  /** Null when unknown, which refuses nothing: whoever sends the orders must then know it. */
+  price: number | null;
 }
 
 /** What a line offers to scale, or null when the host has not enabled it. */
@@ -40,7 +50,8 @@ export function isSameBracketScale(a: BracketScaleConfig | null, b: BracketScale
     a.minSize === b.minSize &&
     a.labels?.scale === b.labels?.scale &&
     a.labels?.belowMinimum === b.labels?.belowMinimum &&
-    a.labels?.tooClose === b.labels?.tooClose
+    a.labels?.tooClose === b.labels?.tooClose &&
+    a.labels?.wrongSide === b.labels?.wrongSide
   );
 }
 
@@ -48,9 +59,10 @@ export const DEFAULT_BRACKET_SCALE_LABELS = {
   scale: 'Scale',
   belowMinimum: 'Below minimum order size',
   tooClose: 'Prices too close',
+  wrongSide: 'Would trigger immediately',
 } as const;
 
-export type BracketScaleRefusal = 'belowMinimum' | 'tooClose' | 'invalid';
+export type BracketScaleRefusal = 'belowMinimum' | 'tooClose' | 'wrongSide' | 'invalid';
 
 export interface BracketScaleLeg {
   price: number;
@@ -76,12 +88,15 @@ function stepsToValue(steps: number, step: number): number {
   return Number((steps * step).toFixed(stepDecimals(step)));
 }
 
-/** Whole lots in `size`, never rounded up past it (0.3 / 0.1 is 2.9999999999999996). */
+/**
+ * Whole lots in `size`. The tolerance only absorbs float division (0.3 / 0.1 is 2.9999999999999996);
+ * it must not grow with the lot count, or a large position rounds up to a lot it does not have.
+ */
 function wholeLots(size: number, lotSize: number): number {
   'worklet';
   const lots = size / lotSize;
   const nearest = Math.round(lots);
-  return Math.abs(lots - nearest) <= 1e-9 * Math.max(1, nearest) ? nearest : Math.floor(lots);
+  return Math.abs(lots - nearest) <= 1e-6 ? nearest : Math.floor(lots);
 }
 
 /** Why `count` orders cannot split this position, or null when they can. */
@@ -102,17 +117,26 @@ export function getBracketScaleCountRefusal(config: BracketScaleConfig, count: n
   return smallest < minimum * (1 - 1e-9) ? 'belowMinimum' : null;
 }
 
+/** Whether an exit at `price` would trigger or fill at once: a long's TP and a short's SL wait above the market. */
+function isPastMarket(price: number, { side, isLong, price: marketPrice }: BracketScaleMarket): boolean {
+  'worklet';
+  if (marketPrice === null || !Number.isFinite(marketPrice) || marketPrice <= 0) return false;
+  return (side === 'tp') === isLong ? price <= marketPrice : price >= marketPrice;
+}
+
 /**
  * Evenly spaced, evenly sized orders from `firstPrice` to `secondPrice`. Works
  * in whole lots and ticks, so the sizes add up to the position's whole lots and
  * the ends sit on the chosen prices. Lots that do not divide go one each to the
  * first orders. A count of 1 is one order at `secondPrice`, the release price.
+ * One order at or past the `market` refuses them all: a ladder is never sent in part.
  */
 export function buildBracketScaleLadder(
   config: BracketScaleConfig,
   count: number,
   firstPrice: number,
   secondPrice: number,
+  market?: BracketScaleMarket,
 ): BracketScaleLadder {
   'worklet';
   const refusal = getBracketScaleCountRefusal(config, count);
@@ -136,6 +160,7 @@ export function buildBracketScaleLadder(
       size: stepsToValue(base + (index < extra ? 1 : 0), config.lotSize),
     });
   }
+  if (market && legs.some((leg) => isPastMarket(leg.price, market))) return { legs: [], refusal: 'wrongSide' };
   return { legs, refusal: null };
 }
 

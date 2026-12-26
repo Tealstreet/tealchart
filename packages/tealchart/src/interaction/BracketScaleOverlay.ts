@@ -35,6 +35,8 @@ export interface BracketScaleOverlayOptions {
   /** The line's current data; undefined once the position is gone. */
   getPosition: (lineId: string) => PositionLineRenderData | undefined;
   getSymbol: () => string;
+  /** The newest bar's close; null before any bar. */
+  getMarketPrice: () => number | null;
   /** Null while the main pane is collapsed. */
   getPlotArea: () => BracketScalePlotArea | null;
   priceToY: (price: number) => number;
@@ -183,7 +185,7 @@ export class BracketScaleOverlay {
       this.options.onCursorChange?.('grabbing');
     });
     hit.on('dragmove', () => this.updateDrag(hit, count));
-    hit.on('dragend', () => this.endDrag(hit, count));
+    hit.on('dragend', (event) => this.endDrag(hit, count, event.evt));
     this.hits.set(count, hit);
     this.group.add(hit);
     return hit;
@@ -206,13 +208,17 @@ export class BracketScaleOverlay {
     this.options.onChange();
   }
 
-  private endDrag(hit: Konva.Rect, count: number): void {
+  private endDrag(hit: Konva.Rect, count: number, event: Event | undefined): void {
     const pending = this.pending;
     if (!pending) return;
     this.updateDrag(hit, count);
     const pointer = hit.getStage()?.getPointerPosition();
+    // Konva ends a drag on a cancelled touch too, and `stopDrag` ends one with no event: neither is a release.
     // Dragged back to where it was picked up: the user put it back.
     const returned =
+      !event ||
+      event.type === 'touchcancel' ||
+      event.type === 'pointercancel' ||
       !pointer ||
       !this.dragStart ||
       Math.hypot(pointer.x - this.dragStart.x, pointer.y - this.dragStart.y) <= DRAG_THRESHOLD;
@@ -228,7 +234,11 @@ export class BracketScaleOverlay {
       drag?.inPlot &&
       config &&
       !position?.actionState?.isAwaitingCallback &&
-      !buildBracketScaleLadder(config, count, pending.firstPrice, drag.price).refusal
+      !buildBracketScaleLadder(config, count, pending.firstPrice, drag.price, {
+        side: pending.side,
+        isLong: pending.isLong,
+        price: this.options.getMarketPrice(),
+      }).refusal
     ) {
       this.cancel();
       this.options.onCommit(pending, count, drag.price);

@@ -2,6 +2,7 @@ import type { SharedValue } from 'react-native-reanimated';
 import type { PositionData } from '../../types';
 import type { NativeBracketScaleDrag, NativeHeldBracketScale } from '../interaction/nativeBracketScale';
 import type { NativeChartFrame } from './nativeChartFrame';
+import type { NativeLiveTailSharedValue } from './nativeLiveTail';
 import type { NativeViewportSharedValues } from './nativeSharedViewport';
 
 import { Circle, DashPathEffect, Group, RoundedRect, Skia, Line as SkiaLine } from '@shopify/react-native-skia';
@@ -16,6 +17,7 @@ import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAx
 import { createNativeAxisLaneTagLayout, PRICE_AXIS_TAG_HEIGHT } from './nativeAxisTagLayout';
 import { NATIVE_PARTIAL_THUMB_CLEARANCE, NATIVE_PARTIAL_THUMB_HALF_WIDTH } from './NativeBracketDragPreviewLayer';
 import { NativePriceAxisTagAnimatedText, NativePriceAxisTagBox } from './NativePriceAxisTag';
+import { getNativeLiveTailPrice } from './nativeLiveTail';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { isNativeMainPaneVisible, sharedPriceToNativeY } from './nativeSharedViewport';
 import { measureNativeSkiaAxisCharacterWidth, NativeAnimatedSkiaText } from './nativeSkiaText';
@@ -33,6 +35,9 @@ export interface NativeBracketScaleView {
   held: NativeHeldBracketScale;
   positionData: PositionData;
   drag: SharedValue<NativeBracketScaleDrag | null>;
+  symbol: string;
+  /** Read live, so a tick mid-drag updates the refusal. */
+  tail: NativeLiveTailSharedValue;
 }
 
 /** A price's height in the main pane, or offscreen while it is out of view or the pane is collapsed. */
@@ -250,7 +255,7 @@ export function NativeBracketScaleLayer({
   frame,
   pricePrecision,
   sharedViewport,
-  view: { drag, held, positionData },
+  view: { drag, held, positionData, symbol, tail },
 }: {
   axisFont: AxisFont;
   frame: NativeChartFrame;
@@ -269,7 +274,14 @@ export function NativeBracketScaleLayer({
   const visible = useDerivedValue(() => (lineY.value === OFFSCREEN && !drag.value ? 0 : 1));
   const heldPrice = useDerivedValue<number | null>(() => firstPrice);
   const summary = useDerivedValue(() =>
-    resolveBracketScaleSummary({ side, config, positionData, firstPrice, drag: drag.value }),
+    resolveBracketScaleSummary({
+      side,
+      config,
+      positionData,
+      firstPrice,
+      drag: drag.value,
+      marketPrice: getNativeLiveTailPrice(tail.value, symbol),
+    }),
   );
   const prices = useDerivedValue(() => summary.value.prices);
   const ladderOpacity = useDerivedValue<number>(() => (summary.value.refused ? 0.4 : 0.8));

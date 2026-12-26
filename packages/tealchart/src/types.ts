@@ -175,7 +175,11 @@ export type OemsActionResult = void | boolean;
 export type OemsActionCallback = () => Awaitable<OemsActionResult>;
 export type OemsPriceActionCallback = (price: number, partialPercent?: number) => Awaitable<OemsActionResult>;
 
-/** A scaled exit chosen on the chart. The host rebuilds the orders with `buildBracketScaleLadder` from its live position. */
+/**
+ * A scaled exit chosen on the chart. The host rebuilds the orders with `buildBracketScaleLadder` from its
+ * live position, and must itself refuse them all when one would trigger or fill at once: the chart only
+ * checks the prices against its newest bar, and not at all when it has none.
+ */
 export interface BracketScaleRequest {
   side: 'tp' | 'sl';
   count: number;
