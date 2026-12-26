@@ -25,6 +25,7 @@ import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
 import type { NativeGestureControlZone } from './mobile/interaction/nativeGestureControlZones';
+import type { NativeCanvasPress } from './mobile/interaction/nativeTapGestures';
 import type { NativePaneDividerBand } from './mobile/interaction/nativePaneDivider';
 import type {
   NativeAnalysisSelectionLayout,
@@ -113,6 +114,7 @@ import {
   ORDER_LINE_CONTEXT_MENU_LABEL,
   POSITION_LINE_CONTEXT_MENU_LABEL,
 } from './interaction/orderLineContextMenu';
+import { createNativePressEvents } from './mobile/interaction/nativeCanvasTapCallbacks';
 import { publishNativePriceAxisTagSources } from './mobile/interaction/nativeInteractionSharedValues';
 import {
   createNativePaneGeometrySignature,
@@ -198,6 +200,7 @@ import {
   shouldRestoreNativeLayoutViewport,
   useNativeLayoutPersistence,
 } from './mobile/useNativeLayoutPersistence';
+import { useNativeMarketDrawings } from './mobile/useNativeMarketDrawings';
 import { useNativeTealchartCoreRuntime } from './mobile/useNativeTealchartCoreRuntime';
 import { resolveNativeLeftToolRailToggleHitRect } from './mobile/utils/leftToolRailLayout';
 import {
@@ -1553,6 +1556,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onUserDrawingObjectTreeOpen: openNativeObjectTree,
     onUserDrawingStateChange,
   });
+  const { applyLayoutDrawings, layoutDrawings: nativeLayoutDrawings } = useNativeMarketDrawings({
+    replaceUserDrawingState: replaceNativeUserDrawingState,
+    symbol,
+    userDrawingState: nativeUserDrawingState,
+  });
   const nativeObjectTreeModel = useMemo(
     () => resolveUserDrawingObjectTreeModel(nativeUserDrawingState),
     [nativeUserDrawingState],
@@ -1600,7 +1608,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }
       }
 
-      replaceNativeUserDrawingState(settings.userDrawingState);
+      const layoutDrawingState = applyLayoutDrawings(settings, nextSymbol);
       chartStore.settings.set({
         ...chartStore.settings.get(),
         autoScale: settings.autoScale ?? true,
@@ -1612,7 +1620,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
         showVolume: settings.showVolume,
         symbol: nextSymbol,
-        userDrawingState: settings.userDrawingState,
+        userDrawingState: layoutDrawingState,
         viewport: settings.viewport,
         volumeHeight: settings.volumeHeight,
       });
@@ -1632,7 +1640,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         });
       }
     },
-    [applyNativeViewport, chartApi, chartStore, interval, propSymbol, replaceNativeUserDrawingState, symbol],
+    [applyLayoutDrawings, applyNativeViewport, chartApi, chartStore, interval, propSymbol, symbol],
   );
   // Writes go straight to the store; the store listener above pushes the value
   // into effectiveRenderOptions, so the sheet does not touch rendering itself.
@@ -1658,7 +1666,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         showIndicatorOutputAxisLabels: nativeShowIndicatorOutputAxisLabels,
         showVolume: nativeShowVolume,
         symbol,
-        userDrawingState: nativeUserDrawingState,
+        ...nativeLayoutDrawings,
         viewport: hasDataViewport ? viewport : undefined,
         // The native renderer sizes the volume pane from VOLUME_HEIGHT_RATIO, so
         // persisting anything else would save a height that is never drawn.
@@ -1672,10 +1680,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeAutoScaleEnabled,
       nativeChartProperties,
       nativeIndicatorsRevision,
+      nativeLayoutDrawings,
       nativePreservedTvProperties,
       nativeShowIndicatorOutputAxisLabels,
       nativeShowVolume,
-      nativeUserDrawingState,
       symbol,
       viewport,
     ],
@@ -2546,13 +2554,14 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
 
   // The crosshair lands first so a click consumer reads the tapped price, as
   // web's mouse_up does after its crosshair move.
+  const [nativePressEvent] = useState(createNativePressEvents);
   const handleNativeCanvasClick = useCallback(
-    (time: number, price: number) => {
+    (time: number, price: number, press: NativeCanvasPress) => {
       chartApi.emitCrossHairMoved({ time, price });
       widgetEmitter.emit('mouse_down');
-      widgetEmitter.emit('mouse_up');
+      widgetEmitter.emit('mouse_up', nativePressEvent(press));
     },
-    [chartApi, widgetEmitter],
+    [chartApi, nativePressEvent, widgetEmitter],
   );
   const handleNativeCrossHairMoved = useCallback(
     (time: number, price: number) => chartApi.emitCrossHairMoved({ time, price }),

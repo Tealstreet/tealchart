@@ -115,6 +115,9 @@ vi.mock('@shopify/react-native-skia', async () => {
 
 const {
   findNativeTradeLineDragTarget,
+  getNativeTradeLineArtCache,
+  isSameNativeTradeLineArtValue,
+  NATIVE_TRADE_LINE_ART_GENERATION_SIZE,
   paintNativeTradeLines,
   recordNativeTradeLineAssets,
   resolveHeldNativeTradeLinePlacement,
@@ -743,5 +746,337 @@ describe('off-range edge markers (TEAL-632)', () => {
     });
 
     expect(placement).toMatchObject({ visible: false, edge: 'above' });
+  });
+});
+
+// TEAL-909: a scene write, a remount or a new chart records only the line art that changed.
+describe('reusing recorded line art (TEAL-909)', () => {
+  type Scene = ReturnType<typeof sceneOf>;
+  type Entry = Parameters<typeof sceneOf>[0][number];
+  let caches = 0;
+  const freshCache = () => getNativeTradeLineArtCache(`teal-909-test-${(caches += 1)}`);
+  // The UI runtime unpacks every scene write into new objects, so reuse must never lean on identity.
+  const unpacked = (scene: Scene): Scene => structuredClone(scene);
+  const STOP = { segments: [], buttons: [], edgeMarker: { text: 'Auto SL 93,414.0', width: 120 } };
+  const BOOK: Entry[] = [
+    { type: 'position', id: 'p', price: 63777 },
+    { type: 'order', id: 'a', price: 63500, geometry: { priceLabelText: '63,500.0' } },
+    { type: 'order', id: 'b', price: 63300, line: { lineColor: '#ef5350' }, geometry: { priceLabelText: '63,300.0' } },
+    { type: 'order', id: 'sl', price: 93414, line: { lineColor: '#12c48b' }, geometry: STOP },
+  ];
+  const withEntry = (id: string, change: (entry: Entry) => Entry) =>
+    BOOK.map((entry) => (entry.id === id ? change(entry) : entry));
+  const heldLayout: NativeTradeLabelLayout = {
+    axisTags: [],
+    staticPriceScale: { top: 24, height: 364, priceMin: 62900, priceMax: 63900 },
+  };
+
+  // What reaches the screen: paints and paths carry mock methods, so a path is the calls that built it.
+  const comparable = (ops: DrawOp[]): unknown =>
+    JSON.parse(
+      JSON.stringify(ops, (key, value: Record<string, { mock?: { calls: unknown[] } } | undefined>) =>
+        key === 'path' ? Object.entries(value).map(([name, method]) => [name, method?.mock?.calls]) : value,
+      ),
+    );
+
+  function paint(
+    assets: ReturnType<typeof recordNativeTradeLineAssets>,
+    { held = false, dragObjectId = '', dragPrice = 0 }: { held?: boolean; dragObjectId?: string; dragPrice?: number },
+  ) {
+    const scene = assets.scene;
+    const placements = scene.lines.map((line) =>
+      held
+        ? resolveHeldNativeTradeLinePlacement(line, {
+            config,
+            dragObjectId,
+            heldPriceScale: heldLayout.staticPriceScale,
+            axisTagsById: new Map(),
+            sharedViewport,
+          })
+        : live(line, { dragObjectId, dragPrice }),
+    );
+    const dragged = findNativeTradeLineDragTarget(scene, dragObjectId);
+    const dragTag = dragged
+      ? {
+          line: dragged,
+          tag: resolveNativeTradeLineDragTag(dragged, { config, dragPrice, draggedMaxWidth: 0, sharedViewport }),
+        }
+      : null;
+    const { canvas, ops } = createRecordingCanvas();
+    paintNativeTradeLines(canvas as unknown as SkCanvas, assets, placements, dragTag, fonts as never, config);
+    return comparable(ops);
+  }
+
+  const record = (scene: Scene, cache: ReturnType<typeof getNativeTradeLineArtCache> | null, held = false) =>
+    recordNativeTradeLineAssets(scene, fonts as never, config, held, cache);
+
+  function art(assets: ReturnType<typeof recordNativeTradeLineAssets>, id: string) {
+    const index = assets.scene.lines.findIndex((line) => line.objectId === id);
+    const { body, tag, stroke, edgeMarker } = assets.lines[index];
+    return { body, tag, stroke, edgeMarker };
+  }
+
+  it('records nothing again when a scene write brings the same lines as new objects', () => {
+    const cache = freshCache();
+    const first = record(sceneOf(BOOK), cache);
+    const second = record(unpacked(sceneOf(BOOK)), cache);
+
+    for (const { id } of BOOK) {
+      expect(second.lines.find((_, i) => second.scene.lines[i].objectId === id)).toBe(
+        first.lines.find((_, i) => first.scene.lines[i].objectId === id),
+      );
+    }
+  });
+
+  it('re-records only the line that changed, never its neighbours', () => {
+    const cache = freshCache();
+    const before = record(sceneOf(BOOK), cache);
+    const after = record(
+      unpacked(sceneOf(withEntry('b', (entry) => ({ ...entry, line: { lineColor: '#ff7a1a' } })))),
+      cache,
+    );
+
+    for (const id of ['p', 'a', 'sl']) {
+      expect(after.lines[after.scene.lines.findIndex((line) => line.objectId === id)]).toBe(
+        before.lines[before.scene.lines.findIndex((line) => line.objectId === id)],
+      );
+    }
+    // The fixture's label segments carry their own colours, so only the line and its tag change.
+    expect(art(after, 'b').body).toBe(art(before, 'b').body);
+    expect(art(after, 'b').stroke).not.toBe(art(before, 'b').stroke);
+    expect(art(after, 'b').tag).not.toBe(art(before, 'b').tag);
+  });
+
+  it('re-records only the price tag when an order moves, and draws the new price', () => {
+    const cache = freshCache();
+    const before = record(sceneOf(BOOK), cache);
+    const moved = sceneOf(
+      withEntry('a', (entry) => ({ ...entry, price: 63510, geometry: { priceLabelText: '63,510.0' } })),
+    );
+    const after = record(unpacked(moved), cache);
+
+    expect(art(after, 'a').body).toBe(art(before, 'a').body);
+    expect(art(after, 'a').stroke).toBe(art(before, 'a').stroke);
+    expect(art(after, 'a').tag).not.toBe(art(before, 'a').tag);
+    const drawn = paint(after, {}) as DrawOp[];
+    expect(texts(drawn)).toContain('63,510.0');
+    expect(texts(drawn)).not.toContain('63,500.0');
+    expect(paint(after, {})).toEqual(paint(record(moved, null), {}));
+  });
+
+  it("re-records the label and keeps the tag when a position's PnL changes", () => {
+    const cache = freshCache();
+    const before = record(sceneOf(BOOK), cache);
+    const pnl = (entry: Entry): Entry => ({
+      ...entry,
+      geometry: {
+        segments: geometryFor('position', 'p', 63777).segments.map((segment, index) =>
+          index === 2 ? { ...segment, text: '-$0.42 (-0.05%)', displayText: '-$0.42 (-0.05%)' } : segment,
+        ),
+      },
+    });
+    const changed = sceneOf(withEntry('p', pnl));
+    const after = record(unpacked(changed), cache);
+
+    expect(art(after, 'p').body).not.toBe(art(before, 'p').body);
+    expect(art(after, 'p').tag).toBe(art(before, 'p').tag);
+    expect(texts(paint(after, {}) as DrawOp[])).toContain('-$0.42 (-0.05%)');
+    expect(paint(after, {})).toEqual(paint(record(changed, null), {}));
+  });
+
+  it('re-records every piece of a line awaiting its callback, which fades', () => {
+    const cache = freshCache();
+    const before = record(sceneOf(BOOK), cache);
+    const awaiting = sceneOf(
+      withEntry('a', (entry) => ({ ...entry, line: { actionState: { isAwaitingCallback: true } } as never })),
+    );
+    const after = record(unpacked(awaiting), cache);
+
+    expect(art(after, 'a').body).not.toBe(art(before, 'a').body);
+    expect(art(after, 'a').stroke).not.toBe(art(before, 'a').stroke);
+    expect(art(after, 'a').tag).not.toBe(art(before, 'a').tag);
+    expect(paint(after, {})).toEqual(paint(record(awaiting, null), {}));
+  });
+
+  it('shares art between the live and held layers, each drawing its own tag geometry', () => {
+    const cache = freshCache();
+    const scene = sceneOf(BOOK);
+    const liveAssets = record(scene, cache, false);
+    const heldAssets = record(unpacked(scene), cache, true);
+    const liveAgain = record(unpacked(scene), cache, false);
+
+    expect(art(heldAssets, 'a').body).toBe(art(liveAssets, 'a').body);
+    expect(art(liveAgain, 'a').body).toBe(art(liveAssets, 'a').body);
+    expect(paint(heldAssets, { held: true })).toEqual(paint(record(scene, null, true), { held: true }));
+    expect(paint(liveAgain, {})).toEqual(paint(record(scene, null, false), {}));
+  });
+
+  it('draws a drag exactly as a fresh record does, with the floating tag on the drag price', () => {
+    const cache = freshCache();
+    record(sceneOf(BOOK), cache);
+    const reused = record(unpacked(sceneOf(BOOK)), cache);
+    const dragged = paint(reused, { dragObjectId: 'a', dragPrice: 63620 }) as DrawOp[];
+
+    expect(dragged).toEqual(paint(record(sceneOf(BOOK), null), { dragObjectId: 'a', dragPrice: 63620 }));
+    expect(texts(dragged)).toContain('63,620.0');
+    expect(texts(dragged)).not.toContain('63,500.0');
+  });
+
+  it('re-records what a new label height or price-axis edge changes', () => {
+    const cache = freshCache();
+    const scene = sceneOf(BOOK);
+    const before = record(scene, cache);
+    const taller = recordNativeTradeLineAssets(
+      unpacked(scene),
+      fonts as never,
+      { ...config, tradeLabelHeight: LABEL_HEIGHT + 2 },
+      false,
+      cache,
+    );
+    expect(art(taller, 'a').body).not.toBe(art(before, 'a').body);
+    expect(art(taller, 'a').tag).toBe(art(before, 'a').tag);
+
+    const narrower = createNativeChartFrameFromPanes({
+      dimensions: { width: 360, height: 420, margins: { bottom: 32, left: 62, right: 76, top: 24 } },
+      panes: [{ id: 'main', type: 'main', top: 24, height: 364, yMin: 63000, yMax: 64000 }],
+    });
+    const moved = recordNativeTradeLineAssets(
+      unpacked(scene),
+      fonts as never,
+      { ...config, frame: narrower },
+      false,
+      cache,
+    );
+    expect(art(moved, 'sl').edgeMarker).not.toBe(art(before, 'sl').edgeMarker);
+    expect(art(moved, 'a').tag).toBe(art(before, 'a').tag);
+  });
+
+  it('paints every step of a churning book exactly as fresh records do', () => {
+    const cache = freshCache();
+    const steps: { entries: Entry[]; held?: boolean; dragObjectId?: string; dragPrice?: number }[] = [
+      { entries: BOOK },
+      { entries: withEntry('a', (entry) => ({ ...entry, price: 63520, geometry: { priceLabelText: '63,520.0' } })) },
+      { entries: [...BOOK, { type: 'order', id: 'c', price: 63100, geometry: { priceLabelText: '63,100.0' } }] },
+      { entries: BOOK.filter((entry) => entry.id !== 'b'), held: true },
+      { entries: BOOK, dragObjectId: 'b', dragPrice: 63250 },
+      { entries: withEntry('sl', (entry) => ({ ...entry, line: { lineColor: '#ef5350' } })) },
+      { entries: BOOK },
+    ];
+    for (const { entries, held = false, dragObjectId, dragPrice } of steps) {
+      const scene = sceneOf(entries);
+      expect(paint(record(unpacked(scene), cache, held), { held, dragObjectId, dragPrice })).toEqual(
+        paint(record(scene, null, held), { held, dragObjectId, dragPrice }),
+      );
+    }
+  });
+
+  it('re-records whenever exactly one art input changes, and paints as a fresh record', () => {
+    type Line = Scene['lines'][number];
+    // Each step changes one input of line "a" (or the config), so each comparison field is the only
+    // thing that can tell its step from the art before it.
+    const edit = (change: (line: Line) => void) => (scene: Scene) => {
+      const next = unpacked(scene);
+      change(next.lines.find((line) => line.objectId === 'a')!);
+      return next;
+    };
+    const steps: { name: string; scene: (scene: Scene) => Scene; config?: Partial<NativeTradeLinePaintConfig> }[] = [
+      { name: 'stroke width', scene: edit((line) => void (line.body.lineStrokeWidth = 3)) },
+      { name: 'solid line', scene: edit((line) => void (line.body.dash = null)) },
+      { name: 'dash pattern', scene: edit((line) => void (line.body.dash = [6, 3])) },
+      {
+        name: 'bracket connector appears',
+        scene: edit((line) => void (line.body.connector = { color: '#ff7a1a', x1: 40, x2: 78 })),
+      },
+      { name: 'bracket connector goes', scene: edit((line) => void (line.body.connector = null)) },
+      {
+        name: 'button added',
+        scene: edit((line) => void line.body.buttons.push({ ...line.body.buttons[1], x: line.body.buttons[1].x + 16 })),
+      },
+      { name: 'button icon colour', scene: edit((line) => void (line.body.buttons[0].iconColor = '#ffffff')) },
+      { name: 'button removed', scene: edit((line) => void line.body.buttons.pop()) },
+      {
+        name: 'segment added',
+        scene: edit((line) => void line.body.segments.push({ ...line.body.segments[0], x: 300, textX: 310 })),
+      },
+      { name: 'tag background', scene: edit((line) => void (line.body.tagBackgroundColor = '#123456')) },
+      { name: 'tag text colour', scene: edit((line) => void (line.body.tagTextColor = '#abcdef')) },
+      { name: 'tag x, same text', scene: edit((line) => void (line.priceTag.liveX -= 6)) },
+      { name: 'tag width, same text', scene: edit((line) => void (line.priceTag.liveWidth += 6)) },
+      { name: 'tag height', scene: (scene) => unpacked(scene), config: { tradeAxisTagHeight: TAG_HEIGHT + 4 } },
+      {
+        name: 'tag baseline',
+        scene: (scene) => unpacked(scene),
+        config: { tradeAxisTagHeight: TAG_HEIGHT + 4, tradeAxisTagTextBaselineOffset: 3 },
+      },
+    ];
+    const cache = freshCache();
+    let scene = sceneOf(BOOK);
+    let stepConfig = config;
+    recordNativeTradeLineAssets(unpacked(scene), fonts as never, stepConfig, false, cache);
+    for (const step of steps) {
+      scene = step.scene(scene);
+      stepConfig = { ...config, ...step.config };
+      const cached = recordNativeTradeLineAssets(unpacked(scene), fonts as never, stepConfig, false, cache);
+      const fresh = recordNativeTradeLineAssets(scene, fonts as never, stepConfig, false, null);
+      const paintWith = (assets: typeof cached) => {
+        const { canvas, ops } = createRecordingCanvas();
+        const placements = assets.scene.lines.map((line) =>
+          resolveLiveNativeTradeLinePlacement(line, {
+            config: stepConfig,
+            dragObjectId: '',
+            dragPrice: 0,
+            axisTagsById: new Map(),
+            sharedViewport,
+          }),
+        );
+        paintNativeTradeLines(canvas as unknown as SkCanvas, assets, placements, null, fonts as never, stepConfig);
+        return comparable(ops);
+      };
+      expect(paintWith(cached), step.name).toEqual(paintWith(fresh));
+    }
+  });
+
+  it('compares art by value, refusing a longer array or an extra key', () => {
+    const segment = { x: 1, text: 'Buy', corners: 'left' };
+    expect(isSameNativeTradeLineArtValue([segment], [{ ...segment }])).toBe(true);
+    expect(isSameNativeTradeLineArtValue([segment], [segment, segment])).toBe(false);
+    expect(isSameNativeTradeLineArtValue([segment, segment], [segment])).toBe(false);
+    expect(isSameNativeTradeLineArtValue(segment, { ...segment, accentColor: null })).toBe(false);
+    expect(isSameNativeTradeLineArtValue({ ...segment, accentColor: null }, segment)).toBe(false);
+    expect(isSameNativeTradeLineArtValue({ a: [1, 2] }, { a: { 0: 1, 1: 2 } })).toBe(false);
+    expect(isSameNativeTradeLineArtValue(null, {})).toBe(false);
+    // Same key count, different keys: only the key-present check tells them apart.
+    expect(isSameNativeTradeLineArtValue({ x: 1, a: undefined }, { x: 1, b: undefined })).toBe(false);
+  });
+
+  // About a thousand recordings through the vi.fn Skia mock: slow under a loaded full suite.
+  it('keeps at most two generations of lines', () => {
+    const cache = freshCache();
+    const lines = NATIVE_TRADE_LINE_ART_GENERATION_SIZE + 1;
+    for (let round = 0; round < 2; round += 1) {
+      record(
+        sceneOf(
+          Array.from({ length: lines }, (_, index) => ({
+            type: 'order' as const,
+            id: `o-${round}-${index}`,
+            price: 63000 + index,
+          })),
+        ),
+        cache,
+      );
+    }
+
+    expect(cache.recent.size).toBeLessThanOrEqual(NATIVE_TRADE_LINE_ART_GENERATION_SIZE);
+    expect(cache.older.size).toBeLessThanOrEqual(NATIVE_TRADE_LINE_ART_GENERATION_SIZE);
+    expect(cache.older.size).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('starts afresh for another set of fonts', () => {
+    const first = getNativeTradeLineArtCache('teal-909-fonts-a');
+    record(sceneOf(BOOK), first);
+
+    expect(getNativeTradeLineArtCache('teal-909-fonts-a')).toBe(first);
+    expect(getNativeTradeLineArtCache('teal-909-fonts-b').recent.size).toBe(0);
+    expect(getNativeTradeLineArtCache('teal-909-fonts-a')).not.toBe(first);
   });
 });

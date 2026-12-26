@@ -5,6 +5,8 @@ import type { NativeOemsLineRuntimeInput } from './useNativeOemsLineRuntime';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createNativeChartFrameFromPanes } from '../render/nativeChartFrame';
+import { createNativeBracketDragGesture } from './nativeOemsDragGestures';
 import { useNativeOemsLineRuntime } from './useNativeOemsLineRuntime';
 
 const source = vi.hoisted(() => ({ orders: [] as OrderLineRenderData[] }));
@@ -94,6 +96,37 @@ describe('native bracket move hook admission', () => {
       [112, undefined],
       [115, undefined],
     ]);
+  });
+
+  it('keeps a released edit admissible when a later band touch is refused', () => {
+    const f = fixture();
+    const first = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', first));
+    f.lift();
+    const frame = createNativeChartFrameFromPanes({
+      dimensions: { width: 220, height: 200, margins: { top: 0, right: 50, bottom: 40, left: 20 } },
+      panes: [{ id: 'main', type: 'main', top: 0, height: 160, yMin: 90, yMax: 120 }],
+    });
+    const shared = <T,>(value: T) => ({ value });
+    const gesture = createNativeBracketDragGesture({
+      beginBracketMove: f.result.current.beginBracketMove,
+      commitBracketMove: f.result.current.commitBracketMove,
+      clearNativeBracketDrag: vi.fn(),
+      bracketDragInteractionState: f.state,
+      frame,
+      sharedViewport: { startTime: shared(0), endTime: shared(100), priceMin: shared(90), priceMax: shared(120) },
+      tradeLabelHeight: 18,
+      tradeLabelLayout: shared({ axisTags: [], staticPriceScale: { top: 0, height: 160, priceMin: 90, priceMax: 120 } }),
+      tradeLineRows: shared([]),
+      tradeLineActionZones: shared([{ objectType: 'order', objectId: 'order-1', actionType: 'tp', price: 110, dragPrice: 110, lineDrag: true, x1: 20, x2: 170 }]),
+    } as never) as any;
+    const fail = vi.fn();
+    const point = { x: 60, y: 160 / 3 };
+    gesture.handlers.onTouchesDown({ changedTouches: [point], allTouches: [point] }, { fail });
+    expect(fail).toHaveBeenCalledOnce();
+    expect(f.state.touchSequence.value).toBe(first.sequence);
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, first));
+    expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(112, undefined);
   });
 
   it('refuses a commit that no admitted touch began', () => {

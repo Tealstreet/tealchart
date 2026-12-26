@@ -129,4 +129,10 @@ describe('axis marker generation', () => {
     expect(formatTimeAxisLabel(new Date(2026, 6, 1, 0, 0, 0).getTime(), 2_592_000_000)).toBe("Jul '26");
     expect(formatTimeAxisLabel(new Date(2026, 0, 1, 0, 0, 0).getTime(), 31_536_000_000)).toBe('2026');
   });
+
+  it('distinguishes second marks within the same minute', () => {
+    const start = new Date(2026, 6, 24, 8, 5, 0).getTime();
+    expect(formatTimeAxisLabel(start, 5_000)).toBe('8:05:00');
+    expect(formatTimeAxisLabel(start + 5_000, 5_000)).toBe('8:05:05');
+  });
 });

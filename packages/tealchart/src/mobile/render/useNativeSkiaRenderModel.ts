@@ -60,7 +60,7 @@ import {
   formatNativePriceAxisTickWithPrecisionWorklet,
   normalizeNativePricePrecisionToTickSizeWorklet,
 } from './nativePriceFormat';
-import { createNativeSkiaAxisFont, createNativeSkiaFont, measureNativeSkiaTextWidth } from './nativeSkiaText';
+import { getSharedNativeSkiaFont, measureNativeSkiaTextWidth } from './nativeSkiaText';
 import { getNativeVisibleBars } from './nativeVisibleBars';
 
 const EMPTY_NATIVE_PRICE_LINES: readonly PriceLine[] = [];
@@ -210,11 +210,11 @@ export function useNativeSkiaRenderModel({
   volumeHeightRatio,
 }: NativeSkiaRenderModelInput): NativeSkiaRenderModel {
   const resolvedTradeAxisTagHeight = tradeAxisTagHeight ?? NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
-  const textFont = useMemo(() => createNativeSkiaFont(NATIVE_PRICE_AXIS_TAG_SIZING.other.fontSize), []);
-  const smallFont = useMemo(() => createNativeSkiaFont(NATIVE_PRICE_AXIS_TAG_SIZING.indicatorOutput.fontSize), []);
-  const titleFont = useMemo(() => createNativeSkiaFont(13), []);
-  const axisFont = useMemo(() => createNativeSkiaAxisFont(NATIVE_PRICE_AXIS_TAG_SIZING.other.fontSize), []);
-  const tradeAxisFont = useMemo(() => createNativeSkiaAxisFont(NATIVE_PRICE_AXIS_TAG_SIZING.trade.fontSize), []);
+  const textFont = getSharedNativeSkiaFont('text', NATIVE_PRICE_AXIS_TAG_SIZING.other.fontSize);
+  const smallFont = getSharedNativeSkiaFont('text', NATIVE_PRICE_AXIS_TAG_SIZING.indicatorOutput.fontSize);
+  const titleFont = getSharedNativeSkiaFont('text', 13);
+  const axisFont = getSharedNativeSkiaFont('axis', NATIVE_PRICE_AXIS_TAG_SIZING.other.fontSize);
+  const tradeAxisFont = getSharedNativeSkiaFont('axis', NATIVE_PRICE_AXIS_TAG_SIZING.trade.fontSize);
   const priceLineAxisTagWidthCache = useRef(new PriceAxisTagWidthCache()).current;
   const tradeLineAxisTagWidthCache = useRef(new PriceAxisTagWidthCache()).current;
   const priceTickSize = useMemo(() => normalizeNativePricePrecisionToTickSizeWorklet(pricePrecision), [pricePrecision]);

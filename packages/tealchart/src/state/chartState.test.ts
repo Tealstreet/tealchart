@@ -102,9 +102,19 @@ describe('chartState', () => {
       expect(getResolutionLabel('1M' as ResolutionString)).toBe('1M');
     });
 
-    it('returns raw resolution for unknown values', () => {
-      expect(getResolutionLabel('999' as ResolutionString)).toBe('999');
+    it('labels custom resolutions by their unit (TEAL-847)', () => {
+      expect(getResolutionLabel('999' as ResolutionString)).toBe('999m');
+      expect(getResolutionLabel('45' as ResolutionString)).toBe('45m');
+      expect(getResolutionLabel('180' as ResolutionString)).toBe('3h');
+      expect(getResolutionLabel('10S' as ResolutionString)).toBe('10s');
+      expect(getResolutionLabel('2D' as ResolutionString)).toBe('2D');
+      expect(getResolutionLabel('D' as ResolutionString)).toBe('1D');
+      expect(getResolutionLabel('3M' as ResolutionString)).toBe('3M');
+    });
+
+    it('returns raw resolution for unrecognised values', () => {
       expect(getResolutionLabel('unknown' as ResolutionString)).toBe('unknown');
+      expect(getResolutionLabel('S' as ResolutionString)).toBe('S');
     });
   });
 

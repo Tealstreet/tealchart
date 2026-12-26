@@ -30,7 +30,7 @@ describe('native reset view button', () => {
     });
   });
 
-  it('reveals from a centered target just above the reset button top down to the canvas bottom', () => {
+  it('reveals from a centered target just above the reset button top down to the time axis', () => {
     const layout = resolveNativeResetViewButtonLayout(frame);
     const revealTopY = layout.centerY - layout.radius - NATIVE_RESET_VIEW_REVEAL_TOP_BUFFER;
 
@@ -40,6 +40,13 @@ describe('native reset view button', () => {
     expect(isNativeResetViewRevealTap(frame, layout.centerX, revealTopY - 0.1)).toBe(false);
     expect(isNativeResetViewRevealTap(frame, layout.centerX - layout.hitRadius - 0.1, revealTopY)).toBe(false);
     expect(isNativeResetViewRevealTap(frame, layout.centerX + layout.hitRadius + 0.1, revealTopY)).toBe(false);
+  });
+
+  it('excludes the time axis from the reveal strip', () => {
+    const x = frame.dimensions.width / 2;
+    expect(isNativeResetViewRevealTap(frame, x, frame.timeAxisTop - 0.1)).toBe(true);
+    expect(isNativeResetViewRevealTap(frame, x, frame.timeAxisTop)).toBe(false);
+    expect(isNativeResetViewRevealTap(frame, x, frame.dimensions.height)).toBe(false);
   });
 
   it('uses a tightened circular hit zone around the visible button', () => {

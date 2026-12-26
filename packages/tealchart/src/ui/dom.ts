@@ -290,6 +290,7 @@ export function svg(
 
 export const icons = {
   analysisWand: (size = 16, color = 'currentColor'): SVGElement => renderDrawingIcon('analysisWand', { size, color })!,
+  check: (size = 16, color = 'currentColor'): SVGElement => renderDrawingIcon('check', { size, color })!,
   /** Eye icon (visible) */
   eye: (size = 16, color = 'currentColor'): SVGElement => svg('svg', {
     width: String(size),

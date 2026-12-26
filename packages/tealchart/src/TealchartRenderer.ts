@@ -1,5 +1,7 @@
 import type { DrawingOutput, PlotOutput, PlotStyle } from '@tealstreet/tealscript';
+import type { PlacedFillMarker } from './fills/fillMarkerPaint';
 import type { JailbreakIndicatorManager } from './jailbreak/JailbreakIndicatorManager';
+import type { CrossHairTooltip } from './jailbreak/types';
 import type { TimeAxisMarker } from './rendering/axisMarkers';
 import type { CanvasContext } from './rendering/CanvasContext';
 import type {
@@ -23,6 +25,9 @@ import {
 } from './constants';
 import { isTealchartPlotDebugEnabled, summarizePlotsForDebug } from './debug/plotDebug';
 import { orderTealScriptPlots } from './rendering/tealScriptPlotOrder';
+import { drawCaret, drawFillCount, drawFillMarker, hitFillMarkers } from './fills/fillMarkerPaint';
+import { fitFillMarkers } from './fills/fillMarkerSizing';
+import { getFillTooltip } from './fills/fillMarkerTooltip';
 import { computeCandleCoordinates } from './jailbreak/computeCandleCoordinates';
 import { computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from './layout/chartGeometry';
 import {
@@ -87,6 +92,12 @@ import {
   WEB_PRICE_AXIS_TAG_SIZING,
 } from './utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle, withPriceAxisTagBackgroundAlpha } from './utils/priceAxisTagStyle';
+import {
+  getTradeLineCheckIconPoints,
+  isTradeLineSubmitIcon,
+  resolveOrderLineButtonAction,
+  TRADE_LINE_ACTION_ICONS,
+} from './utils/tradeLineButtonIcon';
 import {
   layoutTradeLineEdgeMarkers,
   TRADE_LINE_EDGE_MARKER_HEIGHT,
@@ -374,18 +385,23 @@ function getCachedTextWidth(ctx: CanvasContext, text: string, font: string): num
   return width;
 }
 
+const isFillMarker = (line: ExecutionLineRenderData): boolean => line.markerShape === 'caret' && !!line.fill;
+
 export class TealchartRenderer {
   private ctx: CanvasContext;
   private options: RenderOptions;
   private margins: ChartMargins;
   private readonly scriptDrawingRenderers = new Map<string, TealScriptDrawingRenderer>();
   private jailbreakManager: JailbreakIndicatorManager | null = null;
+  /** Hover targets, replaced on every content draw. */
+  private placedFillMarkers: PlacedFillMarker[] = [];
   private readonly priceLineAxisTagWidthCache = new PriceAxisTagWidthCache();
   private readonly indicatorOutputAxisTagWidthCache = new PriceAxisTagWidthCache();
   private valueAxisCommonLabelWidth = 0;
   private valueAxisPaneLabelWidths = new Map<string, number>();
 
   private externalProjection?: ExternalOverlayProjection;
+  private secondsIntervalMs?: number;
 
   constructor(ctx: CanvasContext, options: Partial<RenderOptions> = {}, margins: Partial<ChartMargins> = {}) {
     this.ctx = ctx;
@@ -664,6 +680,7 @@ export class TealchartRenderer {
 
     if (frame.bars.length === 0) {
       this.scriptDrawingRenderers.clear();
+      this.placedFillMarkers = [];
       if (passSet.has('background')) {
         this.drawNoDataMessage();
       }
@@ -784,12 +801,7 @@ export class TealchartRenderer {
     // Calculate candle width based on actual time interval between bars
     // This ensures candles don't overlap regardless of viewport padding
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length; // Fallback
-
-    // Use actual interval from consecutive bars if available
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     // Convert time interval to pixel width
     const pixelsPerMs = chartWidth / viewportTimeRange;
@@ -852,11 +864,7 @@ export class TealchartRenderer {
 
     // Calculate bar width based on actual time interval (same as candles)
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length; // Fallback
-
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
@@ -1314,6 +1322,7 @@ export class TealchartRenderer {
             labelHeight,
             button.backgroundColor,
             button.borderColor,
+            button.icon,
             button.iconColor,
             corners,
           );
@@ -1518,6 +1527,7 @@ export class TealchartRenderer {
         labelHeight,
         line.cancelButtonBackgroundColor,
         line.cancelButtonBorderColor,
+        TRADE_LINE_ACTION_ICONS[resolveOrderLineButtonAction(line)],
         line.cancelButtonIconColor,
       );
       currentX += 16 + 2;
@@ -1703,7 +1713,7 @@ export class TealchartRenderer {
         labelHeight,
         line.reverseButtonBackgroundColor,
         line.reverseButtonBorderColor,
-        '↩',
+        TRADE_LINE_ACTION_ICONS.reverse,
         line.reverseButtonIconColor,
       );
       currentX += reverseButtonWidth + 2;
@@ -1718,6 +1728,7 @@ export class TealchartRenderer {
         labelHeight,
         line.closeButtonBackgroundColor,
         line.closeButtonBorderColor,
+        TRADE_LINE_ACTION_ICONS.close,
         line.closeButtonIconColor,
       );
       currentX += closeButtonWidth + 2;
@@ -1863,7 +1874,7 @@ export class TealchartRenderer {
   }
 
   /**
-   * Helper: Draw cancel/close button (X icon)
+   * Helper: Draw an order's or position's inline button: a check when it submits, else a cross
    * @param corners - Which corners to round: 'all', 'left', 'right', 'none'
    */
   private drawCancelButton(
@@ -1873,6 +1884,7 @@ export class TealchartRenderer {
     height: number,
     backgroundColor: string,
     borderColor: string,
+    icon: string,
     iconColor: string,
     corners: 'all' | 'left' | 'right' | 'none' = 'all',
   ): void {
@@ -1908,7 +1920,6 @@ export class TealchartRenderer {
     ctx.roundRect(x, y, width, height, radii);
     ctx.stroke();
 
-    // X icon
     const centerX = x + width / 2;
     const centerY = y + height / 2;
     const iconSize = 4;
@@ -1916,10 +1927,17 @@ export class TealchartRenderer {
     ctx.strokeStyle = iconColor;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(centerX - iconSize, centerY - iconSize);
-    ctx.lineTo(centerX + iconSize, centerY + iconSize);
-    ctx.moveTo(centerX + iconSize, centerY - iconSize);
-    ctx.lineTo(centerX - iconSize, centerY + iconSize);
+    if (isTradeLineSubmitIcon(icon)) {
+      const [x1, y1, x2, y2, x3, y3] = getTradeLineCheckIconPoints(centerX, centerY);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x3, y3);
+    } else {
+      ctx.moveTo(centerX - iconSize, centerY - iconSize);
+      ctx.lineTo(centerX + iconSize, centerY + iconSize);
+      ctx.moveTo(centerX + iconSize, centerY - iconSize);
+      ctx.lineTo(centerX - iconSize, centerY + iconSize);
+    }
     ctx.stroke();
   }
 
@@ -2423,10 +2441,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
     const barWidth = style === 'columns' ? Math.max(1, slotWidth * 0.6) : Math.max(1, linewidth);
@@ -2653,6 +2668,19 @@ export class TealchartRenderer {
     return color;
   }
 
+  /**
+   * Seconds bars are built from trades, so a second with no trade has no bar (TEAL-847):
+   * the gap between the first two bars, or the window over one bar, is not a slot.
+   */
+  setSecondsIntervalMs(intervalMs: number | undefined): void {
+    this.secondsIntervalMs = intervalMs;
+  }
+
+  private barIntervalMs(bars: Bar[], viewportTimeRange: number): number {
+    if (this.secondsIntervalMs !== undefined) return this.secondsIntervalMs;
+    return bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / Math.max(bars.length, 1);
+  }
+
   private getSlotWidth(bars: Bar[], viewport: Viewport, chartWidth: number): number {
     if (this.externalProjection) return this.externalProjection.barSpacingPx;
     const viewportTimeRange = viewport.endTime - viewport.startTime;
@@ -2660,10 +2688,7 @@ export class TealchartRenderer {
     if (viewportTimeRange <= 0 || chartWidth <= 0) {
       return fallbackWidth;
     }
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const slotWidth = barInterval * (chartWidth / viewportTimeRange);
     return Number.isFinite(slotWidth) && slotWidth > 0 ? slotWidth : fallbackWidth;
   }
@@ -3137,10 +3162,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
 
@@ -3404,7 +3426,8 @@ export class TealchartRenderer {
     const day = date.getDate().toString().padStart(2, '0');
     const hours = date.getHours().toString().padStart(2, '0');
     const minutes = date.getMinutes().toString().padStart(2, '0');
-    return `${month}/${day} ${hours}:${minutes}`;
+    if (this.secondsIntervalMs === undefined) return `${month}/${day} ${hours}:${minutes}`;
+    return `${month}/${day} ${hours}:${minutes}:${date.getSeconds().toString().padStart(2, '0')}`;
   }
 
   /**
@@ -3634,7 +3657,7 @@ export class TealchartRenderer {
       Object.fromEntries((input.plots ?? []).map((plot) => [plot.scriptId ?? 'unknown', { overlay: true }]));
     const routedDrawings = routeTealScriptDrawings(input.drawings ?? [], input.projection.panes);
     try {
-      this.retireScriptDrawingRenderers(input.projection.panes);
+      this.retireHiddenPaneHoverTargets(input.projection.panes);
       for (const pane of input.projection.panes) {
         if (pane.height <= 0) continue;
         this.scriptDrawingRenderers.delete(pane.id);
@@ -4020,7 +4043,7 @@ export class TealchartRenderer {
       !!frame.precomputedPriceLineBounds,
     );
 
-    this.retireScriptDrawingRenderers(computedPanes);
+    this.retireHiddenPaneHoverTargets(computedPanes);
 
     // Render each pane with its specific price lines and TealScript drawings
     for (const pane of computedPanes) {
@@ -4217,6 +4240,7 @@ export class TealchartRenderer {
       // Draw overlay indicator plots (plots that share main pane Y-axis)
       this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'time');
 
+      this.placedFillMarkers = [];
       if (executionLines && executionLines.length > 0) {
         this.drawExecutionMarkersInPane(executionLines, viewport, pane);
       }
@@ -4346,11 +4370,12 @@ export class TealchartRenderer {
     }
   }
 
-  private retireScriptDrawingRenderers(panes: readonly ComputedPane[]): void {
+  private retireHiddenPaneHoverTargets(panes: readonly ComputedPane[]): void {
     const visiblePaneIds = new Set(panes.filter((pane) => pane.height > 0).map((pane) => pane.id));
     for (const paneId of this.scriptDrawingRenderers.keys()) {
       if (!visiblePaneIds.has(paneId)) this.scriptDrawingRenderers.delete(paneId);
     }
+    if (!panes.some((pane) => pane.type === 'main' && pane.height > 0)) this.placedFillMarkers = [];
   }
 
   /** Script drawing hover belongs on the crosshair canvas, without repainting plots. */
@@ -4397,7 +4422,10 @@ export class TealchartRenderer {
       return;
     }
 
+    this.drawFillMarkersInPane(executionLines, viewport, pane, chartWidth);
+
     for (const execution of executionLines) {
+      if (isFillMarker(execution)) continue;
       const timeMs = execution.time < 1_000_000_000_000 ? execution.time * 1000 : execution.time;
       if (timeMs < viewport.startTime || timeMs > viewport.endTime) {
         continue;
@@ -4414,24 +4442,7 @@ export class TealchartRenderer {
       const markerCenterY = anchorY + (isBuy ? arrowSpacing : -arrowSpacing);
 
       if (execution.markerShape === 'caret') {
-        // A caret sits ON the price rather than beside it: wide, short, and
-        // centred on `anchorY`. This is the glyph `createMultipointShape` with
-        // `shape: 'icon'` draws, so fill markers look the same here as they do
-        // on TradingView.
-        const halfWidth = arrowHeight * 0.5;
-        const height = arrowHeight * 0.62;
-        const baseY = isBuy ? anchorY + height / 2 : anchorY - height / 2;
-        const apexY = isBuy ? anchorY - height / 2 : anchorY + height / 2;
-
-        ctx.save();
-        ctx.fillStyle = execution.arrowColor;
-        ctx.beginPath();
-        ctx.moveTo(x, apexY);
-        ctx.lineTo(x + halfWidth, baseY);
-        ctx.lineTo(x - halfWidth, baseY);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        drawCaret(ctx, { x, y: anchorY, size: arrowHeight, direction: execution.direction, color: execution.arrowColor });
         continue;
       }
 
@@ -4473,6 +4484,59 @@ export class TealchartRenderer {
     }
   }
 
+  /** Fill arrows are sized against each other on every paint, so any zoom, resize or price scale is covered. */
+  private drawFillMarkersInPane(
+    executionLines: ExecutionLineRenderData[],
+    viewport: Viewport,
+    pane: ComputedPane,
+    chartWidth: number,
+  ): void {
+    const placed = executionLines.flatMap((line) => {
+      if (!isFillMarker(line)) return [];
+      const timeMs = line.time < 1_000_000_000_000 ? line.time * 1000 : line.time;
+      const x = this.timeToX(timeMs, viewport, chartWidth);
+      const y = this.valueToY(line.price, pane);
+      return Number.isFinite(x) && Number.isFinite(y) ? [{ line, timeMs, x, y }] : [];
+    });
+    if (placed.length === 0) return;
+    const fits = fitFillMarkers(
+      placed.map(({ line, x, y }) => ({
+        side: line.direction,
+        orderCount: line.fill?.orderCount ?? 1,
+        maxSize: line.arrowHeight || 20,
+        x,
+        y,
+      })),
+    );
+    this.placedFillMarkers = placed.flatMap(({ line, timeMs, x, y }, index) =>
+      timeMs >= viewport.startTime &&
+      timeMs <= viewport.endTime &&
+      line.price >= pane.yMin &&
+      line.price <= pane.yMax
+        ? [{ line, fit: fits[index], x, y }]
+        : [],
+    );
+    for (const marker of this.placedFillMarkers) drawFillMarker(this.ctx, marker);
+    for (const marker of this.placedFillMarkers) drawFillCount(this.ctx, marker, this.options.backgroundColor);
+  }
+
+  /**
+   * Tooltip groups for the fill arrows under the pointer, as last painted. Pass the pointer
+   * itself, not the crosshair, which snaps to a bar. Hosts draw them with `drawJailbreakTooltipGroups`.
+   */
+  getFillTooltips(x: number, y: number): CrossHairTooltip[][] {
+    return hitFillMarkers(this.placedFillMarkers, x, y).flatMap(({ line }) =>
+      line.fill
+        ? [
+            getFillTooltip({ ...line.fill, side: line.direction, price: line.price }, line.arrowColor, {
+              pricePrecision: this.options.pricePrecision,
+              ...this.options.fillTooltip,
+            }),
+          ]
+        : [],
+    );
+  }
+
   /**
    * Build IndicatorDrawArgs for jailbreak indicators from current render state.
    * Returns null if data is insufficient.
@@ -4507,6 +4571,8 @@ export class TealchartRenderer {
       priceToCoord,
       timeToX,
       options.minCandleWidth,
+      // Indicators must get the slots the candles were drawn in (TEAL-847).
+      this.secondsIntervalMs === undefined ? undefined : this.getSlotWidth(bars, viewport, chartWidth),
     );
 
     // Convert bar timestamps from ms to seconds for indicator compatibility
@@ -5272,7 +5338,7 @@ export class TealchartRenderer {
 
   private candleBodyWidth(bars: Bar[], viewport: Viewport): number {
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    const barInterval = bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / bars.length;
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const slotWidth =
       this.externalProjection?.barSpacingPx ?? barInterval * (this.getTimeContentWidth() / viewportTimeRange);
     const spacingRatio = 0.2;
@@ -5295,10 +5361,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length;
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
@@ -5566,10 +5629,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / bars.length;
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
@@ -5947,6 +6007,7 @@ export class TealchartRenderer {
             labelHeight,
             button.backgroundColor,
             button.borderColor,
+            button.icon,
             button.iconColor,
             corners,
           );
@@ -6273,10 +6334,7 @@ export class TealchartRenderer {
 
     // Calculate bar width
     const viewportTimeRange = viewport.endTime - viewport.startTime;
-    let barInterval = viewportTimeRange / Math.max(bars.length, 1);
-    if (bars.length >= 2) {
-      barInterval = bars[1].time - bars[0].time;
-    }
+    const barInterval = this.barIntervalMs(bars, viewportTimeRange);
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
     const barWidth = style === 'columns' ? Math.max(1, slotWidth * 0.6) : Math.max(1, linewidth);

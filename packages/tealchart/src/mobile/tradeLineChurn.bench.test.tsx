@@ -22,6 +22,8 @@ import { clearChartStoreCache } from '../state/chartState';
 import { indexNativeResolvedPriceAxisTags } from '../utils/priceAxisTagLayout';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import {
+  getNativeTradeLineArtCache,
+  recordNativeTradeLineAssets,
   resolveLiveNativeTradeLinePlacement,
   resolveNativeTradeAxisTagOverflows,
 } from './render/nativeTradeLinePainter';
@@ -37,6 +39,8 @@ import {
 // `TEAL_453_BENCH=ui-alloc` samples allocation inside that work alone, and `TEAL_388_DUMP=<file>`
 // writes every frame's result. `--pool=forks --execArgv=--jitless` runs it interpreted, as the
 // UI runtime's Hermes does.
+// TEAL-909: each scene write is also recorded as the UI runtime receives it (new objects), with and
+// without the line-art cache, counting the Skia objects each recording creates.
 
 const canvas = vi.hoisted(() => ({ props: null as null | NativeChartCanvasProps }));
 // Worklets caches a serialized object by identity: an object it has seen costs nothing, its
@@ -93,9 +97,50 @@ vi.mock('react-native', async (original) => ({
   ...(await original<typeof import('react-native')>()),
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));
+// While line art is recorded, every Skia factory returns a plain object and counts it: each is a
+// host object on device. The package mock's vi.fn objects are registered for good, and run out of heap.
+const skiaObjects = vi.hoisted(() => ({ counting: false, created: 0, pictures: 0 }));
 vi.mock('@shopify/react-native-skia', async (original) => {
   const runtime = await original<typeof import('@shopify/react-native-skia')>();
-  return { ...runtime, useCanvasRef: () => React.useRef(null), RoundedRect: runtime.Rect };
+  const counted =
+    <Args extends unknown[], Result>(factory: (...args: Args) => Result, plain: () => unknown) =>
+    (...args: Args) => {
+      if (!skiaObjects.counting) return factory(...args);
+      skiaObjects.created += 1;
+      return plain() as Result;
+    };
+  const noop = () => undefined;
+  const canvas = new Proxy({}, { get: () => noop });
+  const skia = runtime.Skia;
+  return {
+    ...runtime,
+    useCanvasRef: () => React.useRef(null),
+    RoundedRect: runtime.Rect,
+    Skia: {
+      ...skia,
+      Color: counted(skia.Color, () => new Float32Array(4)),
+      Paint: counted(skia.Paint, () => ({
+        setAntiAlias: noop,
+        setColor: noop,
+        getAlphaf: () => 1,
+        setAlphaf: noop,
+        setStyle: noop,
+        setStrokeWidth: noop,
+        setPathEffect: noop,
+      })),
+      PathEffect: { ...skia.PathEffect, MakeDash: counted(skia.PathEffect.MakeDash, () => ({})) },
+      Path: {
+        ...skia.Path,
+        Make: counted(skia.Path.Make, () => ({ moveTo: noop, lineTo: noop, quadTo: noop, close: noop })),
+      },
+      PictureRecorder: counted(skia.PictureRecorder, () => {
+        skiaObjects.pictures += 1;
+        return { beginRecording: () => canvas, finishRecordingAsPicture: () => ({}), dispose: noop };
+      }),
+      RRectXY: counted(skia.RRectXY, () => ({})),
+      XYWHRect: counted(skia.XYWHRect, () => ({})),
+    },
+  };
 });
 vi.mock('./TealscriptWebViewWorkerHost', () => ({
   useTealscriptWebViewWorkerBridge: () => ({
@@ -201,6 +246,27 @@ function runUiFrame(props: NativeChartCanvasProps): unknown {
   return { axisTags, placements, overflows };
 }
 
+function recordLineArt(props: NativeChartCanvasProps, cache: ReturnType<typeof getNativeTradeLineArtCache> | null) {
+  const config = {
+    frame: props.frame,
+    pricePrecision: props.pricePrecision,
+    priceCharacterWidth: 7,
+    tradeAxisTagHeight: props.tradeAxisTagHeight ?? NATIVE_PRICE_AXIS_TAG_SIZING.trade.height,
+    tradeAxisTagTextBaselineOffset: 0,
+    tradeLabelHeight: props.tradeLabelHeight,
+  };
+  const fonts = { axisFont: {}, smallFont: {}, textFont: {} } as never;
+  skiaObjects.counting = true;
+  skiaObjects.created = 0;
+  skiaObjects.pictures = 0;
+  try {
+    recordNativeTradeLineAssets(structuredClone(props.tradeLineScene.value), fonts, config, false, cache);
+  } finally {
+    skiaObjects.counting = false;
+  }
+  return { skiaObjects: skiaObjects.created, pictures: skiaObjects.pictures };
+}
+
 // V8 scales each node's selfSize to an unbiased estimate of the bytes allocated there.
 function collectAllocationSites(head: HeapNode, bySite: Map<string, number>): number {
   let total = 0;
@@ -299,6 +365,18 @@ async function runChurn(): Promise<Record<string, unknown>> {
   let placed = ORDERS;
   let jsMs = 0;
   let uiMs = 0;
+  const artCache = getNativeTradeLineArtCache('teal-909-bench');
+  // Line art is recorded only in the UI modes, so host allocation sampling never counts it.
+  if (runsUi) recordLineArt(canvas.props!, artCache);
+  let lastScene = canvas.props!.tradeLineScene.value;
+  const art = {
+    sceneWrites: 0,
+    lines: 0,
+    freshPictures: 0,
+    freshSkiaObjects: 0,
+    cachedPictures: 0,
+    cachedSkiaObjects: 0,
+  };
   for (let frame = 0; frame < FRAMES; frame++) {
     const close = 60_000 + Math.sin(frame / 7) * 150;
     if (frame % 10 === 5) {
@@ -343,6 +421,18 @@ async function runChurn(): Promise<Record<string, unknown>> {
       }
       if (process.env.TEAL_388_DUMP) uiFrames.push(uiFrame);
     }
+    const scene = canvas.props!.tradeLineScene.value;
+    if (runsUi && scene !== lastScene) {
+      lastScene = scene;
+      art.sceneWrites += 1;
+      art.lines += scene.lines.length;
+      const fresh = recordLineArt(canvas.props!, null);
+      const cached = recordLineArt(canvas.props!, artCache);
+      art.freshPictures += fresh.pictures;
+      art.freshSkiaObjects += fresh.skiaObjects;
+      art.cachedPictures += cached.pictures;
+      art.cachedSkiaObjects += cached.skiaObjects;
+    }
   }
   uiSession?.disconnect();
 
@@ -355,6 +445,13 @@ async function runChurn(): Promise<Record<string, unknown>> {
   if (runsUi) {
     result.uiMsPerFrame = +(uiMs / FRAMES).toFixed(3);
     result.axisTagsPerFrame = (runUiFrame(canvas.props!) as { axisTags: unknown[] }).axisTags.length;
+    const perWrite = (count: number) => +(count / Math.max(1, art.sceneWrites)).toFixed(1);
+    result.lineArt = {
+      sceneWrites: art.sceneWrites,
+      linesPerWrite: perWrite(art.lines),
+      picturesPerWrite: { fresh: perWrite(art.freshPictures), cached: perWrite(art.cachedPictures) },
+      skiaObjectsPerWrite: { fresh: perWrite(art.freshSkiaObjects), cached: perWrite(art.cachedSkiaObjects) },
+    };
   }
   if (uiSession) {
     result.uiAllocatedKbPerFrame = +(uiAllocated / 1024 / FRAMES).toFixed(1);

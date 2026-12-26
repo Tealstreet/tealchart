@@ -105,17 +105,24 @@ import {
   Viewport,
 } from '../types';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
+import { isSubMinuteIntervalMs } from '../utils/intervalMs';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { defaultViewport } from '../viewport/liveEdge';
 import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
 import { readDevicePixelRatio, watchDevicePixelRatio } from './devicePixelRatio';
 import { button, div, icons } from './dom';
-import { mountWebFloatingElement, positionFixedFloatingElement, resolveFixedFloatingPosition } from './FloatingLayer';
+import {
+  getWebFloatingViewport,
+  mountWebFloatingElement,
+  positionFixedFloatingElement,
+  resolveFixedFloatingPosition,
+} from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayEnvironment, type WebOverlayHost, type WebOverlayHostFactory } from './OverlayHost';
 
 // ============================================================================
@@ -181,7 +188,7 @@ export interface ChartCoreOptions {
   /** Mouse down callback */
   onMouseDown?: () => void;
   /** Mouse up callback */
-  onMouseUp?: () => void;
+  onMouseUp?: (event?: MouseEvent) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
   /**
@@ -216,6 +223,8 @@ export interface ChartCoreOptions {
   onUserDrawingMeasureMove?: (point: UserDrawingInputPoint) => boolean;
   /** Called when temporary measure drag ends */
   onUserDrawingMeasureEnd?: () => void;
+  /** Called for a click or tap on the plot while measuring */
+  onUserDrawingMeasureTap?: (point: UserDrawingInputPoint) => boolean;
   /** Called when path-tool pointer down starts collecting freehand samples */
   onUserDrawingPathDragStart?: (point: UserDrawingInputPoint) => boolean;
   /** Called while an active path-tool drag collects freehand samples */
@@ -234,10 +243,14 @@ export interface ChartCoreOptions {
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
   onAutoScaleDisabled?: (paneId: string) => void;
+  /** Called when the price-scale menu turns auto-scale back on for a pane */
+  onAutoScaleEnabled?: (paneId: string) => void;
   /** Called when viewport is reset (re-enables auto-scale) */
   onResetViewport?: () => void;
   /** Returns whether auto-scale is active for a given pane */
   isAutoScale?: (paneId: string) => boolean;
+  /** Opens chart settings on its Scales tab; without it the price-scale menu has no Settings item */
+  onOpenScaleSettings?: () => void;
   /** Called on double-click/double-tap on a pane */
   onPaneDoubleClick?: (
     paneId: string,
@@ -312,6 +325,11 @@ function convertToUnifiedLayout(paneLayout?: PaneLayout): UnifiedPaneLayout {
   }
 
   return { panes, timeAxisHeight };
+}
+
+/** The ruler takes plot input exactly as an armed drawing tool does (PLOT_INPUT_LAYERS.md). */
+function isPlotDrawingInputArmed(state: UserDrawingState | null): boolean {
+  return state !== null && (state.activeTool !== 'select' || state.measureMode === 'on');
 }
 
 /**
@@ -396,6 +414,7 @@ export class ChartCore {
   private contextMenuEnvironment?: WebOverlayEnvironment;
   private contextMenuHostCleanup?: () => void;
   private orderLineContextMenu: { lineId: string; menu: ContextMenu } | null = null;
+  private priceAxisContextMenu: ContextMenu | null = null;
   // Bound handler for + button click — stored so it can be removed on dispose
   private plusButtonClickHandler: (e: MouseEvent) => void;
 
@@ -426,6 +445,8 @@ export class ChartCore {
     return this.tradingRuntime.getPositionLines();
   }
   private executionLines: ExecutionLineRenderData[] = [];
+  /** Where the pointer is while the crosshair shows. Fill arrows sit at their own time, not at the bar it snaps to. */
+  private crosshairPointer = { x: 0, y: 0 };
   private plots: PlotOutput[] = [];
   private codedPlots: PlotOutput[] = [];
   private drawings: DrawingOutput[] = [];
@@ -456,8 +477,6 @@ export class ChartCore {
   private resetButtonTimer: ReturnType<typeof setTimeout> | null = null;
   private cursor = 'crosshair';
   private requestedCursor = 'crosshair';
-  /** The pointer's last hover point on the plot, while it is over the chart. */
-  private hoverPoint: { x: number; y: number } | null = null;
 
   // Bracket drag preview state (TP/SL drag visualization on crosshair canvas)
   private _bracketDragState: BracketDragPreviewState | null = null;
@@ -609,6 +628,7 @@ export class ChartCore {
       },
       this.margins,
     );
+    this.syncRendererInterval();
 
     this.initKonvaInteractiveLines();
 
@@ -664,7 +684,7 @@ export class ChartCore {
           fontFamily: this.renderer.font,
           chartLabelMinX: this.getChartLabelMinX(),
           // A drag or button press ends asking for the crosshair; the pointer may still be on a target.
-          onCursorChange: (cursor) => this.applyCursor(cursor === 'crosshair' ? this.hoverCursorAtPointer() : cursor),
+          onCursorChange: (cursor) => this.applyCursor(cursor === 'crosshair' ? this.eventManager.getHoverCursor() : cursor),
         });
       }
     }
@@ -716,16 +736,13 @@ export class ChartCore {
       // and this is what keeps a click on it from starting a pan.
       isOverInteractiveElement: (x, y) => this.isOverCrosshairPlusButton(x, y) || this.isOverKonvaInteractiveElement(x, y),
       onPlotHover: (x, y) => {
-        this.hoverPoint = { x, y };
         this.updateResetButtonReveal(x, y);
+        this.trackUserDrawingMeasureAt(x, y);
         // A Konva line drag is not EventManager's, so its own state is checked here.
         if (!this.priceLineManager || this.priceLineManager.isDragging()) return;
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
-      onPlotLeave: () => {
-        this.hoverPoint = null;
-        this.hideResetButtonFn();
-      },
+      onPlotLeave: () => this.hideResetButtonFn(),
       holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       resolvePlotHover: (x, y) => this.resolvePlotHoverAt(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
@@ -766,7 +783,10 @@ export class ChartCore {
           this.options.onRequestMoreBars?.(dir, hint);
         }
       },
-      snapCrosshairPoint: (x, y) => this.resolveSnappedCrosshairPoint(x, y),
+      snapCrosshairPoint: (x, y) => {
+        this.crosshairPointer = { x, y };
+        return this.resolveSnappedCrosshairPoint(x, y);
+      },
       onCrossHairMoved: (x, y, options) => {
         this.crosshair = { visible: true, x, y };
         // Preview the in-progress click-placed drawing following the cursor between clicks.
@@ -793,10 +813,12 @@ export class ChartCore {
         if (!visible) this.options.onIndicatorReadoutTimeChange?.();
       },
       onMouseDown: () => this.options.onMouseDown?.(),
-      onMouseUp: () => this.options.onMouseUp?.(),
+      onMouseUp: (event) => this.options.onMouseUp?.(event),
       onPlotTap: (x, y, source, options) => this.handlePlotTap(x, y, source, options),
-      onContextMenu: (x, y, price, time) => this.handleContextMenu(x, y, price, time),
+      onContextMenu: (x, y, price, time, client) =>
+        this.handleContextMenu(client.x, client.y, price, time, 'default', { x, y }),
       onTradingLineContextMenu: (x, y, clientX, clientY) => this.handleOrderLineContextMenu(x, y, clientX, clientY),
+      onPriceAxisContextMenu: (_x, y, clientX, clientY) => this.handlePriceAxisContextMenu(y, clientX, clientY),
       onRender: () => this.scheduleRender(),
       onCrosshairRender: () => {
         // Called from within RAF (EventManager defers mousemove to RAF).
@@ -825,6 +847,8 @@ export class ChartCore {
         }
         this.options.onPaneDoubleClick?.(paneId, point, this.getUserDrawingSpaces(this.viewport));
       },
+      // As on the price axis, a double-click on the time axis resets the view.
+      onTimeAxisDoubleClick: () => this.resetViewport(),
     });
 
     // Click listener for canvas-drawn + button (stored for cleanup in dispose)
@@ -889,7 +913,7 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = TealchartRenderer.calculateViewport(this.bars);
+      this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -904,6 +928,12 @@ export class ChartCore {
 
   setInterval(interval: ResolutionString): void {
     this.options.interval = interval;
+    this.syncRendererInterval();
+  }
+
+  private syncRendererInterval(): void {
+    const intervalMs = this.options.interval ? intervalToMs(this.options.interval) : 0;
+    this.renderer.setSecondsIntervalMs(isSubMinuteIntervalMs(intervalMs) ? intervalMs : undefined);
   }
 
   /**
@@ -989,15 +1019,13 @@ export class ChartCore {
     // An armed drawing tool outranks the trade labels (PLOT_INPUT_LAYERS.md): they take no input meanwhile.
     // Konva rebuilds a layer's hit graph only when it draws, so a change redraws it at once.
     const tradeLayer = this.stage?.getLayers()[0];
-    const listening = state.activeTool === 'select';
+    const listening = !isPlotDrawingInputArmed(state);
     if (tradeLayer && tradeLayer.listening() !== listening) {
       tradeLayer.listening(listening);
       tradeLayer.batchDraw();
     }
-    if (!state.draft) {
-      this.userDrawingDraftPreviewAnchor = null;
-      this.userDrawingMeasureLastPoint = null;
-    }
+    if (!state.draft) this.userDrawingDraftPreviewAnchor = null;
+    if (!state.measure) this.userDrawingMeasureLastPoint = null;
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
@@ -1197,9 +1225,8 @@ export class ChartCore {
   }
 
   private plotTapHitsAt(x: number, y: number, konvaLabel: boolean, options: DrawingInputEventOptions): PlotTapHits {
-    const state = this.userDrawingState;
     return {
-      drawingTool: !!state && state.activeTool !== 'select',
+      drawingTool: isPlotDrawingInputArmed(this.userDrawingState),
       label: konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false),
       drawing: this.userDrawingsClaimTapAt(x, y, options),
       candle: this.isCandleAtPoint(x, y),
@@ -1247,7 +1274,8 @@ export class ChartCore {
     this.setTradeLinesInFront(tap.tradeLinesInFront);
     switch (tap.target) {
       case 'drawingTool':
-        this.placeUserDrawingAt(x, y, options);
+        if (this.userDrawingState?.measureMode === 'on') this.tapUserDrawingMeasureAt(x, y);
+        else this.placeUserDrawingAt(x, y, options);
         return { target: tap.target, allowPaneDoubleClick: false };
       case 'drawing':
         if (this.viewport) {
@@ -1262,6 +1290,7 @@ export class ChartCore {
       case 'candle':
         return { target: tap.target, allowPaneDoubleClick: true };
       case 'canvas':
+        if (source === 'touch') this.updateResetButtonReveal(x, y);
         this.priceLineManager?.clearSelectedLine();
         return { target: tap.target, allowPaneDoubleClick: true };
     }
@@ -1325,10 +1354,6 @@ export class ChartCore {
     });
   }
 
-  private hoverCursorAtPointer(): string {
-    return this.hoverPoint ? this.resolvePlotHoverAt(this.hoverPoint.x, this.hoverPoint.y).cursor : 'crosshair';
-  }
-
   private isOverKonvaInteractiveElement(x: number, y: number): boolean {
     return this.konvaListeningNodeAt(x, y) !== null;
   }
@@ -1362,12 +1387,14 @@ export class ChartCore {
    */
   private holdsPlotPress(x: number, y: number): boolean {
     const target = resolvePlotDragStart({
-      drawingTool: this.userDrawingState !== null && this.userDrawingState.activeTool !== 'select',
+      drawingTool: isPlotDrawingInputArmed(this.userDrawingState),
       label: this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false,
       lineBody: this.isOverKonvaDragOnlyElement(x, y),
       drawing: false,
     });
-    return target === 'lineBody' || (target === 'label' && !this.isOverKonvaInteractiveElement(x, y));
+    // A band can run through the gap beside a label's chips, where Konva still owns its drag.
+    if (this.isOverKonvaDragOnlyElement(x, y)) return target !== 'drawingTool';
+    return target === 'label' && !this.isOverKonvaInteractiveElement(x, y);
   }
 
   /** A node that only starts drags (a TP/SL line band). */
@@ -1466,10 +1493,20 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = TealchartRenderer.calculateViewport(this.bars);
+    this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);
+    this.scheduleRender();
+  }
+
+  /**
+   * Drop every indicator pane's hand-set range. Called with each auto-scale reset that
+   * is not `resetViewport`'s: a market switch, or the indicator panes being replaced.
+   */
+  clearPaneYOverrides(): void {
+    if (this.paneYOverrides.size === 0) return;
+    this.paneYOverrides.clear();
     this.scheduleRender();
   }
 
@@ -1553,6 +1590,7 @@ export class ChartCore {
     this.chartContainer.removeEventListener('touchend', this.handleLayerRelease, true);
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
     this.priceLineManager?.dispose();
@@ -1686,16 +1724,22 @@ export class ChartCore {
     return !!this.options.onContextMenu || !!this.options.renderContextMenu;
   }
 
+  /** `screenX`/`screenY` are client coordinates: the menu is placed with position: fixed. */
   private handleContextMenu(
     screenX: number,
     screenY: number,
     price: number,
     time: number,
     placement: 'default' | 'crosshairButton' = 'default',
+    drawingPoint?: { x: number; y: number },
   ): void {
+    const rect = this.chartContainer.getBoundingClientRect();
     const drawingItems =
       this.viewport && this.userDrawingState?.activeTool === 'select'
-        ? this.options.onUserDrawingContextMenu?.({ x: screenX, y: screenY }, this.getUserDrawingSpaces(this.viewport))
+        ? this.options.onUserDrawingContextMenu?.(
+            drawingPoint ?? { x: screenX - rect.left, y: screenY - rect.top },
+            this.getUserDrawingSpaces(this.viewport),
+          )
         : undefined;
     // Only the "+" button. Right-click and long-press arrive here too, and a
     // host that renders a quick-order widget for the button has not asked to
@@ -1717,6 +1761,7 @@ export class ChartCore {
     // anchored to has to survive the swap.
     this.closeContextMenu({ retainCrosshair: true });
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     if (!custom && items.length === 0) return;
 
     // Create menu
@@ -1732,7 +1777,9 @@ export class ChartCore {
             borderRadius: '4px',
             padding: '4px 0',
             zIndex: '1000',
-            minWidth: '150px',
+            boxSizing: 'border-box',
+            overflowY: 'auto',
+            overflowWrap: 'anywhere',
             boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
           },
     });
@@ -1823,6 +1870,7 @@ export class ChartCore {
 
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
     this.priceLineManager?.selectLine(lineId);
     const items = buildOrderLineContextMenuItems(line, { anchorX: clientX, anchorY: clientY }, () =>
       this.findContextMenuLine(lineId),
@@ -1848,6 +1896,78 @@ export class ChartCore {
     const open = this.orderLineContextMenu;
     this.orderLineContextMenu = null;
     open?.menu.close();
+  }
+
+  /** Right-click on the price axis opens the scale menu for the pane under it (TEAL-852). */
+  private handlePriceAxisContextMenu(y: number, clientX: number, clientY: number): boolean {
+    const pane = this.getPaneAtY(y);
+    if (!pane) return false;
+
+    this.closeContextMenu();
+    this.closeOrderLineContextMenu();
+    this.priceAxisContextMenu?.close();
+    const { paneId } = pane;
+    const autoScale = this.options.isAutoScale?.(paneId) ?? true;
+    const items: ContextMenuItem[] = [
+      {
+        position: 'top',
+        text: 'Auto (fits data to screen)',
+        checked: autoScale,
+        click: () => this.setPaneAutoScale(paneId, !autoScale),
+      },
+      { position: 'top', text: 'Reset price scale', click: () => this.resetPriceScale() },
+    ];
+    const openSettings = this.options.onOpenScaleSettings;
+    if (openSettings) {
+      items.push({ position: 'bottom', text: '-', click: () => {} });
+      items.push({ position: 'bottom', text: 'Settings…', click: openSettings });
+    }
+    const menu = new ContextMenu({
+      items,
+      x: clientX,
+      y: clientY,
+      ariaLabel: 'Price scale',
+      autoFocus: true,
+      overlayHost: this.options.overlayHost,
+      renderOptions: this.options.renderOptions,
+      source: this.container,
+      onClose: () => {
+        if (this.priceAxisContextMenu === menu) this.priceAxisContextMenu = null;
+      },
+    });
+    this.priceAxisContextMenu = menu;
+    return true;
+  }
+
+  private setPaneAutoScale(paneId: string, enabled: boolean): void {
+    if (enabled) {
+      this.paneYOverrides.delete(paneId);
+      this.options.onAutoScaleEnabled?.(paneId);
+      if (paneId === 'main' && this.viewport) {
+        this.viewport = applyAutoScale(this.viewport, this.bars);
+        this.options.onViewportChange?.(this.viewport);
+      }
+    } else {
+      // Turning auto off keeps the range on screen, as an axis drag does. An indicator
+      // pane with no range of its own would otherwise go on fitting itself.
+      const pane = this.getUnifiedLayout().panes.find((candidate) => candidate.id === paneId);
+      if (paneId !== 'main' && pane && pane.yMax > pane.yMin) {
+        this.paneYOverrides.set(paneId, { yMin: pane.yMin, yMax: pane.yMax });
+      }
+      this.options.onAutoScaleDisabled?.(paneId);
+    }
+    this.scheduleRender();
+  }
+
+  /** Auto-scale back on for every pane; unlike `resetViewport`, the time range stays. */
+  private resetPriceScale(): void {
+    this.paneYOverrides.clear();
+    for (const pane of this.getUnifiedLayout().panes) this.options.onAutoScaleEnabled?.(pane.id);
+    if (this.viewport) {
+      this.viewport = applyAutoScale(this.viewport, this.bars);
+      this.options.onViewportChange?.(this.viewport);
+    }
+    this.scheduleRender();
   }
 
   private mountHostedContextMenu(menu: HTMLDivElement, x: number, y: number, placement: 'default' | 'crosshairButton'): void {
@@ -1885,18 +2005,30 @@ export class ChartCore {
 
   private positionContextMenu(screenX: number, screenY: number, placement: 'default' | 'crosshairButton'): void {
     if (!this.contextMenu) return;
+    const environment = this.contextMenuEnvironment;
+    const viewport = environment
+      ? { width: environment.sourceWindow.innerWidth, height: environment.sourceWindow.innerHeight }
+      : getWebFloatingViewport();
+    const margin = 8;
+    const maxWidth = Math.max(0, viewport.width - 2 * margin);
+    const minWidth = Math.min(150, maxWidth);
+    if (!this.contextMenuIsCustom) {
+      this.contextMenu.style.minWidth = `${minWidth}px`;
+      this.contextMenu.style.maxWidth = `${maxWidth}px`;
+      this.contextMenu.style.maxHeight = `${Math.max(0, viewport.height - 2 * margin)}px`;
+    }
     const rect = this.contextMenu.getBoundingClientRect();
-    const menuWidth = rect.width || 150;
+    const menuWidth = rect.width || (this.contextMenuIsCustom ? 150 : minWidth);
     const menuHeight = rect.height || this.contextMenu.offsetHeight || 0;
     const gap = 6;
     const anchor = this.contextMenuHost?.sourcePoint({ clientX: screenX, clientY: screenY }) ?? { x: screenX, y: screenY };
     const desiredLeft = placement === 'crosshairButton' ? anchor.x - menuWidth - gap : anchor.x;
     const desiredTop = placement === 'crosshairButton' ? anchor.y + gap : anchor.y;
 
-    if (this.contextMenuEnvironment) {
-      const environment = this.contextMenuEnvironment;
-      const position = resolveFixedFloatingPosition({ desiredLeft, desiredTop, width: menuWidth, height: menuHeight,
-        viewport: { width: environment.sourceWindow.innerWidth, height: environment.sourceWindow.innerHeight } });
+    if (environment) {
+      const position = resolveFixedFloatingPosition({
+        desiredLeft, desiredTop, width: menuWidth, height: menuHeight, viewport, margin,
+      });
       const target = environment.targetPoint({ x: position.left, y: position.top });
       this.contextMenu.style.left = `${target.x}px`;
       this.contextMenu.style.top = `${target.y}px`;
@@ -1908,7 +2040,8 @@ export class ChartCore {
       desiredTop,
       fallbackWidth: menuWidth,
       fallbackHeight: menuHeight,
-      margin: 8,
+      viewport,
+      margin,
     });
   }
 
@@ -2025,6 +2158,19 @@ export class ChartCore {
       x: snappedX,
       y: this.renderer.publicPriceToYWithLayout(snappedPrice, viewport, layout),
     };
+  }
+
+  private tapUserDrawingMeasureAt(x: number, y: number): void {
+    const point = this.resolveUserDrawingInputPoint(x, y);
+    if (point && this.options.onUserDrawingMeasureTap?.(point) === true) this.scheduleRender();
+  }
+
+  /** A clicked measurement follows the pointer until the next click finishes it. */
+  private trackUserDrawingMeasureAt(x: number, y: number): void {
+    const measure = this.userDrawingState?.measure;
+    if (!measure || measure.finished || this.userDrawingMeasureLastPoint) return;
+    const point = this.resolveUserDrawingInputPoint(x, y);
+    if (point && this.options.onUserDrawingMeasureMove?.(point) === true) this.scheduleRender();
   }
 
   private placeUserDrawingAt(x: number, y: number, options: DrawingInputEventOptions): void {
@@ -2423,6 +2569,8 @@ export class ChartCore {
   private renderMainCanvas(): void {
     this.seriesCanvas.getContext('2d')?.clearRect(0, 0, this.options.width, this.options.height);
     if (this.bars.length === 0 || !this.viewport) {
+      this.labelBoundsCache = [];
+      this.lastCollisionKey = '';
       // Always clear the canvas to avoid stale content
       const ctx = this.canvas.getContext('2d');
       if (ctx) {
@@ -2655,6 +2803,7 @@ export class ChartCore {
     // Check if cursor is in chart area (horizontally)
     if (x < this.margins.left || x > width - this.margins.right) return;
 
+    const hasBars = this.bars.length > 0;
     let priceLabel: {
       text: string;
       textX: number;
@@ -2663,7 +2812,7 @@ export class ChartCore {
       width: number;
       height: number;
     } | null = null;
-    if (y >= this.margins.top && y <= height - this.margins.bottom) {
+    if (hasBars && y >= this.margins.top && y <= height - this.margins.bottom) {
       // The pane under the cursor, not always the price pane: an indicator pane
       // carries its own scale, and RSI or MACD read as nonsense at market
       // precision.
@@ -2775,28 +2924,30 @@ export class ChartCore {
       this._plusButtonBounds = null;
     }
 
-    // Draw time label on bottom axis
-    const time = this.renderer.publicXToTime(x, this.viewport);
-    const timeLabel = this.renderer.formatCrosshairTimePublic(time);
-    const font = this.renderer.getFont();
-    ctx.font = `11px ${font}`;
-    const timeLabelWidth = ctx.measureText(timeLabel).width + 8;
-    const timeLabelHeight = 18;
-    const timeLabelX = x - timeLabelWidth / 2;
-    const timeAxisTop = height - this.margins.bottom;
-    const timeLabelY = timeAxisTop + (this.margins.bottom - timeLabelHeight) / 2;
+    if (hasBars) {
+      // Draw time label on bottom axis
+      const time = this.renderer.publicXToTime(x, this.viewport);
+      const timeLabel = this.renderer.formatCrosshairTimePublic(time);
+      const font = this.renderer.getFont();
+      ctx.font = `11px ${font}`;
+      const timeLabelWidth = ctx.measureText(timeLabel).width + 8;
+      const timeLabelHeight = 18;
+      const timeLabelX = x - timeLabelWidth / 2;
+      const timeAxisTop = height - this.margins.bottom;
+      const timeLabelY = timeAxisTop + (this.margins.bottom - timeLabelHeight) / 2;
 
-    // Background
-    ctx.fillStyle = crosshairColor;
-    ctx.beginPath();
-    ctx.roundRect(timeLabelX, timeLabelY, timeLabelWidth, timeLabelHeight, 2);
-    ctx.fill();
+      // Background
+      ctx.fillStyle = crosshairColor;
+      ctx.beginPath();
+      ctx.roundRect(timeLabelX, timeLabelY, timeLabelWidth, timeLabelHeight, 2);
+      ctx.fill();
 
-    // Text
-    ctx.fillStyle = this.options.renderOptions?.backgroundColor || '#131722';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(timeLabel, x, timeLabelY + timeLabelHeight / 2);
+      // Text
+      ctx.fillStyle = this.options.renderOptions?.backgroundColor || '#131722';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(timeLabel, x, timeLabelY + timeLabelHeight / 2);
+    }
 
     // Draw price label on right Y-axis (replaces HTML crosshair label)
     if (priceLabel) {
@@ -2849,12 +3000,14 @@ export class ChartCore {
 
   /**
    * Draw jailbreak indicator tooltips near the crosshair.
-   * Collects tooltips from all visible indicators and renders grouped text boxes.
+   * Collects tooltips from all visible indicators and from the fill arrows under
+   * the pointer, and renders them as one box of groups.
    */
   private _drawJailbreakTooltips(ctx: CanvasRenderingContext2D, cursorX: number, cursorY: number): void {
     const jailbreakManager = this.renderer.getJailbreakManager();
-    if (!jailbreakManager || jailbreakManager.size === 0) return;
     if (!this.viewport || this.bars.length === 0) return;
+    const fillTooltips = this.renderer.getFillTooltips(this.crosshairPointer.x, this.crosshairPointer.y);
+    if (!jailbreakManager?.size && fillTooltips.length === 0) return;
 
     const width = this.options.width;
 
@@ -2882,7 +3035,7 @@ export class ChartCore {
     const exchange = this.options.renderOptions?.exchange ?? '';
     const symbol = this.options.renderOptions?.symbol ?? '';
 
-    const tooltipGroups = jailbreakManager.getTooltips({
+    const indicatorTooltips = jailbreakManager?.getTooltips({
       bars: this.getJailbreakTooltipBarsInSeconds(bars),
       mouseX: cursorX,
       mouseY: cursorY,
@@ -2892,7 +3045,7 @@ export class ChartCore {
       symbol,
     });
 
-    drawJailbreakTooltipGroups(ctx, tooltipGroups, {
+    drawJailbreakTooltipGroups(ctx, [...(indicatorTooltips ?? []), ...fillTooltips], {
       cursorX,
       cursorY,
       chartWidth: width,

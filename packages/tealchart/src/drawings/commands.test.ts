@@ -95,6 +95,7 @@ const coveredUserDrawingCommandTypes = [
   'beginMeasure',
   'updateMeasure',
   'endMeasure',
+  'tapMeasure',
   'beginPathDrag',
   'appendPathDragPoint',
   'commitPathDrag',
@@ -349,9 +350,18 @@ describe('user drawing command dispatch', () => {
       type: 'endMeasure',
       meta: { source: 'pointer' },
     });
-    expect(ended.state.measure).toBeNull();
+    expect(ended.state.measure).toMatchObject({ anchors: [anchorA, anchorB], finished: true });
     expect(ended.state.measureMode).toBe('on');
     expect(ended.state.drawings).toEqual([]);
+
+    const exited = dispatchUserDrawingCommand(ended.state, {
+      type: 'tapMeasure',
+      point: { paneId: 'main', anchor: anchorA },
+      meta: { source: 'pointer' },
+    });
+    expect(exited.changed).toBe(true);
+    expect(exited.state.measure).toBeNull();
+    expect(exited.state.measureMode).toBe('off');
   });
 
   it('derives affected drawing ids for reorder command events', () => {

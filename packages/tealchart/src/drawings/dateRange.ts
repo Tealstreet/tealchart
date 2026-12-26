@@ -28,7 +28,7 @@ export function formatUserDrawingDateRangeDuration(deltaMs: number): string {
 }
 
 export function formatUserDrawingDateRangeBars(barCount: number): string {
-  return `${barCount} bar${barCount === 1 ? '' : 's'}`;
+  return `${barCount} bar${Math.abs(barCount) === 1 ? '' : 's'}`;
 }
 
 function resolveUserDrawingDateRangeBarCount(
@@ -38,7 +38,9 @@ function resolveUserDrawingDateRangeBarCount(
 ): number {
   const startTime = Math.min(first.time, second.time);
   const endTime = Math.max(first.time, second.time);
-  return bars.filter((bar) => bar.time >= startTime && bar.time <= endTime).length;
+  const count = bars.filter((bar) => bar.time >= startTime && bar.time <= endTime).length;
+  // Signed like the price change: a range drawn right to left counts back.
+  return second.time < first.time ? -count : count;
 }
 
 export function resolveUserDrawingDateRangeMetrics(

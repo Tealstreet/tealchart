@@ -629,6 +629,22 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
+  it('passes a touch or pen release on a drawing to onMouseUp, one event per press', () => {
+    const container = createContainer();
+    const onMouseUp = vi.fn();
+    const manager = new EventManager(container, createCallbacks({ onDrawingDragPending: () => true, onMouseUp }));
+
+    for (const pointerType of ['touch', 'touch', 'pen']) {
+      dispatchPointerEvent(container, 'pointerdown', { pointerType, clientX: 100, clientY: 100 });
+      dispatchPointerEvent(window, 'pointerup', { pointerType, clientX: 100, clientY: 100 });
+    }
+
+    const events = onMouseUp.mock.calls.map(([event]) => event);
+    expect(events.map((event) => event.type)).toEqual(['pointerup', 'pointerup', 'pointerup']);
+    expect(new Set(events).size).toBe(3);
+    manager.dispose();
+  });
+
   it('does not promote pending mouse drawing drags on window blur', () => {
     const container = createContainer();
     const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
@@ -920,6 +936,94 @@ describe('EventManager drawing drag routing', () => {
     expect(onDrawingDragMove).toHaveBeenCalledOnce();
 
     manager.dispose();
+  });
+
+  describe('a release before the last move frame (TEAL-855)', () => {
+    let frames: FrameRequestCallback[] = [];
+    function flushFrames(): void {
+      const pending = frames;
+      frames = [];
+      for (const callback of pending) callback(0);
+    }
+
+    beforeEach(() => {
+      frames = [];
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    });
+
+    function mountDrawingDrag() {
+      const container = createContainer();
+      const calls: string[] = [];
+      const onDrawingDragMove = vi.fn((x: number, y: number) => {
+        calls.push(`move ${x},${y}`);
+        return true;
+      });
+      const manager = new EventManager(
+        container,
+        createCallbacks({
+          onPlotTap: vi.fn(() => PLOT_TAP_DRAWING_TOOL),
+          onDrawingDragPending: vi.fn(() => true),
+          onDrawingDragStart: vi.fn(() => true),
+          onDrawingDragMove,
+          onDrawingDragEnd: vi.fn(() => calls.push('end')),
+        }),
+      );
+      return { container, calls, onDrawingDragMove, manager };
+    }
+
+    it('ends a mouse drag at the release point', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 300, clientY: 300 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 340, clientY: 280 }));
+      flushFrames();
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 180 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 500, clientY: 180 }));
+      flushFrames();
+
+      expect(calls).toEqual(['move 340,280', 'move 500,180', 'end']);
+      manager.dispose();
+    });
+
+    it('ends a pen drag at the release point', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      dispatchPointerEvent(container, 'pointerdown', { clientX: 300, clientY: 300 });
+      dispatchPointerEvent(window, 'pointermove', { clientX: 340, clientY: 280 });
+      flushFrames();
+      dispatchPointerEvent(window, 'pointermove', { clientX: 500, clientY: 180 });
+      dispatchPointerEvent(window, 'pointerup', { clientX: 500, clientY: 180 });
+      flushFrames();
+
+      expect(calls).toEqual(['move 340,280', 'move 500,180', 'end']);
+      manager.dispose();
+    });
+
+    it('ends a touch drag at the release point', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      const start = createTouch(container, { clientX: 300, clientY: 300 });
+      const first = createTouch(container, { clientX: 340, clientY: 280 });
+      const last = createTouch(container, { clientX: 500, clientY: 180 });
+      dispatchTouchEvent(container, 'touchstart', [start], [start]);
+      dispatchTouchEvent(container, 'touchmove', [first], [first]);
+      flushFrames();
+      dispatchTouchEvent(container, 'touchmove', [last], [last]);
+      dispatchTouchEvent(container, 'touchend', [], [last]);
+      flushFrames();
+
+      expect(calls).toEqual(['move 340,280', 'move 500,180', 'end']);
+      manager.dispose();
+    });
+
+    it('does not repeat a move whose frame already ran', () => {
+      const { container, calls, manager } = mountDrawingDrag();
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 300, clientY: 300 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 180 }));
+      flushFrames();
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 500, clientY: 180 }));
+      flushFrames();
+
+      expect(calls).toEqual(['move 500,180', 'end']);
+      manager.dispose();
+    });
   });
 
   it('lets drawing input preserve or release touch double-tap edit routing', () => {
@@ -1496,6 +1600,75 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
       expect(viewport.endTime - viewport.startTime).toBeLessThan(100);
     });
 
+    it('cancels a passive held touch so the browser cannot synthesize a mouse tap', () => {
+      const { container, touch, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      expect(dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]).defaultPrevented).toBe(true);
+      dispatchTouchEvent(container, 'touchend', [], [touch(80, 100)]);
+      expect(onPlotTap).toHaveBeenCalledOnce();
+    });
+
+    it.each([false, true])('keeps Konva ownership after moving off the label (%s)', (moveOff) => {
+      const { container, touch, flush, onViewportChangeInternal, onContextMenu } = setup({
+        holdsPlotPress: onLabel,
+        isOverInteractiveElement: onLabel,
+      });
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      vi.advanceTimersByTime(520);
+      expect(onContextMenu).not.toHaveBeenCalled();
+      const x = moveOff ? 140 : 80;
+      dispatchTouchEvent(container, 'touchmove', [touch(x, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(x, 100), touch(200, 100, 2)], [touch(200, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(x - 20, 100), touch(220, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+      expect(onContextMenu).not.toHaveBeenCalled();
+      dispatchTouchEvent(container, 'touchend', [], [touch(x, 100), touch(220, 100, 2)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100), touch(240, 100, 2)], [touch(240, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(130, 100), touch(250, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).toHaveBeenCalledOnce();
+    });
+
+    it('does not pinch when the second finger lands on a Konva control', () => {
+      const { container, touch, flush, onViewportChangeInternal } = setup({ isOverInteractiveElement: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100), touch(80, 100, 2)], [touch(80, 100, 2)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(160, 100), touch(60, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+    });
+
+    it('settles an existing pan after a second finger takes a Konva control', () => {
+      const { container, touch, flush, onViewportChange, onViewportChangeInternal } = setup({ isOverInteractiveElement: onLabel });
+      dispatchTouchEvent(container, 'touchstart', [touch(140, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(160, 100)]);
+      flush();
+      expect(manager.getIsDragging()).toBe(true);
+      dispatchTouchEvent(container, 'touchstart', [touch(160, 100), touch(80, 100, 2)], [touch(80, 100, 2)]);
+      onViewportChangeInternal.mockClear();
+      dispatchTouchEvent(container, 'touchmove', [touch(180, 100), touch(60, 100, 2)]);
+      flush();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
+      dispatchTouchEvent(container, 'touchend', [], [touch(180, 100), touch(60, 100, 2)]);
+      expect(manager.getIsDragging()).toBe(false);
+      expect(manager.isViewportGestureActive()).toBe(false);
+      expect(onViewportChange).toHaveBeenCalledOnce();
+    });
+
+    it('clears the double-tap record when a held touch travels', () => {
+      const onPaneDoubleClick = vi.fn();
+      const { container, touch } = setup({ holdsPlotPress: onLabel, onPaneDoubleClick });
+      dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
+      dispatchTouchEvent(container, 'touchmove', [touch(84, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(84, 100)]);
+      dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
+      dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
+      expect(onPaneDoubleClick).not.toHaveBeenCalled();
+    });
+
     it('still pans nothing on one finger', () => {
       const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
@@ -1578,6 +1751,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
         onDrawingDragPending: () => mode === 'pendingDrawing',
         onDrawingDragStart: () => mode === 'drawing',
         onDrawingDragMove,
+        isOverInteractiveElement: (x) => x > 150,
       });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       const secondStart = dispatchTouchEvent(
@@ -1684,6 +1858,221 @@ describe('EventManager trading-line context menu', () => {
 
     rightClick(container, 120, 240);
     expect(onContextMenu).toHaveBeenCalledTimes(1);
+    manager.dispose();
+  });
+
+  it('passes the raw menu anchor and keeps snapped time and price', () => {
+    const container = createContainer();
+    const onContextMenu = vi.fn();
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        onContextMenu,
+        snapCrosshairPoint: () => ({ x: 175, y: 225 }),
+        getTimeFromX: (x) => x * 100,
+        getPriceFromY: (y) => y / 10,
+      }),
+    );
+
+    rightClick(container, 120, 240);
+
+    expect(onContextMenu).toHaveBeenCalledWith(120, 240, 22.5, 17500, { x: 120, y: 240 });
+    manager.dispose();
+  });
+});
+
+describe('EventManager time-axis scale drag (TEAL-849)', () => {
+  // The default callbacks: an 800 x 600 chart, 60 px price axis, 24 px time axis, time 0..100.
+  const TIME_AXIS_Y = 590;
+  let frames: FrameRequestCallback[] = [];
+  const flushFrames = () => {
+    while (frames.length > 0) frames.shift()?.(0);
+  };
+
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
+
+  function setup(overrides: Partial<EventManagerCallbacks> = {}) {
+    const container = createContainer();
+    let viewport: Viewport = { startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 };
+    const onViewportChangeInternal = vi.fn((next: Viewport) => {
+      viewport = next;
+    });
+    const onViewportChange = vi.fn((next: Viewport) => {
+      viewport = next;
+    });
+    const onRequestMoreBars = vi.fn();
+    const onCursorChange = vi.fn();
+    const callbacks = createCallbacks({
+      getViewport: () => viewport,
+      getPaneAtY: (y) => (y < 576 ? { paneId: 'main', yMin: 0, yMax: 100, paneHeight: 576 } : null),
+      onViewportChangeInternal,
+      onViewportChange,
+      onRequestMoreBars,
+      onCursorChange,
+      ...overrides,
+    });
+    const manager = new EventManager(container, callbacks);
+    return {
+      container,
+      manager,
+      onViewportChangeInternal,
+      onViewportChange,
+      onRequestMoreBars,
+      onCursorChange,
+      viewport: () => viewport,
+    };
+  }
+
+  function mouseDrag(container: HTMLElement, from: { x: number; y: number }, toX: number, toY = from.y): void {
+    container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: from.x, clientY: from.y }));
+    flushFrames();
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: toX, clientY: toY }));
+    flushFrames();
+  }
+
+  function release(x: number, y = TIME_AXIS_Y): void {
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: x, clientY: y }));
+    flushFrames();
+  }
+
+  /** Time at `x` under the default projection: the time axis spans the full 800 px width. */
+  const timeAtX = (viewport: Viewport, x: number) =>
+    viewport.startTime + (x / 800) * (viewport.endTime - viewport.startTime);
+
+  it('compresses bars on a drag to the right, holding the right edge and the time under the pointer', () => {
+    const { container, manager, onViewportChangeInternal, onViewportChange, viewport } = setup();
+    const timeUnderPress = timeAtX(viewport(), 400);
+
+    mouseDrag(container, { x: 400, y: TIME_AXIS_Y }, 500);
+
+    expect(onViewportChangeInternal).toHaveBeenCalled();
+    expect(onViewportChange).not.toHaveBeenCalled();
+    const dragged = viewport();
+    expect(dragged.endTime).toBe(100);
+    expect(dragged.endTime - dragged.startTime).toBeCloseTo((100 * 400) / 300, 9);
+    expect(timeAtX(dragged, 500)).toBeCloseTo(timeUnderPress, 9);
+
+    release(500);
+    expect(onViewportChange).toHaveBeenCalledOnce();
+    expect(onViewportChange.mock.calls[0][0]).toEqual(dragged);
+    manager.dispose();
+  });
+
+  it('stretches bars on a drag to the left, holding the right edge and the time under the pointer', () => {
+    const { container, manager, onRequestMoreBars, viewport } = setup();
+    const timeUnderPress = timeAtX(viewport(), 400);
+
+    mouseDrag(container, { x: 400, y: TIME_AXIS_Y }, 200);
+
+    const dragged = viewport();
+    expect(dragged.endTime).toBe(100);
+    expect(dragged.endTime - dragged.startTime).toBeCloseTo((100 * 400) / 600, 9);
+    expect(timeAtX(dragged, 200)).toBeCloseTo(timeUnderPress, 9);
+    expect(dragged.priceMin).toBe(0);
+    expect(dragged.priceMax).toBe(100);
+    expect(onRequestMoreBars).not.toHaveBeenCalled();
+
+    release(200);
+    manager.dispose();
+  });
+
+  it('caps compression at the minimum bar width and asks for the history it reveals', () => {
+    const { container, manager, onRequestMoreBars, viewport } = setup({ getIntervalMs: () => 1 });
+
+    // Plot width 800 - 60 holds at most 740 one-millisecond bars at the minimum bar width.
+    mouseDrag(container, { x: 100, y: TIME_AXIS_Y }, 739);
+
+    const maxRange = Math.floor(740 / DEFAULT_MIN_VISIBLE_BAR_WIDTH_PX);
+    expect(viewport()).toEqual({ startTime: 100 - maxRange, endTime: 100, priceMin: 0, priceMax: 100 });
+    expect(onRequestMoreBars).toHaveBeenCalledWith('left', { viewport: viewport() });
+
+    release(739);
+    manager.dispose();
+  });
+
+  it('shows ew-resize over the time axis and while dragging it, and a crosshair over the plot', () => {
+    const { container, manager, onCursorChange } = setup();
+
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: TIME_AXIS_Y }));
+    flushFrames();
+    expect(onCursorChange).toHaveBeenLastCalledWith('ew-resize');
+
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: 300 }));
+    flushFrames();
+    expect(onCursorChange).toHaveBeenLastCalledWith('crosshair');
+
+    mouseDrag(container, { x: 300, y: TIME_AXIS_Y }, 340);
+    expect(onCursorChange).toHaveBeenLastCalledWith('ew-resize');
+    expect(manager.getActiveCursor()).toBe('ew-resize');
+    expect(manager.isViewportGestureActive()).toBe(true);
+
+    release(340);
+    expect(manager.getActiveCursor()).toBeNull();
+    manager.dispose();
+  });
+
+  it('leaves a pan on the plot translating time without scaling it', () => {
+    const { container, manager, viewport } = setup();
+
+    mouseDrag(container, { x: 400, y: 300 }, 480, 300);
+
+    const panned = viewport();
+    expect(panned.endTime - panned.startTime).toBeCloseTo(100, 9);
+    expect(panned.startTime).toBeCloseTo(-10, 9);
+    expect(panned.endTime).toBeCloseTo(90, 9);
+
+    release(480, 300);
+    manager.dispose();
+  });
+
+  it('reports a double-click on the time axis, but not a drag', () => {
+    const onTimeAxisDoubleClick = vi.fn();
+    const onPlotTap = vi.fn(() => PLOT_TAP_CANVAS);
+    const { container, manager } = setup({ onTimeAxisDoubleClick, onPlotTap });
+    const click = () => {
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 300, clientY: TIME_AXIS_Y }));
+      release(300);
+    };
+
+    mouseDrag(container, { x: 300, y: TIME_AXIS_Y }, 360);
+    release(360);
+    click();
+    expect(onTimeAxisDoubleClick).not.toHaveBeenCalled();
+
+    click();
+    expect(onTimeAxisDoubleClick).toHaveBeenCalledOnce();
+    expect(onPlotTap).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('scales on a one-finger drag along the time axis', () => {
+    const { container, manager, onViewportChange, viewport } = setup();
+
+    const start = createTouch(container, { clientX: 400, clientY: TIME_AXIS_Y });
+    dispatchTouchEvent(container, 'touchstart', [start]);
+    const moved = createTouch(container, { clientX: 500, clientY: TIME_AXIS_Y });
+    dispatchTouchEvent(container, 'touchmove', [moved]);
+    flushFrames();
+
+    const dragged = viewport();
+    expect(dragged.endTime).toBe(100);
+    expect(dragged.endTime - dragged.startTime).toBeCloseTo((100 * 400) / 300, 9);
+
+    dispatchTouchEvent(container, 'touchend', [], [moved]);
+    expect(onViewportChange).toHaveBeenCalledWith(dragged);
     manager.dispose();
   });
 });

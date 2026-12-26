@@ -903,6 +903,8 @@ export interface UserDrawingMeasure {
   anchors: readonly [UserDrawingAnchor, UserDrawingAnchor];
   style: UserDrawingStyle;
   startedAt: number;
+  /** Stopped following the pointer; it stays on screen until the next press or Escape. */
+  finished?: boolean;
 }
 
 export interface UserDrawingFavoriteToolbarPosition {

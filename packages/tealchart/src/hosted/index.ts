@@ -56,6 +56,7 @@ export { jailbreakInputsToInputDefinitions } from '../indicators/builtinIndicato
 export { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
 export type { JailbreakTooltipRenderOptions } from '../rendering/jailbreakTooltips';
 export type { CrossHairTooltip } from '../jailbreak/types';
+export { readLayoutDrawings, takeMarketDrawings } from '../drawings/marketDrawings';
 export { fromTvFormat, toTvFormat, migrateSettings } from '../transformer';
 export type { TvChartData } from '../transformer';
 export type { ChartSettings, IndicatorInstance } from '../state/chartState';
@@ -72,3 +73,5 @@ export { resolveChromeThemeVars } from '../chromeTheme';
 
 export { getChartStore } from '../state/chartState';
 export type { WebOverlayHost, WebOverlayHostFactory, WebOverlayEnvironment, WebOverlayInput } from '../ui/OverlayHost';
+
+export * from '../fills';

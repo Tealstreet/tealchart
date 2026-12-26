@@ -8,6 +8,7 @@ import { barCloseTimeMs } from './intervalMs';
 interface BuildLastTradePriceLineOptions {
   latestBar: Bar | null | undefined;
   interval: string;
+  resampledBarCloseTime?: (barOpenMs: number) => number;
   pricePrecision?: number;
   upColor?: string;
   downColor?: string;
@@ -26,6 +27,7 @@ function formatLastTradePrice(price: number, pricePrecision?: number): string {
 export function buildLastTradePriceLine({
   latestBar,
   interval,
+  resampledBarCloseTime,
   pricePrecision,
   upColor = DEFAULT_BUY_CANDLE_COLOR,
   downColor = DEFAULT_SELL_CANDLE_COLOR,
@@ -36,8 +38,9 @@ export function buildLastTradePriceLine({
     return null;
   }
 
-  const barTimeMs = latestBar.time < 1e12 ? latestBar.time * 1000 : latestBar.time;
-  const barCloseTime = barCloseTimeMs(interval, barTimeMs);
+  const barTimeMs = !resampledBarCloseTime && latestBar.time < 1e12 ? latestBar.time * 1000 : latestBar.time;
+  const getBarCloseTime = resampledBarCloseTime ?? ((barOpenMs) => barCloseTimeMs(interval, barOpenMs));
+  const barCloseTime = getBarCloseTime(barTimeMs);
 
   return {
     id: 'last-trade',
@@ -51,6 +54,6 @@ export function buildLastTradePriceLine({
     renderLineOnCanvas,
     showAxisTag,
     countdownToTime: barCloseTime,
-    countdownThenTime: barCloseTimeMs(interval, barCloseTime),
+    countdownThenTime: getBarCloseTime(barCloseTime),
   };
 }

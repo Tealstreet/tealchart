@@ -8,6 +8,7 @@
 import type { ChartSettings } from '../state/chartState';
 import type { TransformResult, TvChartData } from './types';
 
+import { keepStoredMarketDrawings } from '../drawings/marketDrawings';
 import { fromTvFormat } from './fromTvFormat';
 import { CURRENT_VERSION, migrateSettings } from './migrations';
 import { toTvFormat } from './toTvFormat';
@@ -22,6 +23,12 @@ import { toTvFormat } from './toTvFormat';
  */
 export interface ISaveLoadAdapter {
   saveChart(chartData: TvChartData): Promise<string>;
+  /**
+   * Rewrites a saved layout from its stored content, with no other write in between.
+   * Rejects, writing nothing, when the layout is gone or `build` throws. Without it an
+   * update is a separate read and save.
+   */
+  updateChart?(chartId: string | number, build: (content: string) => TvChartData): Promise<string>;
   getChartContent(chartId: string | number): Promise<string>;
   getAllCharts(): Promise<Array<{ id: string | number; name: string; symbol: string }>>;
   removeChart(id: string | number): Promise<void>;
@@ -103,7 +110,9 @@ export async function saveTealchartLayout(
 }
 
 /**
- * Update an existing layout
+ * Update an existing layout. Settings without `marketDrawings` come from a host that
+ * does not track other markets, so the stored drawings of those markets are kept. It
+ * rejects without writing when they cannot be read.
  *
  * @param chartId - Existing chart ID to update
  * @param settings - New settings
@@ -116,12 +125,23 @@ export async function updateTealchartLayout(
   layoutName: string,
   adapter: ISaveLoadAdapter,
 ): Promise<string> {
-  // Transform to TV format with existing ID
-  const tvData = toTvFormat(settings, layoutName);
-  tvData.id = chartId;
+  const build = (content: string) => {
+    const next = settings.marketDrawings ? settings : keepStoredMarketDrawings(settings, readStoredLayout(content));
+    return { ...toTvFormat(next, layoutName), id: chartId };
+  };
+  if (adapter.updateChart) return adapter.updateChart(chartId, build);
+  return adapter.saveChart(build(settings.marketDrawings ? '' : await adapter.getChartContent(chartId)));
+}
 
-  // Save via adapter (will upsert)
-  return await adapter.saveChart(tvData);
+/** Renames a saved layout, keeping its stored content. Rejects without writing when that is unreadable. */
+export async function renameTealchartLayout(
+  chartId: string,
+  layoutName: string,
+  adapter: ISaveLoadAdapter,
+): Promise<string> {
+  const build = (content: string) => ({ ...toTvFormat(readStoredLayout(content), layoutName), id: chartId });
+  if (adapter.updateChart) return adapter.updateChart(chartId, build);
+  return adapter.saveChart(build(await adapter.getChartContent(chartId)));
 }
 
 // ============================================================================
@@ -139,13 +159,22 @@ export async function loadAsTealchart(
   chartId: string | number,
   adapter: ISaveLoadAdapter,
 ): Promise<TransformResult<ChartSettings>> {
-  // Get content from adapter
-  const content = await adapter.getChartContent(chartId);
+  return parseLayout(await adapter.getChartContent(chartId));
+}
 
+/** Stored settings for a rewrite, which must never be built from fallback defaults. */
+function readStoredLayout(content: string): ChartSettings {
+  const { data, warnings, contentUnavailable } = parseLayout(content);
+  if (contentUnavailable) throw new Error(`Saved layout was not changed: ${warnings.join('; ')}`);
+  return data;
+}
+
+function parseLayout(content: string): TransformResult<ChartSettings> {
   if (!content) {
     return {
       data: getEmptySettings(),
       warnings: ['Layout not found or empty'],
+      contentUnavailable: true,
     };
   }
 

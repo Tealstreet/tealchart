@@ -45,8 +45,10 @@ import {
   resolveUserDrawingObjectTreeDispatchActionCommands,
   undoUserDrawingCommand,
 } from '../../drawings';
+import { createUserDrawingId } from '../../drawings/drawingId';
 
 const EMPTY_NATIVE_USER_DRAWING_AFFECTED_IDS: readonly string[] = [];
+
 /** What a native select-tool tap hits: both whether drawings claim it and what it selects. */
 export const NATIVE_USER_DRAWING_SELECTION_HIT_TEST = {
   handleTolerance: 12,
@@ -347,7 +349,6 @@ export function useNativeUserDrawingRuntime({
   const stateRef = useRef(userDrawingState);
   const historyRef = useRef(createUserDrawingCommandHistory());
   const clipboardRef = useRef<ReturnType<typeof createUserDrawingClipboard> | null>(null);
-  const drawingIdSequenceRef = useRef(0);
   const editDragRef = useRef<NativeUserDrawingEditDragSession | null>(null);
   const editDragSequenceRef = useRef(0);
   const lastInitialUserDrawingStateRef = useRef(initialUserDrawingState);
@@ -442,28 +443,18 @@ export function useNativeUserDrawingRuntime({
     [dispatchNativeUserDrawingCommand],
   );
 
-  const createNativeUserDrawingId = useCallback(() => {
-    const existingIds = new Set(stateRef.current.drawings.map((drawing) => drawing.id));
-    let drawingId = '';
-    do {
-      drawingIdSequenceRef.current += 1;
-      drawingId = `drawing_${drawingIdSequenceRef.current}`;
-    } while (existingIds.has(drawingId));
-    return drawingId;
-  }, []);
-
   const handleNativeUserDrawingInput = useCallback(
     (point: UserDrawingInputPoint) =>
       dispatchNativeUserDrawingCommand({
         type: 'handleInput',
         point,
         options: {
-          createId: createNativeUserDrawingId,
+          createId: createUserDrawingId,
           now: () => Date.now(),
         },
         meta: { source: 'touch' },
       }),
-    [createNativeUserDrawingId, dispatchNativeUserDrawingCommand],
+    [dispatchNativeUserDrawingCommand],
   );
 
   // React state rather than the drag ref: the selection action overlay is a
@@ -552,7 +543,7 @@ export function useNativeUserDrawingRuntime({
         case 'toolbarAction':
           if (command.action === 'duplicateSelected') {
             return dispatchNativeUserDrawingCommand(
-              createNativeUserDrawingDuplicateSelectedToolbarCommand(stateRef.current, createNativeUserDrawingId, now),
+              createNativeUserDrawingDuplicateSelectedToolbarCommand(stateRef.current, createUserDrawingId, now),
             );
           }
           if (command.action === 'deleteSelected') {
@@ -645,13 +636,13 @@ export function useNativeUserDrawingRuntime({
           return false;
       }
     },
-    [createNativeUserDrawingId, dispatchNativeUserDrawingCommand, onUserDrawingObjectTreeOpen],
+    [dispatchNativeUserDrawingCommand, onUserDrawingObjectTreeOpen],
   );
 
   const dispatchNativeUserDrawingObjectTreeAction = useCallback(
     (action: UserDrawingObjectTreeDispatchAction) => {
       const commands = resolveUserDrawingObjectTreeDispatchActionCommands(stateRef.current, action, {
-        createId: createNativeUserDrawingId,
+        createId: createUserDrawingId,
         now: () => Date.now(),
       });
       let changed = false;
@@ -660,7 +651,7 @@ export function useNativeUserDrawingRuntime({
       }
       return changed;
     },
-    [createNativeUserDrawingId, dispatchNativeUserDrawingCommand],
+    [dispatchNativeUserDrawingCommand],
   );
 
   const undoNativeUserDrawingCommand = useCallback(() => {

@@ -5,6 +5,7 @@ import type { UserDrawingState, UserDrawingTool } from '../drawings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveDrawingToolIconName } from '../drawings';
+import { isChartChromeTarget } from '../interaction/chartChrome';
 import { clearChartStoreCache } from '../state/chartState';
 import { ChartTopBar } from './ChartTopBar';
 import { renderDrawingIcon } from './dom';
@@ -92,6 +93,59 @@ describe('ChartTopBar drawing toolbar', () => {
     expect(document.body.textContent).toContain('ETHUSDT');
 
     inertTopBar.unmount();
+  });
+
+  it('acts on the live drawing state when a state change skipped the rail render (TEAL-855)', () => {
+    const onMeasure = vi.fn();
+    const onMagnet = vi.fn();
+    const onStay = vi.fn();
+    const onLocked = vi.fn();
+    const onVisibility = vi.fn();
+    const line = {
+      id: 'line',
+      kind: 'horizontalLine' as const,
+      paneId: 'main',
+      visible: true,
+      locked: false,
+      createdAt: 1,
+      updatedAt: 1,
+      style: { lineColor: '#fff', lineWidth: 1, lineStyle: 'solid' as const },
+      price: 10,
+    };
+    const topBar = new ChartTopBar({
+      chartKey: 'topbar-rail-live-state',
+      symbol: 'BTCUSDT',
+      userDrawingState: { ...baseDrawingState, drawings: [line] },
+      onUserDrawingMeasureModeChange: onMeasure,
+      onUserDrawingMagnetModeChange: onMagnet,
+      onUserDrawingStayInDrawingModeChange: onStay,
+      onUserDrawingLockedChange: onLocked,
+      onUserDrawingVisibilityChange: onVisibility,
+    });
+    topBar.mount(document.body);
+    topBar.setUserDrawingState(
+      {
+        ...baseDrawingState,
+        measureMode: 'on',
+        magnetMode: 'strong',
+        stayInDrawingMode: true,
+        drawings: [{ ...line, locked: true, visible: false }],
+      },
+      { render: false },
+    );
+
+    const click = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
+    click('Measure date and price range');
+    click('Magnet snap off');
+    click('Keep drawing mode off');
+    click('Lock all drawings');
+    click('Hide all drawings');
+    expect(onMeasure).toHaveBeenCalledWith(false);
+    expect(onMagnet).toHaveBeenCalledWith('off');
+    expect(onStay).toHaveBeenCalledWith(false);
+    expect(onLocked).toHaveBeenCalledWith(false, { drawingIds: ['line'], includeLocked: true });
+    expect(onVisibility).toHaveBeenCalledWith(true, { drawingIds: ['line'], includeLocked: true });
+    topBar.unmount();
   });
 
   it('keeps the layout selector readable instead of shrinking in the overflow row', () => {
@@ -346,9 +400,9 @@ describe('ChartTopBar drawing toolbar', () => {
       'topbar-custom-timeframe-unsupported',
       ['1', '60'],
     );
-    await submit('4h');
+    await submit('1D');
 
-    expect(error()?.textContent).toBe('4 hours is not supported for this market.');
+    expect(error()?.textContent).toBe('1 day is not supported for this market.');
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
@@ -356,6 +410,82 @@ describe('ChartTopBar drawing toolbar', () => {
     await submit('1');
     expect(onIntervalChange).toHaveBeenLastCalledWith('1');
 
+    topBar.unmount();
+  });
+
+  // TEAL-850: every interval the venue lacked was refused, so nothing could be added.
+  it('accepts a custom interval the chart can build from a native one', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-derived', [
+      '1',
+      '60',
+    ]);
+    await submit('4h');
+
+    expect(error()?.textContent ?? '').toBe('');
+    expect(onIntervalChange).toHaveBeenLastCalledWith('240');
+
+    topBar.unmount();
+  });
+
+  // Review of #1661 (F6): an added 45 switched the chart, but no menu offered it again.
+  it('keeps an added custom interval selectable after a remount', async () => {
+    const first = openCustomIntervalDialog('topbar-custom-timeframe-kept', ['1', '60']);
+    await first.submit('45');
+    expect(first.onIntervalChange).toHaveBeenLastCalledWith('45');
+    first.topBar.unmount();
+
+    const onIntervalChange = vi.fn();
+    const topBar = new ChartTopBar({ chartKey: 'topbar-custom-timeframe-kept', symbol: 'BTCUSDT', onIntervalChange });
+    topBar.mount(document.body);
+    topBar.setSupportedResolutions(['1', '60']);
+    expect(topBar.getElement().textContent).toContain('45m');
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.startsWith('45 minutes'),
+    );
+    expect(item).toBeDefined();
+    expect(document.querySelector('button[aria-label="Remove 45 minutes favorite"]')).not.toBeNull();
+    topBar.unmount();
+  });
+
+  // F8: 1000000000D was accepted and asked the venue for 301 billion daily bars.
+  it('refuses custom intervals beyond a day of minutes, a year of days, or 12 months', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-bounded', [
+      '1',
+      '1D',
+    ]);
+    await submit('1000000000D');
+    expect(error()?.textContent).toBe('Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.');
+    expect(onIntervalChange).not.toHaveBeenCalled();
+    topBar.unmount();
+  });
+
+  // TEAL-854: each star adds or removes a top-bar button before the chevron, and the
+  // re-render re-anchored the open menu to the chevron's new place.
+  it('keeps the open interval menu still while timeframes are starred', () => {
+    const topBar = new ChartTopBar({ chartKey: 'topbar-interval-menu-anchor', symbol: 'BTCUSDT' });
+    topBar.mount(document.body);
+    // Laid out like the real bar: the chevron sits after every button before it.
+    const buttonsBefore = (el: HTMLElement) => [...topBar.getElement().querySelectorAll('button')].indexOf(el as HTMLButtonElement);
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const left = this.getAttribute('aria-label') === 'Select interval' ? 30 * buttonsBefore(this) : 0;
+      return new DOMRect(left, 40, 24, 24);
+    });
+    const menuLeft = () => document.querySelector<HTMLElement>('[role="menu"]')?.style.left;
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    const opened = menuLeft();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Add 6 hours favorite"]')?.click();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Add 12 hours favorite"]')?.click();
+    expect(menuLeft()).toBe(opened);
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    expect(menuLeft()).not.toBe(opened);
+
+    rect.mockRestore();
     topBar.unmount();
   });
 
@@ -784,6 +914,11 @@ describe('ChartTopBar drawing toolbar', () => {
 
     const bar = overlayParent.querySelector<HTMLElement>('[aria-label="Favorite drawing tools"]');
     expect(bar).not.toBeNull();
+    // TEAL-851: the overlay root is pointer-events: none, so the bar has to opt back in,
+    // and chart input has to leave presses on it alone. jsdom does no hit testing.
+    overlayParent.style.pointerEvents = 'none';
+    expect(getComputedStyle(bar!).pointerEvents).toBe('auto');
+    expect(isChartChromeTarget(bar!.querySelector('button'))).toBe(true);
     const handle = bar?.querySelector<HTMLElement>('[aria-label="Drag favorites toolbar"]');
     expect(handle).not.toBeNull();
     const tools = Array.from(bar?.querySelectorAll('button[aria-label]') ?? []).map((b) =>
@@ -802,6 +937,29 @@ describe('ChartTopBar drawing toolbar', () => {
 
     topBar.setUserDrawingState({ ...baseDrawingState, favoriteTools: [] });
     expect(overlayParent.querySelector('[aria-label="Favorite drawing tools"]')).toBeNull();
+
+    topBar.unmount();
+  });
+
+  it('does not press the favourite tool on the floating bar while the ruler is on (TEAL-855)', () => {
+    const overlayParent = document.createElement('div');
+    document.body.append(overlayParent);
+    const state = { ...baseDrawingState, activeTool: 'trendLine' as const, favoriteTools: ['trendLine' as const] };
+    const topBar = new ChartTopBar({
+      chartKey: 'topbar-favorites-bar-measuring',
+      symbol: 'BTCUSDT',
+      userDrawingState: state,
+      drawingOverlayParent: overlayParent,
+    });
+    topBar.mount(document.body);
+    const favourite = () =>
+      overlayParent.querySelector<HTMLButtonElement>(
+        '[aria-label="Favorite drawing tools"] button[aria-label="Trend line"]',
+      );
+    expect(favourite()?.getAttribute('aria-pressed')).toBe('true');
+
+    topBar.setUserDrawingState({ ...state, measureMode: 'on' });
+    expect(favourite()?.getAttribute('aria-pressed')).toBe('false');
 
     topBar.unmount();
   });

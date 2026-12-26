@@ -33,6 +33,8 @@ const input = (overrides: Partial<NativeCanvasTapCallbackInput> = {}): NativeCan
   ...overrides,
 });
 
+const press = { sequence: 1, x: 0, y: 0 };
+
 afterEach(() => {
   cleanup();
 });
@@ -49,14 +51,14 @@ it('keeps one native callback identity across 120 chart replacements and retires
     current = input();
     rerender(current);
     Object.values(result.current).forEach((callback) => identities.add(callback));
-    act(() => retained.onPlotTap(150, 60, false));
+    act(() => retained.onPlotTap(150, 60, false, press));
     expect(current.crosshair.visible.value).toBe(true);
     expect(previous.crosshair.visible.value).toBe(reload > 0);
   }
   expect(identities.size).toBe(1);
   unmount();
   current.crosshair.visible.value = false;
-  act(() => retained.onPlotTap(150, 60, false));
+  act(() => retained.onPlotTap(150, 60, false, press));
   expect(current.crosshair.visible.value).toBe(false);
 });
 
@@ -71,7 +73,7 @@ it.each([
 ] as const)('%s', (_name, overrides, candle, expected) => {
   const value = input(overrides as Partial<NativeCanvasTapCallbackInput>);
   const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
-  act(() => result.current.onPlotTap(150, 60, candle));
+  act(() => result.current.onPlotTap(150, 60, candle, press));
   expect(value.onDrawingPlacementTap).toHaveBeenCalledTimes(expected === 'placement' ? 1 : 0);
   expect(value.onDrawingSelectionTap).toHaveBeenCalledTimes(expected === 'selection' ? 1 : 0);
   expect(value.onTradeLayerTap).toHaveBeenCalledTimes(expected === 'raise' ? 1 : 0);
@@ -83,7 +85,7 @@ it.each([
 it('reveals the reset button from a canvas tap in its strip, instead of the crosshair', () => {
   const value = input();
   const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
-  act(() => result.current.onPlotTap(110, 100, false));
+  act(() => result.current.onPlotTap(110, 100, false, press));
   expect(value.onResetViewReveal).toHaveBeenCalledTimes(1);
   expect(value.crosshair.visible.value).toBe(false);
   expect(value.onCanvasClick).not.toHaveBeenCalled();
@@ -96,6 +98,6 @@ it.each([
 ] as const)('leaves the reset button hidden when %s in the strip claims the tap', (_name, overrides, candle) => {
   const value = input(overrides as Partial<NativeCanvasTapCallbackInput>);
   const { result } = renderHook(() => useNativeCanvasTapCallbacks(value));
-  act(() => result.current.onPlotTap(110, 100, candle));
+  act(() => result.current.onPlotTap(110, 100, candle, press));
   expect(value.onResetViewReveal).not.toHaveBeenCalled();
 });

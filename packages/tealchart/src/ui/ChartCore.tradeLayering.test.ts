@@ -383,6 +383,25 @@ describe('hover cursor', () => {
     expect(probe.chartContainer.style.cursor).toBe('pointer');
   });
 
+  it('keeps the pointer over a position label after a click that EventManager holds', async () => {
+    const { probe, tap, labelGroup } = await harness('position', { linePrice: CLEAR_OF_CANDLES });
+    probe.stage.getLayers().forEach((layer) => layer.draw());
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    const refs = labelGroup().getAttr('contentRefs') as { segmentRects: Konva.Rect[] };
+    const body = centre(refs.segmentRects[0].getClientRect({ skipStroke: true }));
+    hoverAt(target, body.x, body.y);
+    tap(body.x, body.y);
+    expect(probe.chartContainer.style.cursor).toBe('pointer');
+  });
+
+  it('keeps the resize cursor when a press on the price axis ends there', async () => {
+    const { probe, tap } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const target = probe.chartContainer.querySelector('.konvajs-content')!;
+    hoverAt(target, 350, 20);
+    tap(350, 20);
+    expect(probe.chartContainer.style.cursor).toBe('ns-resize');
+  });
+
   it('shows the pointer over a TP/SL chip and an editable TP/SL band', async () => {
     const { probe } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
     probe.stage.getLayers().forEach((layer) => layer.draw());

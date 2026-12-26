@@ -109,6 +109,17 @@ function makeBars(count: number, startTime = 1000000, interval = 60000, basePric
   }));
 }
 
+// TEAL-847: every second of a minute printed the same crosshair time.
+describe('TealchartRenderer crosshair time', () => {
+  it('shows seconds only on a seconds interval', () => {
+    const renderer = new TealchartRenderer(createMockCtx());
+    const time = new Date(2026, 6, 24, 8, 5, 7).getTime();
+    expect(renderer.formatCrosshairTimePublic(time)).toBe('07/24 08:05');
+    renderer.setSecondsIntervalMs(1_000);
+    expect(renderer.formatCrosshairTimePublic(time)).toBe('07/24 08:05:07');
+  });
+});
+
 describe('TealchartRenderer coordinate transforms', () => {
   describe('valueToY / yToValue round-trip', () => {
     it('converts price to Y and back within a pane', () => {

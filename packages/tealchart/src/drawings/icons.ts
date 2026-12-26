@@ -253,6 +253,7 @@ export const DRAWING_ICONS = {
   star: def([
     { tag: 'path', attrs: { d: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z' }, filled: true },
   ]),
+  check: def([polyline('20 6 9 17 4 12')]),
   starOutline: def([p('M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z')]),
   magnet: def([
     p('M7 4v7a5 5 0 0 0 10 0V4h-3v7a2 2 0 0 1-4 0V4z'),

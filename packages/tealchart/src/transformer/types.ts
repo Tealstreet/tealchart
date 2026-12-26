@@ -21,6 +21,8 @@ export interface TransformResult<T> {
   warnings: string[];
   /** Data that couldn't be mapped, preserved for round-trip */
   unmappedData?: Record<string, unknown>;
+  /** The stored layout was missing or unreadable, so `data` holds defaults rather than saved content */
+  contentUnavailable?: boolean;
 }
 
 // ============================================================================

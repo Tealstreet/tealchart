@@ -13,10 +13,13 @@ import type { Bar, Viewport, ViewScaleState } from '../types';
 import type { MarketSwitchPlacement } from './liveEdge';
 
 import { TealchartRenderer } from '../TealchartRenderer';
+import { isSubMinuteIntervalMs } from '../utils/intervalMs';
 import { AutoScaleManager } from './AutoScaleManager';
 import {
   applyLayoutSavedPrice,
   createLiveEdgeViewScale,
+  createNewestCandleViewScale,
+  defaultViewport,
   resolveMarketSwitchViewScale,
   withoutLayout,
 } from './liveEdge';
@@ -51,11 +54,16 @@ export class ViewportController {
    *
    * If a viewScale exists, restores the viewport from it; otherwise calculates
    * a default viewport (first load). Then applies auto-scale and captures state.
+   *
+   * `withoutHistory`: the bars are live bars of a market whose history came back empty
+   * (TEAL-847). A window that would leave the newest candle off screen has nothing to
+   * scroll to, so it recentres on that candle, unless it is a picked layout's. With
+   * nothing to restore the chart opens at the live edge.
    */
   handleBarsLoaded(
     bars: Bar[],
     intervalMs: number,
-    { cachedPreview = false }: { cachedPreview?: boolean } = {},
+    { cachedPreview = false, withoutHistory = false }: { cachedPreview?: boolean; withoutHistory?: boolean } = {},
   ): Viewport {
     const pending = this._pendingSwitch;
     if (pending) {
@@ -65,6 +73,16 @@ export class ViewportController {
         this._pendingSwitch = null;
         this._pendingSwitchPinned = false;
       }
+    }
+    if (withoutHistory && this._viewScale && !pending?.layout) {
+      const { rightOffsetBars, visibleBarCount } = this._viewScale;
+      if (rightOffsetBars < 0 || rightOffsetBars > visibleBarCount) {
+        this._viewScale = createNewestCandleViewScale(visibleBarCount);
+      }
+    }
+    // Sparse seconds bars span far more than DEFAULT_VISIBLE_BARS slots (TEAL-847).
+    if (!this._viewScale && (withoutHistory || isSubMinuteIntervalMs(intervalMs))) {
+      this._viewScale = createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS);
     }
     let vp: Viewport;
     if (this._viewScale) {
@@ -121,6 +139,11 @@ export class ViewportController {
     this._pendingSwitchPinned = true;
   }
 
+  /** A switch or a picked layout is still waiting for its bars. */
+  hasPendingPlacement(): boolean {
+    return this._pendingSwitch !== null;
+  }
+
   /** A window applied to the bars on screen now replaces any queued placement. */
   clearPendingPlacement(): void {
     this._pendingSwitch = null;
@@ -135,7 +158,7 @@ export class ViewportController {
    */
   handleReset(bars: Bar[], intervalMs: number): Viewport {
     this._autoScaleManager.resetAll();
-    let vp = TealchartRenderer.calculateViewport(bars);
+    let vp = defaultViewport(bars, intervalMs);
     vp = this._autoScaleManager.applyToViewport(vp, bars);
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
@@ -157,6 +180,20 @@ export class ViewportController {
    */
   disableAutoScale(paneId: string): void {
     this._autoScaleManager.disableAutoScale(paneId);
+  }
+
+  /**
+   * Re-enable auto-scale for one pane (the price-scale menu's Auto toggle).
+   */
+  enableAutoScale(paneId: string): void {
+    this._autoScaleManager.enableAutoScale(paneId);
+  }
+
+  /**
+   * Re-enable auto-scale for every indicator pane (the indicator panes were replaced).
+   */
+  resetIndicatorPaneAutoScale(): void {
+    this._autoScaleManager.resetIndicatorPanes();
   }
 
   /**

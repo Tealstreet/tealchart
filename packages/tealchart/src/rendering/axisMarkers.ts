@@ -128,5 +128,6 @@ export function formatTimeAxisLabel(time: number, step: number, showMonthLabel =
   if (step >= 2_592_000_000) return `${months[date.getMonth()]} '${yearShort}`;
   if (step >= 86_400_000) return showMonthLabel ? `${months[date.getMonth()]} '${yearShort}` : date.getDate().toString();
   if (step >= 3_600_000) return showMonthLabel ? `${date.getDate()} ${months[date.getMonth()]}` : `${date.getHours()}:00`;
-  return `${date.getHours()}:${date.getMinutes().toString().padStart(2, '0')}`;
+  const minutes = `${date.getHours()}:${date.getMinutes().toString().padStart(2, '0')}`;
+  return step < 60_000 ? `${minutes}:${date.getSeconds().toString().padStart(2, '0')}` : minutes;
 }

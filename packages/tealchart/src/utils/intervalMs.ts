@@ -5,6 +5,15 @@ import { normalizeResolution } from './normalizeResolution';
 /** Nominal month length for duration math only (see `intervalToMs`). */
 export const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * Sub-minute bars are built from trades, so a second with no trade has no bar
+ * (TEAL-847). Sizing a slot or a default window from those bars must use the
+ * interval instead of the gaps between them.
+ */
+export function isSubMinuteIntervalMs(intervalMs: number): boolean {
+  return intervalMs > 0 && intervalMs < 60_000;
+}
+
 /** Months in an UPPERCASE `M` resolution (`M`, `1M`, `3M`), or 0 for anything else. */
 function monthsInResolution(normalized: string): number {
   if (normalized === 'M') return 1;

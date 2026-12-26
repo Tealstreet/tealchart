@@ -105,6 +105,13 @@ candles outran the pointer on a vertical pan, and a click on a drawing under the
 top bar found no pane and was dropped. `ChartCore.topBarPointer.test.ts` drives
 the real `EventManager` for both, with and without the top bar and with an
 indicator pane.
+**Web time-axis drag scales bars (TEAL-849).** A press on the time axis (below the
+panes, left of the price axis) starts `EventManager`'s `timeAxisZoom`, mouse or one
+finger, with an `ew-resize` cursor. Bars scale about `endTime`, which the time axis
+projects to the container's right edge, and the time under the press stays under the
+pointer. So dragging RIGHT compresses and LEFT stretches, as in TradingView,
+lightweight-charts' `scaleTo` and native's `scaleViewportTime`. A double-click there
+resets the view, as on the price axis. `ChartCore.timeAxisScale.test.ts` pins it.
 The analysis selection frame ends at the painted main-pane bottom and the
 price-line visibility gate uses the same origin (TEAL-419); with `margins.top`
 the highlight overshot the divider and a chart under 62 px tall hid its price
@@ -162,6 +169,88 @@ Live gap repair does not supersede an in-flight history reset. Ticks still publi
 the reset owns completion and subscription replacement so the datafeed's one-shot
 cache-reset callback is re-armed on both success and failure.
 
+Web resets, interval changes, and cached previews preserve the exchange prefix
+from the requested symbol (TEAL-859). Web listener GUIDs include the widget ID
+and subscription generation so rapid replacements and widgets sharing a feed
+keep their listeners distinct.
+Web layouts save the active qualified market and keep other markets' drawings in
+`marketDrawings`; markets without drawings store nothing. Drawing preferences are not
+per market: the layout has one copy, in `userDrawingState`. Indicators and preserved
+TradingView studies belong to the layout: a symbol or account change never removes
+them. The feed's source identity qualifies a bare ticker before cache lookup and takes
+precedence over resolved metadata.
+Venue changes retire the old bars and restore the new market's content. A bare
+request stays bare when sent to `resolveSymbol`. Without a source identity a bare
+symbol previews its cache at once; a feed that reports its source previews only that
+market. The first matching market claims drawings saved or made without a venue, and
+adds them to its own.
+Autosave waits for a pending startup layout, which keeps drawings made before it loads.
+Resolve, history, and subscription callbacks keep the market and source captured
+at dispatch. A source change restarts the current load before stale history can
+seed a resampled bucket or a stale resolve can select layout content.
+Startup layout retries retain the original market for matching legacy content.
+Picked layouts apply only while their captured market request is current.
+A pick retires a pending startup restore, survives its bare market gaining a venue,
+and hands back to the startup layout if it never applies. A layout with missing or
+unreadable content (`contentUnavailable`) never replaces what the chart holds.
+Rule for every layout write: when it is not certain what is stored, or who owns it, do
+not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
+An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both
+for a deleted id. A chart whose startup layout is unreadable lets go of its id, so
+the next save makes a new layout. A save that finishes after another layout was picked,
+saved as, or deleted never changes the current layout, and clears only the edits it wrote.
+Settings without `marketDrawings` come from a host that does not track markets, so an
+update keeps the stored drawings of every other market, including the layout's own.
+`ISaveLoadAdapter.updateChart` makes that read and write one step; `StorageSaveLoadAdapter`
+has it. An adapter without it leaves a gap between the two. Two devices saving the same
+layout are still last-write-wins.
+Native keeps markets apart only for a layout that has `marketDrawings`
+(`useNativeMarketDrawings`). Layouts saved only by native never recorded an owner and stay
+chart-wide.
+A client that tracks markets always sends the `marketDrawings` key, `{}` when no other market
+has drawings. A store may read a missing key as "keep the stored map", so leaving it out would
+bring deleted drawings back. Only a chart-wide layout leaves it out, because `{}` would claim
+that `symbol` owns its drawings. Map entries carry no schema version and are read as version 1,
+the only one; a schema bump must version them.
+**Rollout and rollback of `marketDrawings`:** builds from before TEAL-859 can open these
+layouts, but show only the top-level drawings and drop `marketDrawings` when they save.
+An open tab on an old build, or a rollback, can therefore delete other markets' drawings
+from a shared layout store. `SkiaTealchart` writes to a shared store only when its host passes
+`save_load_adapter`; otherwise layouts stay in the device's `uiPreferencesStorage`.
+Before a host with a shared store ships this, its store must do two things when a write omits
+`marketDrawings`: keep the stored map, and, when the layout's market changed, add the previous
+top-level drawings to the map under their own market. The store does nothing else;
+`readLayoutDrawings` does the reconciling, and every reader of a stored layout must use it.
+A chart never files the owner's own market. An owner entry means that an old build saved over the
+layout, or that a host that does not track markets did and had not seen those drawings
+(`keepStoredMarketDrawings`). The next save from a chart writes the clean form. The rules:
+1. A bare symbol is the same market as that ticker on any venue. Two symbols with different
+   venues are always two markets, so a bare owner never joins two venues' entries: each
+   venue keeps its own, and the first matching market claims the rest.
+2. For the layout's own market the top level is the newest save: it wins per drawing over any
+   entry, and drawings only in an entry are kept. A venue's entry wins over a bare one.
+   `updatedAt` never decides here: an undo brings back an older one, and device clocks differ.
+3. An `id` is unique across the whole layout, because stores merge by it. New ids are random
+   (`createUserDrawingId`), but builds from before TEAL-859 number drawings per chart. So when one
+   `id` turns up twice, `createdAt` decides:
+   - The same, or missing on either: one drawing. If the owner's market has an entry for it, it
+     stays there and rule 2 decides its content. Otherwise it stays on the market it is filed
+     under, with the content edited last (`updatedAt`; the top level on a tie). If that is several
+     markets, the copy edited last keeps it, then a venue before a bare symbol, the entry with
+     fewer drawings, and the symbol.
+   - Different: two drawings. Both are kept, and the one in the top level, or not on the owner's
+     market, gets a fresh id built from `createdAt`, so every read agrees.
+   A drawing made before the layout loaded follows the same rule. Nothing else compares
+   `createdAt` or changes a stored id.
+A store may leave one drawing under several markets and may reorder the map, so entry order means
+nothing. Only the reader stops a drawing showing twice. Two limits are accepted: an old build's
+save does not record deletions, so a deleted drawing comes back if the map still has a copy; and
+a store that merges by `id` can drop one of two different drawings before the reader sees them.
+Back up the layouts before a rollback. Reverting the code or upgrading again does not restore
+overwritten drawings.
+Repeating the current symbol retries a settled load failure as a reset.
+A failed reset can re-arm only a subscription resolved against the current source.
+
 `PriceLineManager` accepts an optional host pointer-event predicate before
 financial down/drag handlers mutate state. Hosted frames require the original
 trusted DOM event; omitted predicates retain ordinary Tealchart behavior.
@@ -183,7 +272,10 @@ its themed, hosted `ContextMenu` and each visible tag's exact Konva rectangle.
 Chart labels keep their original price throughout packing and selection.
 Web overflow IDs include the resolved pane ID, including fallback-to-main lines.
 If no gap can fit an overflow tag, fixed readouts move or yield to reserve a
-whole slot. Clipped indicator readouts do not paint. Direct canvas-only
+whole slot. When only one side of the last-trade tag is too short for its orders' slot,
+that tag moves just far enough to give them one; orders cross it only in a pane too
+short for a slot on each side that needs one. The stack orders tags by source position, never by
+stacked centre, so tags cannot swap prices (TEAL-1008). Clipped indicator readouts do not paint. Direct canvas-only
 `render` / `renderWithLayout` calls retain the non-collapsing stack and each
 price label: without the DOM picker, a `+N` tag cannot expose its prices.
 Dense canvas-only stacks retain the existing overflow behavior.
@@ -1011,6 +1103,41 @@ terminal until the chart remounts, so do not read the web backstop as cover for
 both halves — and remember `packages/tealchart` is excluded from `yarn sync`, so
 a fix here reaches mobile only through Copybara into its `vendor/tealchart`.
 
+## Web drops another market's bars when its load fails (TEAL-848)
+
+A failed resolve or history read for a new symbol or interval (`_settleFailedLoad`)
+drops the previous market's bars and clears their legend values and last-trade tag.
+The legend shows "Chart data unavailable" and identifies the failed history read or
+symbol resolution. A failed reset of the same market keeps its bars.
+On an empty chart, the notice stays mounted through same-market reloads until
+success or a market change. Retry uses the reset flow, preserves an exchange-qualified
+request and keeps focus while loading. Hosts can localize the notice with `translations`.
+The first successful symbol resolve after a startup failure restores the active
+saved layout. Later reloads leave the current layout in place.
+An empty chart hides both crosshair axis labels even when it retains a viewport.
+A replacement widget removes preserved chart DOM when its load settles, including
+on failure.
+While a switch is pending, the faded preview keeps its own interval in the legend
+and axes. The toolbar shows the requested interval.
+
+- A market is the requested symbol with its exchange prefix (`_requestedSymbol`) and
+  interval, so a failed Bybit -> Binance switch of the same symbol drops too. A request
+  that resolved to an exchange-qualified name is that market (`_canonicalSymbol`): bare
+  `BTCUSDT` resolved as `BYBITV5:BTCUSDT` is `BYBITV5:BTCUSDT`. Bare tickers never alias,
+  or a feed that names every exchange's market `BTCUSDT` would merge them.
+- Dropping bars restarts the studies on empty history (`TealscriptManager.setBars([])`).
+- `_symbolInfo` is reused only if it resolved for that request (`_symbolInfoRequest`):
+  after a failed BTC -> ETH resolve, a retry resolves ETH, never loads BTC as ETH; a
+  failed reset re-subscribes only that request's market; and a symbol switch skips as
+  unchanged only against it, so switching back after a failed switch loads again.
+- An emptied chart belongs to the requested market (`_barsMarketKey`), so live bars a
+  reset subscribes afterwards are that market's. A failed first resolve shows the notice.
+- Dropping supersedes in-flight history pages, and no page runs for bars that are
+  not the requested market's, or with metadata resolved for another request.
+- The switch that failed keeps its pending placement. A pan or zoom on the empty
+  chart captures time placement on the retained viewport's scale, even while a
+  reset is pending.
+
 ## Native charts never draw another symbol's bars (AGT-127)
 
 `ChartWidgetCore.setSymbol` keeps the previous market's `_bars` until the new
@@ -1175,6 +1302,30 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   bars on screen.
 - **Native** measures the settled window, never the overscanned render candidate,
   which carried a wider zoom.
+- **Empty history** (web, TEAL-847): seconds on a fresh load return no bars, so the
+  first live bar into that empty history places the window (`_placeFirstLiveBar`), and
+  only that bar: its later updates must not refit a hand-scaled axis. Left in place, the
+  previous interval's window drew 30s bars days wide and the next switch measured it.
+  With no history to scroll to, a scrolled-back switch or reset that would leave the
+  newest candle off screen recentres on it at the same zoom (a picked layout is exempt),
+  and nothing to restore opens at the live edge (`handleBarsLoaded` `withoutHistory`).
+  Placement sets `_barsInterval`, so the next switch measures the placed bars. A first
+  live bar that arrives while a load is in flight is owed a placement
+  (`_liveBarPlacementOwed`), which a failed load or an empty page pays. Until then a
+  switch carries the pending placement on, because the window on screen is not on that
+  bar's scale. An empty page for the same market and source keeps bars that are all live
+  (`_barsAreLiveOnly`, TEAL-867); bars that came from history are still replaced by it.
+- **Sparse seconds** (web, TEAL-847): seconds bars are built from trades, so a second
+  with no trade has no bar. On a sub-minute interval (`isSubMinuteIntervalMs`) the first
+  load and reset window (`defaultViewport`, used by `ViewportController` AND
+  `ChartCore.resetViewport`) is `DEFAULT_VISIBLE_BARS` interval slots at the live edge,
+  not the span of the loaded bars (one bar used to open an hour wide). Every
+  `TealchartRenderer` slot width, and the candle coordinates handed to jailbreak
+  indicators, use the interval, not the gap between the first two bars
+  (`barIntervalMs`, fed by `ChartCore` through `setSecondsIntervalMs`). Axis marks
+  under a minute and the seconds-chart crosshair show seconds. Not covered:
+  `TealchartVanilla`, and the native renderer (`getNativeBarInterval`), which still
+  sizes from the bars.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`
@@ -1197,6 +1348,17 @@ and any explicit window retires a centring still waiting on bars. The auto
 viewport effect stands down while a data-load restore is pending, or a first
 load would overwrite the restore in the same commit.
 `nativeFirstLoadViewport.test.tsx` is the regression test.
+
+## `mouse_up` names its press (TEAL-91)
+
+`subscribe('mouse_up', (event) => ...)` passes TradingView's `MouseEventParams`. Hosts place
+orders from it and recognise a press delivered twice by the object's IDENTITY, so pass the same
+object on, never a copy. Web passes the browser's own release event. Native's `runOnJS` copies its
+arguments, so the tap sends a touch-down count (`canvasPressSequence`) and `createNativePressEvents`
+keeps one object per count; client, page and screen coordinates are all the window's there. `event`
+is undefined when Escape, blur or a pointer cancel ends the press: nothing was released. A web touch
+tap on the plot emits no `mouse_up` (`touchend` is consumed), and `mouse_down` still passes nothing.
+`TealchartWidget.mouseUp.test.ts` and `nativeMouseUpPress.test.tsx` pin both platforms.
 
 ## TradingView Compatibility
 
@@ -1393,6 +1555,20 @@ thin `lineDrag` zone on native that yields to label controls; `false` leaves the
 brackets display-only. A line drag commits through the parent's
 `onTPMoveEnd`/`onSLMoveEnd`, and a native TP/SL drag holds the same touch lease
 and lifetime fence as an order move (`nativeBracketMoveRuntime.test.tsx`).
+
+**Price-scale menu (TEAL-852).** Web right-click on the price axis that no trading
+line or axis tag claims goes to `EventManager.onPriceAxisContextMenu`, not the chart
+menu. `ChartCore` shows a `ContextMenu` for the pane under the pointer: Auto (a
+`checked` toggle through `onAutoScaleDisabled`/`onAutoScaleEnabled`; off pins an
+indicator pane's current range), Reset price scale (auto back on for every pane,
+time range kept; `resetViewport` also resets time), and Settings… (`onOpenScaleSettings`,
+chart settings on its Scales tab; omitted without a settings modal). Native unchanged.
+A mouse press on the axis turns Auto off only once it moves 5 px vertically, so a bare click saves nothing.
+A touch long-press takes the same axis routing, and a browser `contextmenu` for that
+hold replaces its menu rather than opening a second. The widget copies the main pane's
+controller state into the saved `autoScale` (`_syncAutoScaleSetting`); a layout load sets
+it both ways. A pinned indicator range is cleared with its auto-scale flag on a market
+switch and when the indicator panes are replaced, whose ids are reused.
 
 **Order-line context menu (TEAL-41).** `setContextMenuItems(items)` and
 `onContextMenuItemClick(callback)` are Tealchart-only order-line extensions. The
@@ -2014,6 +2190,17 @@ calls `notifyChange`, or the snapshot keeps the old value. Never mutate a line, 
 scene object after it is built. `TEAL_453_BENCH=1` (or `=alloc` for V8 allocation sites) on
 `mobile/tradeLineChurn.bench.test.tsx` prints the 200-order numbers.
 
+**A line's art is recorded once per change, on each runtime (TEAL-909).** Every mount of
+`NativeTradeLinesPicture` records its first picture on the JS thread, and every scene write records
+on the UI thread; each used to record every line, though a write usually changes a few. Each runtime
+keeps the art it last recorded per tag id (`getNativeTradeLineArtCache`, two generations of 512) with
+the values it came from, and `recordNativeTradeLineAssets` reuses each piece (label, stroke, tag,
+edge marker) whose values still match: a price move re-records the tag alone. The comparison is by
+value, because the UI runtime unpacks every write into new objects. The key is the fonts' identity,
+so the chart's fonts are shared per process (`getSharedNativeSkiaFont`). A new input to a piece's
+paint must join its comparison in `recordNativeTradeLine`, or a change to it draws the old art.
+`TEAL_453_BENCH=1` prints `lineArt`, the pictures and Skia objects a scene write records.
+
 ## No UI-runtime reads on the render path (TEAL-447)
 
 Every `.value` read on the JS thread is a synchronous `executeOnUIRuntimeSync`: the
@@ -2049,7 +2236,7 @@ onto one axis it was most of the UI thread. Keep it linear per pass:
 
 - **The settle loop stops on a repeat.** An overflowing stack moves tags and moves them back,
   reporting a change every pass; it used to run all n passes, each with two comparator sorts.
-  A pass reads only the tags' order and centres, so one that ends where it began ends the loop.
+  Tags are sorted once, by price, and a pass reads only their centres, so one that ends where it began ends the loop.
 - **The readout-free stack is not resolved twice.** With no readouts to drop, the second stack
   in `resolveNativeAxisTagsKeepingTradeTags` would be the first one again.
 - **Lookups by id use a `Map` or `Set`**, never a scan per tag. Per-frame consumers of the stack
@@ -2110,6 +2297,11 @@ back as a direct child of a plain `GestureDetector`.
   Equal-distance hover ties follow the current painted group's z-index, so a
   covered entry cannot displace a same-price Average Fill label. Selected/drag
   promotions keep their precedence; unequal centers still choose the nearer row.
+- **A trade-line button's symbol comes from its action (TEAL-1186).** `utils/tradeLineButtonIcon.ts` maps
+  each action to its symbol: ✓ places orders (`setCancelAsSubmit`), × only cancels or removes. Every painter
+  (Konva, both canvas passes, native scene) draws `button.icon` and never picks a symbol from `button.type`,
+  which is `cancel` for a submit preview too. `tradeLineButtonIcon.test.ts` presses each line kind's buttons
+  on web and native and fails if the drawn symbol disagrees with what ran.
 - The last-trade tag is king: it is the only `fixed` price line, it never moves
   in collision resolution, nothing is drawn over it, and the crosshair is the
   only thing allowed to cover it. Both halves had holes. Its draw tier sits
@@ -2191,6 +2383,14 @@ back as a direct child of a plain `GestureDetector`.
 - All crosshair rendering is canvas-drawn (+ button, price label, time label) — zero DOM mutations for performance
 - Event handlers (mousemove, drag, touch) defer all processing to RAF — event handler itself is near-zero cost
 - `style.cursor` writes are guarded (`this.cursor !== cursor`) to avoid triggering style recalculation
+- **A trade label is one target edge to edge (TEAL-1007, TEAL-752).** `PriceLineManager.isTradeLayerTargetAtPoint` covers its
+  drawn bounds, the gaps beside its TP/SL chips and a body that does not drag included. The click, the cursor and the
+  hover crosshair with its tooltip all read that one hit (`ChartCore.plotTapHitsAt`). Never give one of them its own label
+  test: they then disagree in the gaps and flicker. Raised candles over a label and an armed tool take all of them.
+- **A trade-line rebuild draws the scene and the hit canvas together, at once (TEAL-1007).** `PriceLineManager.render`
+  destroys the nodes the hit canvas points at, and the last-trade tag's text alone rebuilds it on a price tick. Leaving the
+  draw to Konva's next frame flashed the tooltip and lost presses. Never refresh the hit canvas alone: cancel, close and
+  reverse act on press, so they would act on a control not on screen yet. Moves and re-orders may batch: both canvases lag alike.
 - **Per-chart interval persistence**: the interval lives in the chartKey-scoped `chartStore.settings`. A widget created with an explicit `interval` uses (and persists) it; created without one, it restores the interval a prior widget with the same `chartKey` persisted, else defaults to `'60'`. `setResolution` writes the new interval back to the store (via `_handleIntervalChange` → `_startDataLoad`, which persists `newInterval`). The store is held in a **process-lifetime** `chartStoreCache` (`getChartStore`), so tests must call `clearChartStoreCache()` (from `state/chartState`) in `afterEach` to avoid interval bleed across tests.
 - Resolution inputs are normalized at Tealchart API boundaries and in shared viewport math. Accept string resolutions (`'1h'`, `'60'`) and legacy numeric minute resolutions (`60`); keep missing interval semantics intact where `undefined`/`null` means "not provided" (for example, widget construction and `setSymbol`).
 
@@ -2216,6 +2416,25 @@ must be passed into `_createExecutionLineAdapter`, not set afterwards.
 offset `arrowSpacing` px beside the bar, `caret` the squat triangle planted ON
 the price that icon shapes draw. Defaults to `arrow`, so existing execution
 shapes are unchanged.
+
+**Fill arrows are grouped, counted, sized and explained in `src/fills/` (TEAL-996), and nowhere else.**
+A host groups its fills with `groupFills` (one arrow per bar and side; the count is orders, not partial
+fills; an order belongs to the bar of its first fill) and passes the group as `fill` to
+`createMultipointShape`. The renderer does the rest on every web and external-host paint:
+
+- `overrides.size` is the user's maximum. `fitFillMarkers` shrinks an arrow only where it would overlap one
+  on the same side, down to a dot below 8 px. It runs at paint time over every arrow, off-screen ones
+  included, so sizes hold still while scrolling. Gaps are rounded first: they are unrounded floats, and one
+  exactly on a size step flickered.
+- `TealchartRenderer.getFillTooltips(x, y)` reads the arrows as last painted. Pass the POINTER, not the
+  crosshair, which snaps to a bar while an arrow sits at its own time. `ChartCore` asks only while it draws
+  the crosshair, so an order label hides this tooltip like every other (TEAL-1007). An external host draws the
+  groups with `drawJailbreakTooltipGroups`.
+- `RenderOptions.fillTooltip` carries the host's wording, time zone, size step and privacy (`hideSize`).
+  `TealchartWidget.setFillTooltip` merges changes in without a rebuild, and they outlive `changeTheme` and
+  layout loads, which rebuild the render options from the host's.
+- `fill` is plain data so it survives a frame bridge. An icon without it draws exactly as before.
+- The native Skia chart paints no execution markers at all yet, so none of this shows there.
 
 **Pine Style reset persistence:** Applying settings always publishes the override
 list, including an empty list after Reset, so the host clears persisted overrides.
@@ -2323,6 +2542,50 @@ widget. Analysis readers and imperative handlers share this liveness predicate.
 Replacing a native `ChartWidgetCore` rebinds its analysis reader and advances the
 public analysis revision even when market and per-core request counters repeat.
 
+## Resolutions the datafeed lacks are resampled on web (TEAL-850)
+
+`TealchartWidget` reads and subscribes bars through `core/ResolutionResampler`. A
+resolution missing from the datafeed's `supported_resolutions` is built from the
+largest native one of the same unit that divides it (3D from 1D, 8h from 4h, 10S
+from 5S), for history and live ticks, as TradingView's multipliers do. The web top
+bar offers those derived timeframes and accepts derivable custom intervals (at most
+59S, 1440 minutes, 365D, 52W, 12M), and keeps added custom intervals as menu options;
+the venue list alone left the custom-interval dialog nothing it could add.
+
+- Native list: the symbol's `supported_resolutions`, else the datafeed config's. A
+  config that arrives after the first load and changes whether the interval is
+  resampled reloads it.
+- Anchors (TradingView's): intraday buckets are epoch multiples, as
+  `normalizeDatafeedBars` keys them. Multi-day and -month counts restart each calendar
+  year (3D opens Jan 1, 4, 7, …). Multi-week counts start at the year's first full week
+  (its first Monday on or after Jan 1); the days before it belong to the previous
+  year's last bar. Every anchor is idempotent (`start(start(t)) === start(t)`).
+- The last-trade countdown uses the next bucket open for each resampled bar's
+  close. The widget keeps that bucket alignment with the displayed bars while
+  a market or interval switch loads.
+- Native bars are normalized and deduplicated on the native resolution before
+  aggregating. A leading bucket whose first bar opens a whole base bar after the bucket
+  is partial and dropped, so paging fetches it whole; a lone one (a new listing) is
+  kept. Venues stamping daily bars at their own midnight (OKX 16:00 UTC) are not partial.
+- Live: the newest bucket's state carries from history into ticks and across
+  resubscribes. A base bar missed anywhere, across a rollover too, asks for one cache
+  reset per subscription; the next base open is `barCloseTimeMs`, so months are no gap.
+  Bucket keys use the qualified market request when available, including for feeds
+  with sparse symbol metadata. Retired listeners cannot update the bucket (TEAL-859).
+- Native history per request is capped at `MAX_RESAMPLED_BASE_BARS` by range as well
+  as `countBack` (aligned forward to a bucket open): the Tealstreet datafeed pages by
+  from/to and ignores countBack. A capped window with no bars walks back (in a loop,
+  not recursion) through the rest of the requested range before reporting no history.
+- The newest `MAX_HELD_BUCKETS` buckets keep base bars by open time and recompute
+  candles from them. This lets a reset reload that lands after live rollovers repair
+  the older candle it ends on (TEAL-863). A superseded response for the same bucket leaves its state alone. A newer
+  response replaces the bars at its own timestamps unless the held copy has more
+  volume. Live bars that REST has yet to catch up with stay in the returned candle.
+  One reset per subscription covers both missed bars and feed resets. A window
+  answered twice is reported once.
+
+Native (`ChartWidgetCore`) still offers native resolutions only.
+
 ## `intervalToMs`: uppercase `M` is months
 
 `utils/intervalMs.ts` reads TradingView resolutions. An UPPERCASE `M` (`1M`,
@@ -2333,10 +2596,8 @@ intervalToMs(interval)`) reached back a few hours and loaded empty. The month
 is a nominal 30 days for DURATION math only (fetch ranges, viewport, gap
 timeouts); `normalizeDatafeedBars` never re-buckets bars of a day or longer, so
 calendar-month bar times are kept as the venue sends them.
-Anything that needs when a month bar CLOSES uses `barCloseTimeMs`, which adds
-whole calendar months (the last-trade countdown counted 30 days, so it ran out
-on October 31st and three days into March). Weekly and shorter bars are a
-fixed duration there.
+Native intervals use `barCloseTimeMs` for close times. It adds whole calendar
+months for monthly bars and a fixed duration for weekly and shorter bars.
 
 Native v102's extend.both arrow-both line keeps heads on the supplied endpoints.
 The shared painter extends its shaft independently. Other captured lines/boxes
@@ -2467,3 +2728,24 @@ drawings, else pan. A native drawing-edit drag yields to a label or band under i
 label Konva does not drag holds the press instead of panning, and DOM chrome over the plot carries
 `CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
 geometry, never by an element over the plot.
+
+## Web ruler and drawing rail state (TEAL-855)
+
+`TealchartWidgetUI` re-renders the top bar and rail only when `getUserDrawingToolbarStateKey` changes,
+so every field a rail button shows must be in that key (`measureMode` was missing: the ruler never
+looked pressed), and rail click handlers read `this.options.userDrawingState` at click time rather
+than the render's `state`. Measure mode is an armed tool in the plot stack (`isPlotDrawingInputArmed`
+in `ChartCore`). A drag measures and a release leaves the measurement `finished` on screen; a click
+starts one, hover (`onPlotHover`, unsnapped) moves its end, a second click finishes it, and a further
+click or Escape leaves measure mode (`tapUserDrawingMeasure`, keyboard `exitMeasure`). `ChartCore`
+keeps its drag-local `userDrawingMeasureLastPoint` until the state has no measure: clearing it on every
+state push froze a drag measurement at its first move. A release applies its own point when the last move
+is still waiting for its frame (`applyQueuedDrawingDragAt`, mouse, pen and touch), or the measurement froze
+one move behind. Selecting any tool, the Cursor included, leaves measure mode; reselecting the armed tool
+keeps its selection. While measuring only the ruler reads pressed, on the rail and the favourites bar. The
+measure, price range and date-and-price range labels are signed from the first anchor to the second, bar
+count included (100 -> 90 reads `-10.00 (-10.00%)`), as in TradingView. The bar count is shared, so a
+standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A zero or negative base
+(indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
+layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
+drives the real widget, rail and `EventManager`.

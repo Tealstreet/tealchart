@@ -19,6 +19,7 @@ import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '..
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
+import { getTradeLineCheckIconPoints, isTradeLineSubmitIcon } from '../utils/tradeLineButtonIcon';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
 import { splitTradeLineButtonsForDisplay } from '../utils/tradeLineLabel';
 import { calculatePartialBracketPercent } from './partialBrackets';
@@ -281,7 +282,7 @@ function createCheckIcon(x: number, centerY: number, width: number, color: strin
   const centerX = x + width / 2;
   return [
     new Konva.Line({
-      points: [centerX - 5, centerY, centerX - 2, centerY + 3, centerX + 5, centerY - 4],
+      points: getTradeLineCheckIconPoints(centerX, centerY),
       stroke: color,
       strokeWidth: ACTION_ICON_STROKE_WIDTH,
       lineCap: 'round',
@@ -536,8 +537,6 @@ export class PriceLineManager {
       // Fast path: only update positions via priceToY transform
       this.updatePositions();
     }
-    this.pruneFloatingLineIds();
-    this.applyFloatingLineOrder();
   }
 
   selectLine(lineId: string | null): void {
@@ -600,9 +599,21 @@ export class PriceLineManager {
     ) ? lineId : null;
   }
 
-  /** Only a painted label or axis tag is a trade-layer tap target; a bare line is the canvas's (TEAL-667). */
+  /**
+   * Only a drawn label or axis tag is a trade-layer target; a bare line is the canvas's (TEAL-667).
+   * Clicks, the cursor and the crosshair all ask this, so a label counts edge to edge, its gaps included.
+   */
   isTradeLayerTargetAtPoint(x: number, y: number): boolean {
-    return this.getTradingLineIdAtPoint(x, y) !== null;
+    return this.getTradingLineIdAtPoint(x, y) !== null || this.isInTradeLabelBounds(x, y);
+  }
+
+  private isInTradeLabelBounds(x: number, y: number): boolean {
+    if (x >= this.options.width - this.options.margins.right || this.isOnVisiblePriceAxisTag(x, y)) return false;
+    x = Math.floor(x);
+    y = Math.floor(y);
+    return this.getPaintedTradeLabels().some(({ pieces }) =>
+      x >= Math.min(...pieces.map((piece) => piece.x0)) && x < Math.max(...pieces.map((piece) => piece.x1)) &&
+      y >= Math.min(...pieces.map((piece) => piece.y0)) && y < Math.max(...pieces.map((piece) => piece.y1)));
   }
 
   clearHover(): void {
@@ -704,9 +715,8 @@ export class PriceLineManager {
 
     // Update crosshair
     this.updateCrosshair();
+    this.pruneFloatingLineIds();
     this.applyFloatingLineOrder();
-
-    this.layer.batchDraw();
   }
 
   /**
@@ -1243,7 +1253,23 @@ export class PriceLineManager {
     this.resolveTradeLabelSlots();
   }
 
+  /**
+   * A rebuild destroys the nodes the hit canvas points at, so it draws at once (TEAL-1007). Left to Konva's
+   * next frame, hovers and presses until then miss; refreshing the hit canvas alone would let a press act
+   * on a control the screen does not show yet. Konva's automatic draw would only repeat this one.
+   */
   private render(): void {
+    const autoDraw = Konva.autoDrawEnabled;
+    Konva.autoDrawEnabled = false;
+    try {
+      this.rebuildLines();
+    } finally {
+      Konva.autoDrawEnabled = autoDraw;
+    }
+    this.layer.draw();
+  }
+
+  private rebuildLines(): void {
     // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
     // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
     this.unslottedOrderLineIds.clear();
@@ -1284,9 +1310,7 @@ export class PriceLineManager {
     // Render crosshair vertical line
     this.updateCrosshair();
     this.pruneFloatingLineIds();
-    this.applyFloatingLineOrder();
-
-    this.layer.batchDraw();
+    this.orderFloatingLines();
   }
 
   private pruneFloatingLineIds(): void {
@@ -1532,6 +1556,11 @@ export class PriceLineManager {
   }
 
   private applyFloatingLineOrder(): void {
+    this.orderFloatingLines();
+    this.layer.batchDraw();
+  }
+
+  private orderFloatingLines(): void {
     // Rebuilt from the base order every time rather than stacking moveToTop
     // calls: a hover used to leave the order permanently above the positions
     // it had covered, because nothing ever moved it back down.
@@ -1557,7 +1586,6 @@ export class PriceLineManager {
 
     this.crosshairVertical?.moveToTop();
     this.crosshairHorizontal?.moveToTop();
-    this.layer.batchDraw();
   }
 
   private getStagePointerPosition(node: Konva.Node): { x: number; y: number } | null {
@@ -2459,7 +2487,7 @@ export class PriceLineManager {
           refs.buttonIcons.push(undefined);
         } else if (button.type === 'cancel' || button.type === 'close') {
           const icons =
-            button.icon === '✓'
+            isTradeLineSubmitIcon(button.icon)
               ? createCheckIcon(currentX, lineY, buttonWidth, button.iconColor)
               : createCloseIcon(currentX, lineY, buttonWidth, button.iconColor);
           icons.forEach((icon) => buttonGroup.add(icon));

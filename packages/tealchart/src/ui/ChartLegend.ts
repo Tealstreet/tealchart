@@ -1,9 +1,11 @@
+import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 
+import { getTranslation } from '../i18n/defaults';
 import {
   computeTopLeftLegendRect,
   LEFT_TOOL_RAIL_ANIMATION_DURATION_MS,
@@ -11,7 +13,7 @@ import {
   rect,
   WEB_CHART_CHROME_METRICS,
 } from '../layout/chartGeometry';
-import { formatPriceWithPrecision } from '../state/chartState';
+import { formatPriceWithPrecision, getResolutionLabel } from '../state/chartState';
 import { DEFAULT_MARGINS } from '../types';
 import { formatPriceByMagnitude } from '../utils/priceFormatters';
 import { safeToFixed } from '../utils/safeNumber';
@@ -56,6 +58,8 @@ export interface ChartLegendOptions extends ComponentOptions {
   exchangeName?: string;
   avoidLeftTools?: boolean;
   chromeMetrics?: ChartChromeMetrics;
+  translations?: ChartFailureNoticeTranslations;
+  onRetry?: () => void;
   onToggleIndicator?: (indicatorId: string) => void;
   onSettingsIndicator?: (indicatorId: string) => void;
   onRemoveIndicator?: (indicatorId: string) => void;
@@ -262,6 +266,7 @@ const styles = {
 
 export class ChartLegend extends Component<ChartLegendState> {
   private options: ChartLegendOptions;
+  private dataUnavailable: { row: HTMLDivElement; message: HTMLSpanElement; retry?: HTMLButtonElement } | null = null;
 
   // Cached OHLC elements for fast bar updates (no DOM rebuild)
   private ohlcElements: OHLCElements = {
@@ -361,6 +366,57 @@ export class ChartLegend extends Component<ChartLegendState> {
     if (chromeMetrics === this.options.chromeMetrics) return;
     this.options.chromeMetrics = chromeMetrics;
     this.applyPosition();
+  }
+
+  setDataUnavailable(reason: ChartLoadFailureReason | null, loading: boolean): void {
+    if (!reason) {
+      this.dataUnavailable?.row.remove();
+      this.dataUnavailable = null;
+      return;
+    }
+
+    const notice = (this.dataUnavailable ??= this.createDataUnavailableRow());
+    const { translations } = this.options;
+    const text = `${getTranslation(translations, 'chartDataUnavailable')} ${getTranslation(translations, reason)}`;
+    if (notice.message.textContent !== text) notice.message.textContent = text;
+    if (notice.retry) {
+      notice.retry.setAttribute('aria-disabled', String(loading));
+      notice.retry.style.opacity = loading ? '0.6' : '1';
+      notice.retry.style.cursor = loading ? 'default' : 'pointer';
+    }
+  }
+
+  private createDataUnavailableRow() {
+    const message = span({ attrs: { role: 'status' } });
+    const retry = this.options.onRetry
+      ? button({
+          text: getTranslation(this.options.translations, 'retry'),
+          attrs: { type: 'button' },
+          style: {
+            ...styles.iconButton,
+            color: 'var(--tc-text, #d1d4dc)',
+            font: 'inherit',
+            textDecoration: 'underline',
+          },
+          onClick: (event) => {
+            event.stopPropagation();
+            if (this.dataUnavailable?.retry?.getAttribute('aria-disabled') === 'false') this.options.onRetry?.();
+          },
+        })
+      : undefined;
+    const row = div({
+      children: [message, retry],
+      style: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: '6px',
+        color: 'var(--tc-text2, #787b86)',
+        padding: '2px 0 0 4px',
+      },
+    });
+    this.el.insertBefore(row, this.el.firstElementChild?.nextSibling ?? null);
+    return { row, message, retry };
   }
 
   setBars(latestBar: Bar | null, previousBar: Bar | null): void {
@@ -515,7 +571,9 @@ export class ChartLegend extends Component<ChartLegendState> {
   // ============================================================================
 
   protected render(): void {
-    this.el.innerHTML = '';
+    // Keep the live status and the focused Retry button attached across updates.
+    const notice = this.dataUnavailable?.row ?? null;
+    for (const child of Array.from(this.el.children)) if (child !== notice) child.remove();
 
     // Clear cached OHLC elements (will be rebuilt below)
     this.ohlcElements = {
@@ -542,7 +600,7 @@ export class ChartLegend extends Component<ChartLegendState> {
     const symbolSection = div({ style: styles.symbolInfo });
     symbolSection.appendChild(span({ text: this.options.symbol }));
     symbolSection.appendChild(span({ text: '·', style: { color: 'var(--tc-text3, #5d606b)' } }));
-    symbolSection.appendChild(span({ text: this.formatInterval(this.options.interval) }));
+    symbolSection.appendChild(span({ text: getResolutionLabel(this.options.interval) }));
 
     if (this.options.exchangeName) {
       symbolSection.appendChild(span({ text: '·', style: { color: 'var(--tc-text3, #5d606b)' } }));
@@ -625,7 +683,7 @@ export class ChartLegend extends Component<ChartLegendState> {
       mainRow.appendChild(ohlcGroup);
     }
 
-    this.el.appendChild(mainRow);
+    this.el.insertBefore(mainRow, notice);
 
     // Volume row (eye toggle only, no settings/trash)
     if (this.options.onToggleVolume) {
@@ -843,17 +901,6 @@ export class ChartLegend extends Component<ChartLegendState> {
   private formatChange(change: number, changePercent: number): string {
     const sign = change < 0 ? '-' : '+';
     return `${sign}${this.formatPrice(Math.abs(change))} (${safeToFixed(changePercent, 2)}%)`;
-  }
-
-  private formatInterval(interval: ResolutionString): string {
-    if (interval === '1D' || interval === 'D') return '1D';
-    if (interval === '1W' || interval === 'W') return '1W';
-    const num = parseInt(interval, 10);
-    if (!isNaN(num)) {
-      if (num >= 60) return `${num / 60}h`;
-      return `${num}m`;
-    }
-    return interval;
   }
 
   private formatInput(value: unknown): string {

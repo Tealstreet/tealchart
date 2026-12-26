@@ -103,6 +103,29 @@ async function mountChart() {
 }
 
 describe('web plot drags (TEAL-690)', () => {
+  it('a canvas touch tap reveals the reset button', async () => {
+    const { core, probe } = await mountChart();
+    const at = { x: WIDTH / 2, y: HEIGHT - MARGINS.bottom - 30 };
+    const touch = { identifier: 1, clientX: at.x, clientY: at.y } as Touch;
+    const target = probe.stage.container();
+    target.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] }));
+    target.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [touch] }));
+    expect(probe.resetButton.style.opacity).toBe('1');
+    expect(core.getViewport()).toEqual(VIEWPORT);
+  });
+
+  it('hides reset on leave during a drag that ends outside the chart', async () => {
+    const { container, probe, mouse } = await mountChart();
+    const at = { x: WIDTH / 2, y: HEIGHT - MARGINS.bottom - 30 };
+    mouse('mousemove', at);
+    expect(probe.resetButton.style.opacity).toBe('1');
+    mouse('mousedown', at);
+    container.firstElementChild!.dispatchEvent(new MouseEvent('mouseleave', { clientX: -20, clientY: -20 }));
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: -20, clientY: -20, button: 0 }));
+    vi.advanceTimersByTime(20);
+    expect(probe.resetButton.style.opacity).toBe('0');
+  });
+
   it('a press on a label that cannot be dragged never pans the chart', async () => {
     const { core, cancel, cancelRect, drag } = await mountChart();
     // The label's text, left of its controls: a passive piece of the label, not a Konva control.

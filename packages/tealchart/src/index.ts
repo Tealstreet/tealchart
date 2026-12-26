@@ -619,6 +619,7 @@ export type {
   XabcdPatternDrawing,
   XabcdPatternLabel,
 } from './drawings';
+export { readLayoutDrawings, takeMarketDrawings } from './drawings/marketDrawings';
 
 // Gap detection (for advanced usage)
 export { GapDetectionManager } from './GapDetectionManager';
@@ -668,6 +669,7 @@ export type {
   WidgetEvent,
   WidgetEventCallback,
   WidgetEventMap,
+  MouseEventParams,
   ResolutionString,
   CrossHairMovedEventParams,
   EnhancedCrossHairState,
@@ -808,6 +810,7 @@ export {
   // SaveLoad integration
   saveTealchartLayout,
   updateTealchartLayout,
+  renameTealchartLayout,
   loadAsTealchart,
   isTealchartLayout,
   getAllLayouts,
@@ -858,6 +861,7 @@ export { TranslationProvider, useChartTranslations, getTranslation, DEFAULT_TRAN
 export type { ChartTranslations, PartialChartTranslations, TranslationProviderProps } from './i18n';
 
 // Core widget logic (platform-agnostic)
+export * from './fills';
 export { ChartWidgetCore, getIntervalMs, INITIAL_BAR_COUNT } from './core';
 export type { ChartWidgetCoreOptions, IIndicatorManager } from './core';
 

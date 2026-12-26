@@ -8,7 +8,7 @@
 import type { ContextMenuItem, RenderOptions } from '../types';
 
 import { applyChromeThemeVars } from './chromeTheme';
-import { div, span } from './dom';
+import { div, icons, span } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement } from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory, type WebOverlayEnvironment } from './OverlayHost';
 
@@ -226,12 +226,20 @@ export class ContextMenu {
           },
     });
 
-    menuItem.setAttribute('role', 'menuitem');
+    menuItem.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+    if (item.checked !== undefined) menuItem.setAttribute('aria-checked', String(item.checked));
     menuItem.tabIndex = -1;
     if (isDisabled) menuItem.setAttribute('aria-disabled', 'true');
     else {
       menuItem.addEventListener('focus', () => Object.assign(menuItem.style, styles.menuItemHover));
       menuItem.addEventListener('blur', () => { menuItem.style.backgroundColor = 'transparent'; });
+    }
+
+    // Every row keeps the check column once any row is a toggle, so labels stay aligned.
+    if (this.options.items.some((entry) => entry.checked !== undefined)) {
+      const check = span({ style: styles.icon });
+      if (item.checked) check.appendChild(icons.check(14));
+      menuItem.appendChild(check);
     }
 
     // Label

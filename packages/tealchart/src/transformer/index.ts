@@ -60,6 +60,7 @@ export {
   supportsStudyTemplates,
   saveTealchartLayout,
   updateTealchartLayout,
+  renameTealchartLayout,
   loadAsTealchart,
   isTealchartLayout,
   getAllLayouts,

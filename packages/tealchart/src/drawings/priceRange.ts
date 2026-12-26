@@ -19,7 +19,8 @@ export function resolveUserDrawingPriceRangeMetrics(
   endPrice: number,
 ): UserDrawingPriceRangeMetrics {
   const delta = endPrice - startPrice;
-  const percent = startPrice === 0 ? null : (delta / startPrice) * 100;
+  // A change from a zero or negative base (indicator panes) has no meaningful percent: -10 -> -20 is not +100%.
+  const percent = startPrice > 0 ? (delta / startPrice) * 100 : null;
   const deltaLabel = formatSignedNumber(delta);
   const percentLabel = percent === null ? '' : ` (${formatSignedNumber(percent)}%)`;
 
@@ -30,11 +31,13 @@ export function resolveUserDrawingPriceRangeMetrics(
   };
 }
 
+/**
+ * Signed from the first anchor to the second, as TradingView's ruler and range tools read:
+ * 100 -> 90 is -10.00 (-10.00%).
+ */
 export function resolveUserDrawingVisualPriceRangeMetrics(
   first: UserDrawingAnchor,
   second: UserDrawingAnchor,
 ): UserDrawingPriceRangeMetrics {
-  const low = Math.min(first.price, second.price);
-  const high = Math.max(first.price, second.price);
-  return resolveUserDrawingPriceRangeMetrics(low, high);
+  return resolveUserDrawingPriceRangeMetrics(first.price, second.price);
 }

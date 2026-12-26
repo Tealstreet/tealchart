@@ -49,6 +49,16 @@ export class AutoScaleManager {
   }
 
   /**
+   * Re-enable auto-scale for every indicator pane, leaving the main pane as it is
+   * (indicator panes were replaced and their ids are reused).
+   */
+  resetIndicatorPanes(): void {
+    for (const paneId of [...this._paneAutoScale.keys()]) {
+      if (paneId !== 'main') this._paneAutoScale.delete(paneId);
+    }
+  }
+
+  /**
    * Check if any pane has had auto-scale explicitly disabled.
    * Used for reset button visibility.
    */

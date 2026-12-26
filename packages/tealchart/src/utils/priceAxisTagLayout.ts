@@ -87,9 +87,13 @@ interface NativeStackedPriceAxisTag {
   fixed: boolean;
 }
 
-function compareNativeStackedPriceAxisTags(a: NativeStackedPriceAxisTag, b: NativeStackedPriceAxisTag): number {
+/** Price order, top to bottom. Compare source positions, never stacked centres: those cross while a stack settles. */
+function comparePriceAxisTagSources(
+  a: Pick<NativePriceAxisTagCollisionSource, 'id' | 'originalY' | 'priority'>,
+  b: Pick<NativePriceAxisTagCollisionSource, 'id' | 'originalY' | 'priority'>,
+): number {
   'worklet';
-  return a.centerY - b.centerY || a.originalY - b.originalY || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return a.originalY - b.originalY || (b.priority ?? 0) - (a.priority ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 export function resolveNativePriceAxisTagStack(
@@ -117,15 +121,10 @@ export function resolveNativePriceAxisTagStack(
       priority: source.priority ?? 0,
       fixed: source.fixed === true,
     }))
-    .sort((a, b) => {
-      if (sourceRange && a.originalY !== b.originalY) return a.originalY - b.originalY;
-      if (a.centerY !== b.centerY) return a.centerY - b.centerY;
-      if (a.originalY !== b.originalY) return a.originalY - b.originalY;
-      if (a.priority !== b.priority) return b.priority - a.priority;
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
+    .sort(comparePriceAxisTagSources);
   if (sorted.length === 0) return [];
 
+  // Clusters join in price order, and every pass below keeps that order.
   const resolved: NativeStackedPriceAxisTag[] = [];
   let cluster: NativeStackedPriceAxisTag[] = [];
   // The lowest bottom edge of the tags gathered so far, kept as they join.
@@ -196,8 +195,6 @@ export function resolveNativePriceAxisTagStack(
   }
   flushCluster();
 
-  resolved.sort(compareNativeStackedPriceAxisTags);
-
   for (let index = 1; index < resolved.length; index += 1) {
     const previous = resolved[index - 1];
     const current = resolved[index];
@@ -267,19 +264,15 @@ export function resolveNativePriceAxisTagStack(
     }
   }
 
-  // A pass reads nothing but the tags' order and centres. An overflowing stack can move
+  // A pass reads nothing but the tags' centres. An overflowing stack can move
   // tags and move them back, reporting a change while landing where it began; every pass
   // after that would repeat it, so the loop stops there (TEAL-388).
-  const passStartTags: NativeStackedPriceAxisTag[] = [];
   const passStartCenters: number[] = [];
   for (let pass = 0; pass < resolved.length; pass += 1) {
     let changed = false;
     for (let index = 0; index < resolved.length; index += 1) {
-      passStartTags[index] = resolved[index];
       passStartCenters[index] = resolved[index].centerY;
     }
-
-    resolved.sort(compareNativeStackedPriceAxisTags);
 
     for (let index = 1; index < resolved.length; index += 1) {
       const previous = resolved[index - 1];
@@ -295,8 +288,6 @@ export function resolveNativePriceAxisTagStack(
         changed = true;
       }
     }
-
-    resolved.sort(compareNativeStackedPriceAxisTags);
 
     for (let index = resolved.length - 2; index >= 0; index -= 1) {
       const current = resolved[index];
@@ -318,10 +309,7 @@ export function resolveNativePriceAxisTagStack(
     for (let index = 0; index < resolved.length && repeated; index += 1) {
       const centerY = resolved[index].centerY;
       const startCenterY = passStartCenters[index];
-      repeated =
-        resolved[index] === passStartTags[index] &&
-        centerY === startCenterY &&
-        (centerY !== 0 || 1 / centerY === 1 / startCenterY);
+      repeated = centerY === startCenterY && (centerY !== 0 || 1 / centerY === 1 / startCenterY);
     }
     if (repeated) break;
   }
@@ -504,16 +492,8 @@ function resolveNativeAxisTagsKeepingTradeTags(
       height: source.height,
       fixed: true as const,
     }))
-    .sort((a, b) => a.centerY - b.centerY);
-  const trade = inPane
-    .filter((source) => source.role === 'trade')
-    .sort((a, b) => {
-      if (a.originalY !== b.originalY) return a.originalY - b.originalY;
-      const priorityA = a.priority ?? 0;
-      const priorityB = b.priority ?? 0;
-      if (priorityA !== priorityB) return priorityB - priorityA;
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
+    .sort(comparePriceAxisTagSources);
+  const trade = inPane.filter((source) => source.role === 'trade').sort(comparePriceAxisTagSources);
   const dropped = inPane.filter((source) => source.role !== 'trade' && source.fixed !== true);
 
   const runs: { top: number; bottom: number; tags: NativePriceAxisTagCollisionSource[] }[] = [];
@@ -522,7 +502,7 @@ function resolveNativeAxisTagsKeepingTradeTags(
     const tags: NativePriceAxisTagCollisionSource[] = [];
     while (
       tradeIndex < trade.length &&
-      (segment === fixed.length || trade[tradeIndex].originalY < fixed[segment].centerY)
+      (segment === fixed.length || trade[tradeIndex].originalY < fixed[segment].originalY)
     ) {
       tags.push(trade[tradeIndex]);
       tradeIndex += 1;
@@ -558,17 +538,25 @@ function resolveNativeAxisTagsKeepingTradeTags(
       runs.splice(0, runs.length, { top: minY, bottom: maxY, tags: trade });
     }
   } else {
+    // A side too short for its tags' slot takes the room from the fixed tag, so none has to cross it.
+    if (fixed.length === 1) {
+      const tag = fixed[0];
+      const above = runs[0];
+      const below = runs[1];
+      const highest = minY + (above.tags.length > 0 ? slotHeight : 0) + tag.height / 2;
+      const lowest = maxY - (below.tags.length > 0 ? slotHeight : 0) - tag.height / 2;
+      if (highest <= lowest) {
+        tag.centerY = Math.max(highest, Math.min(lowest, tag.centerY));
+        above.bottom = tag.centerY - tag.height / 2;
+        below.top = tag.centerY + tag.height / 2;
+      }
+    }
     // Send undersized runs directly to a gap that can hold their overflow tag.
     for (let index = 0; index < runs.length; index += 1) {
       const run = runs[index];
       if (run.tags.length === 0 || run.bottom - run.top >= slotHeight) continue;
       const target = runs.find((candidate) => candidate.bottom - candidate.top >= slotHeight)!;
-      target.tags = [...target.tags, ...run.tags].sort(
-        (a, b) =>
-          a.originalY - b.originalY ||
-          (b.priority ?? 0) - (a.priority ?? 0) ||
-          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-      );
+      target.tags = [...target.tags, ...run.tags].sort(comparePriceAxisTagSources);
       run.tags = [];
     }
   }

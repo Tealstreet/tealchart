@@ -107,22 +107,34 @@ export class StorageSaveLoadAdapter implements ISaveLoadAdapter {
     await this.storage.setItem(this.indexKey(), JSON.stringify(entries));
   }
 
+  private async writeChart(id: string, data: TvChartData): Promise<string> {
+    const meta: LayoutIndexEntry = {
+      id,
+      name: data.name,
+      symbol: data.symbol,
+      resolution: data.resolution,
+    };
+    // Index first so a failed blob write leaves a recoverable phantom entry
+    // (loads empty, can be deleted) rather than an invisible orphaned blob.
+    const index = await this.readIndex();
+    await this.writeIndex([...index.filter((entry) => entry.id !== id), meta]);
+    await this.storage.setItem(this.chartKey(id), JSON.stringify({ ...data, id }));
+    return id;
+  }
+
   async saveChart(data: TvChartData): Promise<string> {
     return this.enqueue(async () => {
       const hasId = data.id != null && String(data.id) !== '';
-      const id = hasId ? String(data.id) : this.generateId();
-      const meta: LayoutIndexEntry = {
-        id,
-        name: data.name,
-        symbol: data.symbol,
-        resolution: data.resolution,
-      };
-      // Index first so a failed blob write leaves a recoverable phantom entry
-      // (loads empty, can be deleted) rather than an invisible orphaned blob.
+      return this.writeChart(hasId ? String(data.id) : this.generateId(), data);
+    });
+  }
+
+  async updateChart(chartId: string | number, build: (content: string) => TvChartData): Promise<string> {
+    return this.enqueue(async () => {
+      const id = String(chartId);
       const index = await this.readIndex();
-      await this.writeIndex([...index.filter((entry) => entry.id !== id), meta]);
-      await this.storage.setItem(this.chartKey(id), JSON.stringify({ ...data, id }));
-      return id;
+      if (!index.some((entry) => entry.id === id)) throw new Error('Saved layout no longer exists');
+      return this.writeChart(id, build(await this.getChartContent(id)));
     });
   }
 

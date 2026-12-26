@@ -20,6 +20,7 @@ import type {
   UserDrawingTrendLineExtend,
   UserDrawingZOrderAction,
 } from '../drawings';
+import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from '../indicators/builtinIndicators';
 import type { DrawingDragEventOptions } from '../interaction/EventManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
@@ -135,6 +136,8 @@ export interface TealchartWidgetUIOptions {
   showDataWindow?: boolean;
   /** Render options */
   renderOptions?: Partial<RenderOptions>;
+  translations?: ChartFailureNoticeTranslations;
+  onRetry?: () => void;
   /** Callback when interval changes */
   onIntervalChange?: (interval: ResolutionString) => void;
   /** Callback when the symbol control is clicked */
@@ -188,7 +191,7 @@ export interface TealchartWidgetUIOptions {
   /** Mouse down callback */
   onMouseDown?: () => void;
   /** Mouse up callback */
-  onMouseUp?: () => void;
+  onMouseUp?: (event?: MouseEvent) => void;
   /** Crosshair moved callback */
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
@@ -222,6 +225,8 @@ export interface TealchartWidgetUIOptions {
   onUserDrawingMeasureMove?: (point: UserDrawingInputPoint) => boolean;
   /** Called when temporary measure drag ends */
   onUserDrawingMeasureEnd?: () => void;
+  /** Called for a click or tap on the plot while measuring */
+  onUserDrawingMeasureTap?: (point: UserDrawingInputPoint) => boolean;
   /** Called when path-tool pointer down starts collecting freehand samples */
   onUserDrawingPathDragStart?: (point: UserDrawingInputPoint) => boolean;
   /** Called while an active path-tool drag collects freehand samples */
@@ -294,6 +299,8 @@ export interface TealchartWidgetUIOptions {
   onUserDrawingTextEditCancel?: () => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
   onAutoScaleDisabled?: (paneId: string) => void;
+  /** Called when the price-scale menu turns auto-scale back on for a pane */
+  onAutoScaleEnabled?: (paneId: string) => void;
   /** Called when viewport is reset (re-enables auto-scale) */
   onResetViewport?: () => void;
   /** Returns whether auto-scale is active for a given pane */
@@ -481,6 +488,8 @@ export class TealchartWidgetUI {
       pricePrecision: options.renderOptions?.pricePrecision,
       avoidLeftTools: this.shouldAvoidLegendLeftTools(),
       chromeMetrics: this.getLeftToolRailMetrics(),
+      translations: options.translations,
+      onRetry: options.onRetry,
       onToggleIndicator: options.onToggleIndicator,
       onSettingsIndicator: (indicatorId) => this.openIndicatorSettings(indicatorId),
       onRemoveIndicator: options.onRemoveIndicator,
@@ -558,6 +567,11 @@ export class TealchartWidgetUI {
     return this.topBar?.getTextInputDialog().request(request) ?? Promise.resolve(null);
   }
 
+  private openChartSettings(tabId?: string): void {
+    if (tabId) this.chartSettingsModal?.setActiveTab(tabId);
+    this.chartSettingsModal?.open();
+  }
+
   /**
    * The settings gear. Bottom-right, matching where TradingView puts it.
    * Native keeps its reset-view affordance bottom-centre, so this corner is free
@@ -599,7 +613,7 @@ export class TealchartWidgetUI {
     // On touch the corner cell grows inward over the axes to a 44 px target (GLYDE-484).
     appendTouchHitArea(button, { right: '0', bottom: '0' });
 
-    const open = () => this.chartSettingsModal?.open();
+    const open = () => this.openChartSettings();
     button.addEventListener('click', open);
     button.addEventListener('keydown', (event) => {
       const key = (event as KeyboardEvent).key;
@@ -669,12 +683,15 @@ export class TealchartWidgetUI {
       onUserDrawingMeasureStart: this.options.onUserDrawingMeasureStart,
       onUserDrawingMeasureMove: this.options.onUserDrawingMeasureMove,
       onUserDrawingMeasureEnd: this.options.onUserDrawingMeasureEnd,
+      onUserDrawingMeasureTap: this.options.onUserDrawingMeasureTap,
       onUserDrawingPathDragStart: this.options.onUserDrawingPathDragStart,
       onUserDrawingPathDragMove: this.options.onUserDrawingPathDragMove,
       onUserDrawingPathDragEnd: this.options.onUserDrawingPathDragEnd,
       onAutoScaleDisabled: this.options.onAutoScaleDisabled,
+      onAutoScaleEnabled: this.options.onAutoScaleEnabled,
       onResetViewport: this.options.onResetViewport,
       isAutoScale: this.options.isAutoScale,
+      onOpenScaleSettings: this.options.chartSettingsContext ? () => this.openChartSettings('scales') : undefined,
       onPaneDoubleClick: this.options.onPaneDoubleClick,
       onPaneHeightsChange: (heights) => {
         this.options.onPaneHeightsChange?.(heights);
@@ -714,12 +731,9 @@ export class TealchartWidgetUI {
   setBars(bars: Bar[]): void {
     this.chartCore?.setBars(bars);
 
-    // Update legend with latest bar
-    if (bars.length > 0) {
-      const latestBar = bars[bars.length - 1];
-      const previousBar = bars.length > 1 ? bars[bars.length - 2] : null;
-      this.legend?.setBars(latestBar, previousBar);
-    }
+    // Update legend with latest bar; no bars leaves no OHLC of another market behind.
+    const latestBar = bars.at(-1) ?? null;
+    this.legend?.setBars(latestBar, bars.length > 1 ? bars[bars.length - 2] : null);
     this.refreshIndicatorReadouts();
   }
 
@@ -1023,6 +1037,10 @@ export class TealchartWidgetUI {
     this.chartCore?.setPaneYRanges(ranges);
   }
 
+  clearPaneYOverrides(): void {
+    this.chartCore?.clearPaneYOverrides();
+  }
+
   /**
    * Update pane layout - calls ChartCore directly
    */
@@ -1099,12 +1117,12 @@ export class TealchartWidgetUI {
   }
 
   /**
-   * Update interval display
+   * The toolbar shows the selection while the chart labels the bars in view.
    */
-  setInterval(interval: ResolutionString): void {
+  setInterval(interval: ResolutionString, displayedInterval = interval): void {
     this.topBar?.setInterval(interval);
-    this.legend?.setInterval(interval);
-    this.chartCore?.setInterval(interval);
+    this.legend?.setInterval(displayedInterval);
+    this.chartCore?.setInterval(displayedInterval);
     this.analysisSelector?.update();
   }
 
@@ -1153,6 +1171,11 @@ export class TealchartWidgetUI {
     if (this.loadingDots) {
       this.loadingDots.style.display = opacity < 1 && !hasBars ? 'block' : 'none';
     }
+  }
+
+  /** A failed history load left nothing to draw (TEAL-848). */
+  setDataUnavailable(reason: ChartLoadFailureReason | null, loading = false): void {
+    this.legend?.setDataUnavailable(reason, loading);
   }
 
   /**
@@ -1389,13 +1412,11 @@ export class TealchartWidgetUI {
     if (!preserveDom) {
       this.rootEl.remove();
     }
-    // When preserveDom is true, old DOM stays visible until the new widget
-    // paints its first frame, then calls cleanupStaleSiblings() to remove it.
+    // Preserved DOM stays visible while the replacement widget loads.
   }
 
   /**
-   * Remove any sibling elements from the container that aren't our rootEl.
-   * Called after first successful paint with bars to clean up old widget DOM.
+   * Remove old chart roots after the replacement's load succeeds or fails.
    */
   cleanupStaleSiblings(): void {
     const children = Array.from(this.container.children);

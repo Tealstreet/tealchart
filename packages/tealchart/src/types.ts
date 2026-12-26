@@ -14,6 +14,8 @@ import type {
 } from '@tealstreet/tealscript';
 import type { ReactNode } from 'react';
 import type { AnalysisRequestIntent } from './analysis/analysisSelection';
+import type { FillMarkerData } from './fills/fillGrouping';
+import type { FillTooltipOptions } from './fills/fillMarkerTooltip';
 import type {
   UserDrawingCommandEvent,
   UserDrawingCommandEventListener,
@@ -21,6 +23,7 @@ import type {
   UserDrawingPropertiesIntent,
   UserDrawingState,
 } from './drawings';
+import type { ChartFailureNoticeTranslations } from './i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIndicators';
 import type { ChartThemeInput } from './theme';
 import type { WebOverlayHostFactory } from './ui/OverlayHost';
@@ -147,6 +150,8 @@ export interface RenderOptions {
   exchange?: string;
   symbol?: string;
   resolutionString?: string;
+  /** Formatting and wording of the hover tooltip on fill arrows that carry `fill`. */
+  fillTooltip?: FillTooltipOptions;
 }
 
 // Last trade info for rendering the current price line (legacy - use PriceLine instead)
@@ -318,7 +323,7 @@ export interface ChartLabelSegment {
 export interface ChartLabelButton {
   /** Button type for click handling */
   type: 'cancel' | 'close' | 'reverse' | 'tp' | 'sl';
-  /** Icon character to display (e.g., 'X', '↩', 'TP', 'SL') */
+  /** Symbol for what the press does, from `TRADE_LINE_ACTION_ICONS`: ✓ places orders, × only cancels or removes. */
   icon: string;
   /** Background color */
   backgroundColor: string;
@@ -619,13 +624,26 @@ export type WidgetEvent =
   | 'mouse_up'
   | 'user_drawing_command';
 
+/**
+ * TradingView's `mouse_up` params. The object's identity names the press: one press
+ * delivered twice passes the same object, two presses never do. Pass it on, never a copy.
+ */
+export interface MouseEventParams {
+  clientX: number;
+  clientY: number;
+  pageX: number;
+  pageY: number;
+  screenX: number;
+  screenY: number;
+}
+
 export interface WidgetEventMap {
   onAutoSaveNeeded: [];
   layout_about_to_be_changed: [];
   chart_loaded: [];
   layout_changed: [];
   mouse_down: [];
-  mouse_up: [];
+  mouse_up: [event?: MouseEventParams];
   user_drawing_command: [UserDrawingCommandEvent];
 }
 
@@ -670,6 +688,8 @@ export interface ContextMenuItem {
   text: string;
   click: () => void;
   enabled?: boolean;
+  /** A toggle: set, the item is a checkbox shown with or without a check mark. */
+  checked?: boolean;
 }
 
 /**
@@ -1016,7 +1036,7 @@ export interface IDatafeedChartApi {
    *
    * Implementations must return a contiguous run ending at the most recent
    * closed bar, or nothing. A set with a hole in it would render as a chart
-   * with missing history.
+   * with missing history. A qualified symbol must only read that market's cache.
    *
    * Additive: this is not part of the TradingView datafeed interface.
    */
@@ -1027,6 +1047,8 @@ export interface IDatafeedChartApi {
    * `onResetCacheNeededCallback`, exactly like a reconnect; a changed identity
    * at that reset is what tells the core to treat it as a market switch
    * (AGT-136). It must stay the same across a reconnect to the same venue.
+   * The web widget also uses the venue to qualify bare symbols. Use a venue code
+   * or a venue code followed by `:live` or `:testnet`.
    *
    * Additive: this is not part of the TradingView datafeed interface. Without
    * it, every reset is read as a reconnect.
@@ -1189,6 +1211,8 @@ export interface TealchartWidgetOptions {
   datafeed: IBasicDataFeed;
   /** Initial render options applied before overrides and symbol metadata. */
   renderOptions?: Partial<RenderOptions>;
+  /** Localized web chart failure notice and Retry labels. Omitted entries use English defaults. */
+  translations?: ChartFailureNoticeTranslations;
   /** Initial user drawing state. */
   userDrawingState?: UserDrawingState;
   /** Called when the widget updates user drawing state through input or its public API. */
@@ -1537,6 +1561,11 @@ export interface ExecutionLineRenderData {
    * what the web app's fill markers use. Defaults to `arrow`.
    */
   markerShape?: ExecutionMarkerShape;
+  /**
+   * The orders behind a caret. Carets that have it get the order-count badge and
+   * the hover tooltip, and shrink where they would overlap; `arrowHeight` is then a maximum.
+   */
+  fill?: FillMarkerData;
 }
 
 export type ExecutionMarkerShape = 'arrow' | 'caret';

@@ -1,3 +1,4 @@
+import type { SkFont } from '@shopify/react-native-skia';
 import type { SharedValue } from 'react-native-reanimated';
 import type { NativeOrderDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
@@ -6,12 +7,15 @@ import type { NativeViewportSharedValues } from './nativeSharedViewport';
 import type { NativeTradeLineFonts, NativeTradeLinePaintConfig } from './nativeTradeLinePainter';
 import type { NativeTradeLineScene } from './nativeTradeLineScene';
 
+import { useMemo } from 'react';
+
 import { Picture, Skia } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
 import { indexNativeResolvedPriceAxisTags } from '../utils/priceAxisTagLayout';
 import {
   findNativeTradeLineDragTarget,
+  getNativeTradeLineArtCache,
   paintNativeTradeLines,
   recordNativeTradeLineAssets,
   resolveHeldNativeTradeLinePlacement,
@@ -19,6 +23,27 @@ import {
   resolveNativeTradeAxisTagOverflows,
   resolveNativeTradeLineDragTag,
 } from './nativeTradeLinePainter';
+
+const nativeTradeLineFontIds = new WeakMap<SkFont, number>();
+let nextNativeTradeLineFontId = 0;
+
+function getNativeTradeLineFontId(font: SkFont): number {
+  let id = nativeTradeLineFontIds.get(font);
+  if (id === undefined) {
+    nextNativeTradeLineFontId += 1;
+    id = nextNativeTradeLineFontId;
+    nativeTradeLineFontIds.set(font, id);
+  }
+  return id;
+}
+
+/**
+ * Names the fonts as a plain string, which reaches the UI runtime unchanged: the font objects
+ * themselves arrive there as new wrappers each time a mapper starts.
+ */
+export function getNativeTradeLineFontsKey(fonts: NativeTradeLineFonts): string {
+  return [fonts.axisFont, fonts.smallFont, fonts.textFont].map(getNativeTradeLineFontId).join(':');
+}
 
 /**
  * Every order and position line as one picture, read from one shared value.
@@ -33,6 +58,10 @@ import {
  * all plain values on the commit channel, like the static plots beside it: mount
  * this keyed on each one, so a fresh derived value computes its first picture in
  * the render that brings it, and that picture lands on the same commit.
+ *
+ * That first picture is recorded on the JS thread, and the later ones on the UI thread. Each
+ * runtime keeps the art it last recorded per line, so a remount, a new chart or a scene write
+ * re-records only the lines whose art changed (TEAL-909).
  */
 export function NativeTradeLinesPicture({
   config,
@@ -53,8 +82,15 @@ export function NativeTradeLinesPicture({
   scene: SharedValue<NativeTradeLineScene>;
   sharedViewport: NativeViewportSharedValues;
 }) {
+  const fontsKey = useMemo(() => getNativeTradeLineFontsKey(fonts), [fonts]);
   const assets = useDerivedValue(() =>
-    recordNativeTradeLineAssets(held ? held.scene : scene.value, fonts, config, held !== null),
+    recordNativeTradeLineAssets(
+      held ? held.scene : scene.value,
+      fonts,
+      config,
+      held !== null,
+      getNativeTradeLineArtCache(fontsKey),
+    ),
   );
   const picture = useDerivedValue(() => {
     const recorded = assets.value;

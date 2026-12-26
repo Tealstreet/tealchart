@@ -6,14 +6,15 @@ import type {
   UserDrawingState,
   UserDrawingTool,
 } from '../drawings';
-import type { Bar, OrderLineRenderData, PositionLineRenderData, PriceLineLabelBounds, Viewport } from '../types';
+import type { EventManagerCallbacks } from '../interaction/EventManager';
+import type { Bar, OrderLineRenderData, PositionLineRenderData, PriceLine, PriceLineLabelBounds, Viewport } from '../types';
 
 import Konva from 'konva';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR } from '../constants';
 import { crosshairCandleCentreCases, cursorOffsetsAround } from '../test/crosshairCandleCentreCases';
-import { PRICE_AXIS_RIGHT_PADDING } from '../types';
+import { DEFAULT_MARGINS, PRICE_AXIS_RIGHT_PADDING } from '../types';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings';
 import { DIRTY } from '../rendering/RenderScheduler';
 import { clearChartStoreCache } from '../state/chartState';
@@ -34,6 +35,7 @@ interface EventManagerCallbackProbe {
   isOverInteractiveElement?: (x: number, y: number) => boolean;
   isOverCrosshairChrome?: (x: number, y: number) => boolean;
   onTradingLineContextMenu?: (x: number, y: number, clientX: number, clientY: number) => boolean;
+  onContextMenu?: EventManagerCallbacks['onContextMenu'];
 }
 
 const eventManagerInstances = vi.hoisted(
@@ -77,6 +79,10 @@ vi.mock('../interaction/EventManager', () => ({
 
     getActiveCursor() {
       return this.instance.activeCursor;
+    }
+
+    getHoverCursor() {
+      return 'crosshair';
     }
 
     dispose() {}
@@ -127,6 +133,7 @@ function stubCanvasContext(overrides: Record<string, unknown> = {}): Record<stri
     setTransform: () => {},
     scale: () => {},
     translate: () => {},
+    drawImage: () => {},
     rotate: () => {},
     ...overrides,
   };
@@ -287,6 +294,40 @@ describe('ChartCore viewport management', () => {
       height: 600,
     });
   }
+
+  // Review of #1669: the reset button opened a seconds chart an hour wide again.
+  it('resets a sparse seconds chart to the default slot count', async () => {
+    const core = await createChartCore();
+    const [bar] = makeBars(1, 1_000_000, 1_000);
+    core.setInterval('1S');
+    core.setBars([bar]);
+    core.setViewport({ startTime: bar.time - 5_000, endTime: bar.time + 1_000, priceMin: 49_000, priceMax: 51_000 });
+    core.resetViewport();
+    const viewport = core.getViewport()!;
+    core.dispose();
+    expect((viewport.endTime - viewport.startTime) / 1_000).toBeCloseTo(100, 6);
+  });
+
+  it('paints seconds candles and volume at the interval width on sparse history', async () => {
+    const fillRect = vi.fn();
+    stubCanvasContext({ fillRect });
+    const core = await createChartCore();
+    const [first, , , fourth] = makeBars(4, 1_000_000, 1_000);
+    core.setInterval('1S');
+    core.setViewport({ startTime: first.time - 50_000, endTime: first.time + 10_000, priceMin: 49_000, priceMax: 51_000 });
+    const widths: number[][] = [];
+    for (const bars of [[first], [first, fourth]]) {
+      core.setBars(bars);
+      fillRect.mockClear();
+      core.paint(DIRTY.FULL);
+      widths.push(fillRect.mock.calls.map(([, , width]) => width as number));
+    }
+    core.dispose();
+
+    // The series projects to the container edge, with 20% of each slot reserved as spacing.
+    const bodyWidth = ((800 - DEFAULT_MARGINS.left) / 60) * 0.8;
+    expect(widths.map((calls) => calls.filter((width) => Math.abs(width - bodyWidth) < 0.01).length)).toEqual([2, 4]);
+  });
 
   // ~/cs/docs/tealscript-parity-archive/reference/pine-v6-reference-v1.json constants[176] remark 2.
   it('ledger804 applies saved display masks to public painting and restores coded output', async () => {
@@ -702,6 +743,40 @@ describe('ChartCore viewport management', () => {
 
     expect(onContextMenu).toHaveBeenCalledWith(21, 11);
     expect(document.body.textContent).toContain('Fallback action');
+
+    core.dispose();
+  });
+
+  it('opens the right-click menu at the cursor wherever the chart sits on the page', async () => {
+    const { ChartCore } = await import('./ChartCore');
+    const onUserDrawingContextMenu = vi.fn(() => []);
+    const core = new ChartCore({
+      container,
+      width: 800,
+      height: 600,
+      onContextMenu: () => [{ position: 'top' as const, text: 'Chart action', click: vi.fn() }],
+      onUserDrawingContextMenu,
+    });
+    core.setViewport({ startTime: 0, endTime: 100, priceMin: 0, priceMax: 100 });
+    core.setUserDrawingState({
+      version: 1,
+      activeTool: 'select',
+      selection: null,
+      draft: null,
+      textEdit: null,
+      drawings: [],
+    } satisfies UserDrawingState);
+    const chartContainer = (core as unknown as { chartContainer: HTMLElement }).chartContainer;
+    vi.spyOn(chartContainer, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 800, 600));
+
+    eventManagerInstances.at(-1)!.callbacks.onContextMenu!(50, 60, 10, 20, { x: 350, y: 260 });
+
+    const menu = [...document.body.querySelectorAll<HTMLElement>('body > div')].find(
+      (el) => el.textContent === 'Chart action',
+    );
+    expect(menu?.style.left).toBe('350px');
+    expect(menu?.style.top).toBe('260px');
+    expect(onUserDrawingContextMenu).toHaveBeenCalledWith({ x: 50, y: 60 }, expect.any(Map));
 
     core.dispose();
   });
@@ -1686,6 +1761,39 @@ describe('ChartCore viewport management', () => {
     core.dispose();
   });
 
+  it('removes the previous last-trade tag on an empty data load and rebuilds it on recovery', async () => {
+    const { ChartCore } = await import('./ChartCore');
+    const core = new ChartCore({ container, width: 800, height: 600 });
+    const bars = makeBars(5);
+    const lastTrade: PriceLine = {
+      id: 'last-trade',
+      price: bars.at(-1)!.close,
+      lineStyle: 'solid',
+      color: '#26a69a',
+      label: { primaryText: 'Last trade', backgroundColor: '#26a69a', textColor: '#ffffff' },
+    };
+    const { priceLineManager } = core as unknown as { priceLineManager: PriceLineManagerProbe };
+
+    try {
+      core.setBars(bars);
+      core.setPriceLines([lastTrade]);
+      core.paint(DIRTY.DATA_LOAD);
+      expect(priceLineManager.cachedLineGroups.has('last-trade')).toBe(true);
+
+      core.setBars([]);
+      core.setPriceLines([]);
+      core.paint(DIRTY.DATA_LOAD);
+      expect(priceLineManager.cachedLineGroups.has('last-trade')).toBe(false);
+
+      core.setBars(bars);
+      core.setPriceLines([lastTrade]);
+      core.paint(DIRTY.DATA_LOAD);
+      expect(priceLineManager.cachedLineGroups.has('last-trade')).toBe(true);
+    } finally {
+      core.dispose();
+    }
+  });
+
   it('updates cached line countdown targets without forcing a rebuild', async () => {
     const { ChartCore } = await import('./ChartCore');
     const core = new ChartCore({
@@ -2081,6 +2189,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 1, priceMax: 900000 });
 
     const eventManager = eventManagerInstances[0];
@@ -2099,6 +2208,42 @@ describe('ChartCore viewport management', () => {
     core.dispose();
   });
 
+  it('clears the crosshair axis labels when bars are emptied and restores them when bars return', async () => {
+    const fillText = vi.fn();
+    const clearRect = vi.fn();
+    const stroke = vi.fn();
+    stubCanvasContext({ fillText, clearRect, stroke });
+    const { ChartCore } = await import('./ChartCore');
+    const core = new ChartCore({ container, width: 800, height: 600 });
+    const bars = makeBars(5);
+    const { onCrossHairMoved, onCrosshairRender } = eventManagerInstances[0].callbacks;
+    const moveCrosshair = () => {
+      onCrossHairMoved?.(500, 250);
+      onCrosshairRender?.();
+    };
+
+    try {
+      core.setBars(bars);
+      moveCrosshair();
+      expect(fillText).toHaveBeenCalledTimes(2);
+
+      core.setBars([]);
+      fillText.mockClear();
+      clearRect.mockClear();
+      stroke.mockClear();
+      moveCrosshair();
+      expect(clearRect).toHaveBeenCalledWith(0, 0, 800, 600);
+      expect(stroke).toHaveBeenCalled();
+      expect(fillText).not.toHaveBeenCalled();
+
+      core.setBars(bars);
+      moveCrosshair();
+      expect(fillText).toHaveBeenCalledTimes(2);
+    } finally {
+      core.dispose();
+    }
+  });
+
   it('renders the crosshair price-axis label with grouped thousands', async () => {
     const fillText = vi.fn();
     stubCanvasContext({ fillText });
@@ -2111,6 +2256,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0.1 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 69000, priceMax: 73000 });
 
     const eventManager = eventManagerInstances[0];
@@ -2150,6 +2296,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 1, priceMax: 900000 });
     const eventManager = eventManagerInstances[0];
 
@@ -2193,6 +2340,7 @@ describe('ChartCore viewport management', () => {
       renderOptions: { pricePrecision: 0.1 },
     });
 
+    core.setBars(makeBars(2, 0, 60));
     core.setViewport({ startTime: 0, endTime: 100, priceMin: 69000, priceMax: 73000 });
 
     const eventManager = eventManagerInstances[0];

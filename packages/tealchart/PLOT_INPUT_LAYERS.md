@@ -13,7 +13,7 @@ the one target the resolver returns.
 | Rank | Layer | Tap / click | Drag | Long-press, double-tap | What a claim does |
 |---|---|---|---|---|---|
 | — | **Chrome**: DOM and React Native controls, reserved control zones, the price- and time-axis bands (an axis tag still claims as a label), pane dividers, the crosshair "+" | its own handler | its own handler | its own handler | Resolved before the plot. The plot resolver never sees the press. |
-| 1 | **Armed drawing tool** (any tool except select) | claims | claims | — | Places a point or draws. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
+| 1 | **Armed drawing tool** (any tool except select, or the web ruler's measure mode) | claims | claims | — | Places a point, draws or measures. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
 | 2 | **Trade labels and tags** (order, position and TP/SL labels, their controls, axis tags, "+N") | claims | claims (order body, TP/SL chip) | claims (order menu) | If the labels are behind and nothing else is hit, the tap raises them and does nothing else. Otherwise the label acts or selects. |
 | 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
 | 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
@@ -50,7 +50,8 @@ and it never reaches the canvas.
   - Any other plot tap goes to JS whole (`onPlotTap` in `nativeCanvasTapCallbacks.ts`), where
     drawings are hit-tested, and is resolved there.
 - **Geometry per platform:**
-  - Labels: web uses Konva painted pieces (`PriceLineManager.isTradeLayerTargetAtPoint`); native
+  - Labels: web uses Konva painted pieces and the gaps between one label's pieces
+    (`PriceLineManager.isTradeLayerTargetAtPoint`); native
     uses rows, zones and tags (`isNativeTradeLineTarget` with `purpose: 'tap'`).
   - Candles: `isPointOnCandle` on both.
   - Drawings: `userDrawingsClaimTapAtPoint` on both.
@@ -80,10 +81,11 @@ canvas's click, so it shows the crosshair. That dismissal outranks only the cand
 which show the crosshair anyway.
 
 `EventManager` asks once per animation frame (`resolvePlotHover`) and uses the answer twice: the
-cursor, and whether the crosshair stands down. The crosshair stands down exactly where the pointer
-shows. `ChartCore.applyResolvedCursor` writes `style.cursor` only when it changes. Konva nodes set
-no cursor on enter or leave; a Konva drag or button press that ends asking for the crosshair is
-re-resolved at the last hover point. The per-layer cursors are a column of the parity table, and
+cursor, and whether the crosshair and its tooltip stand down. They stand down exactly where the
+pointer shows. A label counts edge to edge in that hit, the gaps beside its TP/SL chips included, so
+the click, the cursor and the crosshair change together at its drawn edge. `ChartCore.applyResolvedCursor` writes `style.cursor` only when it changes. Konva nodes set
+no cursor on enter or leave; a Konva drag, a button press or a mouse gesture that ends without a move
+re-resolves the cursor at the pointer, chrome first (`EventManager.getHoverCursor`). The per-layer cursors are a column of the parity table, and
 `ChartCore.tradeLayering.test.ts` pins ChartCore's one Konva read and one candle test per hover
 frame (Konva's own stage listener reads its hit canvas per native event, as it always has).
 
@@ -107,16 +109,27 @@ the one line body in this stack, because it is the one line body that drags.
   and drags the order or bracket at once (`nativeGestureActivation.test.ts`).
 - **Web:** `ChartCore.holdsPlotPress` asks the resolver. A label that Konva does not drag (no
   `onMove`, or a passive piece) and a TP/SL band hold the press: `EventManager` starts no pan from
-  it, and runs its release as a plot tap only if it never travelled 3 px. A held press that travelled is not
-  half of a pane double click either. A held label touch keeps its long-press menu, and a second
-  finger joining it pinches; a finger joining a TP/SL band drag does not.
+  it, and runs its release as a plot tap only if it never travelled 3 px. A held press that travelled
+  is not half of a pane double click either. A held label touch keeps its long-press menu, and a second
+  finger joining it pinches; a finger joining a TP/SL band drag does not. Konva ownership lasts
+  until all fingers lift, even if the original finger moves away from its label.
 - **Chrome is DOM:** the reset button carries `CHART_CHROME_ATTR` (`interaction/chartChrome.ts`), and
   `EventManager` ignores a press that starts on it. It is revealed by hover geometry
-  (`RESET_BUTTON_REVEAL_RADIUS`) and hidden on leave, not by a hover-zone element, which took the
-  presses meant for the labels and candles under it (`ChartCore.plotDrags.test.ts`).
+  (`RESET_BUTTON_REVEAL_RADIUS`) or a canvas touch tap there, and hidden on leave. The former
+  hover-zone element took presses meant for the labels and candles under it (`ChartCore.plotDrags.test.ts`).
+
+Native reset reveal geometry ends before `timeAxisTop`; the time axis never reveals the button.
+A press on the visible reset button keeps ownership through lift even if dismissal hides it.
+A band tap records the preview identity present at touch-down. Only a new drag of that touch owns
+its lift; a refused touch leaves an earlier released edit's commit lease and preview handoff intact.
 
 Long-presses keep their own geometry, which already matches the table: the order menu opens from a
 label or axis tag only, and never from a candle or a bare line.
+
+Web plot menus open at the pointer, clamped to the viewport. Drawing hits use the raw chart point,
+while menu actions receive the snapped time and price.
+Web right-clicks use the chart's rendered bounds to hit-test scaled charts. An order tag with a
+menu takes priority, then a hit on the price axis opens settings for the pane under the pointer.
 
 ## Inventory before the cutover (2026-12-16)
 

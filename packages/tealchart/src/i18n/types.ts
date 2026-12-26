@@ -48,6 +48,10 @@ export interface ChartTranslations {
 
   // Chart controls
   resetView: string;
+  chartDataUnavailable?: string;
+  symbolResolutionFailed?: string;
+  candleHistoryLoadFailed?: string;
+  retry?: string;
 
   // Indicator categories
   categoryTealstreet: string;
@@ -81,3 +85,7 @@ export interface ChartTranslations {
  * with the rest falling back to defaults
  */
 export type PartialChartTranslations = Partial<ChartTranslations>;
+
+export type ChartLoadFailureReason = 'symbolResolutionFailed' | 'candleHistoryLoadFailed';
+
+export type ChartFailureNoticeTranslations = Pick<ChartTranslations, 'chartDataUnavailable' | ChartLoadFailureReason | 'retry'>;

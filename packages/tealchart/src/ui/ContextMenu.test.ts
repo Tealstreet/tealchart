@@ -20,6 +20,29 @@ describe('ContextMenu', () => {
     expect(narrow.getElement().style.left).toBe('10px');
   });
 
+  it('shows toggles as checkbox items with a check mark only when set', () => {
+    const menu = showContextMenu({
+      x: 20,
+      y: 20,
+      items: [
+        { text: 'On', position: 'top', checked: true, click: vi.fn() },
+        { text: 'Off', position: 'top', checked: false, click: vi.fn() },
+        { text: 'Action', position: 'top', click: vi.fn() },
+      ],
+    });
+    const [on, off, action] = Array.from(menu.getElement().querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+    expect(on.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(on.getAttribute('aria-checked')).toBe('true');
+    expect(on.querySelector('svg')).not.toBeNull();
+    expect(off.getAttribute('aria-checked')).toBe('false');
+    expect(off.querySelector('svg')).toBeNull();
+    expect(action.getAttribute('role')).toBe('menuitem');
+    expect(action.hasAttribute('aria-checked')).toBe(false);
+    // The empty check column keeps every label aligned.
+    expect(action.children).toHaveLength(2);
+    menu.close();
+  });
+
   it('keeps menu clicks from falling through to chart handlers', () => {
     const onChartClick = vi.fn();
     const onItemClick = vi.fn();
