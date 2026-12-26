@@ -1,9 +1,13 @@
 import type { PositionLineRenderData } from '../types';
-import type { BracketScaleConfig } from './bracketScale';
 
 import Konva from 'konva';
 
-import { buildBracketScaleLadder, getBracketScaleCountRefusal, resolveBracketScaleGrabbers } from './bracketScale';
+import {
+  buildBracketScaleLadder,
+  getBracketScaleCountRefusal,
+  getOfferedBracketScale,
+  resolveBracketScaleGrabbers,
+} from './bracketScale';
 
 /** A TP/SL released on Scale: a held line at the first price, waiting for a grabber drag. */
 export interface PendingBracketScale {
@@ -43,12 +47,6 @@ export interface BracketScaleOverlayOptions {
 export const BRACKET_SCALE_GRABBER_SPACING = 40;
 const GRABBER_HIT_HEIGHT = 44;
 const DRAG_THRESHOLD = 5;
-
-/** What a line offers to scale, or null when the host has not enabled it. */
-export function getOfferedBracketScale(position: PositionLineRenderData | undefined): BracketScaleConfig | null {
-  if (!position?.partialEnabled || !position.positionData || !position.callbacks?.onBracketScale) return null;
-  return position.bracketScale ?? null;
-}
 
 /** Web's held Scale line: its grabbers' hit areas and every way it ends. The drawing is `drawBracketScalePreview`. */
 export class BracketScaleOverlay {

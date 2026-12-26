@@ -14,6 +14,7 @@ import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 import type {
   NativeBracketDragInteractionState,
   NativeBracketDragSharedValues,
+  NativeBracketScaleButton,
   NativeOrderDragInteractionState,
   NativeTradeLineBracketType,
 } from './nativeOemsDragState';
@@ -131,6 +132,7 @@ export function useNativeSkiaInteractionRuntime({
   const activeBracketDragColor = useSharedValue('');
   const activeBracketDragLineColor = useSharedValue('');
   const activeBracketDragScaleStep = useSharedValue(PARTIAL_BRACKET_MARKER_INTERVAL);
+  const activeBracketDragScaleButton = useSharedValue<NativeBracketScaleButton | null>(null);
   const panActive = useSharedValue(false);
   const pinchActive = useSharedValue(false);
   const priceScaleActive = useSharedValue(false);
@@ -232,6 +234,7 @@ export function useNativeSkiaInteractionRuntime({
       activePartialPercent: activeBracketDragPartialPercent,
       activePartialEnabled: activeBracketDragPartialEnabled,
       activeScaleStep: activeBracketDragScaleStep,
+      activeScaleButton: activeBracketDragScaleButton,
       activeColor: activeBracketDragColor,
       activeLineColor: activeBracketDragLineColor,
     }),
@@ -239,6 +242,7 @@ export function useNativeSkiaInteractionRuntime({
       activeBracketDragColor,
       activeBracketDragLineColor,
       activeBracketDragScaleStep,
+      activeBracketDragScaleButton,
       activeBracketDragCurrentX,
       activeBracketDragStartY,
       activeBracketDragCurrentY,

@@ -1,5 +1,5 @@
 import type { SharedValue } from 'react-native-reanimated';
-import type { PartialBracketScaleMarker } from '../../interaction/partialBrackets';
+import type { PartialBracketScaleButton, PartialBracketScaleMarker } from '../../interaction/partialBrackets';
 import type { NativeBracketDragSharedValues } from '../interaction/nativeOemsDragState';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
 import type { NativeChartFrame } from './nativeChartFrame';
@@ -60,6 +60,7 @@ export function formatNativeBracketPartialPreviewLabel({
   notional,
   partialPercent,
   price,
+  scaleText,
 }: {
   bracketType: string;
   entryPrice: number;
@@ -67,11 +68,17 @@ export function formatNativeBracketPartialPreviewLabel({
   notional: number;
   partialPercent: number;
   price: number;
+  /** Set while the Scale button is selected. */
+  scaleText?: string;
 }): string {
   'worklet';
   const normalizedPercent = Math.round(partialPercent);
   const bracketLabel = bracketType.toUpperCase();
-  const typeLabel = normalizedPercent < 100 ? `${normalizedPercent}% Partial ${bracketLabel}` : bracketLabel;
+  const typeLabel = scaleText
+    ? `${bracketLabel} ${scaleText}`
+    : normalizedPercent < 100
+      ? `${normalizedPercent}% Partial ${bracketLabel}`
+      : bracketLabel;
   if (!Number.isFinite(entryPrice) || entryPrice === 0 || !Number.isFinite(price)) return typeLabel;
 
   const percentDistance = ((price - entryPrice) / entryPrice) * 100;
@@ -118,6 +125,7 @@ export function resolveNativePartialScaleLayout({
   labelWidth,
   paneBottom,
   paneTop,
+  scaleButton,
   scaleStep,
   zoneLeft,
   zoneRight,
@@ -131,6 +139,7 @@ export function resolveNativePartialScaleLayout({
   labelWidth: number;
   paneBottom: number;
   paneTop: number;
+  scaleButton?: PartialBracketScaleButton | null;
   scaleStep: number;
   zoneLeft: number;
   zoneRight: number;
@@ -144,6 +153,7 @@ export function resolveNativePartialScaleLayout({
     characterWidth,
     paddingX: PARTIAL_MARKER_PADDING_X,
     scaleStep,
+    scaleButton,
   });
   const top = paneTop + PARTIAL_PANE_EDGE;
   const bottom = paneBottom - PARTIAL_PANE_EDGE;
@@ -224,16 +234,19 @@ export function NativePartialMarker({
   markerIndex: number;
   axisFont: ReturnType<typeof Skia.Font>;
 }) {
-  const text = NATIVE_BRACKET_PARTIAL_MARKER_TEXTS[markerIndex];
+  // The slot after the percentages is the Scale button, empty unless the line offers it.
   const inactiveMarkerFill = getNativeDarkLabelBackgroundColor();
-  const markerWidth = Math.ceil(text.length * axisCharacterWidth) + PARTIAL_MARKER_PADDING_X * 2;
-  const markerCenterX = useDerivedValue(() => layout.value.markers[markerIndex].centerX);
+  const text = useDerivedValue(() => layout.value.markers[markerIndex]?.text ?? '');
+  const markerWidth = useDerivedValue(
+    () => Math.ceil(text.value.length * axisCharacterWidth) + PARTIAL_MARKER_PADDING_X * 2,
+  );
+  const markerCenterX = useDerivedValue(() => layout.value.markers[markerIndex]?.centerX ?? -1000);
   const markerTop = useDerivedValue(() => layout.value.markerTop);
-  const markerX = useDerivedValue(() => markerCenterX.value - markerWidth / 2);
+  const markerX = useDerivedValue(() => markerCenterX.value - markerWidth.value / 2);
   const markerTextX = useDerivedValue(() => markerX.value + PARTIAL_MARKER_PADDING_X);
   const markerBaselineY = useDerivedValue(() => markerTop.value + 13);
   const isActive = useDerivedValue(
-    () => dragState.activePartialEnabled.value && layout.value.markers[markerIndex].isActive,
+    () => dragState.activePartialEnabled.value && layout.value.markers[markerIndex]?.isActive === true,
   );
   // Solid bracket colour with dark text, the drag's own axis tag styling, so
   // the selected chip and the price it applies to read as one thing.
@@ -254,7 +267,7 @@ export function NativePartialMarker({
     ];
   });
   const markerOpacity = useDerivedValue(() => {
-    if (!dragState.activeObjectId.value || !dragState.activePartialEnabled.value) return 0;
+    if (!dragState.activeObjectId.value || !dragState.activePartialEnabled.value || !text.value) return 0;
     return isActive.value ? 1 : NATIVE_PARTIAL_INACTIVE_MARKER_OPACITY;
   });
 
@@ -406,6 +419,7 @@ export function AnimatedBracketDragPreview({
       notional: dragState.activePositionNotional.value,
       partialPercent: dragState.activePartialPercent.value,
       price: dragState.activePrice.value,
+      scaleText: dragState.activeScaleButton?.value?.selected ? dragState.activeScaleButton.value.text : undefined,
     }),
   );
   const partialLabelWidth = useDerivedValue(
@@ -422,6 +436,7 @@ export function AnimatedBracketDragPreview({
       labelWidth: partialLabelWidth.value,
       paneBottom: frame.mainPane.bottom,
       paneTop: frame.mainPane.top,
+      scaleButton: dragState.activeScaleButton?.value,
       scaleStep: dragState.activeScaleStep.value,
       zoneLeft: zoneLeft.value,
       zoneRight: zoneRight.value,
@@ -472,9 +487,12 @@ export function AnimatedBracketDragPreview({
             zoneTop={zoneTop}
           />
         ))}
-        {NATIVE_BRACKET_PARTIAL_MARKER_TEXTS.map((text, index) => (
+        {(dragState.activeScaleButton
+          ? [...NATIVE_BRACKET_PARTIAL_MARKER_TEXTS, 'scale']
+          : NATIVE_BRACKET_PARTIAL_MARKER_TEXTS
+        ).map((slot, index) => (
           <NativePartialMarker
-            key={`partial-marker-${index}-${text}`}
+            key={`partial-marker-${index}-${slot}`}
             activeColor={lineColor}
             axisCharacterWidth={axisCharacterWidth}
             dragState={dragState}

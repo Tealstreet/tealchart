@@ -1892,6 +1892,12 @@ per order count (1, 2, 5, 10), and dragging a grabber to a second price calls
   left), because its own ladder uses both directions and Scale needs the right. Without it
   web's ladder is unchanged.
 
+- **Native holds the line in React state** (`useNativeBracketScale`) and re-reads its position
+  in every render, so `readSettledLineSnapshot` returns null while one is held. The grabber pan
+  is `Exclusive` ahead of the chart's gestures: disabled unless a line is held, and failing at
+  touch-down off its grabbers. A release spends a touch lease like an order move. Labels are
+  drawn in the axis font, which has no fallback glyphs, so a native host supplies only text it covers.
+
 ### Native partial TP/SL scale
 
 A partial TP/SL drag on native picks its size from one left-to-right scale

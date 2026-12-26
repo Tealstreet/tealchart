@@ -25,6 +25,7 @@ function loadDragState(): Record<string, unknown> {
     if (name === '../../interaction/partialBrackets') {
       return { calculatePartialBracketScalePercent: () => 100, PARTIAL_BRACKET_MARKER_INTERVAL: 55 };
     }
+    if (name === '../../interaction/bracketScale') return { isBracketScaleSelected: () => false };
     throw new Error(`Unexpected runtime dependency ${name}`);
   }, exports);
   return exports;

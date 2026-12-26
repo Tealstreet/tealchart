@@ -1,3 +1,5 @@
+import type { PositionLineRenderData } from '../types';
+
 /**
  * The scaled exit a TP/SL drag can turn into: release on "Scale", then drag one
  * of the count grabbers to a second price. Pure and worklet-safe, so web and
@@ -21,6 +23,12 @@ export interface BracketScaleConfig {
     /** Why a release sends nothing: fewer price steps than orders. */
     tooClose?: string;
   };
+}
+
+/** What a line offers to scale, or null when the host has not enabled it. */
+export function getOfferedBracketScale(position: PositionLineRenderData | undefined): BracketScaleConfig | null {
+  if (!position?.partialEnabled || !position.positionData || !position.callbacks?.onBracketScale) return null;
+  return position.bracketScale ?? null;
 }
 
 export function isSameBracketScale(a: BracketScaleConfig | null, b: BracketScaleConfig | null): boolean {

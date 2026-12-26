@@ -294,8 +294,11 @@ describe('native gesture activation', () => {
     const orderDragGesture = { id: 'orderDragGesture' };
     const orderLineContextMenuGesture = { id: 'orderLineContextMenuGesture' };
     const orderLineMenuDoubleTapGesture = { id: 'orderLineMenuDoubleTapGesture' };
-    const gesture = createNativeChartGesture({
+    const bracketScaleDragGesture = { id: 'bracketScaleDragGesture' };
+    const composed = createNativeChartGesture({
       bracketDragGesture: { id: 'bracketDragGesture' },
+      bracketScaleDismissTapGesture: { id: 'bracketScaleDismissTapGesture' },
+      bracketScaleDragGesture,
       canvasTapGesture: { id: 'canvasTapGesture' },
       chartAxisPinchGesture: { id: 'chartAxisPinchGesture' },
       chartPanGesture,
@@ -315,6 +318,10 @@ describe('native gesture activation', () => {
       timeScaleGesture: { id: 'timeScaleGesture' },
     } as never) as any;
 
+    // A held Scale line's grabber outranks everything else on the chart.
+    expect(composed.type).toBe('Exclusive');
+    const [first, gesture] = composed.gestures;
+    expect(first).toBe(bracketScaleDragGesture);
     const exclusive = gesture.gestures.find((candidate: { type?: string }) => candidate.type === 'Exclusive');
     expect(exclusive?.gestures).toEqual([drawingEditDragGesture, crosshairPanGesture, chartPanGesture]);
     expect(gesture.gestures).not.toContain(crosshairPanGesture);

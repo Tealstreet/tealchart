@@ -56,12 +56,8 @@ import {
   resolveUserDrawingPlacementConstraint,
   userDrawingsClaimTapAtPoint,
 } from '../drawings';
-import { DEFAULT_BRACKET_SCALE_LABELS } from '../interaction/bracketScale';
-import {
-  BRACKET_SCALE_GRABBER_SPACING,
-  BracketScaleOverlay,
-  getOfferedBracketScale,
-} from '../interaction/BracketScaleOverlay';
+import { DEFAULT_BRACKET_SCALE_LABELS, getOfferedBracketScale } from '../interaction/bracketScale';
+import { BRACKET_SCALE_GRABBER_SPACING, BracketScaleOverlay } from '../interaction/BracketScaleOverlay';
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
 import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import { EventManager } from '../interaction/EventManager';

@@ -10,6 +10,7 @@ import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from 
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
+import type { NativeBracketScaleView } from './NativeBracketScaleLayer';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type {
   NativeIndicatorOutputLiveLabelRegistration,
@@ -47,6 +48,7 @@ export interface NativeChartCanvasLayersProps {
   backgroundColor: string;
   bars: readonly Bar[];
   bracketDragState: NativeBracketDragSharedValues;
+  bracketScale?: NativeBracketScaleView | null;
   crosshair: NativeCrosshairSharedValues;
   extraPriceLines: readonly NativeRenderablePriceLine[];
   frame: NativeChartFrame;
@@ -102,6 +104,7 @@ export function NativeChartCanvasLayersImpl({
   backgroundColor,
   bars,
   bracketDragState,
+  bracketScale,
   crosshair,
   extraPriceLines,
   frame,
@@ -280,6 +283,7 @@ export function NativeChartCanvasLayersImpl({
           <NativeChartTradeLinesLayer
             axisFont={axisFont}
             bracketDragState={bracketDragState}
+            bracketScale={bracketScale}
             extraPriceLines={extraPriceLines}
             frame={frame}
             heldTradeLineScene={heldTradeLineScene}

@@ -37,7 +37,7 @@ import {
   updateNativeBracketDragState,
   updateNativeOrderDragState,
 } from './nativeOemsDragState';
-import { resolveNativePartialBracketScaleStep } from './nativePartialBracketZone';
+import { resolveNativeBracketScaleButtonStep, resolveNativePartialBracketScaleStep } from './nativePartialBracketZone';
 import {
   findNativeBracketDragZone,
   findNativeOrderDragZone,
@@ -53,13 +53,13 @@ interface NativeGestureTouchEvent {
   changedTouches: { x: number; y: number }[];
 }
 
-function getNativeTouchPoint(event: NativeGestureTouchEvent): { x: number; y: number } | null {
+export function getNativeTouchPoint(event: NativeGestureTouchEvent): { x: number; y: number } | null {
   'worklet';
   const touch = event.changedTouches[0] ?? event.allTouches[0];
   return touch ? { x: touch.x, y: touch.y } : null;
 }
 
-function isNativeInitialSingleTouch(event: NativeGestureTouchEvent): boolean {
+export function isNativeInitialSingleTouch(event: NativeGestureTouchEvent): boolean {
   'worklet';
   return event.allTouches.length === 1;
 }
@@ -277,6 +277,14 @@ export interface NativeBracketDragGestureInput {
     partialPercent: number | undefined,
     gesture: NativeOrderMoveGesture,
   ) => void;
+  /** A release on the Scale button. */
+  holdBracketScale: (
+    objectId: string,
+    bracketType: NativeTradeLineBracketType,
+    price: number,
+    x: number,
+    gesture: NativeOrderMoveGesture,
+  ) => void;
   onSelectTradeLine?: (objectType: NativeTradeLineObjectType, objectId: string) => void;
   controlZones?: readonly NativeGestureControlZone[];
   resetViewVisible?: SharedValue<boolean>;
@@ -294,6 +302,7 @@ export function createNativeBracketDragGesture({
   bracketDragInteractionState,
   clearNativeBracketDrag,
   commitBracketMove,
+  holdBracketScale,
   onSelectTradeLine,
   controlZones = [],
   resetViewVisible,
@@ -336,6 +345,7 @@ export function createNativeBracketDragGesture({
       x,
       y,
       resolveNativePartialBracketScaleStep(frame, x),
+      resolveNativeBracketScaleButtonStep(frame, x),
     );
     if (hasNativeBracketTouchState(bracketDragInteractionState)) {
       if (bracketDragInteractionState.activeTouchSequence) {
@@ -435,6 +445,19 @@ export function createNativeBracketDragGesture({
       if (!hasNativeBracketTouchState(bracketDragInteractionState)) {
         clearNativeBracketDragState(bracketDragInteractionState);
         runOnJS(clearNativeBracketDrag)();
+        return;
+      }
+      if (payload.onScale) {
+        runOnJS(holdBracketScale)(
+          payload.objectId,
+          payload.bracketType,
+          payload.price,
+          bracketDragInteractionState.activeDragCurrentX.value,
+          {
+            sequence: bracketDragInteractionState.touchSequence.value,
+            startedAt: bracketDragInteractionState.touchStartedAt.value,
+          },
+        );
         return;
       }
       runOnJS(commitBracketMove)(

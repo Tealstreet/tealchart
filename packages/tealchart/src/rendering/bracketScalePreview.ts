@@ -8,7 +8,6 @@ import {
   getBracketScaleCountRefusal,
   resolveBracketScaleGrabbers,
 } from '../interaction/bracketScale';
-import { safeToFixed } from '../utils/safeNumber';
 
 const PILL_BACKGROUND = '#1e222d';
 const PILL_BORDER = '#363a45';
@@ -72,7 +71,7 @@ export function resolveBracketScaleSummary({
       const move = isLong ? leg.price - entryPrice : entryPrice - leg.price;
       pnl += ((move * notional) / entryPrice) * (leg.size / config.size);
     }
-    sections.unshift(`${pnl >= 0 ? '+' : '-'}$${safeToFixed(Math.abs(pnl), 2)}`);
+    sections.unshift(`${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`);
   }
   return { prices: legs.map((leg) => leg.price), sections, refused: false };
 }

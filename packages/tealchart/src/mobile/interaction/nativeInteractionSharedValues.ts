@@ -22,6 +22,7 @@ function isNativeTradeLineActionZoneEqual(zone: NativeTradeLineActionZone, other
     zone.entryPrice === other.entryPrice &&
     zone.dragPrice === other.dragPrice &&
     zone.partialEnabled === other.partialEnabled &&
+    zone.bracketScaleText === other.bracketScaleText &&
     zone.positionNotional === other.positionNotional &&
     zone.positionIsLong === other.positionIsLong &&
     zone.color === other.color &&

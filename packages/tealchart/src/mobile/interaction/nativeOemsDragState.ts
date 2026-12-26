@@ -6,6 +6,7 @@ import type {
   NativeTradeLineObjectType,
 } from '../utils/tradeLineLayout';
 
+import { isBracketScaleSelected } from '../../interaction/bracketScale';
 import {
   calculatePartialBracketScalePercent,
   PARTIAL_BRACKET_MARKER_INTERVAL,
@@ -43,6 +44,13 @@ export function hasNativeOrderTouchState(
   return !!state.touchArmed && !!state.touchObjectId && !!state.touchSequence && !!state.touchStartedAt;
 }
 
+export interface NativeBracketScaleButton {
+  text: string;
+  /** Finger travel to the button, fixed when the drag begins. */
+  step: number;
+  selected: boolean;
+}
+
 export interface NativeBracketDragSharedValues {
   activeObjectId: SharedValue<string>;
   activeObjectType: SharedValue<NativeTradeLineObjectType | ''>;
@@ -62,6 +70,8 @@ export interface NativeBracketDragSharedValues {
   /** Finger travel per partial-scale band, fixed when the drag begins so a
    *  frame change mid-drag cannot move the bands under the finger. */
   activeScaleStep: SharedValue<number>;
+  /** The Scale button right of 100%, while the line offers it. Optional for retained Fast Refresh state. */
+  activeScaleButton?: SharedValue<NativeBracketScaleButton | null>;
   activeColor: SharedValue<string>;
   /** The bracket's own colour, for the preview's price line stroke. */
   activeLineColor: SharedValue<string>;
@@ -227,6 +237,7 @@ export function clearNativeBracketDragState(state: NativeBracketDragInteractionS
   state.activePartialPercent.value = 100;
   state.activePartialEnabled.value = false;
   state.activeScaleStep.value = PARTIAL_BRACKET_MARKER_INTERVAL;
+  if (state.activeScaleButton) state.activeScaleButton.value = null;
   state.activeColor.value = '';
   state.activeLineColor.value = '';
   state.active.value = false;
@@ -239,6 +250,7 @@ export function beginNativeBracketDragState(
   dragStartX = 0,
   dragStartY = 0,
   partialScaleStep?: number,
+  scaleButtonStep?: number,
 ): boolean {
   'worklet';
   const scaleStep = partialScaleStep ?? PARTIAL_BRACKET_MARKER_INTERVAL;
@@ -258,6 +270,16 @@ export function beginNativeBracketDragState(
   state.activePartialPercent.value = 100;
   state.activePartialEnabled.value = zone.partialEnabled;
   state.activeScaleStep.value = scaleStep;
+  if (state.activeScaleButton) {
+    state.activeScaleButton.value =
+      zone.partialEnabled && zone.bracketScaleText
+        ? {
+            text: zone.bracketScaleText,
+            step: scaleButtonStep ?? PARTIAL_BRACKET_MARKER_INTERVAL,
+            selected: false,
+          }
+        : null;
+  }
   state.activeColor.value = zone.color;
   state.activeLineColor.value = zone.lineColor;
   state.startPrice.value = zone.dragPrice ?? zone.price;
@@ -278,6 +300,11 @@ export function updateNativeBracketDragState(
   state.activePartialPercent.value = state.activePartialEnabled.value
     ? calculatePartialBracketScalePercent(translationX, state.activeScaleStep.value)
     : 100;
+  const button = state.activeScaleButton?.value;
+  if (state.activeScaleButton && button) {
+    const selected = isBracketScaleSelected(translationX, button.step);
+    if (selected !== button.selected) state.activeScaleButton.value = { ...button, selected };
+  }
   return true;
 }
 
@@ -319,6 +346,8 @@ export interface NativeBracketDragCommitPayload {
   bracketType: NativeTradeLineBracketType;
   price: number;
   partialPercent?: number;
+  /** Released on Scale: nothing is sent, and the price is held for a grabber drag. */
+  onScale?: boolean;
 }
 
 export function getNativeBracketDragCommit(
@@ -340,6 +369,7 @@ export function getNativeBracketDragCommit(
     bracketType,
     price: state.activePrice.value,
     partialPercent: state.activePartialEnabled.value ? state.activePartialPercent.value : undefined,
+    ...(state.activeScaleButton?.value?.selected ? { onScale: true } : null),
   };
 }
 

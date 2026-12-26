@@ -414,6 +414,18 @@ describe('AnimatedBracketDragPreview', () => {
       }
     });
 
+    it('adds Scale right of 100% while the line offers it, and selects only one chip', () => {
+      const dragState = startedPartialDrag(wideFrame);
+      dragState.activeScaleButton = shared({ text: 'Scale', step: 55, selected: true });
+      dragState.activeDragCurrentX.value = dragState.activeDragStartX.value + PARTIAL_BRACKET_MARKER_INTERVAL;
+      const { chips } = renderChips(wideFrame, dragState)();
+      expect(chips.map((chip) => chip.scale)).toEqual([1, 1, 1, 1, 1, NATIVE_PARTIAL_ACTIVE_MARKER_SCALE]);
+      expect(chips[5].x).toBeGreaterThan(chips[4].x);
+
+      dragState.activeScaleButton = shared(null);
+      expect(renderChips(wideFrame, dragState)().chips[5].opacity).toBe(0);
+    });
+
     // Deriving the bands in the preview re-read the live frame, so a resize
     // mid-drag could move them under a still finger.
     it('keep the step the drag began with when the frame changes', () => {

@@ -3,6 +3,7 @@ import type { NativeBracketDragSharedValues, NativeOrderDragSharedValues } from 
 import type { NativeTradeLabelLayout } from '../interaction/nativeTradeLineHitTest';
 import type { NativeRenderablePriceLine } from '../utils/nativeBracketPriceLines';
 import type { NativeResolvedPriceAxisTag } from '../utils/priceAxisTagLayout';
+import type { NativeBracketScaleView } from './NativeBracketScaleLayer';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeLiveLastTradeSharedValue } from './nativeLiveTail';
 import type { NativeChartProjection } from './nativeProjection';
@@ -20,6 +21,7 @@ import { useNativeCallback } from '../interaction/useNativeCallback';
 import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
 import { NATIVE_TRADE_LINE_PRICE_LABEL_PADDING_X } from '../utils/tradeLineLayout';
 import { AnimatedBracketDragPreview } from './NativeBracketDragPreviewLayer';
+import { NativeBracketScaleLayer } from './NativeBracketScaleLayer';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { AnimatedPriceLine } from './NativePriceLineLayer';
 import { measureNativeSkiaAxisCharacterWidth } from './nativeSkiaText';
@@ -31,6 +33,7 @@ let nextHeldTradeLinesPictureKey = 0;
 export function NativeChartTradeLinesLayerImpl({
   axisFont,
   bracketDragState,
+  bracketScale,
   extraPriceLines,
   frame,
   heldTradeLineScene,
@@ -52,6 +55,7 @@ export function NativeChartTradeLinesLayerImpl({
 }: {
   axisFont: ReturnType<typeof Skia.Font>;
   bracketDragState: NativeBracketDragSharedValues;
+  bracketScale?: NativeBracketScaleView | null;
   extraPriceLines: readonly NativeRenderablePriceLine[];
   frame: NativeChartFrame;
   /** The scene as a plain value while a data load holds the canvas; null when live. */
@@ -172,6 +176,16 @@ export function NativeChartTradeLinesLayerImpl({
         resolvedPriceAxisTags={resolvedPriceAxisTags}
         sharedViewport={sharedViewport}
       />
+
+      {bracketScale ? (
+        <NativeBracketScaleLayer
+          axisFont={axisFont}
+          frame={frame}
+          pricePrecision={pricePrecision}
+          sharedViewport={sharedViewport}
+          view={bracketScale}
+        />
+      ) : null}
     </>
   );
 }
