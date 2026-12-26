@@ -2002,6 +2002,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     beginOrderMove,
     commitOrderMove,
     commitTradeLineAction,
+    bracketScale,
+    holdBracketScale,
     lineSnapshot,
     readSettledLineSnapshot,
     syncNativeOemsDragStateForSnapshot,
@@ -2009,9 +2011,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     bracketDragInteractionState,
     chartApi,
     forceUpdate,
+    liveTail: nativeLiveTail,
     onOemsActionFailed,
     orderDragState,
     pricePrecision: nativePricePrecision,
+    symbol,
   });
   const latestNativeMenuLinesRef = useRef([...lineSnapshot.orderLines, ...lineSnapshot.positionLines]);
   latestNativeMenuLinesRef.current = [...lineSnapshot.orderLines, ...lineSnapshot.positionLines];
@@ -2596,6 +2600,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     clearNativeBracketDrag,
     beginBracketMove,
     commitBracketMove,
+    bracketScale,
+    holdBracketScale,
     beginOrderMove,
     commitOrderMove,
     commitPanViewport,
@@ -2809,6 +2815,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               backgroundColor={backgroundColor}
               bars={nativeRenderBars}
               bracketDragState={bracketDragState}
+              bracketScale={bracketScale.view}
               crosshair={crosshair}
               extraPriceLines={nativePriceLines}
               frame={frame}

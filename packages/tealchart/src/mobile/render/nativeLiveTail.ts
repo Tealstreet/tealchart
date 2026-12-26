@@ -45,6 +45,15 @@ export function getNativeLiveTailMarket(context: { symbol: string; interval: str
   return context ? `${context.symbol}\n${context.interval}` : '';
 }
 
+/** The tail's close when it is `symbol`'s, at any interval: a price needs no matching bar. */
+export function getNativeLiveTailPrice(
+  tail: { market: string; close: number } | null,
+  symbol: string,
+): number | null {
+  'worklet';
+  return tail && tail.market.startsWith(`${symbol}\n`) ? tail.close : null;
+}
+
 export function toNativeLiveTailBar(bar: Bar | null | undefined, market: string): NativeLiveTailBar | null {
   if (!bar || !market) return null;
   return {
@@ -235,6 +244,8 @@ export interface NativeLiveTailChannel {
   /** Publishes a deferred bar once the committed last bar is that bar, or the market moved on. */
   flushDeferred: (committed: { market: string; time: number | undefined }) => void;
   lastTrade: NativeLiveLastTradeSharedValue;
+  /** The newest price reported for `symbol`, a deferred bar included, read on JS without a UI round trip. */
+  latestPrice: (symbol: string) => number | null;
   /**
    * Publishes the newest bar and returns the last trade it published with it. A deferred
    * bar is held, leaving the published tail on the committed bar, and returns null.
@@ -303,6 +314,11 @@ export function useNativeLiveTailChannel(): NativeLiveTailChannel {
     [publish],
   );
 
+  const latestPrice = useCallback((symbol: string) => {
+    const latest = deferredRef.current ?? shownRef.current;
+    return latest?.bar ? getNativeLiveTailPrice({ market: latest.market, close: latest.bar.close }, symbol) : null;
+  }, []);
+
   const setFormat = useCallback(
     (format: NativeLiveTailFormat) => {
       formatRef.current = format;
@@ -321,7 +337,7 @@ export function useNativeLiveTailChannel(): NativeLiveTailChannel {
     };
   }, []);
 
-  return { flushDeferred, lastTrade, onLatestBar, setFormat, subscribe, tail };
+  return { flushDeferred, lastTrade, latestPrice, onLatestBar, setFormat, subscribe, tail };
 }
 
 /**

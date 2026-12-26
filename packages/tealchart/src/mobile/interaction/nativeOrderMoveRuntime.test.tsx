@@ -40,6 +40,7 @@ function fixture(preview = true, strictMode = false) {
   const input = {
     chartApi: {} as TealchartApi,
     forceUpdate: vi.fn(),
+    liveTail: { latestPrice: () => null, tail: { value: null } as NativeOemsLineRuntimeInput['liveTail']['tail'] },
     pricePrecision: 0.1,
     orderDragState: state,
     bracketDragInteractionState: {

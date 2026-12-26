@@ -284,7 +284,14 @@ describe('PriceLineManager TP/SL dragging', () => {
     slHitRect!.y(slHitRect!.y() + 10);
     slHitRect!.fire('dragmove');
 
-    expect(onSLMovePreview).toHaveBeenCalledWith('position-1', 160, 100, expect.any(Number), expect.any(Number));
+    expect(onSLMovePreview).toHaveBeenCalledWith(
+      'position-1',
+      160,
+      100,
+      expect.any(Number),
+      expect.any(Number),
+      undefined,
+    );
 
     manager.dispose();
     stage.destroy();

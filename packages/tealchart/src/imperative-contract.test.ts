@@ -272,9 +272,12 @@ const TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS = [
 
 // Tealchart-only: the stop chip (TEAL-632) has no TradingView counterpart.
 const TEALSTREET_SERIALIZABLE_POSITION_METHODS = [...TRADINGVIEW_BUNDLE_POSITION_EXTENSION_METHODS, 'setStopLossText'];
+// Tealchart-only: a TradingView position line has no Scale button to offer.
+const TEALCHART_BRACKET_SCALE_METHODS = ['setBracketScale', 'onBracketScale'];
 const TEALSTREET_POSITION_EXTENSION_METHODS = [
   ...TEALSTREET_SERIALIZABLE_POSITION_METHODS,
   'setPnlCalculator',
+  ...TEALCHART_BRACKET_SCALE_METHODS,
   ...TEALCHART_ORDER_CONTEXT_MENU_METHODS,
 ].sort();
 
@@ -310,7 +313,12 @@ describe('imperative chart API contract', () => {
     expect(extractTopLevelFunctionNames(tealchartDatafeedChart)).toEqual(TRADINGVIEW_DATAFEED_CHART_METHODS);
     expect(extractTopLevelFunctionNames(tealchartDatafeedQuotes)).toEqual(TRADINGVIEW_DATAFEED_QUOTES_METHODS);
     expect(tealchartOrderExtensionMethods).toEqual(TEALSTREET_ORDER_EXTENSION_METHODS);
-    expect(tealchartPositionExtensionMethods).toEqual(TEALSTREET_POSITION_EXTENSION_METHODS);
+    // Declared optional, so a host cannot call one on a TradingView line without `?.`.
+    expect([...tealchartPositionExtensionMethods, ...TEALCHART_BRACKET_SCALE_METHODS].sort()).toEqual(
+      TEALSTREET_POSITION_EXTENSION_METHODS,
+    );
+    const positionExtensions = extractExportedInterface(tealchartTypes, 'TealstreetPositionLineExtensions');
+    for (const method of TEALCHART_BRACKET_SCALE_METHODS) expect(positionExtensions).toContain(`${method}?(`);
 
     for (const method of TEALSTREET_ORDER_EXTENSION_METHODS) {
       expect(tealchartOrder, method).not.toContain(`${method}(`);
@@ -701,6 +709,8 @@ describe('imperative chart API contract', () => {
       'onSLMove',
       'onTPMoveEnd',
       'onSLMoveEnd',
+      'setBracketScale',
+      'onBracketScale',
       // Native arms the long-press only on rows whose line has a menu.
       'setContextMenuItems',
       'onContextMenuItemClick',

@@ -2,11 +2,13 @@ import type { GestureType } from 'react-native-gesture-handler';
 
 import { Gesture } from 'react-native-gesture-handler';
 
-export type NativeChartGesture = ReturnType<typeof Gesture.Simultaneous>;
+export type NativeChartGesture = ReturnType<typeof Gesture.Simultaneous | typeof Gesture.Exclusive>;
 
 interface NativeChartGestureInput {
   chartAxisPinchGesture: GestureType;
   bracketDragGesture: GestureType;
+  /** Only while a Scale line is held; null leaves the chart's own gestures untouched. */
+  bracketScaleGestures: { dismissTap: GestureType; drag: GestureType } | null;
   canvasTapGesture: GestureType;
   chartPanGesture: GestureType;
   crosshairLongPressGesture: GestureType;
@@ -28,6 +30,7 @@ interface NativeChartGestureInput {
 export function createNativeChartGesture({
   chartAxisPinchGesture,
   bracketDragGesture,
+  bracketScaleGestures,
   canvasTapGesture,
   chartPanGesture,
   crosshairLongPressGesture,
@@ -48,7 +51,7 @@ export function createNativeChartGesture({
   // Canvas taps are owned by canvasTapGesture, which resolves the point once
   // and dispatches a single outcome. The gestures listed alongside it are drags,
   // pinches and chrome - none of them competes for a plain tap on the plot.
-  return Gesture.Simultaneous(
+  const chartGestures = Gesture.Simultaneous(
     bracketDragGesture,
     canvasTapGesture,
     selectedDrawingActionTapGesture,
@@ -67,5 +70,11 @@ export function createNativeChartGesture({
     priceAxisResetTapGesture,
     priceScaleGesture,
     timeScaleGesture,
+  );
+  if (!bracketScaleGestures) return chartGestures;
+  // The drag fails at touch-down off its grabbers, so only a touch on one keeps the rest of the chart waiting.
+  return Gesture.Exclusive(
+    bracketScaleGestures.drag,
+    Gesture.Simultaneous(bracketScaleGestures.dismissTap, chartGestures),
   );
 }

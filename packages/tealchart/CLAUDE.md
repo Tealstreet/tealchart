@@ -1868,6 +1868,49 @@ passes the prop through `useNativeOemsLineRuntime`, whose ref holds it only
 from a layout effect until cleanup: neither a suspended render's listener nor an
 unmounted chart's hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
 
+### Scaled TP/SL exit
+
+`setBracketScale(config)` plus `onBracketScale(callback)` on a position line add a
+Scale button right of 100% to a TP/SL drag, only while partials are enabled.
+Releasing on it sends nothing: it holds a dotted line at that price with a grabber
+per order count (1, 2, 5, 10), and dragging a grabber to a second price calls
+`onBracketScale({side, count, firstPrice, secondPrice})` once.
+
+- **`interaction/bracketScale.ts` owns the ladder and the gesture layout** and is
+  worklet-safe, so web and native share it; hosts import it from
+  `@tealstreet/tealchart/bracket-scale`. The host rebuilds the ladder from its live
+  position when the callback runs, because the position can change while the line is held.
+- The ladder counts whole lots and ticks: sizes add up to the position's whole lots and
+  never more, orders 1 and N sit on the two chosen prices, and a count of 1 is one order at
+  the second. A count whose smallest order is under the minimum is dimmed with the reason.
+- **One order at or past the market refuses the whole ladder** (`wrongSide`): a long's TP and a
+  short's SL must sit above it, the other two below, entry price aside. The chart passes its
+  newest bar's close to `buildBracketScaleLadder` while dragging and again at release. That is
+  not the price a venue triggers on, and it is null before any bar, which refuses nothing. So
+  **the host must check every order against its own trigger price before it sends the first**,
+  limit take profits included, and refuse them all, never part, with its single TP/SL message.
+- A release is a mouse or touch end. Konva also fires `dragend` for `touchcancel` and
+  `stopDrag`; those keep the line and send nothing, like native's `success: false`.
+- **The held line is chart UI state, never an order line.** Escape, a tap elsewhere, a
+  symbol change, the position closing or flipping, `setBracketScale(null)` (hosts use it for
+  a lost connection), another TP/SL drag and disposal all drop it without a callback.
+  Panning keeps it. Clear it before any call that could end a Konva drag: `stopDrag`
+  fires `dragend` synchronously.
+- **Scale takes half a band (27.5px) of travel right of the start, never less near the price
+  axis**, where chips usually sit: the finger may cross the axis to reach it. Shrinking the travel to
+  the plot's room let a TP/SL drag that drifted 9px swallow the move. Only when the chart's outer edge
+  is nearer than that will less do, and then only for a mostly horizontal drag.
+- While Scale is offered, web reads native's one-row scale below (percentages only to the
+  left), because its own ladder uses both directions and Scale needs the right. Without it
+  web's ladder is unchanged.
+
+- **Native holds the line in React state** (`useNativeBracketScale`) and re-reads its position
+  in every render, so `readSettledLineSnapshot` returns null while one is held. The grabber pan
+  is `Exclusive` ahead of the chart's gestures only while a line is held, and fails at touch-down
+  off its grabbers. With nothing held, `createNativeChartGesture` returns the chart's own
+  `Simultaneous`: never leave a disabled gesture in an `Exclusive` there, every gesture waits on it. A release spends a touch lease like an order move. Labels are
+  drawn in the axis font, which has no fallback glyphs, so a native host supplies only text it covers.
+
 ### Native partial TP/SL scale
 
 A partial TP/SL drag on native picks its size from one left-to-right scale

@@ -13,6 +13,7 @@ import type {
   SimilarPatternsResult,
 } from './analysis/types';
 import type { FillMarkerData } from './fills/fillGrouping';
+import type { BracketScaleConfig } from './interaction/bracketScale';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
 import type { ResolutionInput } from './utils/normalizeResolution';
 
@@ -27,10 +28,12 @@ import {
   DEFAULT_TRADE_LINE_LABEL_FONT,
 } from './constants';
 import { Subscription } from './events/EventEmitter';
+import { isSameBracketScale } from './interaction/bracketScale';
 import {
   Awaitable,
   BracketConfig,
   BracketPnlCalculator,
+  BracketScaleActionCallback,
   CrossHairMovedEventParams,
   EnhancedCrossHairState,
   ExecutionDirection,
@@ -1577,6 +1580,7 @@ export class TealchartApi {
     let _onSLMove: OemsPriceActionCallback | null = null;
     let _onTPMoveEnd: OemsPriceActionCallback | null = null;
     let _onSLMoveEnd: OemsPriceActionCallback | null = null;
+    let _onBracketScale: BracketScaleActionCallback | null = null;
 
     let _onContextMenuItemClick: OrderLineContextMenuItemClickCallback | null = null;
 
@@ -1906,6 +1910,12 @@ export class TealchartApi {
         notifyChange();
         return this;
       },
+      setBracketScale(config: BracketScaleConfig | null) {
+        if (isSameBracketScale(data.bracketScale ?? null, config)) return this;
+        data.bracketScale = config ? { ...config, labels: { ...config.labels } } : null;
+        notifyChange();
+        return this;
+      },
       setPnlCalculator(calculator: BracketPnlCalculator) {
         _pnlCalculator = calculator;
         return this;
@@ -1939,6 +1949,11 @@ export class TealchartApi {
       },
       onSLMoveEnd(callback: OemsPriceActionCallback) {
         _onSLMoveEnd = callback;
+        notifyChange();
+        return this;
+      },
+      onBracketScale(callback: BracketScaleActionCallback) {
+        _onBracketScale = callback;
         notifyChange();
         return this;
       },
@@ -1981,6 +1996,7 @@ export class TealchartApi {
             onSLMove: _onSLMove ?? undefined,
             onTPMoveEnd: _onTPMoveEnd ?? undefined,
             onSLMoveEnd: _onSLMoveEnd ?? undefined,
+            onBracketScale: _onBracketScale ?? undefined,
             onClose: _onCloseCallback ?? undefined,
             onReverse: _onReverseCallback ?? undefined,
             onContextMenuItemClick: _onContextMenuItemClick ?? undefined,

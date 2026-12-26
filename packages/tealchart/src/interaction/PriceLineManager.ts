@@ -7,6 +7,7 @@
  * - Crosshair horizontal/vertical lines
  * - Price axis labels
  */
+import type { BracketDragScale } from '../rendering/bracketDragPreview';
 import type { ChartMargins, PriceLineLabelBounds, RenderOptions } from '../types';
 import type { WebOverlayHostFactory } from '../ui/OverlayHost';
 import { ContextMenu } from '../ui/ContextMenu';
@@ -22,7 +23,13 @@ import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
 import { getTradeLineCheckIconPoints, isTradeLineSubmitIcon } from '../utils/tradeLineButtonIcon';
 import { getTradeLineLabelHeight, resolveTradeLineFont } from '../utils/tradeLineFont';
 import { splitTradeLineButtonsForDisplay } from '../utils/tradeLineLabel';
-import { calculatePartialBracketPercent } from './partialBrackets';
+import { isBracketScaleSelected } from './bracketScale';
+import {
+  calculatePartialBracketPercent,
+  calculatePartialBracketScalePercent,
+  normalizePartialBracketPercents,
+  resolvePartialBracketScaleStep,
+} from './partialBrackets';
 import { resolveTradingLineRowHitRect } from './tradingLineHitGeometry';
 
 // ============================================================================
@@ -85,6 +92,7 @@ export interface PriceLineManagerOptions {
     partialPercent: number,
     dragStartX: number,
     dragCurrentX: number,
+    scale?: BracketDragScale,
   ) => void;
   /** Preview callback for SL drag */
   onSLMovePreview?: (
@@ -93,7 +101,12 @@ export interface PriceLineManagerOptions {
     partialPercent: number,
     dragStartX: number,
     dragCurrentX: number,
+    scale?: BracketDragScale,
   ) => void;
+  /** Text of a line's Scale button, or null when it offers none. */
+  getBracketScaleButton?: (lineId: string) => string | null;
+  /** A TP/SL drag was released on Scale. Nothing is sent. */
+  onBracketScaleStart?: (side: 'tp' | 'sl', lineId: string, price: number, x: number) => void;
   /** Called when any TP/SL drag ends */
   onTPSLDragEnd?: () => void;
   /** Called when any TP/SL drag is cancelled */
@@ -471,6 +484,8 @@ export class PriceLineManager {
     originalPrice: number;
     startCenterX?: number;
     partialEnabled?: boolean;
+    /** Set when the line offers Scale: the drag then reads native's one-row scale. */
+    scale?: { step: number; travelRight: number; text: string };
     /** The order was already out of the slots, by a drop still waiting for its rebuild. */
     heldBeforeDrag?: boolean;
     onCancel?: () => void;
@@ -747,6 +762,49 @@ export class PriceLineManager {
 
   isDragging(): boolean {
     return this.activeDrag !== null;
+  }
+
+  private resolveBracketDragScale(
+    bound: PriceLineLabelBounds,
+    dragStartX: number,
+  ): NonNullable<NonNullable<typeof this.activeDrag>['scale']> | undefined {
+    const text = bound.partialEnabled ? this.options.getBracketScaleButton?.(bound.lineId) : null;
+    if (!text) return undefined;
+    const { width, margins } = this.options;
+    const step = resolvePartialBracketScaleStep({
+      dragStartX,
+      travelLeft: margins.left,
+      bandCount: normalizePartialBracketPercents(bound.partialPercents).length,
+    });
+    return {
+      step,
+      travelRight: width - dragStartX,
+      text,
+    };
+  }
+
+  private resolveDragPartialPercent(
+    drag: NonNullable<typeof this.activeDrag>,
+    fallbackStartX: number,
+    currentX: number,
+    percents: readonly number[] | undefined,
+  ): number {
+    if (!drag.partialEnabled) return 100;
+    const startX = drag.startCenterX ?? fallbackStartX;
+    return drag.scale
+      ? calculatePartialBracketScalePercent(currentX - startX, drag.scale.step, percents)
+      : calculatePartialBracketPercent(startX, currentX, percents);
+  }
+
+  private isDragOnScale(
+    drag: NonNullable<typeof this.activeDrag>,
+    fallbackStartX: number,
+    currentX: number,
+    currentY: number,
+  ): boolean {
+    if (!drag.scale) return false;
+    const deltaY = currentY - (drag.originalPointerY ?? drag.originalAbsoluteY ?? currentY);
+    return isBracketScaleSelected(currentX - (drag.startCenterX ?? fallbackStartX), deltaY, drag.scale.travelRight);
   }
 
   /** Cancel a transient gesture when its chart binding or presentation disappears. Never commits an action. */
@@ -2376,6 +2434,7 @@ export class PriceLineManager {
               originalPointerY: startPointer?.y,
               startCenterX: startPosition.x + buttonWidth / 2,
               partialEnabled: currentBound.partialEnabled ?? false,
+              scale: this.resolveBracketDragScale(currentBound, startPosition.x + buttonWidth / 2),
               onCancel: () => {
                 this.options.onTPSLDragCancel?.();
               },
@@ -2395,13 +2454,17 @@ export class PriceLineManager {
             const currentCenterY = currentPointer?.y ?? currentPosition.y + labelHeight / 2;
             const price = yToPrice(currentCenterY);
             const currentBound = this.getCurrentBound(group, bound);
-            const partialPercent = activeDrag.partialEnabled
-              ? calculatePartialBracketPercent(
-                  activeDrag.startCenterX ?? startCenterX,
-                  currentCenterX,
-                  currentBound.partialPercents,
-                )
-              : 100;
+            const partialPercent = this.resolveDragPartialPercent(
+              activeDrag,
+              startCenterX,
+              currentCenterX,
+              currentBound.partialPercents,
+            );
+            const scale = activeDrag.scale && {
+              step: activeDrag.scale.step,
+              text: activeDrag.scale.text,
+              selected: this.isDragOnScale(activeDrag, startCenterX, currentCenterX, currentCenterY),
+            };
 
             if (buttonType === 'tp') {
               currentBound.callbacks?.onTPMove?.(price, partialPercent);
@@ -2411,6 +2474,7 @@ export class PriceLineManager {
                 partialPercent,
                 activeDrag.startCenterX ?? startCenterX,
                 currentCenterX,
+                scale,
               );
             } else {
               currentBound.callbacks?.onSLMove?.(price, partialPercent);
@@ -2420,6 +2484,7 @@ export class PriceLineManager {
                 partialPercent,
                 activeDrag.startCenterX ?? startCenterX,
                 currentCenterX,
+                scale,
               );
             }
           });
@@ -2447,18 +2512,19 @@ export class PriceLineManager {
             const price = yToPrice(currentCenterY);
             const currentBound = this.getCurrentBound(group, bound);
             const partialPercent = activeDrag.partialEnabled
-              ? calculatePartialBracketPercent(
-                  activeDrag.startCenterX ?? startCenterX,
-                  currentCenterX,
-                  currentBound.partialPercents,
-                )
+              ? this.resolveDragPartialPercent(activeDrag, startCenterX, currentCenterX, currentBound.partialPercents)
               : undefined;
+            // ChartCore re-checks the offer, so a host that withdrew Scale mid-drag gets nothing from this release.
+            const onScale = this.isDragOnScale(activeDrag, startCenterX, currentCenterX, currentCenterY);
 
             hitRect.x(activeDrag.originalX ?? originalX);
             hitRect.y(activeDrag.originalY);
             this.activeDrag = null;
 
-            if (!this.dragCancelled && (deltaX > DRAG_THRESHOLD || deltaY > DRAG_THRESHOLD)) {
+            if (!this.dragCancelled && onScale) {
+              this.options.onTPSLDragEnd?.();
+              this.options.onBracketScaleStart?.(buttonType, currentBound.lineId, price, currentCenterX);
+            } else if (!this.dragCancelled && (deltaX > DRAG_THRESHOLD || deltaY > DRAG_THRESHOLD)) {
               if (buttonType === 'tp') {
                 this.options.onTPDragEnd?.(currentBound, price, partialPercent);
               } else {

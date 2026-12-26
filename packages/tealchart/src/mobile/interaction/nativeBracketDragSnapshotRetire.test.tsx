@@ -60,6 +60,7 @@ function fixture() {
     bracketDragInteractionState: bracket,
     chartApi: {} as TealchartApi,
     forceUpdate: vi.fn(),
+    liveTail: { latestPrice: () => null, tail: { value: null } as NativeOemsLineRuntimeInput['liveTail']['tail'] },
     orderDragState,
     pricePrecision: 0.1,
   };

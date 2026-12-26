@@ -1,6 +1,7 @@
 import type { OemsActionFailure, OemsActionSettlement } from '../../interaction/oemsActionManager';
 import type { TealchartApi } from '../../TealchartApi';
 import type { ExecutionLineRenderData, OrderLineRenderData, PositionLineRenderData } from '../../types';
+import type { NativeLiveTailChannel } from '../render/nativeLiveTail';
 import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../utils/tradeLineLayout';
 import type {
   NativeBracketDragInteractionState,
@@ -9,6 +10,7 @@ import type {
 } from './nativeOemsDragState';
 import type { NativeOemsTradingLineState } from './nativeOemsLineState';
 import type { NativeOrderMoveGesture } from './nativeOrderMoveLease';
+import type { NativeBracketScaleRuntime } from './useNativeBracketScale';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
@@ -43,6 +45,7 @@ import {
   confirmNativePositionLineSnapshots,
 } from './nativeOemsLineState';
 import { createNativeOrderMoveLease } from './nativeOrderMoveLease';
+import { useNativeBracketScale } from './useNativeBracketScale';
 import { useNativeCallback } from './useNativeCallback';
 
 /** Long enough that a normal venue round trip never hits it, short enough that a
@@ -186,13 +189,24 @@ export interface NativeOemsLineRuntimeInput {
   bracketDragInteractionState: NativeBracketDragInteractionState;
   chartApi: TealchartApi;
   forceUpdate: () => void;
+  liveTail: Pick<NativeLiveTailChannel, 'latestPrice' | 'tail'>;
   /** A refused or failed line action the chart caught before the host could report it (TEAL-232). */
   onOemsActionFailed?: (failure: OemsActionFailure) => void;
   orderDragState: NativeOrderDragInteractionState;
   pricePrecision: number;
+  /** The market on screen: a held Scale line belongs to one. */
+  symbol?: string;
 }
 
 export interface NativeOemsLineRuntime {
+  bracketScale: NativeBracketScaleRuntime;
+  holdBracketScale: (
+    objectId: string,
+    bracketType: NativeTradeLineBracketType,
+    price: number,
+    x: number,
+    gesture: NativeOrderMoveGesture,
+  ) => void;
   beginBracketMove: (
     objectType: NativeTradeLineObjectType,
     objectId: string,
@@ -229,9 +243,11 @@ export function useNativeOemsLineRuntime({
   bracketDragInteractionState,
   chartApi,
   forceUpdate,
+  liveTail,
   onOemsActionFailed,
   orderDragState,
   pricePrecision,
+  symbol = '',
 }: NativeOemsLineRuntimeInput): NativeOemsLineRuntime {
   // The manager is built once but the tick follows the symbol, so it reads a ref.
   const pricePrecisionRef = useRef(pricePrecision);
@@ -338,6 +354,20 @@ export function useNativeOemsLineRuntime({
     latestPositionLinesRef.current = rawLineSnapshot.positionLines;
   }, [rawLineSnapshot.orderLines, rawLineSnapshot.positionLines]);
 
+  const {
+    hold: holdBracketScaleLine,
+    isHeld: isBracketScaleHeld,
+    ...bracketScale
+  } = useNativeBracketScale({
+    forceUpdate,
+    latestPositionLinesRef,
+    liveTail,
+    oemsActions,
+    positionLines: lineSnapshot.positionLines,
+    symbol,
+  });
+  const cancelBracketScale = bracketScale.cancel;
+
   const clearNativeOrderDrag = useCallback(() => {
     orderMoveLease.retire();
     orderHandoffRef.current = null;
@@ -438,12 +468,14 @@ export function useNativeOemsLineRuntime({
         objectType,
         objectId,
       );
+      // A new TP/SL drag replaces a held Scale line.
+      cancelBracketScale();
       const captured = nativeBracketMoveCallback(line, bracketType)
         ? { ...line!, callbacks: { ...line!.callbacks } }
         : undefined;
       bracketMoveLease.begin(nativeBracketLeaseKey(objectType, objectId, bracketType), gesture, captured);
     },
-    [bracketDragInteractionState, bracketMoveLease, bracketMoveLifetime],
+    [bracketDragInteractionState, bracketMoveLease, bracketMoveLifetime, cancelBracketScale],
   );
 
   const beginOrderMove = useCallback(
@@ -605,6 +637,36 @@ export function useNativeOemsLineRuntime({
     ],
   );
 
+  /** A TP/SL drag released on Scale: spends the touch's lease like a commit, but only holds the price. */
+  const holdBracketScale = useCallback(
+    (
+      objectId: string,
+      bracketType: NativeTradeLineBracketType,
+      price: number,
+      x: number,
+      gesture: NativeOrderMoveGesture,
+    ) => {
+      if (!bracketMoveLifetime.active) return;
+      const captured = bracketMoveLease.consume(nativeBracketLeaseKey('position', objectId, bracketType), gesture);
+      const color = bracketDragInteractionState.activeLineColor.value;
+      const line = latestPositionLinesRef.current.find((candidate) => getNativePositionObjectId(candidate) === objectId);
+      if (!captured || !line || !holdBracketScaleLine(line, bracketType, price, x, color)) {
+        clearNativeBracketDrag();
+        return;
+      }
+      // The drag preview goes a frame late, once the held line is drawn over it.
+      releaseNativeBracketDragAfterCommit({ objectId, objectType: 'position', seq: bracketHandoffSeqRef.current });
+    },
+    [
+      bracketDragInteractionState,
+      bracketMoveLease,
+      bracketMoveLifetime,
+      clearNativeBracketDrag,
+      holdBracketScaleLine,
+      releaseNativeBracketDragAfterCommit,
+    ],
+  );
+
   const commitTradeLineAction = useCallback(
     (objectType: NativeTradeLineObjectType, objectId: string, actionType: NativeTradeLineActionType) => {
       const result = startNativeTradeLineAction({
@@ -719,6 +781,8 @@ export function useNativeOemsLineRuntime({
 
   const readSettledLineSnapshot = useCallback((): NativeOemsLineSnapshot | null => {
     if (oemsActions.getActions().length > 0 || orderHandoffRef.current || bracketHandoffRef.current) return null;
+    // A held Scale line is checked against its position in the render.
+    if (isBracketScaleHeld()) return null;
     const raw = getTealchartApiLineRenderSnapshot(chartApi);
     latestOrderLinesRef.current = raw.orderLines;
     latestPositionLinesRef.current = raw.positionLines;
@@ -727,7 +791,7 @@ export function useNativeOemsLineRuntime({
       positionLines: raw.positionLines.map((line) => applyNativePositionActionState(line, oemsActions)),
       executionLines: raw.executionLines,
     };
-  }, [chartApi, oemsActions]);
+  }, [chartApi, isBracketScaleHeld, oemsActions]);
 
   const syncNativeOemsDragStateForSnapshot = useCallback(() => {
     syncNativeOrderDragStateForSnapshot();
@@ -751,6 +815,8 @@ export function useNativeOemsLineRuntime({
 
   return {
     beginBracketMove,
+    bracketScale,
+    holdBracketScale,
     clearNativeBracketDrag,
     clearNativeOrderDrag,
     commitBracketMove,

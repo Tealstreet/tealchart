@@ -30,11 +30,13 @@ import type {
   NativeTimeScaleGestureState,
   NativeViewportGestureOwnerState,
 } from './nativeViewportGestureState';
+import type { NativeBracketScaleRuntime } from './useNativeBracketScale';
 
 import { useEffect, useMemo } from 'react';
 
 import { useSharedValue } from 'react-native-reanimated';
 
+import { createNativeBracketScaleDismissTapGesture, createNativeBracketScaleDragGesture } from './nativeBracketScale';
 import { useNativeCanvasTapCallbacks } from './nativeCanvasTapCallbacks';
 import { createNativeChartGesture } from './nativeChartGestures';
 import { createNativeCrosshairLongPressGesture, createNativeCrosshairPanGesture } from './nativeCrosshairGestures';
@@ -74,6 +76,8 @@ export interface NativeChartGestureRuntimeInput {
   chartPanGestureState: NativeChartPanGestureState;
   clearNativeBracketDrag: () => void;
   commitBracketMove: Parameters<typeof createNativeBracketDragGesture>[0]['commitBracketMove'];
+  holdBracketScale: Parameters<typeof createNativeBracketDragGesture>[0]['holdBracketScale'];
+  bracketScale: NativeBracketScaleRuntime;
   beginBracketMove: Parameters<typeof createNativeBracketDragGesture>[0]['beginBracketMove'];
   beginOrderMove: Parameters<typeof createNativeOrderDragGesture>[0]['beginOrderMove'];
   commitOrderMove: Parameters<typeof createNativeOrderDragGesture>[0]['commitOrderMove'];
@@ -174,6 +178,8 @@ export function useNativeChartGestureRuntime({
   chartPanGestureState,
   clearNativeBracketDrag,
   commitBracketMove,
+  holdBracketScale,
+  bracketScale,
   beginBracketMove,
   beginOrderMove,
   commitOrderMove,
@@ -698,12 +704,14 @@ export function useNativeChartGestureRuntime({
     viewportGestureOwner,
   ]);
 
+  const stableHoldBracketScale = useNativeCallback(holdBracketScale);
   const bracketDragGesture = useMemo<GestureType>(() => {
     return createNativeBracketDragGesture({
       beginBracketMove: stableBeginBracketMove,
       bracketDragInteractionState,
       clearNativeBracketDrag: stableClearNativeBracketDrag,
       commitBracketMove: stableCommitBracketMove,
+      holdBracketScale: stableHoldBracketScale,
       onSelectTradeLine: stableOnSelectTradeLine,
       controlZones,
       resetViewVisible,
@@ -725,11 +733,48 @@ export function useNativeChartGestureRuntime({
     stableBeginBracketMove,
     stableClearNativeBracketDrag,
     stableCommitBracketMove,
+    stableHoldBracketScale,
     tradeLabelHeight,
     tradeLineActionZones,
     tradeLineRows,
     tradeLabelLayout,
     drawnTradeLabelLayoutRevision,
+  ]);
+
+  const { held: heldBracketScale, state: bracketScaleState } = bracketScale;
+  const stableBeginBracketScale = useNativeCallback(bracketScale.begin);
+  const stableCommitBracketScale = useNativeCallback(bracketScale.commit);
+  const stableCancelBracketScale = useNativeCallback(bracketScale.cancel);
+  const bracketScaleGestures = useMemo(() => {
+    if (!heldBracketScale || !chartInteractionFrame) return null;
+    return {
+      drag: createNativeBracketScaleDragGesture({
+        held: heldBracketScale,
+        state: bracketScaleState,
+        frame: chartInteractionFrame,
+        sharedViewport,
+        controlZones,
+        resetViewVisible,
+        beginBracketScale: stableBeginBracketScale,
+        commitBracketScale: stableCommitBracketScale,
+      }),
+      dismissTap: createNativeBracketScaleDismissTapGesture({
+        held: heldBracketScale,
+        frame: chartInteractionFrame,
+        sharedViewport,
+        cancelBracketScale: stableCancelBracketScale,
+      }),
+    };
+  }, [
+    bracketScaleState,
+    chartInteractionFrame,
+    controlZones,
+    heldBracketScale,
+    resetViewVisible,
+    sharedViewport,
+    stableBeginBracketScale,
+    stableCancelBracketScale,
+    stableCommitBracketScale,
   ]);
 
   const selectedDrawingActionTapGesture = useMemo<GestureType>(() => {
@@ -896,6 +941,7 @@ export function useNativeChartGestureRuntime({
       createNativeChartGesture({
         chartAxisPinchGesture,
         bracketDragGesture,
+        bracketScaleGestures,
         chartPanGesture,
         canvasTapGesture,
         crosshairLongPressGesture,
@@ -916,6 +962,7 @@ export function useNativeChartGestureRuntime({
     [
       chartAxisPinchGesture,
       bracketDragGesture,
+      bracketScaleGestures,
       chartPanGesture,
       canvasTapGesture,
       crosshairLongPressGesture,

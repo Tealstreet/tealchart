@@ -11,6 +11,7 @@ export type OemsActionKind =
   | 'orderSlMove'
   | 'positionTpMove'
   | 'positionSlMove'
+  | 'positionScale'
   | 'tpClick'
   | 'slClick';
 

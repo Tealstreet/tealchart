@@ -1,6 +1,7 @@
 import type { ChartLabelButton, ChartLabelSegment, OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { ChartDimensions } from './coordinates';
 
+import { DEFAULT_BRACKET_SCALE_LABELS, getOfferedBracketScale } from '../../interaction/bracketScale';
 import { getOemsOrderObjectId, getOemsPositionObjectId } from '../../interaction/oemsLineState';
 import { hasOrderLineContextMenu } from '../../interaction/orderLineContextMenu';
 import { computeTradingLineLabelMinX, MOBILE_CHART_CHROME_METRICS } from '../../layout/chartGeometry';
@@ -54,6 +55,8 @@ export interface NativeTradeLineActionZone {
   entryPrice: number;
   dragPrice?: number;
   partialEnabled: boolean;
+  /** The Scale button's text, on a position's TP/SL chips while the host offers it. */
+  bracketScaleText?: string;
   positionNotional: number;
   positionIsLong: boolean;
   /** Fill for the drag preview's tag and zone - tinted to sit behind text. */
@@ -719,6 +722,8 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
           ];
         })
       : [];
+  const bracketScale = isOrderLineRenderData(line) ? null : getOfferedBracketScale(line);
+  const bracketScaleText = bracketScale && (bracketScale.labels?.scale || DEFAULT_BRACKET_SCALE_LABELS.scale);
   const actionZones: NativeTradeLineActionZone[] = [
     ...bracketLineZones,
     ...actionButtons.map((button): NativeTradeLineActionZone => ({
@@ -729,6 +734,7 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
       entryPrice: positionData?.entryPrice ?? line.price,
       dragPrice: getNativeTradeLineActionPrice(line, button.type),
       partialEnabled: line.partialEnabled ?? false,
+      ...(bracketScaleText && (button.type === 'tp' || button.type === 'sl') ? { bracketScaleText } : null),
       positionNotional: positionData?.notional ?? 0,
       positionIsLong: positionData?.isLong ?? true,
       color: button.type === 'tp' || button.type === 'sl' ? button.backgroundColor : line.lineColor,

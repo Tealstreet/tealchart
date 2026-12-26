@@ -31,7 +31,8 @@ import type {
   PlotHover,
   PlotTapResult,
 } from '../interaction/EventManager';
-import type { BracketDragPreviewState } from '../rendering/bracketDragPreview';
+import type { BracketScalePlotArea } from '../interaction/BracketScaleOverlay';
+import type { BracketDragPreviewState, BracketDragScale } from '../rendering/bracketDragPreview';
 import type { CanvasContext } from '../rendering/CanvasContext';
 import type { DirtyFlags } from '../rendering/RenderScheduler';
 import type { PlotStyleOverride } from '../state/chartState';
@@ -55,6 +56,8 @@ import {
   resolveUserDrawingPlacementConstraint,
   userDrawingsClaimTapAtPoint,
 } from '../drawings';
+import { DEFAULT_BRACKET_SCALE_LABELS, getOfferedBracketScale } from '../interaction/bracketScale';
+import { BRACKET_SCALE_GRABBER_SPACING, BracketScaleOverlay } from '../interaction/BracketScaleOverlay';
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
 import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import { EventManager } from '../interaction/EventManager';
@@ -76,6 +79,7 @@ import {
 } from '../interaction/plotInputLayers';
 import { computePaneGeometry, computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
 import { drawBracketDragPreview } from '../rendering/bracketDragPreview';
+import { drawBracketScalePreview } from '../rendering/bracketScalePreview';
 import { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
 import { DIRTY } from '../rendering/RenderScheduler';
 import { WebCanvasContext } from '../rendering/WebCanvasContext';
@@ -480,6 +484,7 @@ export class ChartCore {
 
   // Bracket drag preview state (TP/SL drag visualization on crosshair canvas)
   private _bracketDragState: BracketDragPreviewState | null = null;
+  private bracketScale: BracketScaleOverlay | null = null;
 
   // Collision offset cache — keyed by geometry (IDs + prices + viewport).
   // Stores only the de-overlap offset per line, NOT label content.
@@ -667,11 +672,16 @@ export class ChartCore {
           onSLDragEnd: (bound, price, partialPercent) => this.handleBracketMoveEnd('sl', bound, price, partialPercent),
           onTPClick: (bound) => { if (this.labelPressTap?.labelActs) this.handleBracketClick('tp', bound); },
           onSLClick: (bound) => { if (this.labelPressTap?.labelActs) this.handleBracketClick('sl', bound); },
-          onTPMovePreview: (positionId, price, partialPercent, dragStartX, dragCurrentX) => {
-            this._updateBracketDragState('tp', positionId, price, partialPercent, dragStartX, dragCurrentX);
+          getBracketScaleButton: (lineId) => {
+            const config = getOfferedBracketScale(this.findPositionLine(lineId));
+            return config && (config.labels?.scale || DEFAULT_BRACKET_SCALE_LABELS.scale);
           },
-          onSLMovePreview: (positionId, price, partialPercent, dragStartX, dragCurrentX) => {
-            this._updateBracketDragState('sl', positionId, price, partialPercent, dragStartX, dragCurrentX);
+          onBracketScaleStart: (side, lineId, price, x) => this.bracketScale?.start(side, lineId, price, x),
+          onTPMovePreview: (positionId, price, partialPercent, dragStartX, dragCurrentX, scale) => {
+            this._updateBracketDragState('tp', positionId, price, partialPercent, dragStartX, dragCurrentX, scale);
+          },
+          onSLMovePreview: (positionId, price, partialPercent, dragStartX, dragCurrentX, scale) => {
+            this._updateBracketDragState('sl', positionId, price, partialPercent, dragStartX, dragCurrentX, scale);
           },
           onTPSLDragEnd: () => {
             this._bracketDragState = null;
@@ -685,6 +695,30 @@ export class ChartCore {
           chartLabelMinX: this.getChartLabelMinX(),
           // A drag or button press ends asking for the crosshair; the pointer may still be on a target.
           onCursorChange: (cursor) => this.applyCursor(cursor === 'crosshair' ? this.eventManager.getHoverCursor() : cursor),
+        });
+        this.bracketScale = new BracketScaleOverlay({
+          layer,
+          container: this.chartContainer,
+          getPosition: (lineId) => this.findPositionLine(lineId),
+          getSymbol: () => this.options.renderOptions?.symbol ?? '',
+          getMarketPrice: () => this.getLastClose(),
+          getPlotArea: () => this.getBracketScalePlotArea(),
+          priceToY: (price) =>
+            this.renderer.publicPriceToYWithLayout(
+              price,
+              this.viewport ?? TealchartRenderer.calculateViewport(this.bars),
+              this.getUnifiedLayout(),
+            ),
+          yToPrice: (y) =>
+            this.renderer.publicYToPriceWithLayout(
+              y,
+              this.viewport ?? TealchartRenderer.calculateViewport(this.bars),
+              this.getUnifiedLayout(),
+            ),
+          onChange: () => this.renderCrosshairOverlay(),
+          onCommit: ({ side, lineId, firstPrice }, count, secondPrice) =>
+            this.tradingRuntime.handleBracketScale(lineId, { side, count, firstPrice, secondPrice }),
+          onCursorChange: (cursor) => this.applyCursor(cursor),
         });
       }
     }
@@ -966,6 +1000,7 @@ export class ChartCore {
   setPositionLines(lines: PositionLineRenderData[]): void {
     if (this.eventManager.getIsDragging() || this.priceLineManager?.isDragging()) return;
     this.tradingRuntime.setPositionLines(lines);
+    this.bracketScale?.sync();
     const menuLineId = this.orderLineContextMenu?.lineId;
     if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
@@ -1192,6 +1227,9 @@ export class ChartCore {
     this.layerPress = null;
     const tap = this.labelPressTap;
     const point = this.layerEventPoint(event);
+    if (press && point && !press.moved && !this.bracketScale?.isGrabberAt(point.x, point.y)) {
+      this.bracketScale?.cancel();
+    }
     if (
       !tap ||
       !point ||
@@ -1593,6 +1631,7 @@ export class ChartCore {
     this.priceAxisContextMenu?.close();
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
+    this.bracketScale?.dispose();
     this.priceLineManager?.dispose();
     this.stage?.destroy();
     if (!preserveDom) {
@@ -2785,9 +2824,10 @@ export class ChartCore {
     if (this._bracketDragState && this.viewport) {
       this._drawBracketPreview(ctx);
     }
+    this.drawBracketScale(ctx);
 
     // Hide crosshair during interactive line drag
-    const lineDragging = this.priceLineManager?.isDragging() ?? false;
+    const lineDragging = this.priceLineManager?.isDragging() || this.bracketScale?.isDragging() || false;
     if (!this.crosshair.visible || lineDragging) {
       this._plusButtonBounds = null;
       return;
@@ -3068,7 +3108,10 @@ export class ChartCore {
     partialPercent: number,
     dragStartX: number,
     dragCurrentX: number,
+    scale?: BracketDragScale,
   ): void {
+    // A new TP/SL drag replaces a held Scale line.
+    this.bracketScale?.cancel();
     // Keyed on the adapter id, like everything else the OEMS layer touches. The
     // venue-id precedence that used to be here failed its lookup outright for
     // any host that sets an order/position id, so the drag ran with no preview.
@@ -3088,11 +3131,9 @@ export class ChartCore {
         partialPercents: position.partialPercents,
         dragStartX,
         dragCurrentX,
+        scale,
         positionData: position.positionData,
-        color:
-          type === 'tp'
-            ? (position.brackets?.takeProfitColor ?? positiveTradingColor)
-            : (position.brackets?.stopLossColor ?? STOP_LOSS_COLOR),
+        color: this.getPositionBracketColor(position, type),
       };
       this.renderCrosshairOverlay();
       return;
@@ -3119,6 +3160,58 @@ export class ChartCore {
       };
       this.renderCrosshairOverlay();
     }
+  }
+
+  private findPositionLine(lineId: string): PositionLineRenderData | undefined {
+    return this.positionLines.find((line) => this.getPositionObjectId(line) === lineId);
+  }
+
+  private getPositionBracketColor(position: PositionLineRenderData, type: 'tp' | 'sl'): string {
+    return type === 'tp'
+      ? (position.brackets?.takeProfitColor ??
+          resolvePositiveTradingColor({ ...this.renderer.getOptions(), ...this.options.renderOptions }))
+      : (position.brackets?.stopLossColor ?? STOP_LOSS_COLOR);
+  }
+
+  private getLastClose(): number | null {
+    return this.bars[this.bars.length - 1]?.close ?? null;
+  }
+
+  private getBracketScalePlotArea(): BracketScalePlotArea | null {
+    const pane = computePaneGeometry({
+      paneLayout: this.getUnifiedLayout(),
+      height: this.options.height,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
+    }).find((candidate) => candidate.type === 'main');
+    if (!pane || !(pane.height > 0)) return null;
+    return {
+      left: Math.max(this.margins.left, this.getChartLabelMinX() ?? 0),
+      right: this.options.width - this.margins.right,
+      top: Math.max(pane.top, this.margins.top),
+      bottom: pane.bottom,
+    };
+  }
+
+  private drawBracketScale(ctx: CanvasRenderingContext2D): void {
+    if (!this.bracketScale?.getPending() || !this.viewport) return;
+    this.bracketScale.sync();
+    // Read after sync, which drops a line whose position or symbol has gone.
+    const pending = this.bracketScale.getPending();
+    const position = pending && this.findPositionLine(pending.lineId);
+    const config = getOfferedBracketScale(position ?? undefined);
+    const area = this.getBracketScalePlotArea();
+    if (!pending || !position?.positionData || !config || !area) return;
+    drawBracketScalePreview(ctx, pending, config, position.positionData, {
+      left: area.left,
+      right: area.right,
+      font: this.renderer.getFont(),
+      color: this.getPositionBracketColor(position, pending.side),
+      grabberSpacing: BRACKET_SCALE_GRABBER_SPACING,
+      marketPrice: this.getLastClose(),
+      priceToY: (price) => this.renderer.publicPriceToYWithLayout(price, this.viewport!, this.getUnifiedLayout()),
+      drawPriceAxisLabel: (context, price, y, color) =>
+        this._drawBracketPreviewPriceAxisLabel(context, price, y, color),
+    });
   }
 
   /**
