@@ -58,6 +58,8 @@ interface Fixture {
   /** The drawing on the chart: a trend line, or a text label whose measured text runs far right. */
   drawing?: 'trend' | 'text';
   expected: Effects;
+  /** Web only: the cursor a hover there shows, from the same hits the click resolves with. */
+  hoverCursor: 'pointer' | 'crosshair';
   nativeCanvasClicks: number;
 }
 
@@ -87,6 +89,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -95,6 +98,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -103,6 +107,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: false,
     line: 'clear',
     expected: effects({ target: 'label', tradeLinesInFront: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -111,6 +116,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'acrossCandles',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 0,
   },
   {
@@ -119,6 +125,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'canvas', tradeLinesInFront: true, canvas: true }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 1,
   },
   {
@@ -127,6 +134,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 0,
   },
   {
@@ -135,6 +143,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'acrossCandles',
     expected: effects({ target: 'label', tradeLinesInFront: true, labelActed: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -143,6 +152,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: false,
     line: 'acrossCandles',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 0,
   },
   {
@@ -151,6 +161,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -160,6 +171,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     drawingSelected: true,
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -169,6 +181,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     drawing: 'text',
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -178,6 +191,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     drawingSelected: true,
     expected: effects({ target: 'drawing', tradeLinesInFront: true, drawingSelected: true }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 0,
   },
   {
@@ -187,6 +201,7 @@ const FIXTURES: Fixture[] = [
     line: 'clear',
     tool: 'trendLine',
     expected: effects({ target: 'drawingTool', tradeLinesInFront: true, drawingPlaced: true }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 0,
   },
   {
@@ -195,6 +210,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'canvas', tradeLinesInFront: true, canvas: true }),
+    hoverCursor: 'crosshair',
     nativeCanvasClicks: 1,
   },
 ];
@@ -259,7 +275,7 @@ let backing: WeakMap<HTMLCanvasElement, Canvas>;
 let core: ChartCore | null = null;
 let api: TealchartApi | null = null;
 
-async function runWeb(fixture: Fixture, pointer: 'touch' | 'mouse'): Promise<Effects> {
+async function mountWeb(fixture: Fixture) {
   const container = document.createElement('div');
   document.body.append(container);
   const cancel = vi.fn();
@@ -337,6 +353,11 @@ async function runWeb(fixture: Fixture, pointer: 'touch' | 'mouse'): Promise<Eff
   };
   const point = points[fixture.region];
   const target = container.querySelector('.konvajs-content')!;
+  return { container, probe, point, target, cancel, onUserDrawingSelection, onUserDrawingInput };
+}
+
+async function runWeb(fixture: Fixture, pointer: 'touch' | 'mouse'): Promise<Effects> {
+  const { probe, point, target, cancel, onUserDrawingSelection, onUserDrawingInput } = await mountWeb(fixture);
   const touch = (type: string) => {
     const at = { identifier: 1, clientX: point.x, clientY: point.y };
     const event = new Event(type, { bubbles: true, cancelable: true });
@@ -615,5 +636,19 @@ describe('plot input layers: web and native parity', () => {
     const { canvas: _canvas, ...web } = await runWeb(fixture, 'mouse');
     const { canvas: _expectedCanvas, ...expected } = fixture.expected;
     expect(web).toEqual(expected);
+  });
+
+  // TEAL-752: the pointer marks a press that reaches a label, a drawing or a TP/SL band; the
+  // crosshair stays wherever the click reaches the canvas, an armed tool or the candles.
+  it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))('%s: hover cursor on web', async (_name, fixture) => {
+    const { container, probe, point, target } = await mountWeb(fixture);
+    const chartContainer = container.firstElementChild as HTMLElement;
+    // A cursor neither outcome writes: a crosshair result must come from this hover.
+    chartContainer.style.cursor = 'wait';
+    probe.stage.container().style.cursor = 'wait';
+    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: point.x, clientY: point.y }));
+    vi.advanceTimersByTime(20);
+    expect(chartContainer.style.cursor).toBe(fixture.hoverCursor);
+    expect(probe.stage.container().style.cursor).toBe(fixture.hoverCursor);
   });
 });

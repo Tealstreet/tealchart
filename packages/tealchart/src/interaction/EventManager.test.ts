@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Viewport } from '../types';
-import type { EventManagerCallbacks } from './EventManager';
+import type { EventManagerCallbacks, PlotHover } from './EventManager';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -322,7 +322,7 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
-  it('stands the crosshair down while the pointer is over an interactive element', () => {
+  it('stands the crosshair down and shows the cursor where the plot hover finds a pointer layer', () => {
     const rafCallbacks: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       rafCallbacks.push(callback);
@@ -336,11 +336,12 @@ describe('EventManager drawing drag routing', () => {
     const container = createContainer();
     const onCrossHairVisibilityChange = vi.fn();
     const onCursorChange = vi.fn();
-    let overInteractive = false;
+    let hover: PlotHover = { pointer: false, cursor: 'crosshair' };
+    const resolvePlotHover = vi.fn(() => hover);
     const manager = new EventManager(
       container,
       createCallbacks({
-        isOverInteractiveElement: () => overInteractive,
+        resolvePlotHover,
         onCrossHairVisibilityChange,
         onCursorChange,
       }),
@@ -349,19 +350,33 @@ describe('EventManager drawing drag routing', () => {
     container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 100, clientY: 100 }));
     flushRafFrame();
     expect(manager.getCrosshair().visible).toBe(true);
+    expect(onCursorChange).toHaveBeenLastCalledWith('crosshair');
 
-    overInteractive = true;
+    hover = { pointer: true, cursor: 'grab' };
+    // Several moves inside one frame resolve once, at the frame's point.
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 110, clientY: 105 }));
     container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 110 }));
+    resolvePlotHover.mockClear();
     flushRafFrame();
+    expect(resolvePlotHover).toHaveBeenCalledOnce();
+    expect(resolvePlotHover).toHaveBeenCalledWith(120, 110);
     expect(manager.getCrosshair().visible).toBe(false);
     expect(onCrossHairVisibilityChange).toHaveBeenLastCalledWith(false);
-    expect(onCursorChange).toHaveBeenLastCalledWith('pointer');
+    expect(onCursorChange).toHaveBeenLastCalledWith('grab');
 
-    overInteractive = false;
+    hover = { pointer: false, cursor: 'crosshair' };
     container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 140, clientY: 120 }));
     flushRafFrame();
     expect(manager.getCrosshair().visible).toBe(true);
     expect(onCrossHairVisibilityChange).toHaveBeenLastCalledWith(true);
+    expect(onCursorChange).toHaveBeenLastCalledWith('crosshair');
+
+    // Chrome is resolved before the plot: the price axis never asks the layer engine.
+    resolvePlotHover.mockClear();
+    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 770, clientY: 120 }));
+    flushRafFrame();
+    expect(resolvePlotHover).not.toHaveBeenCalled();
+    expect(onCursorChange).toHaveBeenLastCalledWith('ns-resize');
 
     manager.dispose();
   });
@@ -437,7 +452,7 @@ describe('EventManager drawing drag routing', () => {
       container,
       createCallbacks({
         // The + button exists to be hit only once the crosshair has drawn it.
-        isOverInteractiveElement: () => crosshairDrawn,
+        resolvePlotHover: () => ({ pointer: crosshairDrawn, cursor: 'pointer' }),
         isOverCrosshairChrome: () => crosshairDrawn,
         onCrossHairVisibilityChange: (visible: boolean) => {
           crosshairDrawn = visible;
@@ -453,41 +468,6 @@ describe('EventManager drawing drag routing', () => {
     }
 
     expect(visibility).toEqual([true, true, true, true]);
-
-    manager.dispose();
-  });
-
-  it('stands the crosshair down over a grabbable drawing too', () => {
-    const rafCallbacks: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-      rafCallbacks.push(callback);
-      return rafCallbacks.length;
-    });
-    const flushRafFrame = () => {
-      for (const callback of rafCallbacks.splice(0)) {
-        callback(0);
-      }
-    };
-    const container = createContainer();
-    const onCursorChange = vi.fn();
-    let overDrawing = false;
-    const manager = new EventManager(
-      container,
-      createCallbacks({
-        isOverUnlockedUserDrawing: () => overDrawing,
-        onCursorChange,
-      }),
-    );
-
-    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 100, clientY: 100 }));
-    flushRafFrame();
-    expect(manager.getCrosshair().visible).toBe(true);
-
-    overDrawing = true;
-    container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 110 }));
-    flushRafFrame();
-    expect(manager.getCrosshair().visible).toBe(false);
-    expect(onCursorChange).toHaveBeenLastCalledWith('pointer');
 
     manager.dispose();
   });

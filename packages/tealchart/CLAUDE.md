@@ -2379,13 +2379,14 @@ back as a direct child of a plain `GestureDetector`.
 - Trading-line labels and line segments must be clamped after the overlaid left drawing rail (`leftToolRailInset + leftToolRailWidth`) in both web and mobile paths. Do not place labels or left-extending line segments at raw `margins.left`. Left-edge jailbreak indicator tooltips (absorption etc.) follow the same bound: `ChartCore` passes `getChartLabelMinX()` as `leftMinX` to `drawJailbreakTooltipGroups`; a fixed 20px put them behind the rail.
 - TP/SL drag hit rects must convert with absolute Konva coordinates. Cached line groups shift on price updates, so local rect `x`/`y` can be stale relative to the chart.
 - TP/SL empty-button drags create external bracket orders; only existing numeric TP/SL bracket lines should enter the OEMS optimistic bracket-mutation lifecycle. Otherwise the chart invents a bracket state that consumers cannot confirm and leaves stale TP/SL lines behind.
-- Cursor writes are centralized through `ChartCore.applyCursor`; active Konva line drags must keep `grabbing`, and Konva hit targets set `tealchartCursor` (`pointer` for order-label drag handles and buttons) so EventManager hover processing cannot overwrite the intended cursor.
+- Cursor writes are centralized through `ChartCore.applyCursor`; active Konva line drags must keep `grabbing`. The hover cursor is the plot input layer engine's (`PLOT_INPUT_LAYERS.md`, "Hover cursor"), resolved once per frame; Konva hit targets name theirs with `tealchartCursor` and never set one on enter or leave.
 - All crosshair rendering is canvas-drawn (+ button, price label, time label) — zero DOM mutations for performance
 - Event handlers (mousemove, drag, touch) defer all processing to RAF — event handler itself is near-zero cost
 - `style.cursor` writes are guarded (`this.cursor !== cursor`) to avoid triggering style recalculation
-- **A trade label hides the hover crosshair by its drawn bounds (TEAL-1007).** `PriceLineManager.isOverTradeLabel` covers a
-  label edge to edge, the gaps beside its TP/SL chips and a body that does not drag included; an armed drawing tool turns
-  it off. It is hover-only: a press in a gap is the canvas's, so it must never feed a tap, a drag or the cursor.
+- **A trade label is one target edge to edge (TEAL-1007, TEAL-752).** `PriceLineManager.isTradeLayerTargetAtPoint` covers its
+  drawn bounds, the gaps beside its TP/SL chips and a body that does not drag included. The click, the cursor and the
+  hover crosshair with its tooltip all read that one hit (`ChartCore.plotTapHitsAt`). Never give one of them its own label
+  test: they then disagree in the gaps and flicker. Raised candles over a label and an armed tool take all of them.
 - **A trade-line rebuild draws the scene and the hit canvas together, at once (TEAL-1007).** `PriceLineManager.render`
   destroys the nodes the hit canvas points at, and the last-trade tag's text alone rebuilds it on a price tick. Leaving the
   draw to Konva's next frame flashed the tooltip and lost presses. Never refresh the hit canvas alone: cancel, close and

@@ -95,6 +95,8 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
 
   const probe = core as unknown as {
     crosshair: { visible: boolean };
+    resolvePlotTapAt(x: number, y: number): { target: string };
+    tradeLinesInFront: boolean;
     stage: Konva.Stage;
     priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
     _drawJailbreakTooltips(): void;
@@ -114,7 +116,7 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
     if (withTick) requestAnimationFrame(paintTick);
     target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
     vi.advanceTimersByTime(FRAME);
-    return { visible: probe.crosshair.visible, tooltips: tooltip.mock.calls.length };
+    return { visible: probe.crosshair.visible, tooltips: tooltip.mock.calls.length, cursor: probe.stage.container().style.cursor };
   };
   const boxes = () => [...probe.priceLineManager.cachedLineGroups.values()].flatMap((group) => {
     const refs = group.getAttr('contentRefs') as { segmentRects?: Konva.Rect[]; buttonRects?: Konva.Rect[] } | undefined;
@@ -126,14 +128,15 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
   const press = (x: number, y: number) => {
     target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
   };
-  /** Every point of the labels, in small steps across: the moves that show the crosshair or draw a tooltip. */
+  /** Every point of the labels, in small steps across, where the crosshair, tooltip, cursor or click is not the label's. */
   const flashes = ({ step = 1, withTick = false } = {}) => {
     const shown: string[] = [];
     for (const box of boxes())
       for (let y = Math.ceil(box.y0) + 1; y < box.y1 - 1; y += 4)
         for (let x = Math.ceil(box.x0) + 1; x < box.x1 - 1; x += step) {
           const frame = moveTo(x, y, { withTick });
-          if (frame.visible || frame.tooltips) shown.push(`${x},${y}`);
+          const { target: click } = probe.resolvePlotTapAt(x, y);
+          if (frame.visible || frame.tooltips || frame.cursor !== 'pointer' || click !== 'label') shown.push(`${x},${y}`);
         }
     return shown;
   };
@@ -154,13 +157,13 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
     return groups.get(lineId)!.zIndex() > groups.get(other)!.zIndex();
   };
   const update = () => { pushLines(); core.paint(DIRTY.LINES); };
-  return { moveTo, boxes, buttons, buttonsOf, drawnAbove, flashes, paintTick, press, screen, update, layer, orders, positionLine, cancel, close, reverse };
+  return { probe, target, moveTo, boxes, buttons, buttonsOf, drawnAbove, flashes, paintTick, press, screen, update, layer, orders, positionLine, cancel, close, reverse };
 }
 
 // TEAL-1007: the mouse tooltip and crosshair flashed over an order label on small moves.
 describe('hovering a trade label', () => {
-  const HIDDEN = { visible: false, tooltips: 0 };
-  const SHOWN = { visible: true, tooltips: 1 };
+  const HIDDEN = { visible: false, tooltips: 0, cursor: 'pointer' };
+  const SHOWN = { visible: true, tooltips: 1, cursor: 'crosshair' };
   const EMPTY = { x: 120, y: 330 };
 
   it.each([1, 2])('keeps the crosshair hidden while ticks rebuild the lines, over %i label(s)', async (count) => {
@@ -171,6 +174,38 @@ describe('hovering a trade label', () => {
   it('keeps it hidden across the gaps beside the TP/SL chips', async () => {
     const { flashes } = await harness({ prices: [50, 53], brackets: true });
     expect(flashes()).toEqual([]);
+  });
+
+  it('takes a press in such a gap: no pan, and a click there is the label\'s', async () => {
+    const { probe, target, boxes, moveTo } = await harness({ prices: [50], brackets: true });
+    const [box] = boxes();
+    const y = Math.round((box.y0 + box.y1) / 2);
+    const gap = Array.from({ length: Math.floor(box.x1 - box.x0) - 2 }, (_, i) => Math.ceil(box.x0) + 1 + i)
+      .find((x) => !probe.stage.getIntersection({ x, y })?.listening() ||
+        probe.stage.getIntersection({ x, y })!.getAttr('tealchartPassiveCrosshairHit') === true);
+    expect(gap).toBeDefined();
+    moveTo(gap!, y);
+    const before = { ...(core as unknown as { viewport: object }).viewport };
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: gap!, clientY: y, button: 0 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: gap! - 60, clientY: y }));
+    vi.advanceTimersByTime(FRAME * 2);
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: gap! - 60, clientY: y, button: 0 }));
+    expect((core as unknown as { viewport: object }).viewport).toEqual(before);
+  });
+
+  it('agrees with the click where raised candles cover the label: crosshair, tooltip and candle', async () => {
+    const { probe, moveTo, boxes } = await harness({ prices: [50] });
+    const [box] = boxes();
+    probe.tradeLinesInFront = false;
+    const y = Math.round((box.y0 + box.y1) / 2);
+    const targets = new Set<string>();
+    for (let x = Math.ceil(box.x0) + 1; x < box.x1 - 1; x++) {
+      const { visible, cursor } = moveTo(x, y);
+      const { target: click } = probe.resolvePlotTapAt(x, y);
+      targets.add(click);
+      expect([x, visible, cursor]).toEqual([x, click === 'candle', click === 'candle' ? 'crosshair' : 'pointer']);
+    }
+    expect([...targets].sort()).toEqual(['candle', 'label']);
   });
 
   it('keeps it hidden over a label that does not drag', async () => {

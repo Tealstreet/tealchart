@@ -50,7 +50,8 @@ and it never reaches the canvas.
   - Any other plot tap goes to JS whole (`onPlotTap` in `nativeCanvasTapCallbacks.ts`), where
     drawings are hit-tested, and is resolved there.
 - **Geometry per platform:**
-  - Labels: web uses Konva painted pieces (`PriceLineManager.isTradeLayerTargetAtPoint`); native
+  - Labels: web uses Konva painted pieces and the gaps between one label's pieces
+    (`PriceLineManager.isTradeLayerTargetAtPoint`); native
     uses rows, zones and tags (`isNativeTradeLineTarget` with `purpose: 'tap'`).
   - Candles: `isPointOnCandle` on both.
   - Drawings: `userDrawingsClaimTapAtPoint` on both.
@@ -59,6 +60,34 @@ and it never reaches the canvas.
   candle, both overlaps, a drawing body, a selected drawing's handle, an armed tool, and empty
   canvas. It spies on the resolver, so each tap must be resolved exactly once, through it. It
   asserts the same target, layer order, label action, drawing call and canvas effect on both.
+
+## Hover cursor (web, TEAL-752)
+
+The cursor shows where a click at the pointer goes, from the same hits the click resolves with.
+`ChartCore.resolvePlotHoverAt` builds them with `plotTapHitsAt`, the click's own hit builder, from
+one Konva read (`konvaListeningNodeAt`), and resolves them through `resolvePlotTap` and
+`resolvePlotDragStart`. `plotHoverShowsPointer` maps the result:
+
+- **Pointer:** a label or its controls (Konva's `tealchartCursor`, else `pointer`), a drawing under
+  the point, and an editable TP/SL band, which takes no tap but holds the press for its drag.
+- **Crosshair:** the canvas, an armed drawing tool, and the candles, whose tap only re-orders the
+  layers. A label covered by raised candles keeps the crosshair, because the candles take its click.
+- **Chrome** keeps its own cursor and never reaches the resolver: `ns-resize` over the price axis
+  (trade tags included) and a pane divider, `pointer` over the crosshair "+". DOM chrome (legend
+  buttons, the reset button) carries its own CSS cursor.
+
+The drawing hit is additive, the drawing under the point only: dismissing a selection is the
+canvas's click, so it shows the crosshair. That dismissal outranks only the candles and the canvas,
+which show the crosshair anyway.
+
+`EventManager` asks once per animation frame (`resolvePlotHover`) and uses the answer twice: the
+cursor, and whether the crosshair and its tooltip stand down. They stand down exactly where the
+pointer shows. A label counts edge to edge in that hit, the gaps beside its TP/SL chips included, so
+the click, the cursor and the crosshair change together at its drawn edge. `ChartCore.applyResolvedCursor` writes `style.cursor` only when it changes. Konva nodes set
+no cursor on enter or leave; a Konva drag, a button press or a mouse gesture that ends without a move
+re-resolves the cursor at the pointer, chrome first (`EventManager.getHoverCursor`). The per-layer cursors are a column of the parity table, and
+`ChartCore.tradeLayering.test.ts` pins ChartCore's one Konva read and one candle test per hover
+frame (Konva's own stage listener reads its hit canvas per native event, as it always has).
 
 ## Why drawings rank between labels and candles
 

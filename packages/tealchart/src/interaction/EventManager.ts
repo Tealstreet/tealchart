@@ -101,8 +101,6 @@ export interface EventManagerCallbacks {
   isAutoScale?: (paneId: string) => boolean;
   /** Check if position is over interactive Konva element */
   isOverInteractiveElement?: (x: number, y: number) => boolean;
-  /** On a drawn trade label. Hover crosshair only: it never routes a press or sets the cursor. */
-  isOverTradeLabel?: (x: number, y: number) => boolean;
   /**
    * The press belongs to a plot layer that no EventManager gesture may start from
    * (PLOT_INPUT_LAYERS.md): Konva drags an editable TP/SL band itself, and a trade label Konva does
@@ -116,8 +114,11 @@ export interface EventManagerCallbacks {
   onPriceAxisHover?: (x: number, y: number) => void;
   /** Interactive, but drawn by the crosshair - so it must not stand it down. */
   isOverCrosshairChrome?: (x: number, y: number) => boolean;
-  /** Whether the point is over a grabbable (unlocked) user drawing — for the hover cursor only. */
-  isOverUnlockedUserDrawing?: (x: number, y: number) => boolean;
+  /**
+   * The plot under a hovering pointer, resolved by the layer engine once per hover frame: whether a
+   * press there goes to a layer other than the canvas, and the cursor that shows it.
+   */
+  resolvePlotHover?: (x: number, y: number) => PlotHover;
   /** Get price from Y coordinate */
   getPriceFromY?: (y: number) => number;
   /** Get time from X coordinate */
@@ -143,6 +144,12 @@ export interface EventManagerCallbacks {
   onDrawingDragCancel?: (source: 'mouse' | 'touch') => void;
   /** Crosshair-only render (skips main canvas repaint) */
   onCrosshairRender?: () => void;
+}
+
+export interface PlotHover {
+  /** A label, drawing or TP/SL band takes the press: the crosshair stands down. */
+  pointer: boolean;
+  cursor: string;
 }
 
 export interface PlotTapResult {
@@ -508,13 +515,13 @@ export class EventManager {
     x: number,
     y: number,
     dims = this.callbacks.getDimensions(),
-    purpose: 'hover' | 'tap' = 'hover',
   ): {
     isOverPriceAxis: boolean;
     isOverPaneDivider: boolean;
-    isOverInteractive: boolean;
+    isOverCrosshairChrome: boolean;
     inDeadZone: boolean;
     shouldShowCrosshair: boolean;
+    plotHover: PlotHover | null;
     divider: ReturnType<NonNullable<EventManagerCallbacks['getDividerAtY']>> | null;
   } {
     const isOverPriceAxis = x >= dims.width - dims.priceAxisWidth;
@@ -524,27 +531,50 @@ export class EventManager {
     const isOverChrome = isOverPriceAxis || isOverPaneDivider || inDeadZone;
     // Anything that would take the click owns the pointer while it is under it,
     // so the crosshair stands down rather than drawing itself over the thing
-    // being aimed at - the hover counterpart of native's tap dead zones. That
-    // includes grabbable drawings, which take a click exactly as a label does.
+    // being aimed at - the hover counterpart of native's tap dead zones. The
+    // layer engine decides that, as it decides the click (`resolvePlotHover`).
     // Chrome the crosshair draws itself is excluded. It follows the cursor, so
     // it would hide the crosshair, and hiding it takes the chrome away again.
-    const isOverCrosshairChrome = !!this.callbacks.isOverCrosshairChrome?.(x, y);
-    const isOverInteractive =
-      !isOverChrome &&
-      !isOverCrosshairChrome &&
-      ((!!this.callbacks.isOverInteractiveElement?.(x, y) &&
-        !(purpose === 'tap' && this.callbacks.holdsPlotPress?.(x, y))) ||
-        !!this.callbacks.isOverUnlockedUserDrawing?.(x, y));
+    const isOverCrosshairChrome = !isOverChrome && !!this.callbacks.isOverCrosshairChrome?.(x, y);
+    const plotHover = isOverChrome || isOverCrosshairChrome ? null : (this.callbacks.resolvePlotHover?.(x, y) ?? null);
 
     return {
       isOverPriceAxis,
       isOverPaneDivider,
-      isOverInteractive,
+      isOverCrosshairChrome,
       inDeadZone,
-      shouldShowCrosshair:
-        !isOverChrome && !isOverInteractive && (isOverCrosshairChrome || !this.callbacks.isOverTradeLabel?.(x, y)),
+      shouldShowCrosshair: !isOverChrome && !plotHover?.pointer,
+      plotHover,
       divider,
     };
+  }
+
+  /** The cursor a hover frame shows: chrome first, then the layer engine's answer for the plot. */
+  private hoverCursorFor(
+    x: number,
+    y: number,
+    dims: ReturnType<EventManagerCallbacks['getDimensions']>,
+    hitState: ReturnType<EventManager['resolveCrosshairHitState']>,
+  ): string {
+    if (hitState.isOverPaneDivider || hitState.isOverPriceAxis) return 'ns-resize';
+    if (this.isOverTimeAxis(x, y, dims)) return 'ew-resize';
+    if (hitState.isOverCrosshairChrome) return 'pointer';
+    return hitState.plotHover?.cursor ?? 'crosshair';
+  }
+
+  /** The hover cursor at the pointer's last point, for a gesture that ended without a move. */
+  getHoverCursor(): string {
+    const { hoveredX: x, hoveredY: y } = this.state;
+    if (!this.pointerOverPlot) return 'crosshair';
+    const dims = this.callbacks.getDimensions();
+    return this.hoverCursorFor(x, y, dims, this.resolveCrosshairHitState(x, y, dims));
+  }
+
+  /** A mouse gesture ended at the point: what is under it may be a target again before any move. */
+  private restoreHoverCursorAt(x: number, y: number): void {
+    this.state.hoveredX = x;
+    this.state.hoveredY = y;
+    this.callbacks.onCursorChange?.(this.getHoverCursor());
   }
 
   private updateCrosshairForMousePoint(
@@ -840,6 +870,8 @@ export class EventManager {
   private _pendingEventType: 'none' | 'move' | 'drag' | 'touchmove' | 'leave' | 'docmove' = 'none';
   private _pendingMouseClientX = 0;
   private _pendingMouseClientY = 0;
+  /** False until the first hover move and after a leave: `hoveredX`/`hoveredY` are then stale. */
+  private pointerOverPlot = false;
   private _pendingMouseShift = false;
   private _pendingMouseDrawingDragStartOptions: DrawingDragEventOptions | undefined;
   private _pendingMouseDrawingDragOptions: DrawingDragEventOptions | undefined;
@@ -908,6 +940,7 @@ export class EventManager {
 
     this.state.hoveredX = x;
     this.state.hoveredY = y;
+    this.pointerOverPlot = true;
     if (!this.state.isDragging) this.callbacks.onPlotHover?.(x, y);
 
     const dims = this.callbacks.getDimensions();
@@ -921,7 +954,7 @@ export class EventManager {
       this.callbacks.onPaneDividerHover?.(crosshairHitState.divider);
     }
 
-    this.state.isOverInteractive = crosshairHitState.isOverInteractive;
+    this.state.isOverInteractive = crosshairHitState.plotHover?.pointer ?? false;
     if (!this.state.isDragging && crosshairHitState.isOverPriceAxis) this.callbacks.onPriceAxisHover?.(x, y);
 
     // Update crosshair - hide over the price axis, a divider, a dead zone, or
@@ -933,20 +966,9 @@ export class EventManager {
         { constrainedPlacement: this._pendingMouseShift },
         crosshairHitState,
       );
-      // Re-assert cursor on every move. Konva/button handlers can set the cursor
-      // directly, and relying only on state transitions can leave the container
-      // stuck in pointer mode after an interaction completes.
-      if (this.state.isOverPaneDivider) {
-        this.callbacks.onCursorChange?.('ns-resize');
-      } else if (this.state.isOverPriceAxis) {
-        this.callbacks.onCursorChange?.('ns-resize');
-      } else if (this.isOverTimeAxis(x, y, dims)) {
-        this.callbacks.onCursorChange?.('ew-resize');
-      } else if (this.state.isOverInteractive) {
-        this.callbacks.onCursorChange?.('pointer');
-      } else {
-        this.callbacks.onCursorChange?.('crosshair');
-      }
+      // Re-assert the cursor on every hover frame, from this frame's one hit test: a
+      // drag's end requests the crosshair without knowing what is under the pointer.
+      this.callbacks.onCursorChange?.(this.hoverCursorFor(x, y, dims, crosshairHitState));
       // Render crosshair overlay directly (we're already in RAF)
       this.callbacks.onCrosshairRender?.();
     }
@@ -1151,7 +1173,8 @@ export class EventManager {
       this.priceAxisTagDrag = 'none';
       this.resetDragState();
       this.detachWindowDragListeners();
-      this.callbacks.onCursorChange?.('crosshair');
+      const bounds = this.container.getBoundingClientRect();
+      this.restoreHoverCursorAt(e.clientX - bounds.left, e.clientY - bounds.top);
       this.scheduleRender();
       return;
     }
@@ -1243,8 +1266,7 @@ export class EventManager {
       this.state.isDragging = false;
       this.state.dragMode = 'none';
 
-      // Reset cursor back to crosshair
-      this.callbacks.onCursorChange?.('crosshair');
+      this.restoreHoverCursorAt(mouseX, mouseY);
 
       // Sync viewport change
       if (!wasDrawingDrag && !wasHeldPress) {
@@ -1270,6 +1292,7 @@ export class EventManager {
 
   private handleMouseLeave(_e: MouseEvent): void {
     if (this.state.isDragging) {
+      this.pointerOverPlot = false;
       this.callbacks.onPlotLeave?.();
     } else {
       this._pendingEventType = 'leave';
@@ -1357,6 +1380,7 @@ export class EventManager {
   }
 
   private processMouseLeave(): void {
+    this.pointerOverPlot = false;
     this.callbacks.onPlotLeave?.();
     if (this.crosshairPinned) return;
     if (!this.state.isDragging) {
@@ -1931,9 +1955,9 @@ export class EventManager {
     options?: DrawingInputEventOptions,
   ): PlotTapResult | null {
     const dims = this.callbacks.getDimensions();
-    const hit = this.resolveCrosshairHitState(x, y, dims, 'tap');
+    const overPriceAxis = x >= dims.width - dims.priceAxisWidth;
     const overTimeAxis = y > dims.height - dims.timeAxisHeight;
-    if (hit.isOverPriceAxis || hit.isOverPaneDivider || overTimeAxis || this.callbacks.isOverCrosshairChrome?.(x, y)) {
+    if (overPriceAxis || overTimeAxis || this.callbacks.getDividerAtY?.(y) || this.callbacks.isOverCrosshairChrome?.(x, y)) {
       return null;
     }
     return this.callbacks.onPlotTap?.(x, y, source, options) ?? null;
