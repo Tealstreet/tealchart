@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import type { AnalysisRequestIntent } from './analysis/analysisSelection';
 import type { FillMarkerData } from './fills/fillGrouping';
 import type { FillTooltipOptions } from './fills/fillMarkerTooltip';
+import type { BracketScaleConfig } from './interaction/bracketScale';
 import type {
   UserDrawingCommandEvent,
   UserDrawingCommandEventListener,
@@ -173,6 +174,15 @@ export type Awaitable<T> = T | PromiseLike<T>;
 export type OemsActionResult = void | boolean;
 export type OemsActionCallback = () => Awaitable<OemsActionResult>;
 export type OemsPriceActionCallback = (price: number, partialPercent?: number) => Awaitable<OemsActionResult>;
+
+/** A scaled exit chosen on the chart. The host rebuilds the orders with `buildBracketScaleLadder` from its live position. */
+export interface BracketScaleRequest {
+  side: 'tp' | 'sl';
+  count: number;
+  firstPrice: number;
+  secondPrice: number;
+}
+export type BracketScaleActionCallback = (request: BracketScaleRequest) => Awaitable<OemsActionResult>;
 
 export interface OemsLineActionState {
   kind: string;
@@ -1518,6 +1528,8 @@ export interface PositionLineRenderData {
   brackets: BracketConfig | null;
   partialEnabled: boolean;
   partialPercents?: number[];
+  /** Set through `setBracketScale`: what a TP/SL drag released on Scale splits. */
+  bracketScale?: BracketScaleConfig | null;
   positionData: PositionData | null;
   /** Current OEMS action lifecycle state for presentation and input blocking. */
   actionState?: OemsLineActionState;
@@ -1532,6 +1544,7 @@ export interface PositionLineRenderData {
     onTPMoveEnd?: OemsPriceActionCallback;
     onSLMoveEnd?: OemsPriceActionCallback;
     onClose?: OemsActionCallback;
+    onBracketScale?: BracketScaleActionCallback;
     onReverse?: OemsActionCallback;
     onContextMenuItemClick?: OrderLineContextMenuItemClickCallback;
   };
@@ -1682,6 +1695,12 @@ export interface TealstreetPositionLineExtensions {
    * degrades silently instead of throwing.
    */
   setPartialPercents(percents: number[]): this;
+  /**
+   * Adds the Scale button to the right of 100% while partials are on. Null
+   * takes it away and drops a held Scale line, so a host clears it whenever
+   * the position can no longer be traded. A Tealchart-only extension.
+   */
+  setBracketScale(config: BracketScaleConfig | null): this;
   setPnlCalculator(calculator: BracketPnlCalculator): this;
   // Bracket callbacks
   onTPClick(callback: OemsActionCallback): this;
@@ -1690,6 +1709,7 @@ export interface TealstreetPositionLineExtensions {
   onSLMove(callback: OemsPriceActionCallback): this;
   onTPMoveEnd(callback: OemsPriceActionCallback): this;
   onSLMoveEnd(callback: OemsPriceActionCallback): this;
+  onBracketScale(callback: BracketScaleActionCallback): this;
   /** Opt in to the line menu; an empty list removes it. */
   setContextMenuItems(items: readonly OrderLineContextMenuItem[]): this;
   getContextMenuItems(): readonly OrderLineContextMenuItem[];

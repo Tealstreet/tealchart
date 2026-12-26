@@ -5,8 +5,17 @@ import {
   PARTIAL_BRACKET_MARKER_INTERVAL,
   PARTIAL_BRACKET_ZONE_HALF_WIDTH,
   resolvePartialBracketMarkers,
+  resolvePartialBracketScaleMarkers,
 } from '../interaction/partialBrackets';
 import { safeToFixed } from '../utils/safeNumber';
+
+/** The Scale button of a live TP/SL drag. */
+export interface BracketDragScale {
+  /** Travel per percent band, fixed when the drag began. */
+  step: number;
+  text: string;
+  selected: boolean;
+}
 
 export interface BracketDragPreviewState {
   type: 'tp' | 'sl';
@@ -20,6 +29,8 @@ export interface BracketDragPreviewState {
   dragCurrentX: number;
   positionData: PositionData;
   color: string;
+  /** Set when the line offers Scale: one row, percents left of the origin and Scale right of it. */
+  scale?: BracketDragScale;
   /** Hosted callback result; null suppresses PnL while its current reply is pending. */
   pnlResult?: BracketPnlCalculatorResult | null;
 }
@@ -63,8 +74,11 @@ export function drawBracketDragPreview(
   const percentText = pctSign + safeToFixed(percentDistance, 2) + '%';
 
   // Build type label
-  const typeLabel =
-    isPartialMode && state.partialPercent < 100 ? state.partialPercent + '% Partial ' + bracketType : bracketType;
+  const typeLabel = state.scale?.selected
+    ? `${bracketType} ${state.scale.text}`
+    : isPartialMode && state.partialPercent < 100
+      ? state.partialPercent + '% Partial ' + bracketType
+      : bracketType;
 
   ctx.save();
 
@@ -76,8 +90,25 @@ export function drawBracketDragPreview(
     state.dragCurrentX < centerX
       ? Math.max(0, centerX - PARTIAL_BRACKET_ZONE_HALF_WIDTH)
       : Math.min(chartWidth, centerX + PARTIAL_BRACKET_ZONE_HALF_WIDTH);
-  const leftEdge = Math.min(centerX, armEdge);
-  const rightEdge = Math.max(centerX, armEdge);
+  const leftEdge = state.scale ? Math.max(0, centerX - PARTIAL_BRACKET_ZONE_HALF_WIDTH) : Math.min(centerX, armEdge);
+  const rightEdge = state.scale
+    ? Math.min(chartWidth, centerX + PARTIAL_BRACKET_MARKER_INTERVAL * 1.5)
+    : Math.max(centerX, armEdge);
+  /** The one row a Scale-offering drag reads, chips and pill alike. */
+  const resolveScaleRow = (characterWidth: number, paddingX: number) =>
+    state.scale
+      ? resolvePartialBracketScaleMarkers({
+          dragStartX: centerX,
+          currentX: state.dragCurrentX,
+          zoneLeft: leftEdge,
+          zoneRight: rightEdge,
+          characterWidth,
+          paddingX,
+          scaleStep: state.scale.step,
+          partialPercents,
+          scaleButton: state.scale,
+        }).map((marker) => ({ ...marker, opacity: 1 }))
+      : null;
 
   const top = Math.min(entryY, bracketY);
   const bottom = Math.max(entryY, bracketY);
@@ -115,7 +146,7 @@ export function drawBracketDragPreview(
 
     // Boundary lines sit under their own markers, on the dragged arm only.
     ctx.globalAlpha = 0.3;
-    const boundaryDirection = state.dragCurrentX < centerX ? -1 : 1;
+    const boundaryDirection = state.scale || state.dragCurrentX < centerX ? -1 : 1;
     for (let index = 1; index < partialPercents.length; index += 1) {
       const boundaryX = centerX + boundaryDirection * index * PARTIAL_BRACKET_MARKER_INTERVAL;
       ctx.beginPath();
@@ -142,16 +173,18 @@ export function drawBracketDragPreview(
     // takes a character width - '%' and the digits are close enough at this
     // size, and the box is padded either way.
     const characterWidth = ctx.measureText('0').width;
-    const markers = resolvePartialBracketMarkers({
-      dragStartX: centerX,
-      currentX: state.dragCurrentX,
-      zoneLeft: leftEdge,
-      zoneRight: rightEdge,
-      characterWidth,
-      paddingX: padding,
-      minGap: 8,
-      partialPercents,
-    });
+    const markers =
+      resolveScaleRow(characterWidth, padding) ??
+      resolvePartialBracketMarkers({
+        dragStartX: centerX,
+        currentX: state.dragCurrentX,
+        zoneLeft: leftEdge,
+        zoneRight: rightEdge,
+        characterWidth,
+        paddingX: padding,
+        minGap: 8,
+        partialPercents,
+      });
 
     for (const marker of markers) {
       const boxX = marker.centerX - marker.width / 2;
@@ -207,16 +240,20 @@ export function drawBracketDragPreview(
     // The ladder was written out a second time here; it comes from the same
     // resolver as the markers now, so the pill cannot point somewhere no
     // marker sits.
-    const activeMarker = resolvePartialBracketMarkers({
-      dragStartX: centerX,
-      currentX: state.dragCurrentX,
-      zoneLeft: Math.max(0, centerX - PARTIAL_BRACKET_ZONE_HALF_WIDTH),
-      zoneRight: Math.min(chartWidth, centerX + PARTIAL_BRACKET_ZONE_HALF_WIDTH),
-      characterWidth: 0,
-      paddingX: 0,
-      minGap: 0,
-      partialPercents,
-    }).find((marker) => marker.isActive);
+    ctx.font = `10px ${options.font}`;
+    const activeMarker = (
+      resolveScaleRow(ctx.measureText('0').width, 3) ??
+      resolvePartialBracketMarkers({
+        dragStartX: centerX,
+        currentX: state.dragCurrentX,
+        zoneLeft: Math.max(0, centerX - PARTIAL_BRACKET_ZONE_HALF_WIDTH),
+        zoneRight: Math.min(chartWidth, centerX + PARTIAL_BRACKET_ZONE_HALF_WIDTH),
+        characterWidth: 0,
+        paddingX: 0,
+        minGap: 0,
+        partialPercents,
+      })
+    ).find((marker) => marker.isActive);
     cornerX = activeMarker ? activeMarker.centerX : centerX;
   } else {
     cornerX = state.dragStartX;

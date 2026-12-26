@@ -1868,6 +1868,30 @@ passes the prop through `useNativeOemsLineRuntime`, whose ref holds it only
 from a layout effect until cleanup: neither a suspended render's listener nor an
 unmounted chart's hears a failure. Web's `OemsTradingRuntime` does not wire it yet.
 
+### Scaled TP/SL exit
+
+`setBracketScale(config)` plus `onBracketScale(callback)` on a position line add a
+Scale button right of 100% to a TP/SL drag, only while partials are enabled.
+Releasing on it sends nothing: it holds a dotted line at that price with a grabber
+per order count (1, 2, 5, 10), and dragging a grabber to a second price calls
+`onBracketScale({side, count, firstPrice, secondPrice})` once.
+
+- **`interaction/bracketScale.ts` owns the ladder and the gesture layout** and is
+  worklet-safe, so web and native share it; hosts import it from
+  `@tealstreet/tealchart/bracket-scale`. The host rebuilds the ladder from its live
+  position when the callback runs, because the position can change while the line is held.
+- The ladder counts whole lots and ticks: sizes add up to the position's whole lots and
+  never more, orders 1 and N sit on the two chosen prices, and a count of 1 is one order at
+  the second. A count whose smallest order is under the minimum is dimmed with the reason.
+- **The held line is chart UI state, never an order line.** Escape, a tap elsewhere, a
+  symbol change, the position closing or flipping, `setBracketScale(null)` (hosts use it for
+  a lost connection), another TP/SL drag and disposal all drop it without a callback.
+  Panning keeps it. Clear it before any call that could end a Konva drag: `stopDrag`
+  fires `dragend` synchronously.
+- While Scale is offered, web reads native's one-row scale below (percentages only to the
+  left), because its own ladder uses both directions and Scale needs the right. Without it
+  web's ladder is unchanged.
+
 ### Native partial TP/SL scale
 
 A partial TP/SL drag on native picks its size from one left-to-right scale

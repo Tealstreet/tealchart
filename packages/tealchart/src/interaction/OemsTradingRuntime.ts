@@ -1,5 +1,6 @@
 import type {
   Awaitable,
+  BracketScaleRequest,
   OemsActionResult,
   OrderLineRenderData,
   PositionLineRenderData,
@@ -182,6 +183,24 @@ export class OemsTradingRuntime {
       optimisticState,
       settleOnCallback: typeof existingBracketPrice !== 'number',
       callback,
+    });
+    if (result.completedSynchronously) this.options.onChange?.();
+  }
+
+  /** Runs the host's scaled exit. It adds orders rather than moving a line, so its callback settles it. */
+  handleBracketScale(positionId: string, request: BracketScaleRequest): void {
+    const position = this.rawPositionLines.find((line) => this.getPositionObjectId(line) === positionId);
+    const callback = position?.callbacks?.onBracketScale;
+    if (!position || !callback) return;
+    const originalState = this.getPositionLineState(position);
+    const result = this.oemsActions.startAction({
+      objectType: 'position',
+      objectId: positionId,
+      kind: 'positionScale',
+      originalState,
+      optimisticState: originalState,
+      settleOnCallback: true,
+      callback: () => callback(request),
     });
     if (result.completedSynchronously) this.options.onChange?.();
   }

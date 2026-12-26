@@ -215,8 +215,16 @@ export function calculatePartialBracketScalePercent(
   return scale[calculatePartialBracketScaleIndex(deltaX, scale.length, scaleStep)];
 }
 
+/** The button one band right of 100% that turns the drag into a scaled exit. */
+export interface PartialBracketScaleButton {
+  text: string;
+  selected: boolean;
+}
+
 export interface PartialBracketScaleMarker {
   percent: number;
+  /** The Scale button rather than a percent. */
+  isScaleButton?: boolean;
   text: string;
   centerX: number;
   width: number;
@@ -239,6 +247,7 @@ export function resolvePartialBracketScaleMarkers({
   paddingX,
   scaleStep,
   partialPercents,
+  scaleButton,
 }: {
   dragStartX: number;
   currentX: number;
@@ -248,6 +257,7 @@ export function resolvePartialBracketScaleMarkers({
   paddingX: number;
   scaleStep?: number;
   partialPercents?: readonly number[] | null;
+  scaleButton?: PartialBracketScaleButton | null;
 }): PartialBracketScaleMarker[] {
   'worklet';
   const percents = partialBracketScalePercents(partialPercents);
@@ -260,9 +270,11 @@ export function resolvePartialBracketScaleMarkers({
     widest = Math.max(widest, Math.ceil(`${percent}%`.length * characterWidth) + paddingX * 2);
   // A pane narrower than the full row draws the chips closer rather than
   // pushing the outer ones off it.
+  if (scaleButton) widest = Math.max(widest, Math.ceil(scaleButton.text.length * characterWidth) + paddingX * 2);
+  const gaps = last + (scaleButton ? 1 : 0);
   const interval =
-    last > 0
-      ? Math.min(PARTIAL_BRACKET_MARKER_INTERVAL, Math.max(0, (zoneRight - zoneLeft - widest) / last))
+    gaps > 0
+      ? Math.min(PARTIAL_BRACKET_MARKER_INTERVAL, Math.max(0, (zoneRight - zoneLeft - widest) / gaps))
       : PARTIAL_BRACKET_MARKER_INTERVAL;
 
   const markers: PartialBracketScaleMarker[] = [];
@@ -274,12 +286,23 @@ export function resolvePartialBracketScaleMarkers({
       text,
       centerX: dragStartX - (last - index) * interval,
       width: Math.ceil(text.length * characterWidth) + paddingX * 2,
-      isActive: index === activeIndex,
+      isActive: index === activeIndex && !scaleButton?.selected,
+    });
+  }
+  if (scaleButton) {
+    markers.push({
+      percent: 100,
+      isScaleButton: true,
+      text: scaleButton.text,
+      centerX: dragStartX + interval,
+      width: Math.ceil(scaleButton.text.length * characterWidth) + paddingX * 2,
+      isActive: scaleButton.selected,
     });
   }
 
+  const outermost = markers[markers.length - 1];
   const minLeft = markers[0].centerX - markers[0].width / 2;
-  const maxRight = markers[last].centerX + markers[last].width / 2;
+  const maxRight = outermost.centerX + outermost.width / 2;
   let shift = 0;
   if (minLeft < zoneLeft) shift = zoneLeft - minLeft;
   else if (maxRight > zoneRight) shift = zoneRight - maxRight;
