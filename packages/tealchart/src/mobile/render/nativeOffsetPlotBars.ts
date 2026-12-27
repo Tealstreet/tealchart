@@ -18,9 +18,12 @@ export function getNativeOffsetPlotBars(
   if (!bars?.length || offset === 0) return visibleBars;
   const interval = slotMs ?? (bars.length > 1 ? bars[1].time - bars[0].time : 0);
   if (bars.length < 2) return visibleBars.map((bar) => ({ ...bar, interval }));
-  const first = visibleBars[0]?.sourceIndex ?? targetIndexAtTime(bars, startTime - (endTime - startTime));
-  const last =
-    visibleBars[visibleBars.length - 1]?.sourceIndex ?? targetIndexAtTime(bars, endTime + (endTime - startTime));
+  const span = endTime - startTime;
+  let first = visibleBars[0]?.sourceIndex ?? targetIndexAtTime(bars, startTime - span);
+  let last = visibleBars[visibleBars.length - 1]?.sourceIndex ?? targetIndexAtTime(bars, endTime + span);
+  // Shifted bars also land beyond the loaded ends, where no visible bar marks the window.
+  if (first === 0) first = Math.min(0, targetIndexAtTime(bars, startTime - span));
+  if (last === bars.length - 1) last = Math.max(last, targetIndexAtTime(bars, endTime + span));
   const result: NativeVisibleBar[] = [];
   for (
     let index = Math.max(0, Math.floor(first - offset));

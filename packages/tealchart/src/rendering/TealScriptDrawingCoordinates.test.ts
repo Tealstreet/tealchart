@@ -187,6 +187,19 @@ describe('TealScript drawing coordinates', () => {
     expect(barIndexToTime(0, [])).toBeNull();
   });
 
+  it('steps by the slot from the nearest loaded bar on a seconds chart', () => {
+    const sparse = [0, 9_000, 10_000, 12_000].map((time) => ({ ...bars[0]!, time }));
+    expect([0, 1, 2, 3].map((index) => barIndexToTime(index, sparse, 1_000))).toEqual([0, 9_000, 10_000, 12_000]);
+    expect(barIndexToTime(4, sparse, 1_000)).toBe(13_000);
+    expect(barIndexToTime(8, sparse, 1_000)).toBe(17_000);
+    expect(barIndexToTime(-2, sparse, 1_000)).toBe(-2_000);
+    expect(barIndexToTime(3, [sparse[0]!], 1_000)).toBe(3_000);
+    // Without a slot (minute and longer) nothing changes: the first gap, counted from the first bar.
+    expect(barIndexToTime(4, sparse)).toBe(36_000);
+    expect(barIndexToTime(-2, sparse)).toBe(-18_000);
+    expect(barIndexToTime(3, [sparse[0]!])).toBe(180_000);
+  });
+
   it('extends line segments to requested horizontal bounds', () => {
     const segment = resolveExtendedLineSegment({ x: 10, y: 100 }, { x: 30, y: 80 }, 'both', 0, 50);
 

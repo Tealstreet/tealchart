@@ -943,7 +943,8 @@ Native `bgcolor` uses its own `force_overlay`/study-pane route and `show_last`
 window. Live rectangles derive their coordinates and pane geometry on the UI
 thread, while snapshot rectangles retain the frozen projection.
 Native numeric plot offsets select source bars before culling and use the shared
-bar-index time resolver, so loaded gaps and endpoint extrapolation match web.
+bar-index time resolver, so loaded gaps and endpoint extrapolation match web. Bars shifted
+past either loaded end are kept up to the overscanned window, candles in view or not.
 Projected marker bars retain their source index/OHLC and carry the shifted time;
 the painter receives offset zero to avoid applying it twice.
 Web and native marker glyphs share `plotMarkerGeometry.ts`: vertices, rounded
@@ -1328,6 +1329,9 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   get their bars from `getNativeOffsetPlotBars`, which takes the same interval as `slotMs`.
   That is a constant per tick; only minute and longer charts still measure the bars
   (`getNativeBarInterval`, and the first gap for offset plots).
+  Script drawings placed by `bar_index` beyond the loaded bars step by the same slot from the
+  nearest loaded bar (`barIndexToTime`, `DrawingCoordinateResolvers.slotMs`), web and native.
+  Minute and longer charts still step by the first gap from the first bar.
   `SimpleChart` adopts a picked interval when its host sets the new bars.
   Axis marks and the crosshair show seconds through the one worklet-safe
   `formatTimeAxisLabel`. On native only a seconds chart does (`showSeconds`): a minute chart

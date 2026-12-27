@@ -459,6 +459,7 @@ export class TealchartRenderer {
       timeToX: (time, viewport, chartWidth) => this.timeToX(time, viewport, chartWidth),
       valueToY: (value, pane) => this.valueToY(value, pane),
       ...(this.externalProjection ? { barIndexToX: this.externalProjection.barIndexToX } : {}),
+      slotMs: this.secondsIntervalMs,
     };
   }
 

@@ -14,6 +14,7 @@ interface PaintOptions {
   panes: readonly ComputedPane[];
   width: number;
   margins: ChartMargins;
+  slotMs?: number;
 }
 
 export function paintNativeTealScriptDrawings({
@@ -24,6 +25,7 @@ export function paintNativeTealScriptDrawings({
   panes,
   width,
   margins,
+  slotMs,
 }: PaintOptions): void {
   'worklet';
   const routed = routeTealScriptDrawings(drawings, panes);
@@ -37,6 +39,7 @@ export function paintNativeTealScriptDrawings({
         margins,
         font: 'sans-serif',
         coordinateResolvers: {
+          slotMs,
           timeToX(time, activeViewport) {
             const range = activeViewport.endTime - activeViewport.startTime;
             return (
