@@ -2566,6 +2566,7 @@ export function NativeIndicatorPlotLayerImpl({
   paneRangeOverrides,
   plots,
   sharedViewport,
+  slotMs,
   staticProjection,
   totalBarCount,
   visibleBars,
@@ -2579,6 +2580,8 @@ export function NativeIndicatorPlotLayerImpl({
   paneRangeOverrides?: SharedValue<NativePaneRangeOverrides>;
   plots: readonly PlotOutput[];
   sharedViewport: NativeViewportSharedValues;
+  /** Slot of a seconds chart; undefined when the bars themselves size the slots. */
+  slotMs?: number;
   staticProjection?: NativeChartProjection | null;
   textFont: ReturnType<typeof Skia.Font>;
   totalBarCount: number;
@@ -2595,13 +2598,13 @@ export function NativeIndicatorPlotLayerImpl({
       if (!shiftsBars || offset === 0 || !bars?.length) continue;
       let window = windows.get(offset);
       if (!window) {
-        window = getNativeOffsetPlotBars(bars, visibleBars, offset, startTime, endTime);
+        window = getNativeOffsetPlotBars(bars, visibleBars, offset, startTime, endTime, slotMs);
         windows.set(offset, window);
       }
       result.set(plot, { plot: { ...plot, offset: 0 }, bars: window });
     }
     return result;
-  }, [bars, visibleBars, plots, startTime, endTime]);
+  }, [bars, visibleBars, plots, startTime, endTime, slotMs]);
   if (plots.length === 0 || (visibleBars.length === 0 && !bars?.length)) return null;
   const renderablePlots = plots.filter(
     (plot) =>

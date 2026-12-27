@@ -120,6 +120,7 @@ export function generateTimeMarkers(viewport: Viewport, chartWidth: number): Tim
 }
 
 export function formatTimeAxisLabel(time: number, step: number, showMonthLabel = false): string {
+  'worklet';
   const date = new Date(time);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const yearShort = date.getFullYear().toString().slice(-2);

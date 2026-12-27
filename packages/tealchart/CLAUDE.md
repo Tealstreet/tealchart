@@ -1315,17 +1315,28 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   switch carries the pending placement on, because the window on screen is not on that
   bar's scale. An empty page for the same market and source keeps bars that are all live
   (`_barsAreLiveOnly`, TEAL-867); bars that came from history are still replaced by it.
-- **Sparse seconds** (web, TEAL-847): seconds bars are built from trades, so a second
-  with no trade has no bar. On a sub-minute interval (`isSubMinuteIntervalMs`) the first
-  load and reset window (`defaultViewport`, used by `ViewportController` AND
-  `ChartCore.resetViewport`) is `DEFAULT_VISIBLE_BARS` interval slots at the live edge,
-  not the span of the loaded bars (one bar used to open an hour wide). Every
-  `TealchartRenderer` slot width, and the candle coordinates handed to jailbreak
-  indicators, use the interval, not the gap between the first two bars
-  (`barIntervalMs`, fed by `ChartCore` through `setSecondsIntervalMs`). Axis marks
-  under a minute and the seconds-chart crosshair show seconds. Not covered:
-  `TealchartVanilla`, and the native renderer (`getNativeBarInterval`), which still
-  sizes from the bars.
+- **Sparse seconds** (web + native, TEAL-847): seconds bars are built from trades, so a
+  second with no trade has no bar. On a sub-minute interval (`isSubMinuteIntervalMs`) the
+  default window (`defaultViewport`) is `DEFAULT_VISIBLE_BARS` interval slots at the live
+  edge, not the span of the loaded bars (one bar used to open an hour wide). It is shared by
+  `ViewportController`, `ChartCore.resetViewport`, `TealchartVanilla`'s `SimpleChart` and
+  native's `autoViewport`: the native reset target, and the zoom of its centred first load.
+  Slot widths use the interval (`secondsIntervalMs`), not the gaps between bars: in
+  `TealchartRenderer` through `setSecondsIntervalMs`, which also sizes the candle
+  coordinates handed to jailbreak indicators, and on native through `getNativeVisibleBars`,
+  whose `interval` sizes candles, volume, columns, stripes and taps. Plots with an offset
+  get their bars from `getNativeOffsetPlotBars`, which takes the same interval as `slotMs`.
+  That is a constant per tick; only minute and longer charts still measure the bars
+  (`getNativeBarInterval`, and the first gap for offset plots).
+  `SimpleChart` adopts a picked interval when its host sets the new bars.
+  Axis marks and the crosshair show seconds through the one worklet-safe
+  `formatTimeAxisLabel`. On native only a seconds chart does (`showSeconds`): a minute chart
+  zoomed in keeps minute labels, where web's axis follows the mark spacing alone. The native
+  seconds crosshair snaps its time again before printing, because the trip through pixels can
+  land just under the slot. Not covered on native: a scrolled-back switch into an empty
+  seconds history does not recentre on the first live bar as web does (**Empty history**).
+  Regression tests: `src/mobile/nativeSecondsTimeframes.test.tsx`, whose minute-and-longer
+  half passed unchanged before the seconds rules reached native.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`

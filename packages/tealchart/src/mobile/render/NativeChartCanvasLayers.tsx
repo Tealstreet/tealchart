@@ -30,6 +30,7 @@ import { memo } from 'react';
 
 import { Canvas, Group, Skia } from '@shopify/react-native-skia';
 
+import { isSubMinuteIntervalMs } from '../../utils/intervalMs';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { createNativeRaisedSeriesClip } from './nativePrimitiveClip';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
@@ -210,6 +211,7 @@ export function NativeChartCanvasLayersImpl({
             paneRangeOverrides={paneRangeOverrides}
             plots={indicatorPlots}
             sharedViewport={sharedViewport}
+            slotMs={isSubMinuteIntervalMs(barSlotGrid.intervalMs) ? barSlotGrid.intervalMs : undefined}
             staticProjection={staticProjection}
             textFont={textFont}
             totalBarCount={indicatorTotalBarCount}
@@ -235,6 +237,7 @@ export function NativeChartCanvasLayersImpl({
             pricePrecision={pricePrecision}
             showAxisLabels={true}
             showGridLines={false}
+            showSeconds={isSubMinuteIntervalMs(barSlotGrid.intervalMs)}
             staticProjection={staticProjection}
             sharedViewport={sharedViewport}
             textColor={textColor}

@@ -68,13 +68,18 @@ function findFirstNativeBarAtOrAfter(bars: readonly Bar[], time: number): number
   return low;
 }
 
-export function getNativeVisibleBars(bars: readonly Bar[], projection: NativeChartProjection): NativeVisibleBar[] {
+/** `secondsIntervalMs` sizes a sub-minute chart, whose sparse bars say nothing about their slots (TEAL-847). */
+export function getNativeVisibleBars(
+  bars: readonly Bar[],
+  projection: NativeChartProjection,
+  secondsIntervalMs?: number,
+): NativeVisibleBar[] {
   const { viewport } = projection;
   const { startTime: visibleStartTime, endTime: visibleEndTime } = getNativeCandidateTimeWindow(viewport);
   // A non-finite bound compares false against everything, so without this the
   // scan would never terminate its window and would return the whole history.
   if (!Number.isFinite(visibleStartTime) || !Number.isFinite(visibleEndTime)) return [];
-  const interval = getNativeBarInterval(bars, viewport.endTime - viewport.startTime);
+  const interval = secondsIntervalMs ?? getNativeBarInterval(bars, viewport.endTime - viewport.startTime);
 
   // Bars are time-ordered, so the window is a slice. Scanning and filtering the
   // whole history instead allocated two throwaway objects per bar on every

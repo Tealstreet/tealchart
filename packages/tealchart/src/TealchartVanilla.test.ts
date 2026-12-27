@@ -1,11 +1,11 @@
 import type { Canvas } from '@napi-rs/canvas';
-import type { Bar, Viewport } from './types';
+import type { Bar, ResolutionString, Viewport } from './types';
 
 import { createCanvas } from '@napi-rs/canvas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearChartStoreCache } from './state/chartState';
-import { SimpleChart } from './TealchartVanilla';
+import { SimpleChart, TealchartRenderer } from './TealchartVanilla';
 
 function installDisplay(target: Window, initialRatio = 1) {
   const queries: Array<{ listeners: Set<EventListenerOrEventListenerObject>; emit: () => void }> = [];
@@ -120,11 +120,12 @@ describe('SimpleChart display scaling', () => {
     document.body.replaceChildren();
   });
 
-  function createChart(ownerDocument = document, devicePixelRatio = 1) {
+  function createChart(ownerDocument = document, devicePixelRatio = 1, interval?: ResolutionString) {
     const container = ownerDocument.createElement('div');
     ownerDocument.body.appendChild(container);
     const chart = new SimpleChart({
       container,
+      interval,
       symbol: 'BTCUSDT',
       chartKey: `display-${charts.length}`,
       showTopBar: false,
@@ -232,5 +233,36 @@ describe('SimpleChart display scaling', () => {
     chart.render();
     expectBackingStore(canvas, 2);
     expect(frames.size).toBe(0);
+  });
+
+  function paintedWindow(chart: SimpleChart, bars: Bar[]) {
+    const render = vi.spyOn(TealchartRenderer.prototype, 'render');
+    const setInterval = vi.spyOn(TealchartRenderer.prototype, 'setSecondsIntervalMs');
+    chart.setBars(bars);
+    for (const [id, frame] of [...frames]) {
+      frames.delete(id);
+      frame(0);
+    }
+    return { viewport: render.mock.lastCall![1], secondsIntervalMs: setInterval.mock.lastCall?.[0] };
+  }
+  const barAt = (time: number): Bar => ({ time, open: 100, high: 110, low: 90, close: 105, volume: 20 });
+
+  // TEAL-847: seconds bars are sparse, so neither the window nor a slot comes from their gaps.
+  it.each([
+    ['one bar', [1_000_000]],
+    ['sparse bars', [100_000, 400_000, 1_000_000]],
+  ])('opens a seconds chart with %s on 100 interval slots', (_label, times) => {
+    const { chart } = createChart(document, 1, '5S' as ResolutionString);
+    const { viewport, secondsIntervalMs } = paintedWindow(chart, times.map(barAt));
+    expect((viewport.endTime - viewport.startTime) / 5_000).toBeCloseTo(100, 6);
+    expect(viewport.endTime).toBeGreaterThan(1_000_000);
+    expect(secondsIntervalMs).toBe(5_000);
+  });
+
+  it('keeps the bar-spanned window on a minute chart', () => {
+    const { chart } = createChart(document, 1, '1' as ResolutionString);
+    const { viewport, secondsIntervalMs } = paintedWindow(chart, [60_000, 120_000, 600_000].map(barAt));
+    expect(viewport).toEqual({ startTime: 60_000, endTime: 600_000, priceMin: 88, priceMax: 112 });
+    expect(secondsIntervalMs).toBeUndefined();
   });
 });

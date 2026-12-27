@@ -3,16 +3,20 @@ import type { NativeVisibleBar } from './nativeVisibleBars';
 
 import { resolveIndicatorOutputSourceTime } from '../../rendering/indicatorOutputAxisLabels';
 
-/** Offset applies to bar indices, including loaded gaps and extrapolated endpoints. */
+/**
+ * Offset applies to bar indices, including loaded gaps and extrapolated endpoints.
+ * `slotMs` sizes a seconds chart, whose sparse bars say nothing about their slots (TEAL-847).
+ */
 export function getNativeOffsetPlotBars(
   bars: readonly Bar[] | undefined,
   visibleBars: readonly NativeVisibleBar[],
   offset: number,
   startTime: number,
   endTime: number,
+  slotMs?: number,
 ): readonly NativeVisibleBar[] {
   if (!bars?.length || offset === 0) return visibleBars;
-  const interval = bars.length > 1 ? bars[1].time - bars[0].time : 0;
+  const interval = slotMs ?? (bars.length > 1 ? bars[1].time - bars[0].time : 0);
   if (bars.length < 2) return visibleBars.map((bar) => ({ ...bar, interval }));
   const first = visibleBars[0]?.sourceIndex ?? targetIndexAtTime(bars, startTime - (endTime - startTime));
   const last =

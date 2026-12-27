@@ -30,6 +30,7 @@ import { useDerivedValue } from 'react-native-reanimated';
 import { resolveChartChromeTheme } from '../../chromeTheme';
 import { AVAILABLE_TIMEFRAMES, filterTimeframesBySupportedResolutions } from '../../state/chartState';
 import { buildLastTradePriceLine } from '../../utils/buildLastTradePriceLine';
+import { secondsIntervalMs } from '../../utils/intervalMs';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
 import { createNativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 import { createNativeBracketPriceLines } from '../utils/nativeBracketPriceLines';
@@ -350,7 +351,11 @@ export function useNativeSkiaRenderModel({
       ),
     [buildTradeLineGeometry, lineSnapshot.orderLines, lineSnapshot.positionLines, projection, selectedTradeLine],
   );
-  const visibleBars = useMemo(() => (projection ? getNativeVisibleBars(bars, projection) : []), [bars, projection]);
+  const slotMs = useMemo(() => secondsIntervalMs(interval), [interval]);
+  const visibleBars = useMemo(
+    () => (projection ? getNativeVisibleBars(bars, projection, slotMs) : []),
+    [bars, projection, slotMs],
+  );
   // User drawings are drawn entirely from derived values, so their clip has to
   // be one too - a plain rect would land a propagation ahead of what it clips.
   const plotPrimitiveClip = useDerivedValue<NativePrimitiveClip>(() =>

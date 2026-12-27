@@ -468,3 +468,14 @@ describe('all drawing families in the serialized native painter', () => {
     ]);
   });
 });
+
+describe('serialized time axis labels', () => {
+  it('formats seconds and months on the UI runtime', () => {
+    const { formatTimeAxisLabel } = loadWorklets(resolve(__dirname, '../../rendering/axisMarkers.ts'));
+    const format = onUI(formatTimeAxisLabel) as (time: number, step: number, showMonthLabel?: boolean) => string;
+    const time = new Date(2026, 6, 24, 8, 5, 7).getTime();
+    expect(format(time, 1_000)).toBe('8:05:07');
+    expect(format(time, 60_000)).toBe('8:05');
+    expect(format(time, 3_600_000, true)).toBe('24 Jul');
+  });
+});

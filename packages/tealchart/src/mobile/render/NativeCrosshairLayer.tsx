@@ -11,6 +11,8 @@ import { memo } from 'react';
 import { DashPathEffect, Group, RoundedRect, Skia, Line as SkiaLine } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
+import { formatTimeAxisLabel } from '../../rendering/axisMarkers';
+import { isSubMinuteIntervalMs } from '../../utils/intervalMs';
 import { withPriceAxisTagBackgroundAlpha } from '../../utils/priceAxisTagStyle';
 import {
   isNativeCrosshairOverMainPane,
@@ -19,11 +21,11 @@ import {
   resolveNativeCrosshairContextMenuButtonLayout,
   resolveNativeCrosshairPriceLabelLayout,
   resolveNativeCrosshairPriceLabelText,
+  resolveNativeCrosshairSnappedTime,
   resolveNativeCrosshairSnappedX,
   resolveNativeCrosshairSnappedY,
 } from '../interaction/nativeCrosshairContextMenu';
 import { NativeAnimatedSkiaText } from './nativeSkiaText';
-import { formatNativeTimeAxisLabelWorklet } from './nativeTimeFormat';
 
 const NATIVE_CROSSHAIR_DASH = [4, 4];
 const NATIVE_CROSSHAIR_LABEL_HEIGHT = 18;
@@ -108,10 +110,19 @@ export function NativeCrosshairLayerImpl({
   );
   const timeTextX = useDerivedValue(() => timeLabelX.value + 8);
   const timeTextY = frame.timeAxisTop + NATIVE_CROSSHAIR_TEXT_BASELINE_OFFSET;
+  const showSeconds = isSubMinuteIntervalMs(barSlotGrid.intervalMs);
   const timeText = useDerivedValue(() => {
+    // Snapped again: the trip through pixels can land just under the slot, which prints the second before.
+    if (showSeconds) {
+      const time = resolveNativeCrosshairSnappedTime(frame, sharedViewport, snappedX.value, barSlotGrid);
+      return formatTimeAxisLabel(time, barSlotGrid.intervalMs);
+    }
     const timeStep =
       (sharedViewport.endTime.value - sharedViewport.startTime.value) / Math.max(1, frame.contentWidth / 80);
-    return formatNativeTimeAxisLabelWorklet(nativeCrosshairXToTime(snappedX.value, sharedViewport, frame), timeStep);
+    return formatTimeAxisLabel(
+      nativeCrosshairXToTime(snappedX.value, sharedViewport, frame),
+      Math.max(timeStep, 60_000),
+    );
   });
   const contextButtonLayout = useDerivedValue(() =>
     resolveNativeCrosshairContextMenuButtonLayout(frame, snappedY.value, pricePrecision, priceText.value),
