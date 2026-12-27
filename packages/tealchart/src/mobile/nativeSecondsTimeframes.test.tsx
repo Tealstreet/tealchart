@@ -1,21 +1,23 @@
+import type { PlotOutput } from '@tealstreet/tealscript';
 import type { ReactElement, ReactNode } from 'react';
 import type { Bar, RenderOptions, Viewport } from '../types';
 import type { NativeViewportRuntimeInput } from './interaction/useNativeViewportRuntime';
 
-import { matchFont } from '@shopify/react-native-skia';
+import { matchFont, Path, Rect, Skia } from '@shopify/react-native-skia';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createBarSlotGrid } from '../interaction/crosshairSnap';
 import { TealchartRenderer } from '../TealchartRenderer';
+import { nativePrimitives, resolved } from '../test/nativePlotPaintHarness';
 import { DEFAULT_RENDER_OPTIONS } from '../types';
-import { intervalToMs } from '../utils/intervalMs';
+import { intervalToMs, secondsIntervalMs } from '../utils/intervalMs';
 import { useNativeViewportRuntime } from './interaction/useNativeViewportRuntime';
 import { getNativeProjectedVolumeGeometry } from './render/NativeCandleVolumeLayer';
 import { createNativeChartFrameFromPanes } from './render/nativeChartFrame';
 import { NativeChartPrimitiveLayerImpl } from './render/NativeChartPrimitiveLayer';
 import { NativeCrosshairLayerImpl } from './render/NativeCrosshairLayer';
-import { getNativeIndicatorPlotPoints } from './render/NativeIndicatorPlotLayer';
+import { getNativeIndicatorPlotPoints, NativeIndicatorPlotLayerImpl } from './render/NativeIndicatorPlotLayer';
 import { createNativeChartProjection } from './render/nativeProjection';
 import { NativeAnimatedSkiaText } from './render/nativeSkiaText';
 import { NativeTimeGridLayer } from './render/NativeTimeGridLayer';
@@ -60,9 +62,15 @@ function sharedViewportOf(viewport: { startTime: number; endTime: number }) {
   };
 }
 
-function renderViewport(initial: { bars: Bar[]; interval: string }) {
+interface ViewportProps {
+  bars: Bar[];
+  interval: string;
+  liveEdgeRightMargin?: number;
+}
+
+function renderViewport(initial: ViewportProps) {
   return renderHook(
-    (props: { bars: Bar[]; interval: string }) =>
+    (props: ViewportProps) =>
       useNativeViewportRuntime({
         autoScaleEnabled: true,
         bars: props.bars,
@@ -70,6 +78,7 @@ function renderViewport(initial: { bars: Bar[]; interval: string }) {
         frame,
         interval: props.interval,
         isLoading: false,
+        liveEdgeRightMargin: props.liveEdgeRightMargin,
         loadedBarsInterval: props.interval,
         onViewportChange: vi.fn(),
         onRequestMoreBars: vi.fn(),
@@ -121,6 +130,44 @@ function renderVisibleBars(bars: Bar[], interval: string, viewport: { startTime:
     }),
   );
   return { projection, visibleBars: result.current.visibleBars };
+}
+
+/** Rects painted for a one-bar-ahead plot: the columns' bars, or the background stripes. */
+function offsetPlotRects(
+  type: 'columns' | 'bgcolor',
+  bars: Bar[],
+  interval: string,
+  viewport: { startTime: number; endTime: number },
+): { x: number; width: number }[] {
+  const { projection, visibleBars } = renderVisibleBars(bars, interval, viewport);
+  const values = bars.map(() => 50);
+  const plot = (
+    type === 'columns'
+      ? { type: 'plot', id: 'p', title: 'P', style: 'columns', values, color: '#123456', offset: 1 }
+      : { type: 'bgcolor', id: 'b', title: 'B', values, color: '#123456', offset: 1 }
+  ) as PlotOutput;
+  const primitives = renderHook(() =>
+    nativePrimitives(
+      NativeIndicatorPlotLayerImpl({
+        bars,
+        frame,
+        indicatorPaneInfo: {},
+        plots: [plot],
+        sharedViewport: sharedViewportOf(viewport) as never,
+        slotMs: secondsIntervalMs(interval),
+        staticProjection: projection,
+        textFont: Skia.Font(undefined, 12),
+        totalBarCount: bars.length,
+        visibleBars,
+      }),
+    ),
+  ).result.current;
+  if (type === 'bgcolor') {
+    return primitives.filter((item) => item.type === Rect).map((item) => item.props as { x: number; width: number });
+  }
+  return primitives
+    .filter((item) => item.type === Path)
+    .flatMap((item) => vi.mocked(resolved<any>(item.props.path).addRect).mock.calls.map(([rect]: any[]) => rect));
 }
 
 /** Text drawn by a layer, rendering intermediate components as it goes; hidden groups are skipped. */
@@ -191,6 +238,44 @@ describe('native seconds timeframes (TEAL-847)', () => {
     expect(slotsIn(reset, interval)).toBeCloseTo(100, 4);
     expect(reset.startTime).toBeLessThan(NOW);
     expect(reset.endTime).toBeGreaterThan(NOW);
+  });
+
+  it.each([
+    ['1S', undefined, 0.5],
+    ['30S', undefined, 0.5],
+    ['1S', 0.15, 0.15],
+    ['30S', 0.15, 0.15],
+  ])('opens %s with a right margin of %s: newest candle %s from the right', (interval, liveEdgeRightMargin, share) => {
+    for (const bars of [barsAt([NOW]), gappedBars(400, intervalToMs(interval))]) {
+      const { result, rerender } = renderViewport({ bars: [], interval, liveEdgeRightMargin });
+      act(() => rerender({ bars, interval, liveEdgeRightMargin }));
+      const { startTime, endTime } = result.current.viewport;
+      expect((endTime - NOW) / (endTime - startTime)).toBeCloseTo(share, 6);
+      expect(slotsIn(result.current.viewport, interval)).toBeCloseTo(100, 4);
+    }
+  });
+
+  it.each([
+    ['columns', 0.6],
+    ['bgcolor', 1],
+  ] as const)('sizes offset %s by the interval, not by the first quiet gap', (type, share) => {
+    const slotWidth = frame.contentWidth / 60;
+    // The oldest gap is 9 s wide; the bars after it are a second apart.
+    const bars = barsAt([NOW - 20 * SECOND, NOW - 11 * SECOND, NOW - 10 * SECOND, NOW - 9 * SECOND, NOW]);
+    const rects = offsetPlotRects(type, bars, '1S', { startTime: NOW - 40 * SECOND, endTime: NOW + 20 * SECOND });
+    expect(rects).toHaveLength(bars.length - 1);
+    for (const rect of rects) expect(rect.width).toBeCloseTo(slotWidth * share, 6);
+    const sorted = [...rects].sort((a, b) => a.x - b.x);
+    for (let index = 1; index < sorted.length; index += 1) {
+      expect(sorted[index]!.x).toBeGreaterThanOrEqual(sorted[index - 1]!.x + sorted[index - 1]!.width - 1e-6);
+    }
+
+    // Only the shifted bar is in view: no candle is there to take the interval from.
+    const ahead = offsetPlotRects(type, bars, '1S', { startTime: NOW + 8.5 * SECOND, endTime: NOW + 9.5 * SECOND });
+    expect(ahead.map((rect) => rect.width)).toEqual([expect.closeTo(frame.contentWidth * share, 6)]);
+
+    const single = offsetPlotRects(type, barsAt([NOW]), '1S', { startTime: NOW - 40_000, endTime: NOW + 20_000 });
+    expect(single.map((rect) => rect.width)).toEqual([expect.closeTo(slotWidth * share, 6)]);
   });
 
   it.each([
@@ -265,6 +350,20 @@ describe('native minute and longer timeframes are unchanged by the seconds rules
       const gaps = bars.slice(1).map((bar, index) => bar.time - bars[index]!.time);
       const expected = Math.min(calculated.endTime - calculated.startTime, ...gaps);
       expect(new Set(visibleBars.map((bar) => bar.interval))).toEqual(new Set([expected]));
+    }
+  });
+
+  it.each(MINUTE_AND_LONGER)('%s offset plots keep the width of the first gap', (interval) => {
+    const intervalMs = intervalToMs(interval);
+    const bars = barsAt([NOW - 5 * intervalMs, NOW - 3 * intervalMs, NOW - 2 * intervalMs, NOW - intervalMs, NOW]);
+    const viewport = { startTime: NOW - 40 * intervalMs, endTime: NOW + 20 * intervalMs };
+    const width = (2 * frame.contentWidth) / 60;
+    for (const [type, share] of [
+      ['columns', 0.6],
+      ['bgcolor', 1],
+    ] as const) {
+      const rects = offsetPlotRects(type, bars, interval, viewport);
+      expect(rects.map((rect) => rect.width)).toEqual(bars.slice(1).map(() => expect.closeTo(width * share, 6)));
     }
   });
 

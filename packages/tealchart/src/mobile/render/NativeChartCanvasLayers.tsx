@@ -211,6 +211,7 @@ export function NativeChartCanvasLayersImpl({
             paneRangeOverrides={paneRangeOverrides}
             plots={indicatorPlots}
             sharedViewport={sharedViewport}
+            slotMs={isSubMinuteIntervalMs(barSlotGrid.intervalMs) ? barSlotGrid.intervalMs : undefined}
             staticProjection={staticProjection}
             textFont={textFont}
             totalBarCount={indicatorTotalBarCount}

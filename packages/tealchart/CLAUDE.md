@@ -1324,8 +1324,10 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   Slot widths use the interval (`secondsIntervalMs`), not the gaps between bars: in
   `TealchartRenderer` through `setSecondsIntervalMs`, which also sizes the candle
   coordinates handed to jailbreak indicators, and on native through `getNativeVisibleBars`,
-  whose `interval` sizes candles, volume, columns, stripes and taps. That is a constant per
-  tick; only minute and longer charts still scan the bars (`getNativeBarInterval`).
+  whose `interval` sizes candles, volume, columns, stripes and taps. Plots with an offset
+  get their bars from `getNativeOffsetPlotBars`, which takes the same interval as `slotMs`.
+  That is a constant per tick; only minute and longer charts still measure the bars
+  (`getNativeBarInterval`, and the first gap for offset plots).
   `SimpleChart` adopts a picked interval when its host sets the new bars.
   Axis marks and the crosshair show seconds through the one worklet-safe
   `formatTimeAxisLabel`. On native only a seconds chart does (`showSeconds`): a minute chart
