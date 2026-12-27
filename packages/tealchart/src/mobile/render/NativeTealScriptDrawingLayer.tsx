@@ -24,6 +24,8 @@ export interface NativeTealScriptDrawingLayerProps {
   indicatorPaneInfo: Readonly<Record<string, NativeIndicatorPaneInfo>>;
   sharedViewport: NativeViewportSharedValues;
   paneRangeOverrides?: SharedValue<NativePaneRangeOverrides>;
+  /** Slot of a seconds chart; undefined when the bars themselves size the slots. */
+  slotMs?: number;
   staticProjection?: NativeChartProjection | null;
 }
 
@@ -34,6 +36,7 @@ export function NativeTealScriptDrawingLayer({
   indicatorPaneInfo,
   sharedViewport,
   paneRangeOverrides,
+  slotMs,
   staticProjection,
 }: NativeTealScriptDrawingLayerProps) {
   const panes = useMemo(
@@ -74,6 +77,7 @@ export function NativeTealScriptDrawingLayer({
         panes: activePanes,
         width: frame.dimensions.width,
         margins: frame.dimensions.margins,
+        slotMs,
       });
     });
   });

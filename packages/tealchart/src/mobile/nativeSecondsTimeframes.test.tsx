@@ -263,7 +263,7 @@ describe('native seconds timeframes (TEAL-847)', () => {
     // The oldest gap is 9 s wide; the bars after it are a second apart.
     const bars = barsAt([NOW - 20 * SECOND, NOW - 11 * SECOND, NOW - 10 * SECOND, NOW - 9 * SECOND, NOW]);
     const rects = offsetPlotRects(type, bars, '1S', { startTime: NOW - 40 * SECOND, endTime: NOW + 20 * SECOND });
-    expect(rects).toHaveLength(bars.length - 1);
+    expect(rects).toHaveLength(bars.length);
     for (const rect of rects) expect(rect.width).toBeCloseTo(slotWidth * share, 6);
     const sorted = [...rects].sort((a, b) => a.x - b.x);
     for (let index = 1; index < sorted.length; index += 1) {
@@ -363,7 +363,7 @@ describe('native minute and longer timeframes are unchanged by the seconds rules
       ['bgcolor', 1],
     ] as const) {
       const rects = offsetPlotRects(type, bars, interval, viewport);
-      expect(rects.map((rect) => rect.width)).toEqual(bars.slice(1).map(() => expect.closeTo(width * share, 6)));
+      expect(rects.map((rect) => rect.width)).toEqual(bars.map(() => expect.closeTo(width * share, 6)));
     }
   });
 

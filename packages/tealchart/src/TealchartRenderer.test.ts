@@ -3795,6 +3795,42 @@ describe('TealchartRenderer coordinate transforms', () => {
       expect(stroke).toHaveBeenCalled();
     });
 
+    it.each([
+      ['seconds', 1_000, 12_000 + 5 * 1_000],
+      ['minute and longer', undefined, 8 * 9_000],
+    ])('places drawings past sparse bars on a %s chart', (_label, slotMs, expectedTime) => {
+      const moveTo = vi.fn();
+      const renderer = new TealchartRenderer({ ...createMockCtx(), moveTo }, { width: 800, height: 600 });
+      renderer.setSecondsIntervalMs(slotMs);
+      const bars = [0, 9_000, 10_000, 12_000].map((time, index) => ({ ...makeBars(4)[index]!, time }));
+      const viewport = { startTime: 0, endTime: 80_000, priceMin: bars[0]!.low, priceMax: bars[3]!.high };
+      const layout: UnifiedPaneLayout = {
+        panes: [{ id: 'main', type: 'main', heightRatio: 1, yMin: 0, yMax: 0, fixedRange: false }],
+        timeAxisHeight: TIME_AXIS_HEIGHT,
+      };
+      // The same line, once by bar index and once by the time that index stands for.
+      const lineStart = (xloc: 'bar_index' | 'bar_time', x: number) => {
+        const line: DrawingOutput = {
+          id: 'line-1', type: 'line', barIndex: 3, x1: x, y1: bars[0]!.low, x2: x, y2: bars[3]!.high,
+          xloc, extend: 'none', color: '#00FF00', style: 'solid', width: 3,
+        };
+        const draw = (drawings: DrawingOutput[]) => {
+          moveTo.mockClear();
+          renderer.renderWithLayout(
+            bars, viewport, layout, [], [], undefined, undefined, undefined, undefined, undefined, drawings,
+          );
+          return moveTo.mock.calls.map((call) => call.join());
+        };
+        const without = draw([]);
+        const added = draw([line]);
+        for (const call of without) added.splice(added.indexOf(call), 1);
+        return added;
+      };
+      const byIndex = lineStart('bar_index', 8);
+      expect(byIndex).toHaveLength(1);
+      expect(byIndex).toEqual(lineStart('bar_time', expectedTime));
+    });
+
     it.each(['none', 'both'] as const)('renders Pine line arrowhead styles at the requested endpoints (%s)', (extend) => {
       type Vertex = { op: 'moveTo' | 'lineTo'; x: number; y: number };
       const strokes: { points: Vertex[]; width: number }[] = [];

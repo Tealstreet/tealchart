@@ -198,14 +198,18 @@ describe('NativeChartCanvasLayers', () => {
     ['30S', 30_000],
     ['1', undefined],
     ['1D', undefined],
-  ])('sizes indicator plots on %s by a slot of %s ms', (interval, slotMs) => {
+  ])('gives indicator plots and script drawings on %s a slot of %s ms', (interval, slotMs) => {
     const layer = NativeChartCanvasLayersImpl({
       ...createLayerProps(true),
       barSlotGrid: createBarSlotGrid(interval),
+      indicatorDrawings: [{ type: 'line', id: 'line-1' } as never],
     }) as ReactElement;
     const children = ((layer.props.children[1] as ReactElement).props.children as ReactElement[]).filter(Boolean);
     const plots = children.find((child) => child.type === NativeIndicatorPlotLayer);
     expect(plots?.props.slotMs).toBe(slotMs);
+    const drawings = children.find((child) => child.type === NativeTealScriptDrawingLayer);
+    expect(drawings).toBeDefined();
+    expect(drawings?.props.slotMs).toBe(slotMs);
   });
 
   it('raises one candle paint above trades while keeping volume below them at phone width', () => {

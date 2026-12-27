@@ -28,15 +28,26 @@ export interface DrawingCoordinateResolvers {
   valueToY(value: number, pane: ComputedPane): number;
   /** External hosts can project bar indices directly across session gaps and future slots. */
   barIndexToX?(index: number): number;
+  /** Slot of a seconds chart; undefined when the bars themselves size the slots. */
+  slotMs?: number;
 }
 
-export function barIndexToTime(index: number, bars: readonly Bar[]): number | null {
+/**
+ * Beyond the loaded bars, `slotMs` steps from the nearest one on a seconds chart, whose
+ * sparse bars say nothing about their slots.
+ */
+export function barIndexToTime(index: number, bars: readonly Bar[], slotMs?: number): number | null {
   'worklet';
   if (bars.length === 0 || !Number.isFinite(index)) return null;
 
   const roundedIndex = Math.trunc(index);
   if (roundedIndex >= 0 && roundedIndex < bars.length) {
     return bars[roundedIndex]?.time ?? null;
+  }
+
+  if (slotMs !== undefined) {
+    const nearestIndex = roundedIndex < 0 ? 0 : bars.length - 1;
+    return bars[nearestIndex]!.time + (roundedIndex - nearestIndex) * slotMs;
   }
 
   const interval = bars.length > 1 ? bars[1]!.time - bars[0]!.time : 60_000;
@@ -97,7 +108,7 @@ export function resolveLineDrawingPoint(
     return null;
   }
 
-  const time = xloc === 'bar_time' ? xValue : barIndexToTime(xValue, bars);
+  const time = xloc === 'bar_time' ? xValue : barIndexToTime(xValue, bars, resolvers.slotMs);
   if (time === null) return null;
 
   const x =
@@ -176,8 +187,8 @@ export function resolveBoxDrawingRect(
     return null;
   }
 
-  const leftTime = box.xloc === 'bar_time' ? box.left : barIndexToTime(box.left, bars);
-  const rightTime = box.xloc === 'bar_time' ? box.right : barIndexToTime(box.right, bars);
+  const leftTime = box.xloc === 'bar_time' ? box.left : barIndexToTime(box.left, bars, resolvers.slotMs);
+  const rightTime = box.xloc === 'bar_time' ? box.right : barIndexToTime(box.right, bars, resolvers.slotMs);
   if (leftTime === null || rightTime === null) return null;
 
   let leftX =
@@ -225,7 +236,7 @@ export function resolveLabelDrawingPosition(
     const xValue = label.x ?? barIndex;
     const xIndex = Number.isFinite(xValue) ? Math.trunc(xValue) : barIndex;
     anchorIndex = xIndex;
-    time = barIndexToTime(xIndex, bars) ?? undefined;
+    time = barIndexToTime(xIndex, bars, resolvers.slotMs) ?? undefined;
   }
 
   if (

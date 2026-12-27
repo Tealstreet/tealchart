@@ -422,7 +422,11 @@ describe('native TealScript linefills', () => {
 });
 
 describe('native drawing canvas integration', () => {
-  function harness(drawings: DrawingOutput[], staticViewport?: typeof viewport) {
+  function harness(
+    drawings: DrawingOutput[],
+    staticViewport?: typeof viewport,
+    layerProps: { bars?: typeof bars; slotMs?: number } = {},
+  ) {
     const frame = createNativeChartFrameFromPanes({
       dimensions: { width: 140, height: 430, margins: { left: 10, right: 10, top: 10, bottom: 10 } },
       panes: [pane, { id: 'study', type: 'indicator', top: 220, height: 200, yMin: 0, yMax: 20 }],
@@ -454,6 +458,7 @@ describe('native drawing canvas integration', () => {
       paneRangeOverrides,
       indicatorPaneInfo: { ind: { overlay: false, paneId: 'study' } },
       staticProjection: staticViewport ? createNativeChartProjection({ frame, viewport: staticViewport }) : undefined,
+      ...layerProps,
     });
     const repaint = () => {
       paths.length = 0;
@@ -481,6 +486,20 @@ describe('native drawing canvas integration', () => {
     const paths = repaint();
     expect(paths[0]!.moveTo).toHaveBeenCalledWith(40, 160);
     expect(paths[1]!.moveTo).toHaveBeenCalledWith(40, 370);
+  });
+  it('places drawings past sparse seconds bars by the slot, counted from the nearest bar', () => {
+    // A 9 s quiet gap comes first; the newest bar is 12 s in.
+    const sparse = [0, 9_000, 10_000, 12_000].map((time) => ({ ...bars[0]!, time }));
+    const window = { ...viewport, startTime: -10_000, endTime: 30_000 };
+    const at = (id: string, xloc: 'bar_index' | 'bar_time', x1: number, x2: number) => ({ ...line, id, xloc, x1, x2 });
+    const drawn = harness(
+      [at('index', 'bar_index', -2, 8), at('time', 'bar_time', -2_000, 17_000)],
+      window,
+      { bars: sparse, slotMs: 1_000 },
+    ).repaint();
+    expect(drawn).toHaveLength(2);
+    expect(drawn[0]!.moveTo.mock.calls).toEqual(drawn[1]!.moveTo.mock.calls);
+    expect(drawn[0]!.lineTo.mock.calls).toEqual(drawn[1]!.lineTo.mock.calls);
   });
   it('honors a held static projection during a render transition', () => {
     const { repaint, sharedViewport } = harness([line], viewport);

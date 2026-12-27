@@ -153,6 +153,7 @@ export function NativeChartCanvasLayersImpl({
   volumeHeight,
 }: NativeChartCanvasLayersProps) {
   const resolvedTradeAxisFont = tradeAxisFont ?? axisFont;
+  const slotMs = isSubMinuteIntervalMs(barSlotGrid.intervalMs) ? barSlotGrid.intervalMs : undefined;
   const resolvedTradeAxisTagHeight = tradeAxisTagHeight ?? NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
 
   return (
@@ -211,7 +212,7 @@ export function NativeChartCanvasLayersImpl({
             paneRangeOverrides={paneRangeOverrides}
             plots={indicatorPlots}
             sharedViewport={sharedViewport}
-            slotMs={isSubMinuteIntervalMs(barSlotGrid.intervalMs) ? barSlotGrid.intervalMs : undefined}
+            slotMs={slotMs}
             staticProjection={staticProjection}
             textFont={textFont}
             totalBarCount={indicatorTotalBarCount}
@@ -226,6 +227,7 @@ export function NativeChartCanvasLayersImpl({
               indicatorPaneInfo={indicatorPaneInfo}
               paneRangeOverrides={paneRangeOverrides}
               sharedViewport={sharedViewport}
+              slotMs={slotMs}
               staticProjection={staticProjection}
             />
           )}
@@ -237,7 +239,7 @@ export function NativeChartCanvasLayersImpl({
             pricePrecision={pricePrecision}
             showAxisLabels={true}
             showGridLines={false}
-            showSeconds={isSubMinuteIntervalMs(barSlotGrid.intervalMs)}
+            showSeconds={slotMs !== undefined}
             staticProjection={staticProjection}
             sharedViewport={sharedViewport}
             textColor={textColor}
