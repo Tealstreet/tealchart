@@ -109,7 +109,7 @@ import {
   Viewport,
 } from '../types';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
-import { isSubMinuteIntervalMs } from '../utils/intervalMs';
+import { secondsIntervalMs } from '../utils/intervalMs';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
@@ -966,8 +966,7 @@ export class ChartCore {
   }
 
   private syncRendererInterval(): void {
-    const intervalMs = this.options.interval ? intervalToMs(this.options.interval) : 0;
-    this.renderer.setSecondsIntervalMs(isSubMinuteIntervalMs(intervalMs) ? intervalMs : undefined);
+    this.renderer.setSecondsIntervalMs(secondsIntervalMs(this.options.interval));
   }
 
   /**

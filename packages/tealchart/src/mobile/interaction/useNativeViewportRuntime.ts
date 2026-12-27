@@ -23,12 +23,12 @@ import {
   resolveHistoryBackfillRequiredStartTime,
   resolveViewportHistoryBackfillHint,
 } from '../../core/historyBackfill';
-import { TealchartRenderer } from '../../TealchartRenderer';
 import {
   applyLayoutSavedPrice,
   captureMarketSwitchPlacement,
   createLayoutPlacement,
   createNewestCandleViewScale,
+  defaultViewport,
   followLiveEdge,
   isViewportAtLiveEdge,
   resolveMarketSwitchViewScale,
@@ -137,12 +137,6 @@ const NATIVE_LAYOUT_RESTORE_SOURCE_BARS: readonly Bar[] = [];
  * fallback to the auto viewport, which is what used to happen immediately.
  */
 const DEFERRED_PRICE_FIT_TIMEOUT_MS = 10_000;
-
-function normalizeNativeViewport(viewport: Viewport | null, bars: readonly Bar[]): Viewport | null {
-  if (viewport) return viewport;
-  if (bars.length === 0) return null;
-  return TealchartRenderer.calculateViewport([...bars]);
-}
 
 /**
  * A data load waiting to frame its first bars: a market switch's placement, resolved
@@ -391,7 +385,10 @@ export function useNativeViewportRuntime({
     [syncTargetEndTime, syncTargetPriceMax, syncTargetPriceMin, syncTargetStartTime],
   );
   const viewportBars = barsMatchRequestedData ? bars : EMPTY_NATIVE_VIEWPORT_BARS;
-  const autoViewport = useMemo(() => normalizeNativeViewport(null, viewportBars), [viewportBars]);
+  const autoViewport = useMemo(
+    () => (viewportBars.length > 0 ? defaultViewport([...viewportBars], intervalToMs(interval)) : null),
+    [interval, viewportBars],
+  );
   // A first load opens on the default zoom with the newest candle placed (AGT-104, TEAL-145).
   // `autoViewport` stays the reset target.
   const firstLoadViewport = useMemo(() => {

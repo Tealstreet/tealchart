@@ -14,6 +14,12 @@ export function isSubMinuteIntervalMs(intervalMs: number): boolean {
   return intervalMs > 0 && intervalMs < 60_000;
 }
 
+/** The slot duration of a sub-minute resolution; undefined when the bars themselves size the slots. */
+export function secondsIntervalMs(resolution: ResolutionInput | undefined): number | undefined {
+  const intervalMs = resolution ? intervalToMs(resolution) : 0;
+  return isSubMinuteIntervalMs(intervalMs) ? intervalMs : undefined;
+}
+
 /** Months in an UPPERCASE `M` resolution (`M`, `1M`, `3M`), or 0 for anything else. */
 function monthsInResolution(normalized: string): number {
   if (normalized === 'M') return 1;

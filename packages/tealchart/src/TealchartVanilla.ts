@@ -11,6 +11,8 @@ import { ChartTopBar } from './ui/ChartTopBar';
 import { readDevicePixelRatio, watchDevicePixelRatio } from './ui/devicePixelRatio';
 import { IndicatorsModal } from './ui/IndicatorsModal';
 import { dedupeBarsByTime } from './utils/dedupeBars';
+import { secondsIntervalMs } from './utils/intervalMs';
+import { defaultViewport } from './viewport/liveEdge';
 
 /**
  * TealchartVanilla - Framework-agnostic chart components
@@ -206,6 +208,8 @@ export class SimpleChart {
   private _indicatorsModal: IndicatorsModal | null = null;
 
   private _bars: Bar[] = [];
+  /** Interval of `_bars`: a picked timeframe applies only once the host sets its bars. */
+  private _barsInterval: ResolutionString;
   private _viewport: Viewport | null = null;
   private _rafId: number | null = null;
 
@@ -216,6 +220,7 @@ export class SimpleChart {
     this._container = options.container;
     this._symbol = options.symbol;
     this._interval = (options.interval || '1h') as ResolutionString;
+    this._barsInterval = this._interval;
     this._chartKey = options.chartKey || `chart_${Date.now()}`;
     this._margins = { ...DEFAULT_MARGINS, ...options.margins };
     this._renderOptions = { ...DEFAULT_RENDER_OPTIONS, ...options.renderOptions, devicePixelRatio: 1 };
@@ -283,6 +288,7 @@ export class SimpleChart {
 
     // Create renderer
     this._renderer = new TealchartRenderer(this._ctx, this._renderOptions, this._margins);
+    this._renderer.setSecondsIntervalMs(secondsIntervalMs(this._barsInterval));
 
     // Create indicators modal
     this._indicatorsModal = new IndicatorsModal({
@@ -333,6 +339,8 @@ export class SimpleChart {
   }
 
   private _calculateDefaultViewport(): Viewport {
+    const slotMs = secondsIntervalMs(this._barsInterval);
+    if (slotMs !== undefined) return defaultViewport(this._bars, slotMs);
     const count = Math.min(100, this._bars.length);
     const lastBar = this._bars[this._bars.length - 1];
     const firstVisibleBar = this._bars[Math.max(0, this._bars.length - count)];
@@ -364,6 +372,8 @@ export class SimpleChart {
   setBars(bars: Bar[]): void {
     if (bars === this._bars) return;
     this._bars = dedupeBarsByTime(bars);
+    this._barsInterval = this._interval;
+    this._renderer.setSecondsIntervalMs(secondsIntervalMs(this._barsInterval));
     this._requestRender();
   }
 

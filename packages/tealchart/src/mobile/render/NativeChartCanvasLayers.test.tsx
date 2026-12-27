@@ -178,6 +178,21 @@ describe('NativeChartCanvasLayers', () => {
     expect(plotChildren[10]?.props).toMatchObject({ hasContextMenu: false });
   });
 
+  it.each([
+    ['1S', true],
+    ['30S', true],
+    ['1', false],
+    ['1D', false],
+  ])('asks the time axis for seconds on %s: %s', (interval, showSeconds) => {
+    const layer = NativeChartCanvasLayersImpl({
+      ...createLayerProps(true),
+      barSlotGrid: createBarSlotGrid(interval),
+    }) as ReactElement;
+    const children = ((layer.props.children[1] as ReactElement).props.children as ReactElement[]).filter(Boolean);
+    const labels = children.find((child) => child.type === NativeChartPrimitiveLayer && child.props.showAxisLabels);
+    expect(labels?.props.showSeconds).toBe(showSeconds);
+  });
+
   it('raises one candle paint above trades while keeping volume below them at phone width', () => {
     const layer = NativeChartCanvasLayersImpl({ ...createLayerProps(true), tradeLinesInFront: false }) as ReactElement;
     const group = layer.props.children[1] as ReactElement;
