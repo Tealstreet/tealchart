@@ -131,4 +131,5 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
   act(() => picker.select!(getIndicatorById('sma')));
   await waitFor(() => expect(add).toHaveBeenCalledTimes(6));
   expect(add.mock.calls[5][0].name).toBe('SMA');
+  await waitFor(() => expect(chart.current!.activeChart().getAllStudies().at(-1)!.name).toBe('SMA'));
 });
