@@ -2,6 +2,7 @@ import type { Bar } from '../../types';
 import type { NativeChartFrame } from './nativeChartFrame';
 import type { NativeChartProjection } from './nativeProjection';
 
+import { getMaxVolumeInWindow } from '../../utils/visibleVolume';
 import { getNativeCandidateTimeWindow } from './nativeTimeWindow';
 
 const MIN_CANDLE_WIDTH = 1;
@@ -101,14 +102,8 @@ export function getNativeViewportMaxVolume(
   endTime: number,
 ): number {
   'worklet';
-  let maxVolume = 1;
-  for (let index = 0; index < bars.length; index += 1) {
-    const bar = bars[index];
-    const halfInterval = Math.max(0, bar.interval) / 2;
-    if (bar.time + halfInterval < startTime || bar.time - halfInterval > endTime) continue;
-    maxVolume = Math.max(maxVolume, bar.volume || 0);
-  }
-  return maxVolume;
+  const halfInterval = Math.max(0, bars[0]?.interval ?? 0) / 2;
+  return Math.max(1, getMaxVolumeInWindow(bars, startTime, endTime, halfInterval));
 }
 
 export function getNativeVisibleCandleGeometry(input: {

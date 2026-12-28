@@ -205,6 +205,7 @@ describe('NativeChartPrimitiveLayer', () => {
     expect(getNativeViewportMaxVolume(visibleBars, 0, 1_000)).toBe(500);
     expect(getNativeViewportMaxVolume(visibleBars, 2_600, 2_700)).toBe(200);
     expect(getNativeViewportMaxVolume(visibleBars, 4_000, 5_000)).toBe(1);
+    expect(getNativeViewportMaxVolume([], 0, 3_000)).toBe(1);
   });
 
   it('clips partially visible candles without collapsing fully offscreen candles to pane edges', () => {
