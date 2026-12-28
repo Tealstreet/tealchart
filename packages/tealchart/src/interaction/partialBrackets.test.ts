@@ -242,6 +242,8 @@ describe('partial bracket scale (left to right)', () => {
       boundsRight: 800,
       characterWidth: 6,
       paddingX: 6,
+      stackedPaddingX: 6,
+      stackedOutset: 0,
       activeScale: 1,
     };
     const scaleAt = (currentX: number, overrides: Record<string, unknown> = {}) =>

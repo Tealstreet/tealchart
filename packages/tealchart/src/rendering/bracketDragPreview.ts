@@ -4,6 +4,7 @@ import {
   normalizePartialBracketPercents,
   PARTIAL_BRACKET_MARKER_INTERVAL,
   PARTIAL_BRACKET_ZONE_HALF_WIDTH,
+  partialBracketScaleRowPitch,
   resolvePartialBracketMarkers,
   resolvePartialBracketScaleMarkers,
 } from '../interaction/partialBrackets';
@@ -39,6 +40,8 @@ export interface BracketDragPreviewOptions {
   chartWidth: number;
   font: string;
   priceToY: (price: number) => number;
+  /** Keeps two rows of size chips on a very narrow chart inside the pane. */
+  mainPane?: { top: number; bottom: number };
   drawPriceAxisLabel?: (ctx: CanvasRenderingContext2D, price: number, y: number, color: string) => void;
 }
 
@@ -106,6 +109,8 @@ export function drawBracketDragPreview(
           boundsRight: chartWidth,
           characterWidth,
           paddingX,
+          stackedPaddingX: paddingX,
+          stackedOutset: 0,
           activeScale: 1,
           scaleStep: state.scale.step,
           partialPercents,
@@ -120,6 +125,10 @@ export function drawBracketDragPreview(
 
   const bgColor = '#1e222d';
   const borderColor = '#363a45';
+
+  // Set when two rows of chips had to move into the zone, where the pill is.
+  let pillMinY = -Infinity;
+  let pillMaxY = Infinity;
 
   if (isPartialMode && height > 0) {
     // Fill rectangle with low opacity
@@ -187,13 +196,28 @@ export function drawBracketDragPreview(
         paddingX: padding,
         minGap: 8,
         partialPercents,
-      }).map((marker) => ({ ...marker, scale: 1 }));
+      }).map((marker) => ({ ...marker, scale: 1, row: 0 }));
+
+    // Two rows stack away from the zone, or into it where the pane ends first.
+    const stacked = markers[markers.length - 1].row > 0;
+    const inactiveScale = markers.find((marker) => !marker.isActive)?.scale ?? 1;
+    const rowPitch = stacked ? partialBracketScaleRowPitch(boxHeight, 1, inactiveScale) : 0;
+    let firstRowY = isDraggingUp ? labelTextY - rowPitch : labelTextY;
+    if (stacked && options.mainPane) {
+      const halfRow = (boxHeight * inactiveScale) / 2 + 1;
+      const highest = options.mainPane.top + halfRow;
+      const lowest = options.mainPane.bottom - halfRow - rowPitch;
+      firstRowY = isDraggingUp ? Math.max(firstRowY, highest) : Math.min(firstRowY, lowest);
+      if (isDraggingUp) pillMinY = firstRowY + rowPitch + halfRow + 14;
+      else pillMaxY = firstRowY - halfRow - 14;
+    }
 
     for (const marker of markers) {
+      const textY = firstRowY + marker.row * rowPitch;
       const boxWidth = marker.width * marker.scale;
       const markerHeight = boxHeight * marker.scale;
       const boxX = marker.centerX - boxWidth / 2;
-      const boxY = labelTextY - markerHeight / 2;
+      const boxY = textY - markerHeight / 2;
       const isHighlighted = marker.isActive;
 
       ctx.globalAlpha = marker.opacity;
@@ -211,7 +235,7 @@ export function drawBracketDragPreview(
       ctx.strokeRect(boxX, boxY, boxWidth, markerHeight);
       ctx.fillStyle = isHighlighted ? color : '#787b86';
       ctx.font = `${10 * marker.scale}px ${options.font}`;
-      ctx.fillText(marker.text, marker.centerX, labelTextY);
+      ctx.fillText(marker.text, marker.centerX, textY);
       ctx.globalAlpha = 1.0;
     }
   }
@@ -236,8 +260,8 @@ export function drawBracketDragPreview(
   // Position label
   const cornerY = isPartialMode
     ? isDraggingUp
-      ? top + 20
-      : bottom - 20
+      ? Math.max(top + 20, pillMinY)
+      : Math.min(bottom - 20, pillMaxY)
     : isDraggingUp
       ? bracketY - 14
       : bracketY + 14;

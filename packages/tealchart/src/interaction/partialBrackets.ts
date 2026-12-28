@@ -231,90 +231,48 @@ export interface PartialBracketScaleMarker {
   width: number;
   /** Size to draw at around `centerX`, the selected chip's growth included. */
   scale: number;
+  /** 0, or 1 for the lower row of a chart too narrow for one row. */
+  row: number;
   isActive: boolean;
 }
 
 /** Clear space kept between two chips of the scale, whichever is selected. */
 export const PARTIAL_BRACKET_SCALE_MIN_GAP = 4;
 
+/** One row must keep its text at least this large, or the scale takes two. */
+export const PARTIAL_BRACKET_SCALE_MIN_TEXT = 0.8;
+const PARTIAL_BRACKET_STACKED_COLUMNS = 3;
+
+interface PartialBracketScaleFit {
+  left: number;
+  right: number;
+  /** 1, or less where the chips are too wide for the bounds. */
+  shrink: number;
+  /** Distances between neighbouring columns' centres. */
+  intervals: number[];
+}
+
 /**
- * The scale's markers, left to right, with the largest at the origin. Each pair
- * keeps room for either chip to be the selected, larger one, so the centres do
- * not depend on the selection and nothing moves as it changes. Pairs sit 55px
- * apart, closer in a zone narrower than the row. A row that cannot fit the zone
- * takes more of the bounds, and one that cannot fit those shrinks as a whole.
- * It then shifts as one piece to stay inside; when the start is close to the
- * left edge it therefore sits right of the finger, and the compressed travel
- * step (above) still walks the highlight across all of it.
+ * Each pair keeps room for either chip to be the selected, larger one, so the
+ * centres do not depend on the selection and nothing moves as it changes. Pairs
+ * sit 55px apart, closer in a zone narrower than the row. A row that cannot fit
+ * the zone takes more of the bounds, and one that cannot fit those shrinks.
  */
-export function resolvePartialBracketScaleMarkers({
-  dragStartX,
-  currentX,
-  zoneLeft,
-  zoneRight,
-  boundsLeft,
-  boundsRight,
-  characterWidth,
-  paddingX,
-  activeScale,
-  scaleStep,
-  partialPercents,
-  scaleButton,
-}: {
-  dragStartX: number;
-  currentX: number;
-  zoneLeft: number;
-  zoneRight: number;
-  /** How far the row may reach past the zone when its chips would touch inside it. */
-  boundsLeft: number;
-  boundsRight: number;
-  characterWidth: number;
-  paddingX: number;
-  /** How much larger the caller draws the selected chip. */
-  activeScale: number;
-  scaleStep?: number;
-  partialPercents?: readonly number[] | null;
-  scaleButton?: PartialBracketScaleButton | null;
-}): PartialBracketScaleMarker[] {
+function fitPartialBracketScaleRow(
+  widths: number[],
+  activeScale: number,
+  zoneLeft: number,
+  zoneRight: number,
+  boundsLeft: number,
+  boundsRight: number,
+): PartialBracketScaleFit {
   'worklet';
-  const percents = partialBracketScalePercents(partialPercents);
-  const last = percents.length - 1;
-  // Keyed by index so a duplicate percent still highlights exactly one slot.
-  const activeIndex = calculatePartialBracketScaleIndex(currentX - dragStartX, percents.length, scaleStep);
-
-  const markers: PartialBracketScaleMarker[] = [];
-  for (let index = 0; index <= last; index += 1) {
-    const text = `${percents[index]}%`;
-    markers.push({
-      percent: percents[index],
-      text,
-      centerX: dragStartX,
-      width: Math.ceil(text.length * characterWidth) + paddingX * 2,
-      scale: 1,
-      isActive: index === activeIndex && !scaleButton?.selected,
-    });
-  }
-  if (scaleButton) {
-    markers.push({
-      percent: 100,
-      isScaleButton: true,
-      text: scaleButton.text,
-      centerX: dragStartX,
-      width: Math.ceil(scaleButton.text.length * characterWidth) + paddingX * 2,
-      scale: 1,
-      isActive: scaleButton.selected,
-    });
-  }
-
-  const outermost = markers[markers.length - 1];
-  const endLeft = (markers[0].width * activeScale) / 2;
-  const endRight = (outermost.width * activeScale) / 2;
   // Closest centres for each neighbouring pair, with the wider one selected.
   const pairs: number[] = [];
-  let content = endLeft + endRight;
-  for (let index = 1; index < markers.length; index += 1) {
-    const a = markers[index - 1].width;
-    const b = markers[index].width;
+  let content = ((widths[0] + widths[widths.length - 1]) * activeScale) / 2;
+  for (let index = 1; index < widths.length; index += 1) {
+    const a = widths[index - 1];
+    const b = widths[index];
     const pair = (a + b + (activeScale - 1) * Math.max(a, b)) / 2;
     pairs.push(pair);
     content += pair;
@@ -336,19 +294,128 @@ export function resolvePartialBracketScaleMarkers({
     const missing = Math.max(0, PARTIAL_BRACKET_MARKER_INTERVAL - closest);
     intervals.push(Math.max(closest, PARTIAL_BRACKET_MARKER_INTERVAL - (1 - slack) * missing));
   }
+  return { left, right, shrink, intervals };
+}
 
-  for (let index = last - 1; index >= 0; index -= 1) {
-    markers[index].centerX = markers[index + 1].centerX - intervals[index];
+/** Centre-to-centre height of two stacked rows, with room for either row's chip to be the larger one. */
+export function partialBracketScaleRowPitch(chipHeight: number, activeScale: number, shrink: number): number {
+  'worklet';
+  return (chipHeight * shrink * (1 + activeScale)) / 2 + PARTIAL_BRACKET_SCALE_MIN_GAP;
+}
+
+/**
+ * The scale's markers, left to right, with the largest at the origin, then
+ * shifted as one piece to stay inside; when the start is close to the left edge
+ * the row therefore sits right of the finger, and the compressed travel step
+ * (above) still walks the highlight across all of it. A chart too narrow to keep
+ * one row readable stacks it in two rows of three, in shared columns.
+ */
+export function resolvePartialBracketScaleMarkers({
+  dragStartX,
+  currentX,
+  zoneLeft,
+  zoneRight,
+  boundsLeft,
+  boundsRight,
+  characterWidth,
+  paddingX,
+  stackedPaddingX,
+  stackedOutset,
+  activeScale,
+  scaleStep,
+  partialPercents,
+  scaleButton,
+}: {
+  dragStartX: number;
+  currentX: number;
+  zoneLeft: number;
+  zoneRight: number;
+  /** How far the row may reach past the zone when its chips would touch inside it. */
+  boundsLeft: number;
+  boundsRight: number;
+  characterWidth: number;
+  paddingX: number;
+  /** Two rows only happen where width is scarce: their padding, and how far past the bounds they may reach. */
+  stackedPaddingX: number;
+  stackedOutset: number;
+  /** How much larger the caller draws the selected chip. */
+  activeScale: number;
+  scaleStep?: number;
+  partialPercents?: readonly number[] | null;
+  scaleButton?: PartialBracketScaleButton | null;
+}): PartialBracketScaleMarker[] {
+  'worklet';
+  const percents = partialBracketScalePercents(partialPercents);
+  const last = percents.length - 1;
+  // Keyed by index so a duplicate percent still highlights exactly one slot.
+  const activeIndex = calculatePartialBracketScaleIndex(currentX - dragStartX, percents.length, scaleStep);
+
+  const markers: PartialBracketScaleMarker[] = [];
+  for (let index = 0; index <= last; index += 1) {
+    const text = `${percents[index]}%`;
+    markers.push({
+      percent: percents[index],
+      text,
+      centerX: dragStartX,
+      width: Math.ceil(text.length * characterWidth) + paddingX * 2,
+      scale: 1,
+      row: 0,
+      isActive: index === activeIndex && !scaleButton?.selected,
+    });
   }
-  if (scaleButton) outermost.centerX = dragStartX + intervals[last];
+  if (scaleButton) {
+    markers.push({
+      percent: 100,
+      isScaleButton: true,
+      text: scaleButton.text,
+      centerX: dragStartX,
+      width: Math.ceil(scaleButton.text.length * characterWidth) + paddingX * 2,
+      scale: 1,
+      row: 0,
+      isActive: scaleButton.selected,
+    });
+  }
 
-  const minLeft = markers[0].centerX - endLeft * shrink;
-  const maxRight = outermost.centerX + endRight * shrink;
-  let shift = 0;
-  if (minLeft < left) shift = left - minLeft;
-  else if (maxRight > right) shift = right - maxRight;
-  for (const marker of markers) {
-    marker.centerX += shift;
+  let columns: number[] = [];
+  for (const marker of markers) columns.push(marker.width);
+  let fit = fitPartialBracketScaleRow(columns, activeScale, zoneLeft, zoneRight, boundsLeft, boundsRight);
+  if (fit.shrink < PARTIAL_BRACKET_SCALE_MIN_TEXT) {
+    const stackedColumns: number[] = [];
+    for (let index = 0; index < markers.length; index += 1) {
+      const column = index % PARTIAL_BRACKET_STACKED_COLUMNS;
+      const width = markers[index].width + (stackedPaddingX - paddingX) * 2;
+      stackedColumns[column] = Math.max(stackedColumns[column] ?? 0, width);
+    }
+    const stackedFit = fitPartialBracketScaleRow(
+      stackedColumns,
+      activeScale,
+      zoneLeft,
+      zoneRight,
+      boundsLeft - stackedOutset,
+      boundsRight + stackedOutset,
+    );
+    if (stackedFit.shrink > fit.shrink) {
+      fit = stackedFit;
+      columns = stackedColumns;
+      for (let index = 0; index < markers.length; index += 1) {
+        markers[index].width += (stackedPaddingX - paddingX) * 2;
+        markers[index].row = Math.floor(index / PARTIAL_BRACKET_STACKED_COLUMNS);
+      }
+    }
+  }
+
+  const { left, right, shrink, intervals } = fit;
+  const origin = last % columns.length;
+  const centers: number[] = [0];
+  for (const interval of intervals) centers.push(centers[centers.length - 1] + interval);
+  let shift = dragStartX - centers[origin];
+  const minLeft = shift - (columns[0] * activeScale * shrink) / 2;
+  const maxRight = shift + centers[centers.length - 1] + (columns[columns.length - 1] * activeScale * shrink) / 2;
+  if (minLeft < left) shift += left - minLeft;
+  else if (maxRight > right) shift += right - maxRight;
+  for (let index = 0; index < markers.length; index += 1) {
+    const marker = markers[index];
+    marker.centerX = centers[index % columns.length] + shift;
     marker.scale = marker.isActive ? shrink * activeScale : shrink;
   }
 

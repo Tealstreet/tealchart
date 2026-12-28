@@ -3220,9 +3220,16 @@ export class ChartCore {
   private _drawBracketPreview(ctx: CanvasRenderingContext2D): void {
     const state = this._bracketDragState;
     if (!state || !this.viewport) return;
+    const mainPane = computePaneGeometry({
+      paneLayout: this.getUnifiedLayout(),
+      height: this.options.height,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
+    }).find((pane) => pane.type === 'main');
     drawBracketDragPreview(ctx, state, {
       chartWidth: this.options.width - this.margins.right,
       font: this.renderer.getFont(),
+      // The top bar is opaque, so the usable pane starts below it.
+      mainPane: mainPane && { top: Math.max(mainPane.top, this.margins.top), bottom: mainPane.bottom },
       priceToY: (price) => this.renderer.publicPriceToYWithLayout(price, this.viewport!, this.getUnifiedLayout()),
       drawPriceAxisLabel: (context, price, y, color) =>
         this._drawBracketPreviewPriceAxisLabel(context, price, y, color),
