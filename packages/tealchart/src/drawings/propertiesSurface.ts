@@ -508,7 +508,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.position,
-          text: capitalize(descriptor.position),
+          text: descriptor.position === 'center' ? 'Middle' : capitalize(descriptor.position),
           selected: currentMeasurementLabelPosition === descriptor.position,
           command: {
             type: 'updateStyle' as const,

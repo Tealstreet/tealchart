@@ -333,6 +333,7 @@ export class TealchartWidgetUI {
   private overlayRoot: HTMLDivElement;
   private loadingDots: HTMLDivElement | null = null;
   private userDrawingTextEditor: HTMLTextAreaElement | null = null;
+  private userDrawingTextEditorDrawingId: string | null = null;
 
   // Components
   private chartCore: ChartCore | null = null;
@@ -1005,16 +1006,20 @@ export class TealchartWidgetUI {
       editor.addEventListener('blur', () => this.options.onUserDrawingTextEditCommit?.());
       this.rootEl.appendChild(editor);
       this.userDrawingTextEditor = editor;
-      queueMicrotask(() => {
-        if (this.userDrawingTextEditor === editor) {
-          editor.focus();
-          editor.select();
-        }
-      });
+      this.userDrawingTextEditorDrawingId = null;
     }
 
     const editor = this.userDrawingTextEditor;
     if (editor.value !== textEdit.value) editor.value = textEdit.value;
+    // The next label can be placed before a frame closes the last one's editor, which has lost focus by then.
+    if (this.userDrawingTextEditorDrawingId !== drawing.id) {
+      this.userDrawingTextEditorDrawingId = drawing.id;
+      queueMicrotask(() => {
+        if (this.userDrawingTextEditor !== editor) return;
+        editor.focus();
+        editor.select();
+      });
+    }
     editor.rows = Math.max(1, Math.min(8, editMetrics.lines.length));
     Object.assign(editor.style, {
       left: `${left}px`,

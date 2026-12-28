@@ -63,7 +63,10 @@ tooltip; do not show a raw value or a single letter.
 On web, placing a text drawing that starts empty opens its text editor
 (`TealchartWidget._handleUserDrawingInput`). That first edit shares the placement's
 undo step, and ending it without text removes the drawing. Later edits may leave a
-label empty. Native has no text editor, so it only places the drawing.
+label empty. Do not rely on the editor's `blur` to end an edit: touch, presses on a
+drawing, symbol changes and `remove()` never send one, so the widget settles the open
+edit itself (`_settleUserDrawingText`). Native has no text editor, so it only places
+the drawing.
 
 A user's interval pick in the web top bar marks the layout dirty, as native does. An
 interval from the host or from a layout load does not.

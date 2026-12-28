@@ -19,6 +19,7 @@ import type {
   UpdateUserDrawingOptions,
   UserDrawing,
   UserDrawingClipboard,
+  UserDrawingCommand,
   UserDrawingCommandDispatchResult,
   UserDrawingCommandEvent,
   UserDrawingCommandHistory,
@@ -429,6 +430,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _userDrawingEditDragTransactionCounter = 0;
   private _userDrawingPlacementCounter = 0;
   private _textPlacement: TextPlacement | null = null;
+  private _textPlacementPressed = false;
   private _userDrawingDuplicateEditDragEnabled = false;
   private _userDrawingTextMeasureCtx: CanvasRenderingContext2D | null = null;
 
@@ -3262,6 +3264,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     resolveSymbolName?: string; // The symbol name to pass to resolveSymbol (may include exchange prefix)
     reason: 'symbol' | 'interval' | 'reset';
   }): void {
+    // While the drawings on the chart still belong to the market being left.
+    if (options.newSymbol !== undefined) this._settleUserDrawingText();
     const resolveRequestId = ++this._resolveSymbolRequestId;
     this._cancelBarGapRepair();
     if (options.reason === 'reset') this._reportDatafeedRecovery('reset', 'reset-data');
@@ -3533,6 +3537,8 @@ export class TealchartWidget implements ITealchartWebWidget {
    * Remove the widget and clean up
    */
   remove(): void {
+    this._settleUserDrawingText();
+    this._endTextPlacement();
     this._cancelBarGapRepair();
     if (this._chartStore?.settings.get().symbol === this._currentMarketSymbol()) {
       this._chartStore.settings.setKey('userDrawingState', this.exportUserDrawingStateForLayout());
@@ -3652,7 +3658,12 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   exportUserDrawingStateForLayout(): UserDrawingState | undefined {
-    return serializeUserDrawingStateForLayout(this._userDrawingState);
+    // A label still waiting for its text is not saved: reloaded, it would be an empty box.
+    const pendingId = this._findTextPlacement()?.id;
+    const state = this._userDrawingState;
+    return serializeUserDrawingStateForLayout(
+      pendingId ? { ...state, drawings: state.drawings.filter(({ id }) => id !== pendingId) } : state,
+    );
   }
 
   importUserDrawingStateFromLayout(state?: UserDrawingState | null): boolean {
@@ -3798,6 +3809,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _undoUserDrawingCommand(source: UserDrawingCommandSource): boolean {
+    if (this._isTextPlacementEmpty()) return this._removeTextPlacement();
+    this._settleUserDrawingText();
     const previousState = this._userDrawingState;
     const result = undoUserDrawingCommandHistory(previousState, this._userDrawingHistory);
     this._userDrawingHistory = result.history;
@@ -3816,6 +3829,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _redoUserDrawingCommand(source: UserDrawingCommandSource): boolean {
+    this._settleUserDrawingText();
     const previousState = this._userDrawingState;
     const result = redoUserDrawingCommandHistory(previousState, this._userDrawingHistory);
     this._userDrawingHistory = result.history;
@@ -3991,30 +4005,72 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   commitUserDrawingTextEdit(): boolean {
-    const placement = this._takeTextPlacement();
-    if (placement && !this._userDrawingState.textEdit?.value.trim()) return this._removeEmptyTextPlacement(placement);
+    const placement = this._textPlacement;
+    if (this._isTextPlacementEmpty()) {
+      // Removing the label re-renders the toolbar, which would drop the click of a press in progress.
+      if (this._textPlacementPressed) {
+        return this.dispatchUserDrawingCommand({ type: 'cancelTextEdit', meta: { source: 'textEditor' } });
+      }
+      return this._removeTextPlacement();
+    }
+    const joinsPlacement = placement?.drawingId === this._userDrawingState.textEdit?.drawingId;
+    this._endTextPlacement();
     return this.dispatchUserDrawingCommand({
       type: 'commitTextEdit',
-      meta: { source: 'textEditor', transactionKey: placement?.transactionKey },
+      meta: { source: 'textEditor', transactionKey: joinsPlacement ? placement?.transactionKey : undefined },
     });
   }
 
   cancelUserDrawingTextEdit(): boolean {
-    const placement = this._takeTextPlacement();
-    if (placement) return this._removeEmptyTextPlacement(placement);
+    const { textEdit } = this._userDrawingState;
+    if (textEdit && textEdit.drawingId === this._textPlacement?.drawingId) return this._removeTextPlacement();
     return this.dispatchUserDrawingCommand({ type: 'cancelTextEdit', meta: { source: 'textEditor' } });
   }
 
-  /** The placement whose first text edit is open, if any. The edit that ends it takes it. */
-  private _takeTextPlacement(): TextPlacement | null {
-    const placement = this._textPlacement;
-    this._textPlacement = null;
-    if (this._disposed) return null;
-    return placement && placement.drawingId === this._userDrawingState.textEdit?.drawingId ? placement : null;
+  private _beginTextPlacement(placement: TextPlacement): void {
+    this._textPlacement = placement;
+    window.addEventListener('mousedown', this._handleTextPlacementPress, true);
+    window.addEventListener('mouseup', this._handleTextPlacementRelease, true);
   }
 
-  /** A label placed and left without text is invisible clutter: drop it, and its undo step. */
-  private _removeEmptyTextPlacement({ drawingId, transactionKey }: TextPlacement): boolean {
+  private _endTextPlacement(): void {
+    this._textPlacement = null;
+    this._textPlacementPressed = false;
+    window.removeEventListener('mousedown', this._handleTextPlacementPress, true);
+    window.removeEventListener('mouseup', this._handleTextPlacementRelease, true);
+  }
+
+  private _handleTextPlacementPress = (): void => {
+    this._textPlacementPressed = true;
+  };
+
+  private _handleTextPlacementRelease = (): void => {
+    this._textPlacementPressed = false;
+    // After the click this release ends.
+    setTimeout(() => {
+      if (!this._userDrawingState.textEdit && this._isTextPlacementEmpty()) this._removeTextPlacement();
+    }, 0);
+  };
+
+  /** The placed drawing while no text is saved in it, whatever its editor holds. */
+  private _findTextPlacement(): UserDrawingTextAnnotation | null {
+    const id = this._textPlacement?.drawingId;
+    const drawing = id && this._userDrawingState.drawings.find((candidate) => candidate.id === id);
+    return drawing && isUserDrawingTextAnnotation(drawing) && !drawing.text.trim() ? drawing : null;
+  }
+
+  private _isTextPlacementEmpty(): boolean {
+    const placed = this._findTextPlacement();
+    const { textEdit } = this._userDrawingState;
+    return placed !== null && !(textEdit?.drawingId === placed.id && textEdit.value.trim());
+  }
+
+  /** Drops the placed label together with its undo step. */
+  private _removeTextPlacement(): boolean {
+    const placement = this._textPlacement;
+    this._endTextPlacement();
+    if (!placement) return false;
+    const { drawingId, transactionKey } = placement;
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommand(previousState, {
       type: 'delete',
@@ -4029,6 +4085,24 @@ export class TealchartWidget implements ITealchartWebWidget {
     this.setUserDrawingState(result.state, { preserveHistory: true });
     this._emitUserDrawingCommandEvent(previousState, result);
     return result.changed;
+  }
+
+  /** Saves an open text edit, or drops a label left empty. Touch and drags end an edit without a blur. */
+  private _settleUserDrawingText(): void {
+    if (this._isTextPlacementEmpty()) this._removeTextPlacement();
+    else if (this._userDrawingState.textEdit) this.commitUserDrawingTextEdit();
+  }
+
+  private _settleUserDrawingTextBefore(command: UserDrawingCommand): void {
+    if (command.type === 'updateTextEdit' || command.type === 'commitTextEdit' || command.type === 'cancelTextEdit') {
+      return;
+    }
+    const { textEdit } = this._userDrawingState;
+    if (textEdit) {
+      const next = dispatchUserDrawingCommand(this._userDrawingState, command).state.textEdit;
+      if (next?.drawingId === textEdit.drawingId) return;
+    }
+    this._settleUserDrawingText();
   }
 
   setUserDrawingText(drawingId: string, text: string): boolean {
@@ -4271,6 +4345,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private dispatchUserDrawingCommandWithResult(
     command: Parameters<typeof dispatchUserDrawingCommand>[1],
   ): ReturnType<typeof dispatchUserDrawingCommandWithHistory> {
+    this._settleUserDrawingTextBefore(command);
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommandWithHistory(previousState, this._userDrawingHistory, command);
     this._userDrawingHistory = result.history;
@@ -4366,13 +4441,13 @@ export class TealchartWidget implements ITealchartWebWidget {
     });
     const placed = drawingId && this._userDrawingState.drawings.find((drawing) => drawing.id === drawingId);
     if (placed && isUserDrawingTextAnnotation(placed) && !placed.text) {
-      this._textPlacement = { drawingId: placed.id, transactionKey };
       this.dispatchUserDrawingCommand({
         type: 'beginTextEdit',
         drawingId: placed.id,
         options: { keepActiveTool: true },
         meta: { source: 'pointer' },
       });
+      this._beginTextPlacement({ drawingId: placed.id, transactionKey });
     }
     return changed;
   }
@@ -4449,6 +4524,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       return { state: this._userDrawingState, hit: false, changed: false };
     }
 
+    this._settleUserDrawingText();
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommand(previousState, {
       type: 'selectAtPoint',
@@ -4477,6 +4553,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   ): boolean {
     if (this._userDrawingState.activeTool !== 'select') return false;
 
+    this._settleUserDrawingText();
     const duplicateOnDrag = options?.duplicateOnDrag === true || this._userDrawingDuplicateEditDragEnabled;
     const transactionKey = `${duplicateOnDrag ? 'duplicate-drag' : 'edit-drag'}-${++this._userDrawingEditDragTransactionCounter}`;
     const previousState = this._userDrawingState;
