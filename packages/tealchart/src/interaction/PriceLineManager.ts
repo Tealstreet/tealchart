@@ -502,6 +502,8 @@ export class PriceLineManager {
   private cachedLineGroups: Map<string, Konva.Group> = new Map();
   private lastLabelBoundsSignature: string = '';
   private needsFullRebuild: boolean = true;
+  /** Ends the hold a pressed TP/SL line band has on rebuilds; null while none is pressed. */
+  private endBracketPress: ((options?: { rebuild: boolean }) => void) | null = null;
   private selectedLineId: string | null = null;
   private hoveredLineIds: Set<string> = new Set();
   /**
@@ -988,6 +990,7 @@ export class PriceLineManager {
       this.countdownTimer = null;
     }
     document.removeEventListener('keydown', this.handleKeyDown, true);
+    this.endBracketPress?.({ rebuild: false });
     this.overflowMenu?.close();
     this.group.destroy();
   }
@@ -1317,6 +1320,12 @@ export class PriceLineManager {
    * on a control the screen does not show yet. Konva's automatic draw would only repeat this one.
    */
   private render(): void {
+    // Konva arms a pressed band and drags it only once the pointer moves. A rebuild in between
+    // would destroy it, so the pull would do nothing. The release rebuilds instead.
+    if (this.endBracketPress) {
+      this.needsFullRebuild = true;
+      return;
+    }
     const autoDraw = Konva.autoDrawEnabled;
     Konva.autoDrawEnabled = false;
     try {
@@ -1712,6 +1721,35 @@ export class PriceLineManager {
     }
   }
 
+  /** Holds rebuilds until the press is over, wherever it is released. */
+  private beginBracketPress(): void {
+    // A press whose release never arrived: rebuilding now would destroy the band just pressed.
+    this.endBracketPress?.({ rebuild: false });
+    const releases = ['mouseup', 'touchend', 'touchcancel', 'blur'] as const;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onRelease = (event: Event) => {
+      // Capture also hears every element's blur, and another finger's touchend.
+      if (event.type === 'blur' && event.target !== window) return;
+      if ('touches' in event && (event as TouchEvent).touches.length > 0) return;
+      // After the event, so a drag it ends has committed before its node goes. A drag still going
+      // keeps the hold: destroying its node would fire dragend and commit an unreleased price.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        if (!this.activeDrag) end();
+      });
+    };
+    const end = ({ rebuild } = { rebuild: true }) => {
+      clearTimeout(timer);
+      for (const type of releases) window.removeEventListener(type, onRelease, true);
+      this.endBracketPress = null;
+      if (!rebuild || !this.needsFullRebuild) return;
+      this.needsFullRebuild = false;
+      this.render();
+    };
+    for (const type of releases) window.addEventListener(type, onRelease, true);
+    this.endBracketPress = end;
+  }
+
   /**
    * A TP/SL line its host declared editable drags like the tag's TP/SL handle:
    * the drag belongs to the parent line, resolved at gesture time, and previews
@@ -1745,12 +1783,11 @@ export class PriceLineManager {
     this.yieldLineHitToOtherLabels(hitRect, bracketOf.lineId);
     const originalX = hitRect.x();
     const originalY = hitRect.y();
-    const parentBound = () => {
-      const parentGroup = this.cachedLineGroups.get(bracketOf.lineId);
-      return (parentGroup?.getAttr('boundData') as PriceLineLabelBounds | undefined) ?? null;
-    };
+    // Read from the newest lines: the drawn ones can be older while this press holds a rebuild.
+    const parentBound = () => this.labelBounds.find((line) => line.lineId === bracketOf.lineId) ?? null;
     // The parent's current state decides, not this line's creation-time copy.
     const draggableParent = () => {
+      if (!this.labelBounds.some((line) => line.lineId === bound.lineId && line.draggable)) return null;
       const parent = parentBound();
       return parent && parent.bracketsEditable === true && !parent.actionState?.isAwaitingCallback ? parent : null;
     };
@@ -1760,6 +1797,7 @@ export class PriceLineManager {
     let pressPointer: { x: number; y: number } | null = null;
     hitRect.on('mousedown touchstart', () => {
       pressPointer = this.getStagePointerPosition(hitRect);
+      this.beginBracketPress();
     });
 
     hitRect.on('dragstart', (e) => {
