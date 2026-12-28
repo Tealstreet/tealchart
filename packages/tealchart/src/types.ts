@@ -698,6 +698,7 @@ export interface ISubscription<T extends (...args: any[]) => void> {
  * Context menu item (matches TradingView's interface)
  */
 export interface ContextMenuItem {
+  /** Above ('top') or below ('bottom') the rows the chart adds itself. Order within each group is kept. */
   position: 'top' | 'bottom';
   text: string;
   click: () => void;

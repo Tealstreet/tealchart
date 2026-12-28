@@ -57,6 +57,7 @@ import type {
 } from './drawings';
 import type { ChartLoadFailureReason } from './i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIndicators';
+import type { BuiltInContextMenuItem, BuiltInContextMenuItemProvider } from './interaction/contextMenuItems';
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
@@ -147,6 +148,7 @@ import {
   isJailbreakIndicator,
   jailbreakInputsToInputDefinitions,
 } from './indicators/builtinIndicators';
+import { withBuiltInContextMenuItems } from './interaction/contextMenuItems';
 import { JailbreakIndicatorManager } from './jailbreak/JailbreakIndicatorManager';
 import { DEFAULT_LAYOUT_NAME } from './layoutDefaults';
 import { applyChartOverridesToRenderOptions } from './overrides';
@@ -327,6 +329,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Context menu
   private _contextMenuCallback: ContextMenuCallback | null = null;
+  /** The chart's own rows in the chart menu, in display order. Add a row by adding a provider. */
+  private readonly _builtInContextMenuItems: BuiltInContextMenuItemProvider[] = [() => this._volumeContextMenuItem()];
   private _contextMenuRenderer: ((context: ContextMenuRenderContext) => HTMLElement | null) | null = null;
   private _contextMenuCloseHandler: (() => void) | null = null;
   private _userDrawingObjectTreePanel: UserDrawingObjectTreePanel | null = null;
@@ -2018,11 +2022,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       },
       showVolume: this._renderOptions.showVolume !== false,
       onToggleVolume: () => {
-        const current = this._renderOptions.showVolume !== false;
-        const next = !current;
-        this._mergeRenderOptions({ showVolume: next });
-        this._chartStore?.settings.setKey('showVolume', next);
-        this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
+        this._setVolumeVisible(this._renderOptions.showVolume === false);
       },
       getStudySourceOptions: (studyId) => this._tealScriptManager?.getSourceOptions(studyId) ?? [],
       getStudyInputDefinitions: (studyId) => {
@@ -2073,7 +2073,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       onOrderCancel: (orderId) => this._chartApi.triggerOrderCancel(orderId),
       onPositionClose: (positionId) => this._chartApi.triggerPositionClose(positionId),
       onPositionReverse: (positionId) => this._chartApi.triggerPositionReverse(positionId),
-      onContextMenu: this._wrapContextMenuWithVolume(this._contextMenuCallback),
+      onContextMenu: withBuiltInContextMenuItems(this._contextMenuCallback, this._builtInContextMenuItems),
       renderContextMenu: this._contextMenuRenderer || undefined,
       onContextMenuClose: this._contextMenuCloseHandler || undefined,
       onMouseDown: () => {
@@ -4934,33 +4934,27 @@ export class TealchartWidget implements ITealchartWebWidget {
   /** Register the context menu callback for right-click or the "+" button. */
   onContextMenu(callback: ContextMenuCallback): void {
     this._contextMenuCallback = callback;
-    // Update the UI's context menu callback, wrapping with the volume toggle item
-    const wrapped = this._wrapContextMenuWithVolume(callback);
-    if (this._ui && wrapped) {
-      this._ui.setContextMenuCallback(wrapped);
+    const menu = withBuiltInContextMenuItems(callback, this._builtInContextMenuItems);
+    if (this._ui && menu) {
+      this._ui.setContextMenuCallback(menu);
     }
   }
 
-  private _wrapContextMenuWithVolume(
-    hostCallback: ContextMenuCallback | null,
-  ): ((unixTime: number, price: number) => ContextMenuItem[]) | undefined {
-    // Only extend a host's menu: a callback here is what makes ChartCore draw the "+" button.
-    if (!hostCallback) return undefined;
-    return (unixTime: number, price: number) => {
-      const hostItems = hostCallback(unixTime, price) ?? [];
-      const showVolume = this._renderOptions.showVolume !== false;
-      const volumeItem: ContextMenuItem = {
-        position: 'top',
-        text: showVolume ? 'Hide Volume' : 'Show Volume',
-        click: () => {
-          const next = !showVolume;
-          this._mergeRenderOptions({ showVolume: next });
-          this._chartStore?.settings.setKey('showVolume', next);
-          this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
-        },
-      };
-      return [volumeItem, ...hostItems];
+  private _volumeContextMenuItem(): BuiltInContextMenuItem {
+    const showVolume = this._renderOptions.showVolume !== false;
+    return {
+      text: showVolume ? 'Hide Volume' : 'Show Volume',
+      click: () => this._setVolumeVisible(!showVolume),
     };
+  }
+
+  /** A user edit. Loading a layout writes the setting itself, so it does not count as an unsaved change. */
+  private _setVolumeVisible(showVolume: boolean): void {
+    if (showVolume === (this._renderOptions.showVolume !== false)) return;
+    this._mergeRenderOptions({ showVolume });
+    this._chartStore?.settings.setKey('showVolume', showVolume);
+    this._markDirty();
+    this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
   }
 
   // ============================================================================

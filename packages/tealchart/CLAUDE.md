@@ -1585,6 +1585,13 @@ controller state into the saved `autoScale` (`_syncAutoScaleSetting`); a layout 
 it both ways. A pinned indicator range is cleared with its auto-scale flag on a market
 switch and when the indicator panes are replaced, whose ids are reused.
 
+**Chart menu order (TEAL-1332).** Right-click and the "+" button share one list, built
+only by `interaction/contextMenuItems.ts`: host rows marked `'top'`, then the chart's own
+rows, then host rows marked `'bottom'`, each group in registration order. Add a chart row
+by adding a provider to `TealchartWidget._builtInContextMenuItems`; never splice it into
+the host's list. Without a host callback there are no rows and no "+" button. Native has
+no built-in rows and shows the host's list as registered.
+
 **Order-line context menu (TEAL-41).** `setContextMenuItems(items)` and
 `onContextMenuItemClick(callback)` are Tealchart-only order-line extensions. The
 menu opens only on a line with items, a callback and no pending OEMS action
