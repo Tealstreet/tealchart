@@ -1925,7 +1925,8 @@ per order count (1, 2, 5, 10), and dragging a grabber to a second price calls
   off its grabbers. With nothing held, `createNativeChartGesture` returns the chart's own
   `Simultaneous`: never leave a disabled gesture in an `Exclusive` there, every gesture waits on it. Nor the
   pinch: it is `Gesture.Manual`, which never ends by itself, and UIKit resets linked recognizers together, so one pan
-  under a held line left the whole app deaf to touch. It runs beside the `Exclusive` and stands down on a held grabber. A release spends a touch lease like an order move. Labels are
+  under a held line left the whole app deaf to touch. It runs beside the `Exclusive` and stands down on a held grabber.
+  The hook clears `grab` and `drag` whenever no line is held: a drag detached with its line never finalizes. A release spends a touch lease like an order move. Labels are
   drawn in the axis font, which has no fallback glyphs, so a native host supplies only text it covers.
 
 ### Native partial TP/SL scale
