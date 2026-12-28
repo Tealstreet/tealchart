@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
+import { saveTealchartLayout } from './transformer/saveLoadIntegration';
+import { StorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 
 const canvasContext = new Proxy({ canvas: { width: 800, height: 600 } } as Record<string, unknown>, {
   get: (target, key: string) => {
@@ -43,6 +45,7 @@ describe('web text drawing placement', () => {
   let nextFrameId = 1;
   let widget: TealchartWidget;
   let container: HTMLElement;
+  let venue: string | undefined;
 
   function flushFrames(): void {
     for (let i = 0; i < 20 && frames.size > 0; i++) {
@@ -60,6 +63,11 @@ describe('web text drawing placement', () => {
       return nextFrameId++;
     });
     vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+    venue = undefined;
+    mountWidget();
+  });
+
+  function mountWidget(options: Partial<ConstructorParameters<typeof TealchartWidget>[1]> = {}): void {
     container = document.createElement('div');
     document.body.append(container);
     widget = new TealchartWidget(container, {
@@ -68,6 +76,7 @@ describe('web text drawing placement', () => {
       symbol: 'BTCUSDT',
       interval: '60' as ResolutionString,
       datafeed: {
+        getSourceIdentity: () => venue && `${venue}:live`,
         onReady: (callback: (config: object) => void) => callback({ supported_resolutions: ['60'] }),
         searchSymbols: () => {},
         resolveSymbol: (name: string, onResolve: (info: LibrarySymbolInfo) => void) => onResolve(symbolInfo(name)),
@@ -79,13 +88,15 @@ describe('web text drawing placement', () => {
       gapDetection: { enabled: false },
       disableDebugOverlay: true,
       disable_default_layout_persistence: true,
+      ...options,
     });
     flushFrames();
-  });
+  }
 
   afterEach(() => {
     widget.remove();
     clearChartStoreCache();
+    localStorage.clear();
     document.body.replaceChildren();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -227,5 +238,101 @@ describe('web text drawing placement', () => {
     expect(widget.exportUserDrawingStateForLayout()?.drawings ?? []).toEqual([]);
     widget.remove();
     expect(getChartStore('text-placement').settings.get().userDrawingState?.drawings ?? []).toEqual([]);
+  });
+
+  it('keeps typed text when the chart is removed', async () => {
+    pickLabelTool();
+    await click(300, 200);
+    type('Range high');
+    widget.remove();
+    expect(getChartStore('text-placement').settings.get().userDrawingState?.drawings).toMatchObject([
+      { text: 'Range high' },
+    ]);
+  });
+
+  it.each(['Range high', ''])('settles the label "%s" on its venue when the datafeed changes venue', async (text) => {
+    widget.remove();
+    venue = 'BYBIT';
+    mountWidget({ chartKey: 'text-placement-venue' });
+    pickLabelTool();
+    await click(300, 200);
+    if (text) type(text);
+    venue = 'BINANCE';
+    widget.chart().resetData();
+    await settle();
+    expect(texts()).toEqual([]);
+    venue = 'BYBIT';
+    widget.chart().resetData();
+    await settle();
+    expect(texts()).toEqual(text ? [text] : []);
+  });
+
+  it.each(['Range hi', ''])('settles the label "%s" when the startup layout arrives', async (text) => {
+    const chartKey = 'text-placement-startup';
+    const adapter = new StorageSaveLoadAdapter(localStorage);
+    widget.setActiveUserDrawingTool('horizontalLine');
+    await click(400, 350);
+    const settings = (
+      widget as unknown as { _getCurrentSettings(): Parameters<typeof saveTealchartLayout>[0] }
+    )._getCurrentSettings();
+    const layoutId = await saveTealchartLayout(settings, 'Main', adapter);
+    widget.remove();
+    getChartStore(chartKey).currentLayout.set({ layoutId, layoutName: 'Main' });
+    const getChartContent = adapter.getChartContent.bind(adapter);
+    let respond = () => {};
+    const responded = new Promise<void>((resolve) => (respond = resolve));
+    vi.spyOn(adapter, 'getChartContent').mockImplementation((id) => responded.then(() => getChartContent(id)));
+
+    mountWidget({ chartKey, save_load_adapter: adapter });
+    pickLabelTool();
+    await click(300, 200);
+    if (text) type(text);
+    respond();
+    await vi.waitFor(() => expect(texts()).toContain('horizontalLine'));
+    expect(texts()).toEqual(text ? ['horizontalLine', text] : ['horizontalLine']);
+  });
+
+  it.each(['editing', 'pressing a host button'])('lets the host fill a new label while %s', async (when) => {
+    pickLabelTool();
+    await click(300, 200);
+    const [label] = widget.getUserDrawingState().drawings;
+    const hostButton = document.body.appendChild(document.createElement('button'));
+    if (when !== 'editing') press(hostButton);
+    expect(widget.setUserDrawingText(label!.id, 'From host')).toBe(true);
+    if (when !== 'editing') release(hostButton);
+    await settle();
+    expect(texts()).toEqual(['From host']);
+    expect(editor()).toBeNull();
+    widget.undoUserDrawingCommand();
+    expect(texts()).toEqual([]);
+    expect(widget.canUndoUserDrawingCommand()).toBe(false);
+  });
+
+  it('fills and deletes a new label through the selection API', async () => {
+    pickLabelTool();
+    await click(300, 200);
+    const [label] = widget.getUserDrawingState().drawings;
+    expect(widget.setUserDrawingTextContent('From host', { drawingId: label!.id })).toBe(true);
+    expect(texts()).toEqual(['From host']);
+    pickLabelTool();
+    await click(500, 350);
+    const second = widget.getUserDrawingState().drawings[1]!;
+    expect(widget.deleteUserDrawing(second.id)).toBe(true);
+    expect(texts()).toEqual(['From host']);
+  });
+
+  it('never hands an event handler a layout with an empty label', async () => {
+    const exported: string[][] = [];
+    widget.subscribe('user_drawing_command', () => {
+      const state = widget.exportUserDrawingStateForLayout();
+      exported.push((state?.drawings ?? []).map((drawing) => ('text' in drawing ? drawing.text : drawing.kind)));
+    });
+    pickLabelTool();
+    await click(300, 200);
+    type('Range high');
+    widget.commitUserDrawingTextEdit();
+    expect(exported.length).toBeGreaterThan(2);
+    expect(exported.flat().filter((text) => !text)).toEqual([]);
+    expect(exported.at(-1)).toEqual(['Range high']);
   });
 });
