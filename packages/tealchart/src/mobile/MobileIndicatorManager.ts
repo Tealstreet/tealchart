@@ -311,6 +311,7 @@ export class MobileIndicatorManager {
    */
   addIndicator(indicator: BuiltinIndicator, inputs?: Record<string, unknown>): string {
     const instanceId = `${indicator.id}_${++this._instanceCounter}`;
+    const instanceInputs = indicator.newInputs ? { ...indicator.newInputs, ...inputs } : inputs;
 
     // Add to PaneManager (handles pane creation for non-overlay indicators)
     this._paneManager.addIndicator({
@@ -341,11 +342,11 @@ export class MobileIndicatorManager {
       instanceId,
       indicator,
       layoutBuiltinId: indicator.id,
-      inputs,
+      inputs: instanceInputs,
       ast,
       isVisible: true,
     });
-    this._addWorkerScript(instanceId, indicator.code, inputs);
+    this._addWorkerScript(instanceId, indicator.code, instanceInputs);
 
     // Recompute plots with new indicator
     this._indicatorsRevision += 1;

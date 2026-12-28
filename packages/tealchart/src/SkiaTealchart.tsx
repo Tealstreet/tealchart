@@ -104,7 +104,7 @@ import {
   userDrawingsClaimTapAtPoint,
 } from './drawings';
 import { EventEmitter } from './events/EventEmitter';
-import { getIndicatorById } from './indicators/builtinIndicators';
+import { getIndicatorById, resolveSavedIndicatorInputs } from './indicators/builtinIndicators';
 import { NativeTealchartLoader } from './loader/NativeTealchartLoader';
 import { resolveNativeTealchartLoaderRect, resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
@@ -1599,7 +1599,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           builtinIndicator.id,
           builtinIndicator.overlay,
           false,
-          indicator.inputs,
+          resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
           {},
           { displayName: indicator.name },
         );

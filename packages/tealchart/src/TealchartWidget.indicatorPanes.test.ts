@@ -6,9 +6,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getIndicatorById } from './indicators/builtinIndicators';
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, type ChartSettings } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
+import { fromTvFormat } from './transformer/fromTvFormat';
+import { toTvFormat } from './transformer/toTvFormat';
 
 const addIndicatorOptions: { onAddIndicator?: (indicator: unknown) => void; customIndicatorEditor?: CustomIndicatorEditorActions } = {};
-const addedScripts: Array<{ studyId: string; code: string }> = [];
+const addedScripts: Array<{ studyId: string; code: string; inputs?: Record<string, unknown> }> = [];
 
 // The widget calls a wide surface on its UI; this test cares about none of it,
 // so every method is a no-op and only onAddIndicator is captured.
@@ -28,8 +30,8 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
 // sends, so createStudy would never resolve and the assertion would be vacuous.
 vi.mock('./tealscript/TealscriptManager', () => ({
   TealscriptManager: class {
-    async addScript(studyId: string, code: string) {
-      addedScripts.push({ studyId, code });
+    async addScript(studyId: string, code: string, inputs?: Record<string, unknown>) {
+      addedScripts.push({ studyId, code, inputs });
     }
     removeScript() {}
     setBars() {}
@@ -57,7 +59,24 @@ vi.mock('./GapDetectionManager', () => ({
 interface WidgetInternals {
   _paneManager: { getIndicatorPanes: () => ChartPane[] };
   _handleLoadLayout: (settings: ChartSettings, warnings: string[], layoutId: string, layoutName: string) => void;
+  _getCurrentSettings: () => ChartSettings;
 }
+
+const internals = (widget: TealchartWidget) => widget as unknown as WidgetInternals;
+const paneMembers = (widget: TealchartWidget) =>
+  internals(widget)
+    ._paneManager.getIndicatorPanes()
+    .map((pane) => pane.indicatorIds?.length);
+const savedIndicator = (builtinId: string, createdAt: number, inputs: Record<string, unknown> = {}) => ({
+  id: `${builtinId}_${createdAt}`,
+  name: builtinId,
+  builtinId,
+  inputs,
+  isVisible: true,
+  createdAt,
+});
+/** The layout as it comes back from the store: through the saved format and out again. */
+const saveAndReload = (settings: ChartSettings) => fromTvFormat(toTvFormat(settings, 'Layout').content).data;
 
 function createWidget(overrides: Partial<TealchartWidgetOptions> = {}): TealchartWidget {
   const container = document.createElement('div');
@@ -195,6 +214,27 @@ describe('TealchartWidget indicator panes', () => {
     await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
     expect(addedScripts.map((script) => script.code)).toEqual([momentum?.code, bands?.code]);
 
+    widget.remove();
+  });
+
+  it('adds CCI on the typical price and keeps it there after a reload', async () => {
+    const widget = createWidget();
+    await widget.activeChart().addBuiltinIndicator('cci');
+    expect(addedScripts[0].inputs).toEqual({ input_Length: 20, input_Source: 'hlc3' });
+
+    const saved = saveAndReload(internals(widget)._getCurrentSettings());
+    internals(widget)._handleLoadLayout(saved, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    expect(addedScripts[1].inputs).toEqual({ input_Length: 20, input_Source: 'hlc3' });
+    widget.remove();
+  });
+
+  it('opens a CCI saved before it had a source on the close, with its length', async () => {
+    const widget = createWidget();
+    const settings = { ...DEFAULT_CHART_SETTINGS, indicators: [savedIndicator('cci', 1, { input_Length: 50 })] };
+    internals(widget)._handleLoadLayout(saveAndReload(settings), [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(1));
+    expect(addedScripts[0].inputs).toEqual({ input_Length: 50, input_Source: 'close' });
     widget.remove();
   });
 });

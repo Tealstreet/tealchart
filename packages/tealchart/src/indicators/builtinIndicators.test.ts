@@ -3,7 +3,7 @@ import type { Bar } from '../types';
 import { describe, expect, it } from 'vitest';
 
 import { executeScript, parse } from '@tealstreet/tealscript';
-import { getIndicatorById } from './builtinIndicators';
+import { getIndicatorById, resolveSavedIndicatorInputs } from './builtinIndicators';
 
 function createBars(count: number): Bar[] {
   return Array.from({ length: count }, (_, index) => {
@@ -79,4 +79,32 @@ it('draws SuperTrend green below a climb and red above a fall', () => {
     expect(line.values[index]).toBeGreaterThan(bars[index].high);
     expect(at(line.color, index)).toBe(at(red, index));
   }
+});
+
+describe('CCI source', () => {
+  // Closes sit at the low of every bar, so the typical price and the close disagree.
+  const bars = createBars(60).map((bar, index) => ({ ...bar, high: bar.high + (index % 7), close: bar.low }));
+  const cci = getIndicatorById('cci')!;
+  const last = (code: string, inputs: Record<string, unknown> = {}) => {
+    const result = executeScript(parse(code), bars, new Map(Object.entries(inputs)));
+    expect(result.errors).toEqual([]);
+    return result.plots[0].values.at(-1);
+  };
+  const reference = (source: string) => last(`//@version=6\nindicator("Reference")\nplot(ta.cci(${source}, 20))`);
+
+  it('reads the typical price unless told otherwise', () => {
+    expect(reference('hlc3')).not.toBeCloseTo(reference('close')!, 0);
+    expect(last(cci.code)).toBeCloseTo(reference('hlc3')!, 8);
+    expect(last(cci.code, cci.newInputs)).toBeCloseTo(reference('hlc3')!, 8);
+  });
+
+  it.each(['open', 'high', 'low', 'close', 'hl2', 'hlc3', 'ohlc4', 'hlcc4'])('reads %s when it is picked', (source) => {
+    expect(last(cci.code, { input_Source: source })).toBeCloseTo(reference(source)!, 8);
+  });
+
+  it('keeps a CCI saved without a source on the close, and any saved source and length', () => {
+    expect(last(cci.code, resolveSavedIndicatorInputs(cci, {}))).toBeCloseTo(reference('close')!, 8);
+    expect(resolveSavedIndicatorInputs(cci, { input_Length: 50 })).toEqual({ input_Length: 50, input_Source: 'close' });
+    expect(resolveSavedIndicatorInputs(cci, { input_Source: 'hl2' })).toEqual({ input_Length: 20, input_Source: 'hl2' });
+  });
 });

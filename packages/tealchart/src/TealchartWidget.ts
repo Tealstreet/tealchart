@@ -145,6 +145,7 @@ import { GapDetectionManager } from './GapDetectionManager';
 import {
   BUILTIN_INDICATORS,
   getIndicatorById,
+  resolveSavedIndicatorInputs,
   isJailbreakIndicator,
   jailbreakInputsToInputDefinitions,
 } from './indicators/builtinIndicators';
@@ -1882,7 +1883,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           builtinIndicator.code,
           builtinIndicator.overlay,
           false,
-          instance.inputs,
+          resolveSavedIndicatorInputs(builtinIndicator, instance.inputs),
           {},
           { displayName: instance.name },
         )
@@ -2601,7 +2602,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         indicator.code,
         indicator.overlay,
         false,
-        {},
+        { ...indicator.newInputs },
         {},
         { displayName: indicator.name },
       );
@@ -2861,7 +2862,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!this._chartStore) return;
 
     // For jailbreak indicators, persist the defaults so the settings modal shows correct values
-    const defaultInputs = indicator.jailbreak?.defaults ?? {};
+    const defaultInputs = indicator.jailbreak?.defaults ?? indicator.newInputs ?? {};
 
     const currentIndicators = this._chartStore.settings.get().indicators;
     const newInstance: IndicatorInstance = {

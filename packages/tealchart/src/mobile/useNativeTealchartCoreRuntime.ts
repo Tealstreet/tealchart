@@ -119,7 +119,7 @@ export function useNativeTealchartCoreRuntime({
         builtinId: indicator?.id,
         name: request.options?.displayName ?? indicator?.name ?? request.displayName,
         overlay: request.forceOverlay || (indicator?.overlay ?? false),
-        inputs: request.inputs,
+        inputs: { ...indicator?.newInputs, ...request.inputs },
         yAxisRange: indicator?.yAxisRange,
       });
       onLayoutDirty?.();

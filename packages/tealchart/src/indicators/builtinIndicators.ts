@@ -55,6 +55,10 @@ export interface BuiltinIndicator {
   overlay: boolean;
   /** Fixed Y-axis range for non-overlay indicators (e.g., RSI: 0-100) */
   yAxisRange?: { min: number; max: number };
+  /** Inputs written out when the indicator is added, so its saves always name them. */
+  newInputs?: Record<string, unknown>;
+  /** What a saved instance means by leaving an input out, where that is not today's default. */
+  savedInputDefaults?: Record<string, unknown>;
   /** Tealscript code (empty string for jailbreak indicators) */
   code: string;
   /** If set, this is a jailbreak (canvas-drawing) indicator, not a tealscript one */
@@ -1308,10 +1312,25 @@ hline(0, "Zero", color=color.gray)`,
     name: 'Commodity Channel Index',
     category: 'momentum',
     overlay: false,
+    // A named choice, not input.source: that one reports its default as a price, which the
+    // settings dialog's Defaults button would write back as the source.
+    newInputs: { input_Length: 20, input_Source: 'hlc3' },
+    // CCI read the close before it had a Source setting, and its saves say nothing about it.
+    savedInputDefaults: { input_Source: 'close' },
     code: `//@version=6
 indicator("CCI")
 length = input.int(20, "Length", minval=1)
-cciValue = ta.cci(close, length)
+sourceName = input.string("hlc3", "Source", options=["open", "high", "low", "close", "hl2", "hlc3", "ohlc4", "hlcc4"])
+source = switch sourceName
+    "open" => open
+    "high" => high
+    "low" => low
+    "close" => close
+    "hl2" => hl2
+    "ohlc4" => ohlc4
+    "hlcc4" => hlcc4
+    => hlc3
+cciValue = ta.cci(source, length)
 plot(cciValue, "CCI", color=color.purple, linewidth=2)
 hline(100, "Overbought", color=color.red)
 hline(-100, "Oversold", color=color.green)
@@ -1540,6 +1559,15 @@ export function getIndicatorsByCategory(category: BuiltinIndicator['category']):
  */
 export function getIndicatorById(id: string): BuiltinIndicator | undefined {
   return BUILTIN_INDICATORS.find((ind) => ind.id === id);
+}
+
+/** Inputs for a saved instance, with the defaults it was saved under. */
+export function resolveSavedIndicatorInputs(
+  indicator: BuiltinIndicator,
+  inputs: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!indicator.savedInputDefaults) return inputs;
+  return { ...indicator.newInputs, ...indicator.savedInputDefaults, ...inputs };
 }
 
 /**
