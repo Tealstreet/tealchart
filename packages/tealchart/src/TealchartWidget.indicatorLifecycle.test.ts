@@ -69,8 +69,6 @@ beforeEach(async () => {
     container,
     symbol: 'BTCUSDT',
     interval: '60' as ResolutionString,
-    width: 900,
-    height: 600,
     datafeed: {
       onReady: (cb: (config: object) => void) => setTimeout(() => cb({ supported_resolutions: ['60'] }), 0),
       resolveSymbol: (_: string, done: (info: LibrarySymbolInfo) => void) => setTimeout(() => done(SYMBOL), 0),
