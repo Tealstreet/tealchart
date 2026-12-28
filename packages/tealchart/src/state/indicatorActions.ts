@@ -5,6 +5,7 @@
  * Framework-agnostic - works with any JavaScript environment.
  */
 
+import { getIndicatorById, getNewIndicatorState } from '../indicators/builtinIndicators';
 import { getChartStore, type IndicatorInstance } from './chartState';
 
 // ============================================================================
@@ -36,11 +37,14 @@ export function addIndicator(
   const store = getChartStore(chartKey).settings;
   const settings = store.get();
 
+  const builtin = getIndicatorById(payload.builtinId);
+  const newState = builtin ? getNewIndicatorState(builtin, payload.inputs) : undefined;
   const newIndicator: IndicatorInstance = {
     id: generateIndicatorId(payload.builtinId),
     name: payload.name,
     builtinId: payload.builtinId,
-    inputs: payload.inputs ?? {},
+    inputs: { ...payload.inputs },
+    ...newState,
     isVisible: true,
     createdAt: Date.now(),
   };

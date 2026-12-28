@@ -55,6 +55,10 @@ export interface BuiltinIndicator {
   overlay: boolean;
   /** Fixed Y-axis range for non-overlay indicators (e.g., RSI: 0-100) */
   yAxisRange?: { min: number; max: number };
+  /** Inputs written out when the indicator is added, so its saves always name them. In script order. */
+  newInputs?: Record<string, unknown>;
+  /** What a saved instance means by leaving an input out, where that is not today's default. */
+  savedInputDefaults?: Record<string, unknown>;
   /** Tealscript code (empty string for jailbreak indicators) */
   code: string;
   /** If set, this is a jailbreak (canvas-drawing) indicator, not a tealscript one */
@@ -1159,7 +1163,7 @@ indicator("SuperTrend", overlay=true)
 factor = input.float(3.0, "Factor", minval=0.1)
 atrLength = input.int(10, "ATR Length", minval=1)
 [st, dir] = ta.supertrend(factor, atrLength)
-stColor = dir == 1 ? color.green : color.red
+stColor = dir < 0 ? color.green : color.red
 plot(st, "SuperTrend", color=stColor, linewidth=2)`,
   },
   {
@@ -1214,8 +1218,10 @@ bullCross = ta.crossover(fastMA, slowMA)
 bearCross = ta.crossunder(fastMA, slowMA)
 plot(fastMA, "Fast MA", color=color.blue, linewidth=1)
 plot(slowMA, "Slow MA", color=color.orange, linewidth=1)
-plotshape(bullCross, title="Buy", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.small)
-plotshape(bearCross, title="Sell", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.small)`,
+// The marker is the reading: its true/false is no legend value or price.
+markerDisplay = display.all - display.status_line - display.price_scale
+plotshape(bullCross, title="Buy", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.small, display=markerDisplay)
+plotshape(bearCross, title="Sell", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.small, display=markerDisplay)`,
   },
   {
     id: 'bb-filled',
@@ -1308,10 +1314,25 @@ hline(0, "Zero", color=color.gray)`,
     name: 'Commodity Channel Index',
     category: 'momentum',
     overlay: false,
+    // A named choice, not input.source: that one reports its default as a price, which the
+    // settings dialog's Defaults button would write back as the source.
+    newInputs: { input_Length: 20, input_Source: 'hlc3' },
+    // CCI read the close before it had a Source setting, and its saves say nothing about it.
+    savedInputDefaults: { input_Source: 'close' },
     code: `//@version=6
 indicator("CCI")
 length = input.int(20, "Length", minval=1)
-cciValue = ta.cci(close, length)
+sourceName = input.string("hlc3", "Source", options=["open", "high", "low", "close", "hl2", "hlc3", "ohlc4", "hlcc4"])
+source = switch sourceName
+    "open" => open
+    "high" => high
+    "low" => low
+    "close" => close
+    "hl2" => hl2
+    "ohlc4" => ohlc4
+    "hlcc4" => hlcc4
+    => hlc3
+cciValue = ta.cci(source, length)
 plot(cciValue, "CCI", color=color.purple, linewidth=2)
 hline(100, "Overbought", color=color.red)
 hline(-100, "Oversold", color=color.green)
@@ -1378,8 +1399,10 @@ hline(oversold, "Oversold", color=color.green)
 hline(50, "Middle", color=color.gray)
 obSignal = ta.crossunder(rsiValue, overbought)
 osSignal = ta.crossover(rsiValue, oversold)
-plotshape(obSignal, title="OB Signal", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny)
-plotshape(osSignal, title="OS Signal", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny)`,
+// The marker is the reading: its true/false is no legend value or price.
+markerDisplay = display.all - display.status_line - display.price_scale
+plotshape(obSignal, title="OB Signal", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny, display=markerDisplay)
+plotshape(osSignal, title="OS Signal", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny, display=markerDisplay)`,
   },
   {
     id: 'macd-signals',
@@ -1398,8 +1421,10 @@ plot(signalLine, "Signal", color=color.orange, linewidth=2)
 plot(histLine, "Histogram", style=plot.style_histogram, linewidth=3, color=histLine >= 0 ? color.green : color.red)
 bullSignal = ta.crossover(macdLine, signalLine)
 bearSignal = ta.crossunder(macdLine, signalLine)
-plotshape(bullSignal, title="Bull Cross", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny)
-plotshape(bearSignal, title="Bear Cross", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny)`,
+// The marker is the reading: its true/false is no legend value or price.
+markerDisplay = display.all - display.status_line - display.price_scale
+plotshape(bullSignal, title="Bull Cross", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny, display=markerDisplay)
+plotshape(bearSignal, title="Bear Cross", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny, display=markerDisplay)`,
   },
 ];
 
@@ -1540,6 +1565,60 @@ export function getIndicatorsByCategory(category: BuiltinIndicator['category']):
  */
 export function getIndicatorById(id: string): BuiltinIndicator | undefined {
   return BUILTIN_INDICATORS.find((ind) => ind.id === id);
+}
+
+/** Short names for the chart's own labels, where the picker's full name is long. */
+const SHORT_NAMES: Record<string, string> = {
+  sma: 'SMA',
+  ema: 'EMA',
+  wma: 'WMA',
+  hma: 'HMA',
+  rsi: 'RSI',
+  cci: 'CCI',
+  adx: 'ADX',
+  roc: 'ROC',
+  sar: 'SAR',
+  atr: 'ATR',
+  obv: 'OBV',
+};
+
+/** The name an instance takes on the chart, the same when it is added and when a layout reopens it. */
+export function getIndicatorInstanceName(id: string): string {
+  return SHORT_NAMES[id] ?? getIndicatorById(id)?.name ?? id.toUpperCase();
+}
+
+/**
+ * `inputs` over the indicator's defaults. The runtime also reads an input by its position
+ * (`input_0`), but only when its titled id is missing, so a positional input drops that default.
+ */
+export function withIndicatorInputDefaults(
+  indicator: BuiltinIndicator,
+  inputs: Record<string, unknown> = {},
+  overrides?: Record<string, unknown>,
+): Record<string, unknown> {
+  const defaults = Object.entries({ ...indicator.newInputs, ...overrides });
+  return { ...Object.fromEntries(defaults.filter((_, index) => inputs[`input_${index}`] === undefined)), ...inputs };
+}
+
+/** What a new instance saves about itself; anything saved without it predates the field. */
+export function getNewIndicatorState(indicator: BuiltinIndicator, inputs?: Record<string, unknown>): {
+  inputs: Record<string, unknown>;
+  ownPane?: boolean;
+} {
+  return {
+    inputs: withIndicatorInputDefaults(indicator, inputs),
+    // Only a fixed range was ever shared, so only those need to say they do not share.
+    ...(!indicator.overlay && indicator.yAxisRange ? { ownPane: true } : {}),
+  };
+}
+
+/** Inputs for a saved instance, with the defaults it was saved under. */
+export function resolveSavedIndicatorInputs(
+  indicator: BuiltinIndicator,
+  inputs: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!indicator.savedInputDefaults) return inputs;
+  return withIndicatorInputDefaults(indicator, inputs, indicator.savedInputDefaults);
 }
 
 /**

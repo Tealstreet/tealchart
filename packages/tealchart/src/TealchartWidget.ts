@@ -145,6 +145,9 @@ import { GapDetectionManager } from './GapDetectionManager';
 import {
   BUILTIN_INDICATORS,
   getIndicatorById,
+  getIndicatorInstanceName,
+  getNewIndicatorState,
+  resolveSavedIndicatorInputs,
   isJailbreakIndicator,
   jailbreakInputsToInputDefinitions,
 } from './indicators/builtinIndicators';
@@ -667,6 +670,8 @@ export class TealchartWidget implements ITealchartWebWidget {
             const currentInputs = study.getInputs();
             const defaultInputs: Record<string, unknown> = {};
             for (const def of inputDefs) {
+              // A source's default comes as its price, not its name, so there is nothing to show.
+              if (def.type === 'source' && typeof def.defval !== 'string') continue;
               // Only set default if not already set
               if (!(def.id in currentInputs)) {
                 defaultInputs[def.id] = def.defval;
@@ -729,6 +734,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             indicatorId: request.studyId,
             overlay: request.forceOverlay,
             yAxisRange: definition?.yAxisRange,
+            sharesPane: request.options?.sharesPane,
           });
           // Push current bars to the new script
           if (this._bars.length > 0) {
@@ -1882,9 +1888,9 @@ export class TealchartWidget implements ITealchartWebWidget {
           builtinIndicator.code,
           builtinIndicator.overlay,
           false,
-          instance.inputs,
+          resolveSavedIndicatorInputs(builtinIndicator, instance.inputs),
           {},
-          { displayName: instance.name },
+          { displayName: instance.name, sharesPane: !instance.ownPane },
         )
         .then((studyApi) => {
           if (studyApi) {
@@ -2500,6 +2506,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             indicatorId: studyId,
             overlay: definition.overlay,
             yAxisRange: definition.yAxisRange,
+            sharesPane: !instance.ownPane,
           });
           changed = true;
         }
@@ -2601,9 +2608,9 @@ export class TealchartWidget implements ITealchartWebWidget {
         indicator.code,
         indicator.overlay,
         false,
+        getNewIndicatorState(indicator).inputs,
         {},
-        {},
-        { displayName: indicator.name },
+        { displayName: this._getInstanceName(indicator) },
       );
       if (!studyApi) return null;
       const studyId = studyApi.getId();
@@ -2854,6 +2861,10 @@ export class TealchartWidget implements ITealchartWebWidget {
       });
   }
 
+  private _getInstanceName(indicator: BuiltinIndicator): string {
+    return getIndicatorById(indicator.id) === indicator ? getIndicatorInstanceName(indicator.id) : indicator.name;
+  }
+
   /**
    * Persist a new indicator to settings
    */
@@ -2861,17 +2872,18 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!this._chartStore) return;
 
     // For jailbreak indicators, persist the defaults so the settings modal shows correct values
-    const defaultInputs = indicator.jailbreak?.defaults ?? {};
+    const newState = getNewIndicatorState(indicator);
 
     const currentIndicators = this._chartStore.settings.get().indicators;
     const newInstance: IndicatorInstance = {
       id: instanceId,
-      name: indicator.name,
+      name: this._getInstanceName(indicator),
       builtinId: indicator.id,
       sourceKind: indicator.sourceKind ?? 'builtin',
       sourceId: indicator.sourceId,
       sourceHash: indicator.sourceHash,
-      inputs: { ...defaultInputs },
+      ...newState,
+      inputs: { ...newState.inputs, ...indicator.jailbreak?.defaults },
       isVisible: true,
       createdAt: Date.now(),
     };
@@ -3087,9 +3099,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     if (this._tealScriptManager) {
-      this._tealScriptManager.setInputs(studyId, inputs);
-      // Also update the API's study state
       const study = this._chartApi.getStudyById(studyId);
+      // The study and its save merge these in, so the script has to run with the same set.
+      this._tealScriptManager.setInputs(studyId, { ...study?.getInputs(), ...inputs });
+      // Also update the API's study state
       if (study) {
         study.setInputs(inputs);
       }

@@ -12,7 +12,7 @@ import type { Bar, IBasicDataFeed } from '../types';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 
 import { useTealchartCore } from '../core/useTealchartCore';
-import { getIndicatorById } from '../indicators/builtinIndicators';
+import { getIndicatorById, getIndicatorInstanceName, withIndicatorInputDefaults } from '../indicators/builtinIndicators';
 import { TealchartApi } from '../TealchartApi';
 import { MobileIndicatorManager } from './MobileIndicatorManager';
 
@@ -117,10 +117,11 @@ export function useNativeTealchartCoreRuntime({
         id: request.studyId,
         code,
         builtinId: indicator?.id,
-        name: request.options?.displayName ?? indicator?.name ?? request.displayName,
+        name: request.options?.displayName ?? (indicator ? getIndicatorInstanceName(indicator.id) : request.displayName),
         overlay: request.forceOverlay || (indicator?.overlay ?? false),
-        inputs: request.inputs,
+        inputs: indicator ? withIndicatorInputDefaults(indicator, request.inputs) : { ...request.inputs },
         yAxisRange: indicator?.yAxisRange,
+        sharesPane: request.options?.sharesPane,
       });
       onLayoutDirty?.();
       return true;

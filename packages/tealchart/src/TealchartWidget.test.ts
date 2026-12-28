@@ -2405,7 +2405,7 @@ describe('TealchartWidget', () => {
       };
       expect(widget.activeChart().getAllStudies()).toHaveLength(1);
       expect(state._getCurrentSettings().indicators).toEqual([
-        expect.objectContaining({ builtinId: 'rsi', name: 'Relative Strength Index' }),
+        expect.objectContaining({ builtinId: 'rsi', name: 'RSI' }),
       ]);
       expect(state._chartStore.isDirty.get()).toBe(true);
       expect(state._studyInstanceMap.has(study!.getId())).toBe(true);

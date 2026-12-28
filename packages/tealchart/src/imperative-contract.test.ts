@@ -738,7 +738,7 @@ describe('imperative chart API contract', () => {
     expect(widgetSource).toContain('name: request.displayName,');
     expect(widgetSource).toContain('overlay: request.forceOverlay,');
     expect(widgetSource).toContain('indicatorId: request.studyId,');
-    expect(nativeCoreSource).toContain('name: request.options?.displayName ?? indicator?.name ?? request.displayName,');
+    expect(nativeCoreSource).toContain('name: request.options?.displayName ?? (indicator ? getIndicatorInstanceName(indicator.id) : request.displayName),');
     expect(nativeCoreSource).toContain('overlay: request.forceOverlay || (indicator?.overlay ?? false),');
   });
 });

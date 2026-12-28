@@ -105,6 +105,7 @@ import {
   tradeLineEdgeMarkerArrow,
   tradeLineEdgeMarkerTextX,
 } from './utils/tradeLineEdgeMarker';
+import { getMaxVolumeInWindow } from './utils/visibleVolume';
 
 /**
  * TealchartRenderer - Pure canvas rendering for OHLCV data
@@ -5357,7 +5358,7 @@ export class TealchartRenderer {
 
     const volumeHeight = pane.height * MAIN_VOLUME_OVERLAY_RATIO;
 
-    const maxVolume = Math.max(...bars.map((b) => b.volume));
+    const maxVolume = getMaxVolumeInWindow(bars, viewport.startTime, viewport.endTime, 0);
     if (maxVolume === 0) return;
 
     // Calculate bar width
@@ -5378,7 +5379,8 @@ export class TealchartRenderer {
       const x = this.timeToX(bar.time, viewport, chartWidth);
       const isUp = bar.close >= bar.open;
       const color = isUp ? options.upColor : options.downColor;
-      const barHeight = (bar.volume / maxVolume) * volumeHeight * 0.8;
+      // Overscanned bars are outside the scale, so they stop at the top of the strip.
+      const barHeight = Math.min(1, bar.volume / maxVolume) * volumeHeight * 0.8;
 
       ctx.fillStyle = color;
       ctx.globalAlpha = 0.5;

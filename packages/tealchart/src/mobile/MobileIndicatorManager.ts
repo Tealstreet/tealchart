@@ -44,7 +44,7 @@ import { parse, TealscriptParseError } from '@tealstreet/tealscript';
 import { resolveIndicatorWarmupBars } from '../core/historyWarmup';
 import { LogCategory, TealchartLogger } from '../debug/TealchartLogger';
 import { EventEmitter } from '../events/EventEmitter';
-import { type BuiltinIndicator } from '../indicators/builtinIndicators';
+import { type BuiltinIndicator, withIndicatorInputDefaults } from '../indicators/builtinIndicators';
 import { PaneManager } from '../rendering/PaneManager';
 import { getPlotOhlcGeometry } from '../rendering/plotOhlcGeometry';
 import { TealscriptManager } from '../tealscript/TealscriptManager';
@@ -73,6 +73,8 @@ export interface ActiveIndicator {
   ast?: Program;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
+  /** Joined panes of its fixed range, as its saved layout had it (`AddIndicatorOptions.sharesPane`) */
+  sharesPane?: boolean;
   /** Whether this indicator currently contributes plots/drawings */
   isVisible: boolean;
   /** Pine indicator declaration metadata discovered during execution */
@@ -113,6 +115,8 @@ export interface MobileTealscriptIndicatorOptions {
   inputs?: Record<string, unknown>;
   /** Fixed Y range for oscillator-style panes. */
   yAxisRange?: { min: number; max: number };
+  /** Join a pane of the same fixed range; for reopening layouts that shared one. */
+  sharesPane?: boolean;
 }
 
 export interface MobileIndicatorManagerOptions {
@@ -311,6 +315,7 @@ export class MobileIndicatorManager {
    */
   addIndicator(indicator: BuiltinIndicator, inputs?: Record<string, unknown>): string {
     const instanceId = `${indicator.id}_${++this._instanceCounter}`;
+    const instanceInputs = indicator.newInputs ? withIndicatorInputDefaults(indicator, inputs) : inputs;
 
     // Add to PaneManager (handles pane creation for non-overlay indicators)
     this._paneManager.addIndicator({
@@ -341,11 +346,11 @@ export class MobileIndicatorManager {
       instanceId,
       indicator,
       layoutBuiltinId: indicator.id,
-      inputs,
+      inputs: instanceInputs,
       ast,
       isVisible: true,
     });
-    this._addWorkerScript(instanceId, indicator.code, inputs);
+    this._addWorkerScript(instanceId, indicator.code, instanceInputs);
 
     // Recompute plots with new indicator
     this._indicatorsRevision += 1;
@@ -373,12 +378,19 @@ export class MobileIndicatorManager {
       code: options.code,
     };
 
-    if (!existing || existing.indicator.overlay !== indicator.overlay || existing.indicator.yAxisRange !== indicator.yAxisRange) {
+    const sharesPane = options.sharesPane ?? existing?.sharesPane;
+    if (
+      !existing ||
+      existing.indicator.overlay !== indicator.overlay ||
+      existing.indicator.yAxisRange !== indicator.yAxisRange ||
+      Boolean(existing.sharesPane) !== Boolean(sharesPane)
+    ) {
       if (existing) this._paneManager.removeIndicator(instanceId);
       this._paneManager.addIndicator({
         indicatorId: instanceId,
         overlay: indicator.overlay,
         yAxisRange: indicator.yAxisRange,
+        sharesPane,
       });
     }
     this._inputDefsCache.delete(instanceId);
@@ -402,6 +414,7 @@ export class MobileIndicatorManager {
       ast,
       isVisible: existing?.isVisible ?? true,
       styleOverrides: existing?.styleOverrides,
+      sharesPane,
     };
     if (existing) {
       this._indicators[this._indicators.indexOf(existing)] = replacement;
@@ -518,6 +531,9 @@ export class MobileIndicatorManager {
       builtinId: activeIndicator.layoutBuiltinId ?? activeIndicator.indicator.id,
       inputs: activeIndicator.inputs ?? {},
       styleOverrides: activeIndicator.styleOverrides,
+      ...(!activeIndicator.sharesPane && !activeIndicator.indicator.overlay && activeIndicator.indicator.yAxisRange
+        ? { ownPane: true }
+        : {}),
       isVisible: activeIndicator.isVisible,
       createdAt: index,
     }));
@@ -572,13 +588,22 @@ export class MobileIndicatorManager {
         yAxisRange: activeInd.indicator.yAxisRange,
         explicitPlotZOrder: activeInd.declaration?.explicitPlotZOrder,
         format: activeInd.declaration?.format,
-        inputs: activeInd.inputs,
+        inputs: this._getInputsWithDefaults(activeInd),
         precision: activeInd.declaration?.precision,
         scale: activeInd.declaration?.scale,
       };
     }
 
     return info;
+  }
+
+  /** The inputs a study runs with: what was set, and its script's own defaults for the rest. */
+  private _getInputsWithDefaults({ instanceId, inputs }: ActiveIndicator): Record<string, unknown> | undefined {
+    const definitions = this._inputDefsCache.get(instanceId);
+    if (!definitions) return inputs;
+    // A source's default comes as its price, not its name.
+    const defaults = definitions.filter((def) => def.type !== 'source' || typeof def.defval === 'string');
+    return { ...Object.fromEntries(defaults.map((def) => [def.id, def.defval])), ...inputs };
   }
 
   /**
@@ -732,6 +757,8 @@ export class MobileIndicatorManager {
 
   private _handleInputsDiscovered = (instanceId: string, inputs: InputDefinition[]): void => {
     this._inputDefsCache.set(instanceId, inputs);
+    this._indicatorsRevision += 1;
+    this._onUpdate?.();
   };
 
   private _handleDeclarationDiscovered = (instanceId: string, declaration: IndicatorDeclarationMetadata): void => {

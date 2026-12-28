@@ -5,7 +5,7 @@ import type { PlotOutput } from '@tealstreet/tealscript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { getIndicatorById } from '../indicators/builtinIndicators';
-import { createResultMessage } from '@tealstreet/tealscript';
+import { createResultMessage, executeScript, parse } from '@tealstreet/tealscript';
 import { clearChartStoreCache } from '../state/chartState';
 import { MobileIndicatorManager } from './MobileIndicatorManager';
 import { MOBILE_TEALSCRIPT_CAPABILITY_BASELINE } from './mobileTealscriptCapabilityBaseline';
@@ -340,6 +340,54 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
         createdAt: 0,
       },
     ]);
+  });
+
+  it('tells the legend the settings a study runs with, set or not', async () => {
+    const worker = new FakeWorker();
+    const manager = new MobileIndicatorManager({ createWorker: () => worker as unknown as Worker });
+    const onUpdate = vi.fn();
+    manager.setOnUpdate(onUpdate);
+    const macd = getIndicatorById('macd')!;
+    manager.addTealscriptIndicator({ id: 'macd', code: macd.code, inputs: { 'input_Slow Length': 30 } });
+    worker.emit({ type: 'ready' });
+    await flushWorkerInit();
+    const revision = manager.getIndicatorsRevision();
+    onUpdate.mockClear();
+
+    const result = executeScript(parse(macd.code), makeBars(60));
+    worker.emit(createResultMessage('macd', { ...result, alerts: [] }));
+
+    expect(Object.values(manager.getIndicatorPaneInfo().macd.inputs!)).toEqual([12, 30, 9]);
+    expect(manager.getIndicatorsRevision()).toBeGreaterThan(revision);
+    expect(onUpdate).toHaveBeenCalled();
+    // The layout still saves only what was set.
+    expect(manager.getLayoutIndicators()[0].inputs).toEqual({ 'input_Slow Length': 30 });
+  });
+
+  it('gives each new oscillator its own pane and keeps a saved shared one', () => {
+    const [rsi, stochastic, adx] = ['rsi', 'stochastic', 'adx'].map((id) => getIndicatorById(id)!);
+    const add = (manager: MobileIndicatorManager, { id, code, overlay, yAxisRange }: BuiltinIndicator, sharesPane?: boolean) =>
+      manager.addTealscriptIndicator({ id, builtinId: id, code, overlay, yAxisRange, sharesPane });
+    const panes = (manager: MobileIndicatorManager) =>
+      manager.getPaneManager().getIndicatorPanes().map((pane) => pane.indicatorIds);
+
+    const added = new MobileIndicatorManager();
+    [rsi, stochastic, adx].forEach((indicator) => add(added, indicator));
+    expect(panes(added)).toEqual([['rsi'], ['stochastic'], ['adx']]);
+    expect(added.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([true, true, true]);
+
+    const reopened = new MobileIndicatorManager();
+    [rsi, stochastic].forEach((indicator) => add(reopened, indicator, true));
+    add(reopened, adx);
+    expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
+    // An edit of the source keeps the pane it is in, and the save says so again.
+    add(reopened, { ...rsi, code: `${rsi.code}\n` });
+    expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
+    expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, undefined, true]);
+    // An explicit change moves it, so the screen matches what the save says.
+    add(reopened, stochastic, false);
+    expect(panes(reopened)).toEqual([['rsi'], ['adx'], ['stochastic']]);
+    expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, true, true]);
   });
 
   it('reports the WebView requirement once until the error changes', () => {

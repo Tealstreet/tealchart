@@ -123,6 +123,8 @@ interface StudyCreateOptions {
   priceScale?: string;
   displayName?: string;
   disableSave?: boolean;
+  /** Reopens a layout whose oscillators of one fixed range shared a pane. */
+  sharesPane?: boolean;
 }
 
 export interface StudyCreateRequest {

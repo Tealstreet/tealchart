@@ -10,6 +10,7 @@ import type { ResolutionString } from '../types';
 import type { TransformResult, TvChartContent, TvChartData, TvPane, TvSource } from './types';
 
 import { deserializeUserDrawingStateFromLayout } from '../drawings';
+import { getIndicatorInstanceName } from '../indicators/builtinIndicators';
 import { sanitizeChartProperties } from '../overrides';
 import {
   capturePreservedTvProperties,
@@ -270,7 +271,7 @@ function transformIndicators(
         const currentIndicator = indicators[existingIndex];
         indicators[existingIndex] =
           currentIndicator.builtinId === originalIndicator.builtinId
-            ? currentIndicator
+            ? { ...currentIndicator, ...(originalIndicator.ownPane ? { ownPane: true } : {}) }
             : restoreOriginalIndicatorIdentity(originalIndicator, currentIndicator);
       } else {
         indicators.push(originalIndicator);
@@ -318,7 +319,7 @@ function tvSourceToIndicator(source: TvSource): IndicatorInstance | null {
 
   return {
     id: source.id,
-    name: getIndicatorDisplayName(mapping.customId),
+    name: getIndicatorInstanceName(mapping.customId),
     builtinId: mapping.customId,
     inputs: customInputs,
     styleOverrides: styleOverrides?.length ? styleOverrides : undefined,
@@ -379,26 +380,6 @@ function restoreOriginalIndicatorIdentity(
 // ============================================================================
 // Utility Functions
 // ============================================================================
-
-/**
- * Get display name for an indicator
- */
-function getIndicatorDisplayName(customId: string): string {
-  const names: Record<string, string> = {
-    sma: 'SMA',
-    ema: 'EMA',
-    rsi: 'RSI',
-    macd: 'MACD',
-    stochastic: 'Stochastic',
-    momentum: 'Momentum',
-    cci: 'CCI',
-    'bollinger-bands': 'Bollinger Bands',
-    atr: 'ATR',
-    obv: 'OBV',
-    vwap: 'VWAP',
-  };
-  return names[customId] ?? customId.toUpperCase();
-}
 
 /**
  * Get default empty settings

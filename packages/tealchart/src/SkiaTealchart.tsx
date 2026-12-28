@@ -104,7 +104,11 @@ import {
   userDrawingsClaimTapAtPoint,
 } from './drawings';
 import { EventEmitter } from './events/EventEmitter';
-import { getIndicatorById } from './indicators/builtinIndicators';
+import {
+  getIndicatorById,
+  getIndicatorInstanceName,
+  resolveSavedIndicatorInputs,
+} from './indicators/builtinIndicators';
 import { NativeTealchartLoader } from './loader/NativeTealchartLoader';
 import { resolveNativeTealchartLoaderRect, resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
@@ -1599,9 +1603,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           builtinIndicator.id,
           builtinIndicator.overlay,
           false,
-          indicator.inputs,
+          resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
           {},
-          { displayName: indicator.name },
+          { displayName: indicator.name, sharesPane: !indicator.ownPane },
         );
         if (indicator.isVisible === false && studyApi) {
           chartApi.toggleStudyVisibility(studyApi.getId());
@@ -1966,7 +1970,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   });
   const handleNativeIndicatorSelect = useCallback(
     (indicator: BuiltinIndicator) => {
-      void chartApi.createStudy(indicator.id, indicator.overlay, false, {}, {}, { displayName: indicator.name });
+      const displayName = getIndicatorInstanceName(indicator.id);
+      void chartApi.createStudy(indicator.id, indicator.overlay, false, {}, {}, { displayName });
     },
     [chartApi],
   );
