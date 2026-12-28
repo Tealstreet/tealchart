@@ -116,6 +116,7 @@ import {
   getUserDrawingAllDrawingsUpdateOptions,
   isUserDrawingLayoutStateEqual,
   isUserDrawingPathFamilyTool,
+  isUserDrawingTextAnnotation,
   normalizeUserDrawingFontFamily,
   normalizeUserDrawingFontSize,
   redoUserDrawingCommand as redoUserDrawingCommandHistory,
@@ -278,6 +279,12 @@ const getResolveSymbolName = (
 
 type DataLoadReason = 'initial' | 'symbol' | 'interval' | 'reset';
 
+/** A text drawing just placed, whose undo step its first text edit joins. */
+interface TextPlacement {
+  drawingId: string;
+  transactionKey: string;
+}
+
 interface MarketRequest {
   readonly generation: number;
   readonly symbol: string;
@@ -420,6 +427,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _userDrawingEditDrag: UserDrawingEditDrag | null = null;
   private _userDrawingEditDragTransactionKey = 'edit-drag';
   private _userDrawingEditDragTransactionCounter = 0;
+  private _userDrawingPlacementCounter = 0;
+  private _textPlacement: TextPlacement | null = null;
   private _userDrawingDuplicateEditDragEnabled = false;
   private _userDrawingTextMeasureCtx: CanvasRenderingContext2D | null = null;
 
@@ -2012,7 +2021,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       onSymbolClick: this._options.onSymbolClick,
       chartSettingsContext: this._createChartSettingsContext(),
       onIntervalChange: (interval) => {
+        const previous = this._interval;
         this._chartApi.setResolution(interval);
+        if (this._interval !== previous) this._markDirty();
       },
       onAddIndicator: (indicator) => {
         this._handleAddIndicator(indicator);
@@ -2220,6 +2231,8 @@ export class TealchartWidget implements ITealchartWebWidget {
    * Only pushes what changed to ChartCore, then calls paint() synchronously.
    */
   private _render(dirty: DirtyFlags): void {
+    // A late call can still schedule a frame after remove(), which must not build the UI again.
+    if (this._disposed) return;
     // Initialize UI on first render
     this._ensureUI();
     if (!this._ui) return;
@@ -3978,11 +3991,44 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   commitUserDrawingTextEdit(): boolean {
-    return this.dispatchUserDrawingCommand({ type: 'commitTextEdit', meta: { source: 'textEditor' } });
+    const placement = this._takeTextPlacement();
+    if (placement && !this._userDrawingState.textEdit?.value.trim()) return this._removeEmptyTextPlacement(placement);
+    return this.dispatchUserDrawingCommand({
+      type: 'commitTextEdit',
+      meta: { source: 'textEditor', transactionKey: placement?.transactionKey },
+    });
   }
 
   cancelUserDrawingTextEdit(): boolean {
+    const placement = this._takeTextPlacement();
+    if (placement) return this._removeEmptyTextPlacement(placement);
     return this.dispatchUserDrawingCommand({ type: 'cancelTextEdit', meta: { source: 'textEditor' } });
+  }
+
+  /** The placement whose first text edit is open, if any. The edit that ends it takes it. */
+  private _takeTextPlacement(): TextPlacement | null {
+    const placement = this._textPlacement;
+    this._textPlacement = null;
+    if (this._disposed) return null;
+    return placement && placement.drawingId === this._userDrawingState.textEdit?.drawingId ? placement : null;
+  }
+
+  /** A label placed and left without text is invisible clutter: drop it, and its undo step. */
+  private _removeEmptyTextPlacement({ drawingId, transactionKey }: TextPlacement): boolean {
+    const previousState = this._userDrawingState;
+    const result = dispatchUserDrawingCommand(previousState, {
+      type: 'delete',
+      options: { drawingId },
+      meta: { source: 'textEditor', transactionKey },
+    });
+    const { undoStack } = this._userDrawingHistory;
+    this._userDrawingHistory = {
+      ...this._userDrawingHistory,
+      undoStack: undoStack.filter((entry) => entry.transactionKey !== transactionKey),
+    };
+    this.setUserDrawingState(result.state, { preserveHistory: true });
+    this._emitUserDrawingCommandEvent(previousState, result);
+    return result.changed;
   }
 
   setUserDrawingText(drawingId: string, text: string): boolean {
@@ -4168,9 +4214,12 @@ export class TealchartWidget implements ITealchartWebWidget {
       return;
     }
 
+    const overlayRoot = this._ui?.getOverlayRoot();
+    if (!overlayRoot) return;
+
     this._userDrawingPropertiesPanel = new UserDrawingPropertiesPanel({
       overlayHost: this._options.overlayHost,
-      source: this._ui?.getOverlayRoot() ?? this._container,
+      parent: overlayRoot,
       surface,
       onDispatch: (command) =>
         this.dispatchUserDrawingPropertiesSurfaceCommand(command, {
@@ -4305,14 +4354,27 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleUserDrawingInput(point: UserDrawingInputPoint): boolean {
     if (this._userDrawingState.activeTool === 'select') return false;
 
-    return this.dispatchUserDrawingCommand({
+    let drawingId: string | undefined;
+    const transactionKey = `place-${++this._userDrawingPlacementCounter}`;
+    const changed = this.dispatchUserDrawingCommand({
       type: 'handleInput',
       point,
       options: {
-        createId: createUserDrawingId,
+        createId: () => (drawingId = createUserDrawingId()),
       },
-      meta: { source: 'pointer' },
+      meta: { source: 'pointer', transactionKey },
     });
+    const placed = drawingId && this._userDrawingState.drawings.find((drawing) => drawing.id === drawingId);
+    if (placed && isUserDrawingTextAnnotation(placed) && !placed.text) {
+      this._textPlacement = { drawingId: placed.id, transactionKey };
+      this.dispatchUserDrawingCommand({
+        type: 'beginTextEdit',
+        drawingId: placed.id,
+        options: { keepActiveTool: true },
+        meta: { source: 'pointer' },
+      });
+    }
+    return changed;
   }
 
   private _handleUserDrawingMeasureStart(point: UserDrawingInputPoint): boolean {
@@ -4713,6 +4775,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._boundHandleKeyUp = this._handleKeyUp.bind(this);
     this._boundHandleMouseEnter = () => {
       this._isHovered = true;
+      // Taking focus from the drawing text editor would end the edit.
+      if (this._userDrawingState.textEdit) return;
       // Focus the container so keyboard events have it as target
       // This is important for useHotkeyHandlers' isValidHotkeyPress check
       this._container.focus();

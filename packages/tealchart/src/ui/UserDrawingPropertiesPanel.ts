@@ -5,10 +5,11 @@ import type {
 } from '../drawings';
 import type { RenderOptions } from '../types';
 
+import { getUserDrawingToolDescriptor } from '../drawings';
 import { Component } from './Component';
 import { applyChromeThemeVars } from './chromeTheme';
 import { button, div, span } from './dom';
-import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory } from './OverlayHost';
+import { followChartCorner, showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory } from './OverlayHost';
 
 export interface UserDrawingPropertiesPanelOptions {
   surface: UserDrawingPropertiesSurface;
@@ -16,21 +17,27 @@ export interface UserDrawingPropertiesPanelOptions {
   onClose?: () => void;
   renderOptions?: Partial<RenderOptions>;
   overlayHost?: WebOverlayHostFactory;
-  source?: HTMLElement;
+  /** The chart's overlay layer. */
+  parent: HTMLElement;
 }
 
 interface UserDrawingPropertiesPanelState {
   surface: UserDrawingPropertiesSurface;
 }
 
+const PANEL_WIDTH = 336;
+const PANEL_MAX_HEIGHT = 620;
+
 const styles = {
   panel: {
-    position: 'fixed',
+    // Chart-contained, like the object tree: placed by the page, it covered the host's own controls.
+    position: 'absolute',
     top: '56px',
     right: '16px',
-    width: '336px',
-    maxWidth: 'calc(100vw - 32px)',
-    maxHeight: 'min(620px, calc(100vh - 72px))',
+    width: `${PANEL_WIDTH}px`,
+    maxWidth: 'calc(100% - 32px)',
+    maxHeight: `min(${PANEL_MAX_HEIGHT}px, calc(100% - 72px))`,
+    pointerEvents: 'auto',
     display: 'flex',
     flexDirection: 'column',
     backgroundColor: 'var(--tc-popover-bg, rgba(17, 19, 26, 0.96))',
@@ -129,7 +136,7 @@ const styles = {
 export class UserDrawingPropertiesPanel extends Component<UserDrawingPropertiesPanelState> {
   private readonly options: UserDrawingPropertiesPanelOptions;
   private host?: WebOverlayHost;
-  private hostCleanup?: () => void;
+  private hostCleanup: Array<() => void> = [];
   private closed = false;
 
   constructor(options: UserDrawingPropertiesPanelOptions) {
@@ -144,7 +151,7 @@ export class UserDrawingPropertiesPanel extends Component<UserDrawingPropertiesP
     this.el.addEventListener('click', (event) => event.stopPropagation());
     this.el.addEventListener('contextmenu', (event) => event.stopPropagation());
     if (options.overlayHost) this.mountHosted();
-    else this.mount(document.body);
+    else this.mount(options.parent);
   }
 
   updateSurface(surface: UserDrawingPropertiesSurface): void {
@@ -160,14 +167,15 @@ export class UserDrawingPropertiesPanel extends Component<UserDrawingPropertiesP
 
   unmount(): void {
     this.closed = true;
-    this.hostCleanup?.();
+    this.hostCleanup.forEach((cleanup) => cleanup());
+    this.hostCleanup = [];
     this.host?.dispose();
     this.host = undefined;
     super.unmount();
   }
 
   private mountHosted(): void {
-    const source = this.options.source ?? document.body;
+    const source = this.options.parent;
     const failed = (error: string) => queueMicrotask(() => { if (!this.closed) { showWebOverlayError(source, error); this.close(); } });
     try {
       const host = this.options.overlayHost!({ kind: 'floating', source, onError: failed });
@@ -175,13 +183,16 @@ export class UserDrawingPropertiesPanel extends Component<UserDrawingPropertiesP
       void host.ready.then((environment) => {
         if (this.closed || this.host !== host) return;
         this.mount(environment.portalRoot);
+        this.hostCleanup.push(
+          followChartCorner(this.el, host, environment, source, { width: PANEL_WIDTH, maxHeight: PANEL_MAX_HEIGHT }),
+        );
         host.setContent(this.el);
-        this.hostCleanup = host.subscribeInput((input) => {
+        this.hostCleanup.push(host.subscribeInput((input) => {
           if (input.type === 'keydown' && input.inside && (!input.sourceId || input.sourceId === host.surfaceId) && (input.event as KeyboardEvent).key === 'Escape') {
             input.event.preventDefault();
             this.close();
           }
-        });
+        }));
       }).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)));
     } catch (error) { failed(error instanceof Error ? error.message : String(error)); }
   }
@@ -215,7 +226,9 @@ export class UserDrawingPropertiesPanel extends Component<UserDrawingPropertiesP
 
   private createHeader(): HTMLDivElement {
     const { surface } = this.state;
-    const title = surface.drawing ? `${surface.drawing.kind} properties` : 'Drawing properties';
+    const title = surface.drawing
+      ? `${getUserDrawingToolDescriptor(surface.drawing.kind).label} properties`
+      : 'Drawing properties';
     const closeButton = button({
       style: styles.closeButton,
       text: 'x',
@@ -237,11 +250,12 @@ export class UserDrawingPropertiesPanel extends Component<UserDrawingPropertiesP
     const content =
       control.type === 'swatch'
         ? span({ style: { ...styles.swatch, backgroundColor: control.value }, attrs: { 'aria-hidden': 'true' } })
-        : span({ text: control.icon ?? String(control.value) });
+        : span({ text: control.text ?? control.icon ?? String(control.value) });
     return button({
       style,
       attrs: {
         type: 'button',
+        title: control.label,
         'aria-label': control.label,
         'aria-pressed': String(control.selected),
         'aria-disabled': String(!control.enabled),

@@ -126,6 +126,8 @@ export type UserDrawingPropertiesSurfaceControl =
   | (UserDrawingPropertiesSurfaceControlBase & {
       type: 'option';
       icon?: string;
+      /** Short words to show in place of `icon` or `value`; `label` is the full description. */
+      text?: string;
       value:
         | number
         | boolean
@@ -148,7 +150,7 @@ export type UserDrawingPropertiesSurfaceControl =
         | UserDrawingVolumeProfileWidthRatio;
     });
 
-type UserDrawingPropertiesSurfaceControlDraft = Omit<UserDrawingPropertiesSurfaceControl, 'enabled'>;
+type UserDrawingPropertiesSurfaceControlDraft = Omit<UserDrawingPropertiesSurfaceControl, 'enabled'> & { text?: string };
 
 export interface UserDrawingPropertiesSurfaceGroup {
   id: 'template' | 'line' | 'fill' | 'text' | 'geometry' | 'labels' | 'pattern' | 'position' | 'icon';
@@ -170,6 +172,20 @@ export interface UserDrawingPropertiesSurface {
 
 export interface ResolveUserDrawingPropertiesSurfaceCommandOptions extends UpdateUserDrawingOptions {
   source?: Extract<UserDrawingCommandSource, 'api' | 'toolbar'>;
+}
+
+const FONT_FAMILY_TEXT: Record<UserDrawingFontFamily, string> = {
+  'sans-serif': 'Sans',
+  serif: 'Serif',
+  monospace: 'Mono',
+};
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function percent(ratio: number): string {
+  return `${Math.round(ratio * 100)}%`;
 }
 
 function normalizeSurfaceColor(value: string | undefined): string {
@@ -241,6 +257,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
               label: descriptor.label,
               icon: descriptor.icon,
               value: descriptor.template,
+              text: capitalize(descriptor.template.split('-').at(-1)!),
               selected: styleMatchesTemplate(drawing, descriptor.style),
               command: { type: 'updateStyle' as const, style: descriptor.style },
             })),
@@ -264,6 +281,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.width,
+          text: `${descriptor.width} px`,
           selected: drawing.style.lineWidth === descriptor.width,
           command: { type: 'updateStyle' as const, style: { lineWidth: descriptor.width } },
         })),
@@ -281,6 +299,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.opacity,
+          text: percent(descriptor.opacity),
           selected: drawing.style.opacity === descriptor.opacity,
           command: { type: 'updateStyle' as const, style: { opacity: descriptor.opacity } },
         })),
@@ -308,6 +327,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.opacity,
+          text: percent(descriptor.opacity),
           selected: currentFillOpacity === descriptor.opacity,
           command: { type: 'updateStyle' as const, style: { fillOpacity: descriptor.opacity } },
         })),
@@ -347,6 +367,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 type: 'option' as const,
                 label: descriptor.label,
                 value: descriptor.fontSize,
+                text: `${descriptor.fontSize} px`,
                 selected: drawing.style.fontSize === descriptor.fontSize,
                 command: { type: 'updateStyle' as const, style: { fontSize: descriptor.fontSize } },
               })),
@@ -356,6 +377,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 label: descriptor.label,
                 icon: descriptor.icon,
                 value: descriptor.fontFamily,
+                text: FONT_FAMILY_TEXT[descriptor.fontFamily],
                 selected: drawing.style.fontFamily === descriptor.fontFamily,
                 command: { type: 'updateStyle' as const, style: { fontFamily: descriptor.fontFamily } },
               })),
@@ -365,6 +387,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 label: descriptor.label,
                 icon: descriptor.icon,
                 value: descriptor.fontWeight,
+                text: capitalize(descriptor.fontWeight),
                 selected: drawing.style.fontWeight === descriptor.fontWeight,
                 command: { type: 'updateStyle' as const, style: { fontWeight: descriptor.fontWeight } },
               })),
@@ -374,6 +397,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 label: descriptor.label,
                 icon: descriptor.icon,
                 value: descriptor.fontStyle,
+                text: descriptor.fontStyle === 'italic' ? 'Italic' : 'Regular',
                 selected: drawing.style.fontStyle === descriptor.fontStyle,
                 command: { type: 'updateStyle' as const, style: { fontStyle: descriptor.fontStyle } },
               })),
@@ -382,6 +406,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 type: 'option' as const,
                 label: descriptor.label,
                 icon: descriptor.icon,
+                text: descriptor.textUnderline ? 'Underline' : 'Strike',
                 value: descriptor.textUnderline
                   ? drawing.style.textUnderline === true
                   : drawing.style.textLineThrough === true,
@@ -402,6 +427,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                     label: descriptor.label,
                     icon: descriptor.icon,
                     value: descriptor.textAlign,
+                    text: capitalize(descriptor.textAlign),
                     selected: 'textAlign' in drawing && drawing.textAlign === descriptor.textAlign,
                     command: { type: 'setTextAlign' as const, textAlign: descriptor.textAlign },
                   }))
@@ -424,6 +450,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 type: 'option' as const,
                 label: descriptor.label,
                 value: descriptor.textMaxWidth,
+                text: `${descriptor.textMaxWidth} px`,
                 selected: drawing.style.textMaxWidth === descriptor.textMaxWidth,
                 command: { type: 'updateStyle' as const, style: { textMaxWidth: descriptor.textMaxWidth } },
               })),
@@ -436,6 +463,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                 type: 'option' as const,
                 label: drawing.style.labelsVisible === false ? 'Show generated labels' : 'Hide generated labels',
                 value: drawing.style.labelsVisible !== false,
+                text: 'Labels',
                 selected: drawing.style.labelsVisible !== false,
                 command: {
                   type: 'updateStyle' as const,
@@ -480,6 +508,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.position,
+          text: capitalize(descriptor.position),
           selected: currentMeasurementLabelPosition === descriptor.position,
           command: {
             type: 'updateStyle' as const,
@@ -491,6 +520,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.alignment,
+          text: capitalize(descriptor.alignment),
           selected: currentMeasurementLabelAlignment === descriptor.alignment,
           command: {
             type: 'updateStyle' as const,
@@ -513,6 +543,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
         type: 'option' as const,
         label: descriptor.label,
         value: descriptor.displayMode,
+        text: capitalize(descriptor.displayMode),
         selected: currentBarsPatternDisplayMode === descriptor.displayMode,
         command: {
           type: 'updateStyle' as const,
@@ -578,6 +609,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.statsMode,
+          text: capitalize(descriptor.statsMode),
           selected: currentRiskRewardStatsMode === descriptor.statsMode,
           command: {
             type: 'updateStyle' as const,
@@ -589,6 +621,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
           type: 'option' as const,
           label: descriptor.label,
           value: descriptor.alignment,
+          text: capitalize(descriptor.alignment),
           selected: currentRiskRewardLabelAlignment === descriptor.alignment,
           command: {
             type: 'updateStyle' as const,
@@ -624,6 +657,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
               type: 'option' as const,
               label: descriptor.label,
               value: descriptor.rowCount,
+              text: `${descriptor.rowCount} rows`,
               selected: currentVolumeProfileRowCount === descriptor.rowCount,
               command: {
                 type: 'updateStyle' as const,
@@ -637,6 +671,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
               type: 'option' as const,
               label: descriptor.label,
               value: descriptor.valueAreaRatio,
+              text: `${percent(descriptor.valueAreaRatio)} area`,
               selected: currentVolumeProfileValueAreaRatio === descriptor.valueAreaRatio,
               command: {
                 type: 'updateStyle' as const,
@@ -650,6 +685,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
               type: 'option' as const,
               label: descriptor.label,
               value: descriptor.widthRatio,
+              text: `${percent(descriptor.widthRatio)} wide`,
               selected: currentVolumeProfileWidthRatio === descriptor.widthRatio,
               command: {
                 type: 'updateStyle' as const,
@@ -667,6 +703,7 @@ export function resolveUserDrawingPropertiesSurface(state: UserDrawingState, dra
                     ? 'Show volume profile guides'
                     : 'Hide volume profile guides',
                 value: drawing.style.volumeProfileGuidesVisible !== false,
+                text: 'Guides',
                 selected: drawing.style.volumeProfileGuidesVisible !== false,
                 command: {
                   type: 'updateStyle' as const,

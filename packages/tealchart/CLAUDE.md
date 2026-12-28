@@ -55,6 +55,19 @@ interval menus observe source/target layout changes and release those listeners.
 Constructor-time host failures retire through a guarded microtask, after caller
 ownership is assigned. Retained modal focus runs after subclass form rebuilding.
 
+Both drawing panels (properties and object tree) are mounted in the chart's overlay
+layer, never on the page, and `followChartCorner` keeps the hosted ones over the
+chart. The properties surface's `text` is what a control shows and its `label` is the
+tooltip; do not show a raw value or a single letter.
+
+On web, placing a text drawing that starts empty opens its text editor
+(`TealchartWidget._handleUserDrawingInput`). That first edit shares the placement's
+undo step, and ending it without text removes the drawing. Later edits may leave a
+label empty. Native has no text editor, so it only places the drawing.
+
+A user's interval pick in the web top bar marks the layout dirty, as native does. An
+interval from the host or from a layout load does not.
+
 The native canvas mounts the Pine drawing worklet only while drawing outputs
 exist. Empty charts never capture their bar history for an empty picture;
 removing the last drawing unmounts its derived-value mapper.
