@@ -4948,9 +4948,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     };
   }
 
+  /** A user edit. Loading a layout writes the setting itself, so it does not count as an unsaved change. */
   private _setVolumeVisible(showVolume: boolean): void {
+    if (showVolume === (this._renderOptions.showVolume !== false)) return;
     this._mergeRenderOptions({ showVolume });
     this._chartStore?.settings.setKey('showVolume', showVolume);
+    this._markDirty();
     this._scheduler.markDirty(DIRTY.OPTIONS | DIRTY.FULL);
   }
 

@@ -11,8 +11,10 @@ import { TealchartWidget } from './TealchartWidget';
 
 interface WidgetInternals {
   _builtInContextMenuItems: BuiltInContextMenuItemProvider[];
-  _chartStore: { settings: { get(): ChartSettings } };
+  _chartStore: { settings: { get(): ChartSettings }; isDirty: { get(): boolean } };
+  _handleLoadLayout(settings: ChartSettings, warnings: string[], layoutId: string, layoutName: string): void;
   _ui: {
+    options: { onToggleVolume(): void };
     chartCore: {
       contextMenu: HTMLElement | null;
       handleContextMenu(x: number, y: number, price: number, time: number, placement: string): void;
@@ -48,7 +50,7 @@ const symbolInfo = {
   supported_resolutions: ['60'],
 } as unknown as LibrarySymbolInfo;
 
-function mountWidget() {
+function mountWidget(options: Partial<ConstructorParameters<typeof TealchartWidget>[1]> = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const now = Date.now();
@@ -76,6 +78,7 @@ function mountWidget() {
     gapDetection: { enabled: false },
     disableDebugOverlay: true,
     disable_default_layout_persistence: true,
+    ...options,
   });
   return { widget, internals: widget as unknown as WidgetInternals };
 }
@@ -126,6 +129,51 @@ describe('chart menu (TEAL-1332)', () => {
     expect(texts(reopened)).toEqual([...TRADING_ROWS, 'Show Volume']);
     reopened.at(-1)!.click();
     expect(saved()).toBe(true);
+    widget.remove();
+  });
+
+  it('auto-saves a volume change from the menu and from the top bar', async () => {
+    const saveChart = vi.fn(async (_chart: { content: string }) => 'saved');
+    const { widget, internals } = mountWidget({
+      auto_save_delay: 0.01,
+      save_load_adapter: {
+        saveChart,
+        getChartContent: async () => saveChart.mock.lastCall![0].content,
+        getAllCharts: async () => [],
+        removeChart: async () => {},
+      },
+    });
+    registerHostMenu(widget);
+    const isDirty = () => internals._chartStore.isDirty.get();
+    expect(isDirty()).toBe(false);
+
+    openMenu(internals, 'crosshairButton').at(-1)!.click();
+    expect(isDirty()).toBe(true);
+    await vi.waitFor(() => expect(isDirty()).toBe(false));
+    expect(saveChart).toHaveBeenCalledTimes(1);
+
+    internals._ui.options.onToggleVolume();
+    expect(isDirty()).toBe(true);
+    await vi.waitFor(() => expect(isDirty()).toBe(false));
+    expect(saveChart).toHaveBeenCalledTimes(2);
+    widget.remove();
+  });
+
+  it('leaves the layout clean when volume did not change or a loaded layout set it', () => {
+    const { widget, internals } = mountWidget();
+    registerHostMenu(widget);
+    const { settings, isDirty } = internals._chartStore;
+
+    internals._handleLoadLayout({ ...settings.get(), showVolume: false }, [], 'layout', 'Layout');
+    expect(settings.get().showVolume).toBe(false);
+    expect(isDirty.get()).toBe(false);
+
+    // The row was opened as "Show Volume"; the layout turned volume on underneath it.
+    const showVolume = openMenu(internals, 'default').at(-1)!;
+    internals._handleLoadLayout({ ...settings.get(), showVolume: true }, [], 'layout', 'Layout');
+    showVolume.click();
+    expect(settings.get().showVolume).toBe(true);
+    expect(isDirty.get()).toBe(false);
     widget.remove();
   });
 
