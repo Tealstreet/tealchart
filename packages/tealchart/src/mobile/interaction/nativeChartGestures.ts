@@ -51,7 +51,7 @@ export function createNativeChartGesture({
   // Canvas taps are owned by canvasTapGesture, which resolves the point once
   // and dispatches a single outcome. The gestures listed alongside it are drags,
   // pinches and chrome - none of them competes for a plain tap on the plot.
-  const chartGestures = Gesture.Simultaneous(
+  const beforePinch = [
     bracketDragGesture,
     canvasTapGesture,
     selectedDrawingActionTapGesture,
@@ -62,7 +62,8 @@ export function createNativeChartGesture({
     // Beside the single tap, which still acts at once: see createNativeOrderLineMenuDoubleTapGesture.
     orderLineMenuDoubleTapGesture,
     leftToolRailToggleTapGesture,
-    chartAxisPinchGesture,
+  ];
+  const afterPinch = [
     crosshairLongPressGesture,
     Gesture.Exclusive(drawingEditDragGesture, crosshairPanGesture, chartPanGesture),
     resetViewTapGesture,
@@ -70,11 +71,16 @@ export function createNativeChartGesture({
     priceAxisResetTapGesture,
     priceScaleGesture,
     timeScaleGesture,
-  );
-  if (!bracketScaleGestures) return chartGestures;
+  ];
+  if (!bracketScaleGestures) return Gesture.Simultaneous(...beforePinch, chartAxisPinchGesture, ...afterPinch);
   // The drag fails at touch-down off its grabbers, so only a touch on one keeps the rest of the chart waiting.
-  return Gesture.Exclusive(
-    bracketScaleGestures.drag,
-    Gesture.Simultaneous(bracketScaleGestures.dismissTap, chartGestures),
+  // The pinch must not wait: a manual gesture never ends by itself, and UIKit resets linked recognizers together,
+  // so an unfinished one stops the whole app's touches. It stands down on a held grabber instead.
+  return Gesture.Simultaneous(
+    chartAxisPinchGesture,
+    Gesture.Exclusive(
+      bracketScaleGestures.drag,
+      Gesture.Simultaneous(bracketScaleGestures.dismissTap, ...beforePinch, ...afterPinch),
+    ),
   );
 }
