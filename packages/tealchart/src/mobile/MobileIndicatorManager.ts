@@ -73,6 +73,8 @@ export interface ActiveIndicator {
   ast?: Program;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
+  /** Joined panes of its fixed range, as its saved layout had it (`AddIndicatorOptions.sharesPane`) */
+  sharesPane?: boolean;
   /** Whether this indicator currently contributes plots/drawings */
   isVisible: boolean;
   /** Pine indicator declaration metadata discovered during execution */
@@ -113,6 +115,8 @@ export interface MobileTealscriptIndicatorOptions {
   inputs?: Record<string, unknown>;
   /** Fixed Y range for oscillator-style panes. */
   yAxisRange?: { min: number; max: number };
+  /** Join a pane of the same fixed range; for reopening layouts that shared one. */
+  sharesPane?: boolean;
 }
 
 export interface MobileIndicatorManagerOptions {
@@ -374,12 +378,14 @@ export class MobileIndicatorManager {
       code: options.code,
     };
 
+    const sharesPane = options.sharesPane ?? existing?.sharesPane;
     if (!existing || existing.indicator.overlay !== indicator.overlay || existing.indicator.yAxisRange !== indicator.yAxisRange) {
       if (existing) this._paneManager.removeIndicator(instanceId);
       this._paneManager.addIndicator({
         indicatorId: instanceId,
         overlay: indicator.overlay,
         yAxisRange: indicator.yAxisRange,
+        sharesPane,
       });
     }
     this._inputDefsCache.delete(instanceId);
@@ -403,6 +409,7 @@ export class MobileIndicatorManager {
       ast,
       isVisible: existing?.isVisible ?? true,
       styleOverrides: existing?.styleOverrides,
+      sharesPane,
     };
     if (existing) {
       this._indicators[this._indicators.indexOf(existing)] = replacement;
@@ -519,6 +526,9 @@ export class MobileIndicatorManager {
       builtinId: activeIndicator.layoutBuiltinId ?? activeIndicator.indicator.id,
       inputs: activeIndicator.inputs ?? {},
       styleOverrides: activeIndicator.styleOverrides,
+      ...(!activeIndicator.sharesPane && !activeIndicator.indicator.overlay && activeIndicator.indicator.yAxisRange
+        ? { ownPane: true }
+        : {}),
       isVisible: activeIndicator.isVisible,
       createdAt: index,
     }));

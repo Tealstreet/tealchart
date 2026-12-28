@@ -65,6 +65,7 @@ export interface StudyTemplateIndicator {
   tealscriptStudy?: number;
   inputs: Record<string, unknown>;
   styleOverrides?: PlotStyleOverride[];
+  ownPane?: boolean;
   isVisible: boolean;
   createdAt: number;
 }
@@ -215,6 +216,7 @@ function toTemplateIndicators(indicators: IndicatorInstance[]): {
       name: indicator.name,
       inputs: indicator.inputs,
       ...(indicator.styleOverrides ? { styleOverrides: indicator.styleOverrides } : {}),
+      ...(indicator.ownPane ? { ownPane: true } : {}),
       isVisible: indicator.isVisible,
       createdAt: indicator.createdAt,
     };
@@ -409,6 +411,7 @@ export function readTvStudyTemplate(
         name: entry.name,
         inputs: isRecord(entry.inputs) ? entry.inputs : {},
         ...(entry.styleOverrides ? { styleOverrides: entry.styleOverrides } : {}),
+        ...(entry.ownPane === true ? { ownPane: true } : {}),
         isVisible: entry.isVisible !== false,
         createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
       };

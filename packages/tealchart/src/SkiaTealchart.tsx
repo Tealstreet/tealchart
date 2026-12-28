@@ -1601,7 +1601,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           false,
           resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
           {},
-          { displayName: indicator.name },
+          { displayName: indicator.name, sharesPane: !indicator.ownPane },
         );
         if (indicator.isVisible === false && studyApi) {
           chartApi.toggleStudyVisibility(studyApi.getId());

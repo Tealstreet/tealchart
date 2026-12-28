@@ -71,11 +71,38 @@ describe('PaneManager', () => {
   });
 
   describe('compatible yAxisRange pane sharing', () => {
-    it('same yAxisRange shares a pane', () => {
-      const range = { min: 0, max: 100 };
-      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range });
-      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range });
-      // Should share the same pane
+    const range = { min: 0, max: 100 };
+
+    it('gives each oscillator of one range its own pane', () => {
+      for (const indicatorId of ['rsi_1', 'stochastic_1', 'adx_1']) {
+        pm.addIndicator({ indicatorId, overlay: false, yAxisRange: range });
+      }
+      expect(pm.getIndicatorPanes().map((pane) => pane.indicatorIds)).toEqual([['rsi_1'], ['stochastic_1'], ['adx_1']]);
+    });
+
+    it('never mixes indicators that share a pane with ones that have their own', () => {
+      pm.addIndicator({ indicatorId: 'own_1', overlay: false, yAxisRange: range });
+      pm.addIndicator({ indicatorId: 'shared_1', overlay: false, yAxisRange: range, sharesPane: true });
+      pm.addIndicator({ indicatorId: 'own_2', overlay: false, yAxisRange: range });
+      pm.addIndicator({ indicatorId: 'shared_2', overlay: false, yAxisRange: range, sharesPane: true });
+      expect(pm.getIndicatorPanes().map((pane) => pane.indicatorIds)).toEqual([
+        ['own_1'],
+        ['shared_1', 'shared_2'],
+        ['own_2'],
+      ]);
+    });
+
+    it('forgets a shared pane when it goes, since a reset reuses pane ids', () => {
+      pm.addIndicator({ indicatorId: 'shared_1', overlay: false, yAxisRange: range, sharesPane: true });
+      pm.reset();
+      pm.addIndicator({ indicatorId: 'own_1', overlay: false, yAxisRange: range });
+      pm.addIndicator({ indicatorId: 'shared_2', overlay: false, yAxisRange: range, sharesPane: true });
+      expect(pm.getIndicatorPanes().map((pane) => pane.indicatorIds)).toEqual([['own_1'], ['shared_2']]);
+    });
+
+    it('same yAxisRange shares a pane when both ask to', () => {
+      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range, sharesPane: true });
+      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range, sharesPane: true });
       const indicatorPanes = pm.getIndicatorPanes();
       expect(indicatorPanes).toHaveLength(1);
       expect(indicatorPanes[0].indicatorIds).toContain('rsi_1');
@@ -123,8 +150,8 @@ describe('PaneManager', () => {
 
     it('does not remove pane if other indicators remain', () => {
       const range = { min: 0, max: 100 };
-      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range });
-      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range });
+      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range, sharesPane: true });
+      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range, sharesPane: true });
       pm.removeIndicator('rsi_1');
       // Pane should remain because rsi_2 is still there
       expect(pm.getIndicatorPanes()).toHaveLength(1);

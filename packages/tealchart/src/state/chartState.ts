@@ -55,6 +55,11 @@ export interface IndicatorInstance {
   inlineTealscript?: { code: string; overlay: boolean };
   /** User-configured input values */
   inputs: Record<string, unknown>;
+  /**
+   * Has its own pane. Omitted on indicators saved while every oscillator of one fixed
+   * range shared a pane, which keep sharing.
+   */
+  ownPane?: boolean;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
   /** Visibility toggle */

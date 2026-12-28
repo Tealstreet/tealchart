@@ -237,4 +237,51 @@ describe('TealchartWidget indicator panes', () => {
     expect(addedScripts[0].inputs).toEqual({ input_Length: 50, input_Source: 'close' });
     widget.remove();
   });
+
+  it('gives RSI, Stochastic, ADX and RSI with Signals a pane each, before and after a reload', async () => {
+    const widget = createWidget();
+    for (const id of ['rsi', 'stochastic', 'adx', 'rsi-signals']) await widget.activeChart().addBuiltinIndicator(id);
+    expect(paneMembers(widget)).toEqual([1, 1, 1, 1]);
+
+    const saved = saveAndReload(internals(widget)._getCurrentSettings());
+    internals(widget)._handleLoadLayout(saved, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(8));
+    await vi.waitFor(() => expect(paneMembers(widget)).toEqual([1, 1, 1, 1]));
+    widget.remove();
+  });
+
+  it('opens a layout saved with a shared pane as it was saved, and puts a new oscillator in its own', async () => {
+    const widget = createWidget();
+    const settings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedIndicator('rsi', 1), savedIndicator('stochastic', 2), savedIndicator('macd', 3)],
+    };
+    internals(widget)._handleLoadLayout(saveAndReload(settings), [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(paneMembers(widget)).toEqual([2, 1]));
+
+    await widget.activeChart().addBuiltinIndicator('adx');
+    expect(paneMembers(widget)).toEqual([2, 1, 1]);
+
+    const saved = saveAndReload(internals(widget)._getCurrentSettings());
+    expect(saved.indicators.map(({ builtinId, ownPane }) => [builtinId, ownPane])).toEqual([
+      ['rsi', undefined],
+      ['stochastic', undefined],
+      ['macd', undefined],
+      ['adx', true],
+    ]);
+    internals(widget)._handleLoadLayout(saved, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(8));
+    await vi.waitFor(() => expect(paneMembers(widget)).toEqual([2, 1, 1]));
+    widget.remove();
+  });
+
+  it('keeps the panes of an indicator template', async () => {
+    const widget = createWidget();
+    for (const id of ['rsi', 'stochastic']) await widget.activeChart().addBuiltinIndicator(id);
+    const template = widget.activeChart().createStudyTemplate({});
+    widget.activeChart().applyStudyTemplate(template);
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(4));
+    await vi.waitFor(() => expect(paneMembers(widget)).toEqual([1, 1]));
+    widget.remove();
+  });
 });

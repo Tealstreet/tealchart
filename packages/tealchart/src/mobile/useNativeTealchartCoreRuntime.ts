@@ -121,6 +121,7 @@ export function useNativeTealchartCoreRuntime({
         overlay: request.forceOverlay || (indicator?.overlay ?? false),
         inputs: { ...indicator?.newInputs, ...request.inputs },
         yAxisRange: indicator?.yAxisRange,
+        sharesPane: request.options?.sharesPane,
       });
       onLayoutDirty?.();
       return true;

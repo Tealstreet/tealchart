@@ -270,7 +270,7 @@ function transformIndicators(
         const currentIndicator = indicators[existingIndex];
         indicators[existingIndex] =
           currentIndicator.builtinId === originalIndicator.builtinId
-            ? currentIndicator
+            ? { ...currentIndicator, ...(originalIndicator.ownPane ? { ownPane: true } : {}) }
             : restoreOriginalIndicatorIdentity(originalIndicator, currentIndicator);
       } else {
         indicators.push(originalIndicator);

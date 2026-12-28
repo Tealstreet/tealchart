@@ -1561,6 +1561,18 @@ export function getIndicatorById(id: string): BuiltinIndicator | undefined {
   return BUILTIN_INDICATORS.find((ind) => ind.id === id);
 }
 
+/** What a new instance saves about itself; anything saved without it predates the field. */
+export function getNewIndicatorState(indicator: BuiltinIndicator): {
+  inputs: Record<string, unknown>;
+  ownPane?: boolean;
+} {
+  return {
+    inputs: { ...indicator.newInputs },
+    // Only a fixed range was ever shared, so only those need to say they do not share.
+    ...(!indicator.overlay && indicator.yAxisRange ? { ownPane: true } : {}),
+  };
+}
+
 /** Inputs for a saved instance, with the defaults it was saved under. */
 export function resolveSavedIndicatorInputs(
   indicator: BuiltinIndicator,

@@ -342,6 +342,28 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
     ]);
   });
 
+  it('gives each new oscillator its own pane and keeps a saved shared one', () => {
+    const [rsi, stochastic, adx] = ['rsi', 'stochastic', 'adx'].map((id) => getIndicatorById(id)!);
+    const add = (manager: MobileIndicatorManager, { id, code, overlay, yAxisRange }: BuiltinIndicator, sharesPane?: boolean) =>
+      manager.addTealscriptIndicator({ id, builtinId: id, code, overlay, yAxisRange, sharesPane });
+    const panes = (manager: MobileIndicatorManager) =>
+      manager.getPaneManager().getIndicatorPanes().map((pane) => pane.indicatorIds);
+
+    const added = new MobileIndicatorManager();
+    [rsi, stochastic, adx].forEach((indicator) => add(added, indicator));
+    expect(panes(added)).toEqual([['rsi'], ['stochastic'], ['adx']]);
+    expect(added.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([true, true, true]);
+
+    const reopened = new MobileIndicatorManager();
+    [rsi, stochastic].forEach((indicator) => add(reopened, indicator, true));
+    add(reopened, adx);
+    expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
+    // An edit of the source keeps the pane it is in, and the save says so again.
+    add(reopened, { ...rsi, code: `${rsi.code}\n` });
+    expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
+    expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, undefined, true]);
+  });
+
   it('reports the WebView requirement once until the error changes', () => {
     const manager = new MobileIndicatorManager();
     const onError = vi.fn();

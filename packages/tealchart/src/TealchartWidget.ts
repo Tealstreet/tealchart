@@ -145,6 +145,7 @@ import { GapDetectionManager } from './GapDetectionManager';
 import {
   BUILTIN_INDICATORS,
   getIndicatorById,
+  getNewIndicatorState,
   resolveSavedIndicatorInputs,
   isJailbreakIndicator,
   jailbreakInputsToInputDefinitions,
@@ -730,6 +731,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             indicatorId: request.studyId,
             overlay: request.forceOverlay,
             yAxisRange: definition?.yAxisRange,
+            sharesPane: request.options?.sharesPane,
           });
           // Push current bars to the new script
           if (this._bars.length > 0) {
@@ -1885,7 +1887,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           false,
           resolveSavedIndicatorInputs(builtinIndicator, instance.inputs),
           {},
-          { displayName: instance.name },
+          { displayName: instance.name, sharesPane: !instance.ownPane },
         )
         .then((studyApi) => {
           if (studyApi) {
@@ -2501,6 +2503,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             indicatorId: studyId,
             overlay: definition.overlay,
             yAxisRange: definition.yAxisRange,
+            sharesPane: !instance.ownPane,
           });
           changed = true;
         }
@@ -2602,7 +2605,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         indicator.code,
         indicator.overlay,
         false,
-        { ...indicator.newInputs },
+        getNewIndicatorState(indicator).inputs,
         {},
         { displayName: indicator.name },
       );
@@ -2862,7 +2865,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!this._chartStore) return;
 
     // For jailbreak indicators, persist the defaults so the settings modal shows correct values
-    const defaultInputs = indicator.jailbreak?.defaults ?? indicator.newInputs ?? {};
+    const newState = getNewIndicatorState(indicator);
 
     const currentIndicators = this._chartStore.settings.get().indicators;
     const newInstance: IndicatorInstance = {
@@ -2872,7 +2875,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       sourceKind: indicator.sourceKind ?? 'builtin',
       sourceId: indicator.sourceId,
       sourceHash: indicator.sourceHash,
-      inputs: { ...defaultInputs },
+      ...newState,
+      inputs: { ...newState.inputs, ...indicator.jailbreak?.defaults },
       isVisible: true,
       createdAt: Date.now(),
     };
