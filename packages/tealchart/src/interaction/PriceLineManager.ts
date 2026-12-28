@@ -1727,9 +1727,16 @@ export class PriceLineManager {
     this.endBracketPress?.({ rebuild: false });
     const releases = ['mouseup', 'touchend', 'touchcancel', 'blur'] as const;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // After the event, so a drag it ends has committed before its node goes.
-    const onRelease = () => {
-      timer ??= setTimeout(() => end());
+    const onRelease = (event: Event) => {
+      // Capture also hears every element's blur, and another finger's touchend.
+      if (event.type === 'blur' && event.target !== window) return;
+      if ('touches' in event && (event as TouchEvent).touches.length > 0) return;
+      // After the event, so a drag it ends has committed before its node goes. A drag still going
+      // keeps the hold: destroying its node would fire dragend and commit an unreleased price.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        if (!this.activeDrag) end();
+      });
     };
     const end = ({ rebuild } = { rebuild: true }) => {
       clearTimeout(timer);
@@ -1780,6 +1787,7 @@ export class PriceLineManager {
     const parentBound = () => this.labelBounds.find((line) => line.lineId === bracketOf.lineId) ?? null;
     // The parent's current state decides, not this line's creation-time copy.
     const draggableParent = () => {
+      if (!this.labelBounds.some((line) => line.lineId === bound.lineId && line.draggable)) return null;
       const parent = parentBound();
       return parent && parent.bracketsEditable === true && !parent.actionState?.isAwaitingCallback ? parent : null;
     };

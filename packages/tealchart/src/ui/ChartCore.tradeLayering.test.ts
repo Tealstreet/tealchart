@@ -354,15 +354,77 @@ describe('a tap on a bare trade line is a canvas tap', () => {
       expect(probe.priceLineManager.cachedLineGroups.size).toBe(0);
     });
 
+    const lastTrade = (price: number) => {
+      core.setPriceLines([
+        { id: 'last', price, color: '#00ff00', lineStyle: 'dotted', label: { primaryText: String(price), backgroundColor: '#00ff00', textColor: '#000000' } },
+      ]);
+      core.paint(DIRTY.LINES);
+    };
+
+    it.each([
+      ['the window loses focus', () => window.dispatchEvent(new Event('blur'))],
+      ['another element loses focus', () => document.body.dispatchEvent(new FocusEvent('blur'))],
+    ] as const)('commits only at the release when %s during a drag with a rebuild owed', async (_name, interrupt) => {
+      const { probe, mouse } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      lastTrade(60);
+      const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
+      const band = tpBand(probe);
+      const x = 30;
+      const y = band.y + band.height / 2;
+      const priceAt = (py: number) => (probe.priceLineManager as unknown as { options: { yToPrice(y: number): number } }).options.yToPrice(py);
+      mouse('mousedown', x, y);
+      lastTrade(61);
+      mouse('mousemove', x, y + 20);
+      interrupt();
+      vi.advanceTimersByTime(20);
+      expect(moveEnd).not.toHaveBeenCalled();
+      mouse('mousemove', x, y + 40);
+      mouse('mouseup', x, y + 40);
+      expect(moveEnd).toHaveBeenCalledTimes(1);
+      expect(moveEnd.mock.calls[0]).toContainEqual(expect.closeTo(priceAt(y + 40), 5));
+    });
+
+    it('keeps a touch drag going when a second finger lifts with a rebuild owed', async () => {
+      const { probe, touch } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      lastTrade(60);
+      const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
+      const band = tpBand(probe);
+      const x = 30;
+      const y = band.y + band.height / 2;
+      touch('touchstart', x, y);
+      lastTrade(61);
+      touch('touchmove', x, y + 20);
+      const lift = new Event('touchend', { bubbles: true });
+      Object.defineProperties(lift, { touches: { value: [{ identifier: 1, clientX: x, clientY: y + 20 }] },
+        changedTouches: { value: [{ identifier: 2, clientX: 200, clientY: 300 }] } });
+      document.body.dispatchEvent(lift);
+      vi.advanceTimersByTime(20);
+      expect(moveEnd).not.toHaveBeenCalled();
+      touch('touchmove', x, y + 40);
+      touch('touchend', x, y + 40);
+      expect(moveEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it('drags nothing when the TP goes between the press and the pull but its order stays', async () => {
+      const { probe, mouse } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
+      const band = tpBand(probe);
+      const x = 30;
+      const y = band.y + band.height / 2;
+      mouse('mousedown', x, y);
+      const [order] = getTealchartApiLineRenderSnapshot(api).orderLines;
+      core.setOrderLines([{ ...order, brackets: { stopLoss: 30 } }]);
+      core.paint(DIRTY.LINES);
+      mouse('mousemove', x, y + 20);
+      mouse('mousemove', x, y + 40);
+      mouse('mouseup', x, y + 40);
+      expect(moveEnd).not.toHaveBeenCalled();
+      expect(() => tpBandNode(probe)).toThrow('no TP line band');
+    });
+
     // A tick rewrites the last-trade tag, which rebuilds every line; the press must keep its band.
     it.each(['mouse', 'touch'] as const)('still drags the TP when a tick lands between a %s press and the pull', async (source) => {
       const { probe, mouse, touch } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
-      const lastTrade = (price: number) => {
-        core.setPriceLines([
-          { id: 'last', price, color: '#00ff00', lineStyle: 'dotted', label: { primaryText: String(price), backgroundColor: '#00ff00', textColor: '#000000' } },
-        ]);
-        core.paint(DIRTY.LINES);
-      };
       lastTrade(60);
       const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
       const band = tpBand(probe);

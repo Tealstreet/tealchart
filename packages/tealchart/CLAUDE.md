@@ -2806,6 +2806,8 @@ The editable TP/SL band is the one draggable line body:
   starts the band's drag.
   Until then `isDragging()` is false, so `PriceLineManager` itself holds rebuilds from the press to
   the release (`beginBracketPress`): one tick's rebuild would destroy the band Konva is about to drag.
+  Never rebuild while the band's drag is active, whatever ended the press: destroying a dragging node
+  fires `dragend`, which commits a price the user has not released.
 
 Drag starts go through `resolvePlotDragStart` (TEAL-690): drawing tool, labels, the TP/SL band,
 drawings, else pan. A native drawing-edit drag yields to a label or band under it, a web press on a
