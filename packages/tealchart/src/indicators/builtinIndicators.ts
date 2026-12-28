@@ -1159,7 +1159,7 @@ indicator("SuperTrend", overlay=true)
 factor = input.float(3.0, "Factor", minval=0.1)
 atrLength = input.int(10, "ATR Length", minval=1)
 [st, dir] = ta.supertrend(factor, atrLength)
-stColor = dir == 1 ? color.green : color.red
+stColor = dir < 0 ? color.green : color.red
 plot(st, "SuperTrend", color=stColor, linewidth=2)`,
   },
   {
