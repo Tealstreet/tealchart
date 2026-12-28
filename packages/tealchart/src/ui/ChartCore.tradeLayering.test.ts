@@ -337,6 +337,48 @@ describe('a tap on a bare trade line is a canvas tap', () => {
       expect(moveEnd).toHaveBeenCalledTimes(1);
       expect(moveEnd.mock.calls[0][0]).toBe('tp');
     });
+
+    it('drags nothing when the order closes between the press and the pull, and draws the change on release', async () => {
+      const { probe, mouse } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
+      const band = tpBand(probe);
+      const x = 30;
+      const y = band.y + band.height / 2;
+      mouse('mousedown', x, y);
+      core.setOrderLines([]);
+      core.paint(DIRTY.LINES);
+      mouse('mousemove', x, y + 20);
+      mouse('mousemove', x, y + 40);
+      mouse('mouseup', x, y + 40);
+      expect(moveEnd).not.toHaveBeenCalled();
+      expect(probe.priceLineManager.cachedLineGroups.size).toBe(0);
+    });
+
+    // A tick rewrites the last-trade tag, which rebuilds every line; the press must keep its band.
+    it.each(['mouse', 'touch'] as const)('still drags the TP when a tick lands between a %s press and the pull', async (source) => {
+      const { probe, mouse, touch } = await harness('order', { bracketsEditable: true, linePrice: CLEAR_OF_CANDLES });
+      const lastTrade = (price: number) => {
+        core.setPriceLines([
+          { id: 'last', price, color: '#00ff00', lineStyle: 'dotted', label: { primaryText: String(price), backgroundColor: '#00ff00', textColor: '#000000' } },
+        ]);
+        core.paint(DIRTY.LINES);
+      };
+      lastTrade(60);
+      const moveEnd = vi.spyOn(core as unknown as { handleBracketMoveEnd: (...args: unknown[]) => void }, 'handleBracketMoveEnd');
+      const band = tpBand(probe);
+      const x = 30;
+      const y = band.y + band.height / 2;
+      const [press, move, release] =
+        source === 'mouse' ? (['mousedown', 'mousemove', 'mouseup'] as const) : (['touchstart', 'touchmove', 'touchend'] as const);
+      const send = source === 'mouse' ? mouse : touch;
+      send(press, x, y);
+      lastTrade(61);
+      send(move, x, y + 20);
+      send(move, x, y + 40);
+      send(release, x, y + 40);
+      expect(moveEnd).toHaveBeenCalledTimes(1);
+      expect(moveEnd.mock.calls[0][0]).toBe('tp');
+    });
   });
 });
 

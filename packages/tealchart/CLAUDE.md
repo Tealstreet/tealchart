@@ -2804,6 +2804,8 @@ The editable TP/SL band is the one draggable line body:
 - **Web:** the band is `tealchartDragOnly`. `EventManager` blocks a pan from it and runs its release
   as a plot tap only if the press never travelled `BRACKET_LINE_DRAG_DISTANCE` (3 px), where Konva
   starts the band's drag.
+  Until then `isDragging()` is false, so `PriceLineManager` itself holds rebuilds from the press to
+  the release (`beginBracketPress`): one tick's rebuild would destroy the band Konva is about to drag.
 
 Drag starts go through `resolvePlotDragStart` (TEAL-690): drawing tool, labels, the TP/SL band,
 drawings, else pan. A native drawing-edit drag yields to a label or band under it, a web press on a
