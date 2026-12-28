@@ -234,7 +234,16 @@ describe('partial bracket scale (left to right)', () => {
   });
 
   describe('markers', () => {
-    const SCALE = { dragStartX: 400, zoneLeft: 0, zoneRight: 800, characterWidth: 6, paddingX: 6 };
+    const SCALE = {
+      dragStartX: 400,
+      zoneLeft: 0,
+      zoneRight: 800,
+      boundsLeft: 0,
+      boundsRight: 800,
+      characterWidth: 6,
+      paddingX: 6,
+      activeScale: 1,
+    };
     const scaleAt = (currentX: number, overrides: Record<string, unknown> = {}) =>
       resolvePartialBracketScaleMarkers({ ...SCALE, ...overrides, currentX });
 
@@ -273,7 +282,7 @@ describe('partial bracket scale (left to right)', () => {
     });
 
     it('shifts as one piece to stay in the zone from a start near the left edge', () => {
-      const markers = scaleAt(80, { dragStartX: 80, zoneLeft: 8 });
+      const markers = scaleAt(80, { dragStartX: 80, zoneLeft: 8, boundsLeft: 8 });
       expect(markers[0].centerX - markers[0].width / 2).toBeGreaterThanOrEqual(8);
       for (let i = 1; i < markers.length; i += 1) {
         expect(markers[i].centerX - markers[i - 1].centerX).toBe(STEP);
@@ -281,7 +290,7 @@ describe('partial bracket scale (left to right)', () => {
     });
 
     it('draws the chips closer in a zone narrower than the row, keeping every one inside', () => {
-      const markers = scaleAt(280, { dragStartX: 280, zoneLeft: 70, zoneRight: 292 });
+      const markers = scaleAt(280, { dragStartX: 280, zoneLeft: 70, zoneRight: 292, boundsLeft: 70, boundsRight: 292 });
       expect(markers[0].centerX - markers[0].width / 2).toBeGreaterThanOrEqual(70);
       expect(markers[4].centerX + markers[4].width / 2).toBeLessThanOrEqual(292);
       for (let i = 1; i < markers.length; i += 1) {
@@ -294,7 +303,7 @@ describe('partial bracket scale (left to right)', () => {
       const step = resolvePartialBracketScaleStep({ dragStartX: 80, travelLeft: 8, bandCount: 5 });
       const seen = new Set<number>();
       for (let currentX = 80; currentX >= 8; currentX -= 1) {
-        const active = scaleAt(currentX, { dragStartX: 80, zoneLeft: 8, scaleStep: step }).find(
+        const active = scaleAt(currentX, { dragStartX: 80, zoneLeft: 8, boundsLeft: 8, scaleStep: step }).find(
           (marker) => marker.isActive,
         );
         seen.add(active!.percent);

@@ -102,8 +102,11 @@ export function drawBracketDragPreview(
           currentX: state.dragCurrentX,
           zoneLeft: leftEdge,
           zoneRight: rightEdge,
+          boundsLeft: 0,
+          boundsRight: chartWidth,
           characterWidth,
           paddingX,
+          activeScale: 1,
           scaleStep: state.scale.step,
           partialPercents,
           scaleButton: state.scale,
@@ -184,26 +187,30 @@ export function drawBracketDragPreview(
         paddingX: padding,
         minGap: 8,
         partialPercents,
-      });
+      }).map((marker) => ({ ...marker, scale: 1 }));
 
     for (const marker of markers) {
-      const boxX = marker.centerX - marker.width / 2;
+      const boxWidth = marker.width * marker.scale;
+      const markerHeight = boxHeight * marker.scale;
+      const boxX = marker.centerX - boxWidth / 2;
+      const boxY = labelTextY - markerHeight / 2;
       const isHighlighted = marker.isActive;
 
       ctx.globalAlpha = marker.opacity;
       if (isHighlighted) {
         ctx.fillStyle = color;
         ctx.globalAlpha = 0.3 * marker.opacity;
-        ctx.fillRect(boxX, labelBoxY, marker.width, boxHeight);
+        ctx.fillRect(boxX, boxY, boxWidth, markerHeight);
         ctx.globalAlpha = marker.opacity;
       }
 
       ctx.fillStyle = bgColor;
-      ctx.fillRect(boxX, labelBoxY, marker.width, boxHeight);
+      ctx.fillRect(boxX, boxY, boxWidth, markerHeight);
       ctx.strokeStyle = isHighlighted ? color : borderColor;
       ctx.lineWidth = 1;
-      ctx.strokeRect(boxX, labelBoxY, marker.width, boxHeight);
+      ctx.strokeRect(boxX, boxY, boxWidth, markerHeight);
       ctx.fillStyle = isHighlighted ? color : '#787b86';
+      ctx.font = `${10 * marker.scale}px ${options.font}`;
       ctx.fillText(marker.text, marker.centerX, labelTextY);
       ctx.globalAlpha = 1.0;
     }

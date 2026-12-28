@@ -150,8 +150,11 @@ export function resolveNativePartialScaleLayout({
     currentX: fingerX,
     zoneLeft,
     zoneRight,
+    boundsLeft,
+    boundsRight,
     characterWidth,
     paddingX: PARTIAL_MARKER_PADDING_X,
+    activeScale: NATIVE_PARTIAL_ACTIVE_MARKER_SCALE,
     scaleStep,
     scaleButton,
   });
@@ -179,7 +182,7 @@ export function resolveNativePartialScaleLayout({
   if (rowTop + activeHeight > thumbTop) {
     let active = markers[0];
     for (const marker of markers) if (marker.isActive) active = marker;
-    const half = (active.width * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE) / 2;
+    const half = (active.width * active.scale) / 2;
     const reach = NATIVE_PARTIAL_THUMB_HALF_WIDTH + half;
     if (Math.abs(active.centerX - fingerX) < reach) {
       const toLeft = fingerX - reach - active.centerX;
@@ -256,7 +259,7 @@ export function NativePartialMarker({
     isActive.value ? DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR : NATIVE_PRICE_AXIS_TAG_TEXT_COLOR,
   );
   const markerTransform = useDerivedValue(() => {
-    const scale = isActive.value ? NATIVE_PARTIAL_ACTIVE_MARKER_SCALE : 1;
+    const scale = layout.value.markers[markerIndex]?.scale ?? 1;
     const centerY = markerTop.value + PARTIAL_MARKER_HEIGHT / 2;
     return [
       { translateX: markerCenterX.value },
