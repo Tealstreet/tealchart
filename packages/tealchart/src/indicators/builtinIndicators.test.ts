@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { executeScript, parse } from '@tealstreet/tealscript';
 import { getIndicatorOutputAxisLabelSources } from '../rendering/indicatorOutputAxisLabels';
 import { getIndicatorOutputReadouts } from '../rendering/indicatorOutputReadouts';
-import { BUILTIN_INDICATORS, getIndicatorById, resolveSavedIndicatorInputs } from './builtinIndicators';
+import { BUILTIN_INDICATORS, getIndicatorById, getNewIndicatorState, resolveSavedIndicatorInputs } from './builtinIndicators';
 
 function createBars(count: number): Bar[] {
   return Array.from({ length: count }, (_, index) => {
@@ -108,6 +108,14 @@ describe('CCI source', () => {
     expect(last(cci.code, resolveSavedIndicatorInputs(cci, {}))).toBeCloseTo(reference('close')!, 8);
     expect(resolveSavedIndicatorInputs(cci, { input_Length: 50 })).toEqual({ input_Length: 50, input_Source: 'close' });
     expect(resolveSavedIndicatorInputs(cci, { input_Source: 'hl2' })).toEqual({ input_Length: 20, input_Source: 'hl2' });
+  });
+
+  it('keeps an input given by its position, for a new CCI and a saved one', () => {
+    const at50 = (source: string) => last(`//@version=6\nindicator("Reference")\nplot(ta.cci(${source}, 50))`);
+    expect(at50('hlc3')).not.toBeCloseTo(reference('hlc3')!, 0);
+    expect(last(cci.code, getNewIndicatorState(cci, { input_0: 50 }).inputs)).toBeCloseTo(at50('hlc3')!, 8);
+    expect(last(cci.code, resolveSavedIndicatorInputs(cci, { input_0: 50 }))).toBeCloseTo(at50('close')!, 8);
+    expect(last(cci.code, getNewIndicatorState(cci, { input_1: 'low' }).inputs)).toBeCloseTo(reference('low')!, 8);
   });
 });
 

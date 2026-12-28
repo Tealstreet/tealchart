@@ -384,6 +384,10 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
     add(reopened, { ...rsi, code: `${rsi.code}\n` });
     expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
     expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, undefined, true]);
+    // An explicit change moves it, so the screen matches what the save says.
+    add(reopened, stochastic, false);
+    expect(panes(reopened)).toEqual([['rsi'], ['adx'], ['stochastic']]);
+    expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, true, true]);
   });
 
   it('reports the WebView requirement once until the error changes', () => {

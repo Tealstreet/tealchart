@@ -38,13 +38,13 @@ export function addIndicator(
   const settings = store.get();
 
   const builtin = getIndicatorById(payload.builtinId);
-  const newState = builtin ? getNewIndicatorState(builtin) : undefined;
+  const newState = builtin ? getNewIndicatorState(builtin, payload.inputs) : undefined;
   const newIndicator: IndicatorInstance = {
     id: generateIndicatorId(payload.builtinId),
     name: payload.name,
     builtinId: payload.builtinId,
+    inputs: { ...payload.inputs },
     ...newState,
-    inputs: { ...newState?.inputs, ...payload.inputs },
     isVisible: true,
     createdAt: Date.now(),
   };

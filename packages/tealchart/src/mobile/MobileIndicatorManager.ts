@@ -44,7 +44,7 @@ import { parse, TealscriptParseError } from '@tealstreet/tealscript';
 import { resolveIndicatorWarmupBars } from '../core/historyWarmup';
 import { LogCategory, TealchartLogger } from '../debug/TealchartLogger';
 import { EventEmitter } from '../events/EventEmitter';
-import { type BuiltinIndicator } from '../indicators/builtinIndicators';
+import { type BuiltinIndicator, withIndicatorInputDefaults } from '../indicators/builtinIndicators';
 import { PaneManager } from '../rendering/PaneManager';
 import { getPlotOhlcGeometry } from '../rendering/plotOhlcGeometry';
 import { TealscriptManager } from '../tealscript/TealscriptManager';
@@ -315,7 +315,7 @@ export class MobileIndicatorManager {
    */
   addIndicator(indicator: BuiltinIndicator, inputs?: Record<string, unknown>): string {
     const instanceId = `${indicator.id}_${++this._instanceCounter}`;
-    const instanceInputs = indicator.newInputs ? { ...indicator.newInputs, ...inputs } : inputs;
+    const instanceInputs = indicator.newInputs ? withIndicatorInputDefaults(indicator, inputs) : inputs;
 
     // Add to PaneManager (handles pane creation for non-overlay indicators)
     this._paneManager.addIndicator({
@@ -379,7 +379,12 @@ export class MobileIndicatorManager {
     };
 
     const sharesPane = options.sharesPane ?? existing?.sharesPane;
-    if (!existing || existing.indicator.overlay !== indicator.overlay || existing.indicator.yAxisRange !== indicator.yAxisRange) {
+    if (
+      !existing ||
+      existing.indicator.overlay !== indicator.overlay ||
+      existing.indicator.yAxisRange !== indicator.yAxisRange ||
+      Boolean(existing.sharesPane) !== Boolean(sharesPane)
+    ) {
       if (existing) this._paneManager.removeIndicator(instanceId);
       this._paneManager.addIndicator({
         indicatorId: instanceId,

@@ -55,7 +55,7 @@ export interface BuiltinIndicator {
   overlay: boolean;
   /** Fixed Y-axis range for non-overlay indicators (e.g., RSI: 0-100) */
   yAxisRange?: { min: number; max: number };
-  /** Inputs written out when the indicator is added, so its saves always name them. */
+  /** Inputs written out when the indicator is added, so its saves always name them. In script order. */
   newInputs?: Record<string, unknown>;
   /** What a saved instance means by leaving an input out, where that is not today's default. */
   savedInputDefaults?: Record<string, unknown>;
@@ -1587,13 +1587,26 @@ export function getIndicatorInstanceName(id: string): string {
   return SHORT_NAMES[id] ?? getIndicatorById(id)?.name ?? id.toUpperCase();
 }
 
+/**
+ * `inputs` over the indicator's defaults. The runtime also reads an input by its position
+ * (`input_0`), but only when its titled id is missing, so a positional input drops that default.
+ */
+export function withIndicatorInputDefaults(
+  indicator: BuiltinIndicator,
+  inputs: Record<string, unknown> = {},
+  overrides?: Record<string, unknown>,
+): Record<string, unknown> {
+  const defaults = Object.entries({ ...indicator.newInputs, ...overrides });
+  return { ...Object.fromEntries(defaults.filter((_, index) => inputs[`input_${index}`] === undefined)), ...inputs };
+}
+
 /** What a new instance saves about itself; anything saved without it predates the field. */
-export function getNewIndicatorState(indicator: BuiltinIndicator): {
+export function getNewIndicatorState(indicator: BuiltinIndicator, inputs?: Record<string, unknown>): {
   inputs: Record<string, unknown>;
   ownPane?: boolean;
 } {
   return {
-    inputs: { ...indicator.newInputs },
+    inputs: withIndicatorInputDefaults(indicator, inputs),
     // Only a fixed range was ever shared, so only those need to say they do not share.
     ...(!indicator.overlay && indicator.yAxisRange ? { ownPane: true } : {}),
   };
@@ -1605,7 +1618,7 @@ export function resolveSavedIndicatorInputs(
   inputs: Record<string, unknown>,
 ): Record<string, unknown> {
   if (!indicator.savedInputDefaults) return inputs;
-  return { ...indicator.newInputs, ...indicator.savedInputDefaults, ...inputs };
+  return withIndicatorInputDefaults(indicator, inputs, indicator.savedInputDefaults);
 }
 
 /**

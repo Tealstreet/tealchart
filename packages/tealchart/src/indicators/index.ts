@@ -10,6 +10,7 @@ export {
   getIndicatorInstanceName,
   getNewIndicatorState,
   resolveSavedIndicatorInputs,
+  withIndicatorInputDefaults,
   searchIndicators,
   type BuiltinIndicator,
   type BuiltinIndicatorCategoryId,
