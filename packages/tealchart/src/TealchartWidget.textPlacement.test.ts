@@ -335,4 +335,77 @@ describe('web text drawing placement', () => {
     expect(exported.flat().filter((text) => !text)).toEqual([]);
     expect(exported.at(-1)).toEqual(['Range high']);
   });
+
+  it.each<[string, (id: string) => void]>([
+    ['styles it', (id) => widget.updateUserDrawingStyle({ lineColor: '#ff0000' }, { drawingId: id })],
+    ['names it', (id) => widget.setUserDrawingName(id, 'Level')],
+    ['switches the tool', () => widget.setActiveUserDrawingTool('select')],
+    ['keeps drawing mode on', () => widget.setUserDrawingStayInDrawingMode(true)],
+  ])('still opens the editor when the host %s from the placement event', async (_name, act) => {
+    let handled = false;
+    widget.subscribe('user_drawing_command', () => {
+      const [label] = widget.getUserDrawingState().drawings;
+      if (!label || handled) return;
+      handled = true;
+      act(label.id);
+    });
+    pickLabelTool();
+    await click(300, 200);
+    type('Range high');
+    widget.commitUserDrawingTextEdit();
+    expect(texts()).toEqual(['Range high']);
+    widget.undoUserDrawingCommand();
+    expect(texts()).toEqual([]);
+    expect(widget.canUndoUserDrawingCommand()).toBe(false);
+  });
+
+  it.each<[string, (id: string) => void]>([
+    ['deleting', (id) => widget.deleteUserDrawing(id)],
+    ['clearing', () => widget.clearUserDrawings()],
+  ])('brings typed text back when undoing after %s the edited label', async (_name, act) => {
+    pickLabelTool();
+    await click(300, 200);
+    type('Range high');
+    act(widget.getUserDrawingState().drawings[0]!.id);
+    expect(texts()).toEqual([]);
+    widget.undoUserDrawingCommand();
+    expect(texts()).toEqual(['Range high']);
+  });
+
+  it('leaves no undo step behind when the host deletes an empty label', async () => {
+    pickLabelTool();
+    await click(300, 200);
+    expect(widget.deleteUserDrawing(widget.getUserDrawingState().drawings[0]!.id)).toBe(true);
+    expect(texts()).toEqual([]);
+    expect(widget.canUndoUserDrawingCommand()).toBe(false);
+  });
+
+  describe('when the drawings are reordered while a new label is edited', () => {
+    beforeEach(async () => {
+      for (const y of [350, 450]) {
+        widget.setActiveUserDrawingTool('horizontalLine');
+        await click(400, y);
+      }
+      pickLabelTool();
+      await click(300, 150);
+    });
+    const ids = () => widget.getUserDrawingState().drawings.map(({ id }) => id);
+
+    it('undoes the label, its text and the order together', async () => {
+      const [first, second] = ids();
+      type('Range high');
+      widget.reorderUserDrawings('bringToFront', { drawingId: first });
+      widget.undoUserDrawingCommand();
+      expect(ids()).toEqual([first, second]);
+    });
+
+    it('can still undo the order after the empty label is dropped', async () => {
+      const [first, second] = ids();
+      widget.reorderUserDrawings('bringToFront', { drawingId: first });
+      widget.commitUserDrawingTextEdit();
+      expect(ids()).toEqual([second, first]);
+      widget.undoUserDrawingCommand();
+      expect(ids()).toEqual([first, second]);
+    });
+  });
 });

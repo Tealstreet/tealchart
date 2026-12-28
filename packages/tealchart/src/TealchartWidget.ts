@@ -115,6 +115,7 @@ import {
   dispatchUserDrawingCommandWithHistory,
   getSelectedUserDrawing,
   getUserDrawingAllDrawingsUpdateOptions,
+  getUserDrawingSelectionIds,
   isUserDrawingLayoutStateEqual,
   isUserDrawingPathFamilyTool,
   isUserDrawingTextAnnotation,
@@ -284,6 +285,8 @@ type DataLoadReason = 'initial' | 'symbol' | 'interval' | 'reset';
 interface TextPlacement {
   drawingId: string;
   transactionKey: string;
+  /** False during the placement's own event, when the label is not yet waiting for text. */
+  editorOpened: boolean;
 }
 
 interface MarketRequest {
@@ -3907,6 +3910,11 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   deleteUserDrawing(drawingId?: string): boolean {
+    const { selection } = this._userDrawingState;
+    const targetIds = drawingId ? [drawingId] : getUserDrawingSelectionIds(selection);
+    if (this._isTextPlacementEmpty() && targetIds.length === 1 && targetIds[0] === this._textPlacement?.drawingId) {
+      return this._removeTextPlacement();
+    }
     return this.dispatchUserDrawingCommand({ type: 'delete', options: { drawingId }, meta: { source: 'api' } });
   }
 
@@ -4061,7 +4069,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _isTextPlacementEmpty(): boolean {
-    const placed = this._findTextPlacement();
+    const placed = this._textPlacement?.editorOpened ? this._findTextPlacement() : null;
     const { textEdit } = this._userDrawingState;
     return placed !== null && !(textEdit?.drawingId === placed.id && textEdit.value.trim());
   }
@@ -4073,16 +4081,17 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (!placement) return false;
     const { drawingId, transactionKey } = placement;
     const previousState = this._userDrawingState;
-    const result = dispatchUserDrawingCommand(previousState, {
+    const result = dispatchUserDrawingCommandWithHistory(previousState, this._userDrawingHistory, {
       type: 'delete',
-      options: { drawingId },
+      options: { drawingId, includeLocked: true },
       meta: { source: 'textEditor', transactionKey },
     });
-    const { undoStack } = this._userDrawingHistory;
-    this._userDrawingHistory = {
-      ...this._userDrawingHistory,
-      undoStack: undoStack.filter((entry) => entry.transactionKey !== transactionKey),
-    };
+    const { undoStack } = result.history;
+    const step = undoStack.at(-1);
+    const isNoOp =
+      step?.transactionKey === transactionKey &&
+      isUserDrawingLayoutStateEqual({ ...step.after, drawings: step.before.drawings }, step.after);
+    this._userDrawingHistory = isNoOp ? { ...result.history, undoStack: undoStack.slice(0, -1) } : result.history;
     this.setUserDrawingState(result.state, { preserveHistory: true });
     this._emitUserDrawingCommandEvent(previousState, result);
     return result.changed;
@@ -4095,8 +4104,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   /**
-   * Settles the open edit when `command` would end it. A command that itself sets that text or deletes the drawing
-   * replaces the edit instead, and for a new label comes back sharing the placement's undo step.
+   * Settles the open edit when `command` would end it, unless the command itself sets that text. Until a new
+   * label's first edit ends, what else is done shares the placement's undo step, so one undo never leaves it empty.
    */
   private _settleUserDrawingTextBefore(command: UserDrawingCommand): UserDrawingCommand {
     if (command.type === 'updateTextEdit' || command.type === 'commitTextEdit' || command.type === 'cancelTextEdit') {
@@ -4106,19 +4115,23 @@ export class TealchartWidget implements ITealchartWebWidget {
     const editedId = state.textEdit?.drawingId ?? this._findTextPlacement()?.id;
     if (!editedId) return command;
     const next = dispatchUserDrawingCommand(state, command).state;
-    if (next.textEdit?.drawingId === editedId) return command;
+    const placement = this._textPlacement?.drawingId === editedId ? this._textPlacement : null;
+    const joined: UserDrawingCommand = placement
+      ? { ...command, meta: { source: 'api', ...command.meta, transactionKey: placement.transactionKey } }
+      : command;
+    if (next.textEdit?.drawingId === editedId) return joined;
     const textIn = ({ drawings }: UserDrawingState) => {
       const drawing = drawings.find(({ id }) => id === editedId);
       return drawing && isUserDrawingTextAnnotation(drawing) ? drawing.text : undefined;
     };
-    if (textIn(next) === textIn(state)) {
-      this._settleUserDrawingText();
-      return command;
+    const nextText = textIn(next);
+    if (nextText !== undefined && nextText !== textIn(state)) {
+      if (placement) this._endTextPlacement();
+      return joined;
     }
-    const placement = this._textPlacement;
-    if (placement?.drawingId !== editedId) return command;
-    this._endTextPlacement();
-    return { ...command, meta: { source: 'api', ...command.meta, transactionKey: placement.transactionKey } };
+    if (placement && !placement.editorOpened) return joined;
+    this._settleUserDrawingText();
+    return command;
   }
 
   setUserDrawingText(drawingId: string, text: string): boolean {
@@ -4455,7 +4468,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         createId: () => {
           drawingId = createUserDrawingId();
           // Before the first event, so a host that exports from its handler does not save the empty label.
-          this._beginTextPlacement({ drawingId, transactionKey });
+          this._beginTextPlacement({ drawingId, transactionKey, editorOpened: false });
           return drawingId;
         },
       },
@@ -4463,6 +4476,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     });
     if (!drawingId || this._textPlacement?.drawingId !== drawingId) return changed;
     if (this._findTextPlacement()) {
+      this._textPlacement.editorOpened = true;
       this.dispatchUserDrawingCommand({
         type: 'beginTextEdit',
         drawingId,

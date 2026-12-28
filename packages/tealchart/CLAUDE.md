@@ -61,8 +61,8 @@ chart. The properties surface's `text` is what a control shows and its `label` i
 tooltip; do not show a raw value or a single letter.
 
 On web, placing a text drawing that starts empty opens its text editor
-(`TealchartWidget._handleUserDrawingInput`). That first edit shares the placement's
-undo step, and ending it without text removes the drawing. Later edits may leave a
+(`TealchartWidget._handleUserDrawingInput`). Until that first edit ends, everything done
+shares the placement's undo step, and ending it without text removes the drawing. Later edits may leave a
 label empty. Do not rely on the editor's `blur` to end an edit: touch, presses on a
 drawing, symbol or venue changes, a layout load and `remove()` never send one, so the
 widget settles the open edit itself (`_settleUserDrawingText`). Do that before the
