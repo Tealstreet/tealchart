@@ -1567,6 +1567,26 @@ export function getIndicatorById(id: string): BuiltinIndicator | undefined {
   return BUILTIN_INDICATORS.find((ind) => ind.id === id);
 }
 
+/** Short names for the chart's own labels, where the picker's full name is long. */
+const SHORT_NAMES: Record<string, string> = {
+  sma: 'SMA',
+  ema: 'EMA',
+  wma: 'WMA',
+  hma: 'HMA',
+  rsi: 'RSI',
+  cci: 'CCI',
+  adx: 'ADX',
+  roc: 'ROC',
+  sar: 'SAR',
+  atr: 'ATR',
+  obv: 'OBV',
+};
+
+/** The name an instance takes on the chart, the same when it is added and when a layout reopens it. */
+export function getIndicatorInstanceName(id: string): string {
+  return SHORT_NAMES[id] ?? getIndicatorById(id)?.name ?? id.toUpperCase();
+}
+
 /** What a new instance saves about itself; anything saved without it predates the field. */
 export function getNewIndicatorState(indicator: BuiltinIndicator): {
   inputs: Record<string, unknown>;

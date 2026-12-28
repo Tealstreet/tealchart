@@ -5,7 +5,7 @@ import type { PlotOutput } from '@tealstreet/tealscript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { getIndicatorById } from '../indicators/builtinIndicators';
-import { createResultMessage } from '@tealstreet/tealscript';
+import { createResultMessage, executeScript, parse } from '@tealstreet/tealscript';
 import { clearChartStoreCache } from '../state/chartState';
 import { MobileIndicatorManager } from './MobileIndicatorManager';
 import { MOBILE_TEALSCRIPT_CAPABILITY_BASELINE } from './mobileTealscriptCapabilityBaseline';
@@ -340,6 +340,28 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
         createdAt: 0,
       },
     ]);
+  });
+
+  it('tells the legend the settings a study runs with, set or not', async () => {
+    const worker = new FakeWorker();
+    const manager = new MobileIndicatorManager({ createWorker: () => worker as unknown as Worker });
+    const onUpdate = vi.fn();
+    manager.setOnUpdate(onUpdate);
+    const macd = getIndicatorById('macd')!;
+    manager.addTealscriptIndicator({ id: 'macd', code: macd.code, inputs: { 'input_Slow Length': 30 } });
+    worker.emit({ type: 'ready' });
+    await flushWorkerInit();
+    const revision = manager.getIndicatorsRevision();
+    onUpdate.mockClear();
+
+    const result = executeScript(parse(macd.code), makeBars(60));
+    worker.emit(createResultMessage('macd', { ...result, alerts: [] }));
+
+    expect(Object.values(manager.getIndicatorPaneInfo().macd.inputs!)).toEqual([12, 30, 9]);
+    expect(manager.getIndicatorsRevision()).toBeGreaterThan(revision);
+    expect(onUpdate).toHaveBeenCalled();
+    // The layout still saves only what was set.
+    expect(manager.getLayoutIndicators()[0].inputs).toEqual({ 'input_Slow Length': 30 });
   });
 
   it('gives each new oscillator its own pane and keeps a saved shared one', () => {

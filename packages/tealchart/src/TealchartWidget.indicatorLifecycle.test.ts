@@ -3,10 +3,13 @@ import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionStr
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { clearChartStoreCache } from './state/chartState';
+import { BUILTIN_INDICATORS, getIndicatorInstanceName, isJailbreakIndicator } from './indicators/builtinIndicators';
+import { clearChartStoreCache, type ChartSettings } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 import { createInProcessTealscriptWorker } from './test/inProcessTealscriptWorker';
 import { installRasterCanvas } from './test/rasterCanvas';
+import { fromTvFormat } from './transformer/fromTvFormat';
+import { toTvFormat } from './transformer/toTvFormat';
 
 // A real widget, renderer and script runtime: what a person sees when an indicator comes and goes.
 
@@ -47,6 +50,8 @@ let historyPages: number;
 
 interface WidgetInternals {
   _bars: Bar[];
+  _getCurrentSettings(): ChartSettings;
+  _handleLoadLayout(settings: ChartSettings, warnings: string[], id: string, name: string): void;
   _scheduler: { markDirty(flags: number): void };
   _ui: { chartCore: { renderer: { ctx: CanvasRenderingContext2D } } };
 }
@@ -103,6 +108,21 @@ async function addIndicator(id: string) {
   return (await added)!;
 }
 
+/** Save the layout, then open what the store would hand back. */
+async function reloadLayout() {
+  const saved = fromTvFormat(toTvFormat(internals()._getCurrentSettings(), 'Layout').content).data;
+  internals()._handleLoadLayout(saved, [], 'layout-1', 'Layout');
+  await settle();
+}
+
+/** Each indicator's row in the legends: its name and settings, without the values. */
+const legendRows = () =>
+  [...container.querySelectorAll<HTMLElement>('[data-indicator-values]')].map((values) => {
+    const parts: string[] = [];
+    for (let el = values.previousElementSibling; el; el = el.previousElementSibling) parts.unshift(el.textContent!);
+    return parts.join(' ').replace(/\s*·\s*/g, ' · ');
+  });
+
 /** Height of the tallest volume bar in the next full repaint. */
 async function tallestVolumeBar(): Promise<number> {
   const { ctx } = internals()._ui.chartCore.renderer;
@@ -124,7 +144,55 @@ it('keeps the volume bars their height when an indicator loads older, busier bar
   const study = await addIndicator('rsi');
   expect(internals()._bars.length).toBeGreaterThan(300);
 
-  study.remove!();
+  study.remove();
   await settle();
   expect(await tallestVolumeBar()).toBeCloseTo(before, 6);
+});
+
+// GLYDE-1349: the row has to say which average is which without a reload.
+it('names a new indicator with its settings at once, follows a change, and reads the same after a reload', async () => {
+  await addIndicator('sma');
+  const second = await addIndicator('sma');
+  await addIndicator('macd');
+  expect(legendRows()).toEqual(['SMA 20', 'SMA 20', 'MACD 12 · 26 · 9']);
+
+  widget.setStudyInputs(second.getId(), { input_Length: 50 });
+  await settle();
+  const rows = legendRows();
+  expect(rows).toEqual(['SMA 20', 'SMA 50', 'MACD 12 · 26 · 9']);
+
+  await reloadLayout();
+  expect(legendRows()).toEqual(rows);
+});
+
+it('shows which price a CCI reads', async () => {
+  await addIndicator('cci');
+  expect(legendRows()).toEqual(['Commodity Channel Index 20 · hlc3']);
+});
+
+it('shows no price in place of a source name', async () => {
+  const source = `//@version=6
+indicator("Own", overlay=true)
+len = input.int(5, "Length")
+src = input.source(close, "Source")
+plot(ta.sma(src, len))`;
+  const added = widget.activeChart().createStudy(source, true, false, {}, {}, { displayName: 'Own' });
+  await settle();
+  const study = await added;
+  expect(study!.getInputs()).toEqual({ input_Length: 5 });
+  expect(legendRows()).toEqual(['Own 5']);
+});
+
+it('gives every built-in the same name in a reopened layout as when it was added', () => {
+  const indicators = BUILTIN_INDICATORS.filter((indicator) => !isJailbreakIndicator(indicator)).map(({ id }, index) => ({
+    id: `${id}_${index}`,
+    name: getIndicatorInstanceName(id),
+    builtinId: id,
+    inputs: {},
+    isVisible: true,
+    createdAt: index,
+  }));
+  const settings = { ...internals()._getCurrentSettings(), indicators };
+  const names = fromTvFormat(toTvFormat(settings, 'Layout').content).data.indicators.map(({ id, name }) => [id, name]);
+  expect(new Map(names as [string, string][])).toEqual(new Map(indicators.map(({ id, name }) => [id, name])));
 });

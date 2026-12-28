@@ -481,7 +481,9 @@ export class ChartLegend extends Component<ChartLegendState> {
       const info = paneInfo[ind.id];
       return info?.overlay !== false;
     });
-    const signature = overlayIndicators.map((i) => `${i.id}:${i.name}:${i.isVisible}`).join('|');
+    const signature = overlayIndicators
+      .map((i) => `${i.id}:${i.name}:${i.isVisible}:${JSON.stringify(i.inputs)}`)
+      .join('|');
 
     this.state.activeIndicators = indicators;
     this.state.indicatorPaneInfo = paneInfo;

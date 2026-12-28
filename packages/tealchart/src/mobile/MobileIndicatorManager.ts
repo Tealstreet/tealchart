@@ -583,13 +583,22 @@ export class MobileIndicatorManager {
         yAxisRange: activeInd.indicator.yAxisRange,
         explicitPlotZOrder: activeInd.declaration?.explicitPlotZOrder,
         format: activeInd.declaration?.format,
-        inputs: activeInd.inputs,
+        inputs: this._getInputsWithDefaults(activeInd),
         precision: activeInd.declaration?.precision,
         scale: activeInd.declaration?.scale,
       };
     }
 
     return info;
+  }
+
+  /** The inputs a study runs with: what was set, and its script's own defaults for the rest. */
+  private _getInputsWithDefaults({ instanceId, inputs }: ActiveIndicator): Record<string, unknown> | undefined {
+    const definitions = this._inputDefsCache.get(instanceId);
+    if (!definitions) return inputs;
+    // A source's default comes as its price, not its name.
+    const defaults = definitions.filter((def) => def.type !== 'source' || typeof def.defval === 'string');
+    return { ...Object.fromEntries(defaults.map((def) => [def.id, def.defval])), ...inputs };
   }
 
   /**
@@ -743,6 +752,8 @@ export class MobileIndicatorManager {
 
   private _handleInputsDiscovered = (instanceId: string, inputs: InputDefinition[]): void => {
     this._inputDefsCache.set(instanceId, inputs);
+    this._indicatorsRevision += 1;
+    this._onUpdate?.();
   };
 
   private _handleDeclarationDiscovered = (instanceId: string, declaration: IndicatorDeclarationMetadata): void => {

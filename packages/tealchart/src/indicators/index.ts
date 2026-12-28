@@ -7,6 +7,7 @@ export {
   INDICATOR_CATEGORIES,
   getIndicatorsByCategory,
   getIndicatorById,
+  getIndicatorInstanceName,
   getNewIndicatorState,
   resolveSavedIndicatorInputs,
   searchIndicators,
