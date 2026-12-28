@@ -50,12 +50,14 @@ let historyPages: number;
 
 interface WidgetInternals {
   _bars: Bar[];
+  _tealScriptManager: { scripts: Map<string, { inputValues: Record<string, unknown> }> };
   _getCurrentSettings(): ChartSettings;
   _handleLoadLayout(settings: ChartSettings, warnings: string[], id: string, name: string): void;
   _scheduler: { markDirty(flags: number): void };
   _ui: { chartCore: { renderer: { ctx: CanvasRenderingContext2D } } };
 }
 const internals = () => widget as unknown as WidgetInternals;
+const scriptInputs = (id: string) => internals()._tealScriptManager.scripts.get(id)!.inputValues;
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: NEWEST + HOUR / 2 });
@@ -163,9 +165,16 @@ it('names a new indicator with its settings at once, follows a change, and reads
   expect(legendRows()).toEqual(rows);
 });
 
-it('shows which price a CCI reads', async () => {
-  await addIndicator('cci');
+it('shows which price a CCI reads, and runs with it when only its length changes', async () => {
+  const study = await addIndicator('cci');
   expect(legendRows()).toEqual(['Commodity Channel Index 20 · hlc3']);
+
+  widget.setStudyInputs(study.getId(), { input_Source: 'close' });
+  await settle();
+  widget.setStudyInputs(study.getId(), { input_Length: 50 });
+  await settle();
+  expect(legendRows()).toEqual(['Commodity Channel Index 50 · close']);
+  expect(scriptInputs(study.getId())).toEqual({ input_Length: 50, input_Source: 'close' });
 });
 
 it('shows no price in place of a source name', async () => {

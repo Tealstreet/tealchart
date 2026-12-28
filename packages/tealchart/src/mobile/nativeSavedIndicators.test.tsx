@@ -3,9 +3,10 @@ import type { IBasicDataFeed, LibrarySymbolInfo } from '../types';
 
 import React from 'react';
 
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { getIndicatorById } from '../indicators/builtinIndicators';
 import { SkiaTealchart, type SkiaTealchartHandle } from '../SkiaTealchart';
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS } from '../state/chartState';
 import { saveTealchartLayout } from '../transformer/saveLoadIntegration';
@@ -15,6 +16,26 @@ import { MobileIndicatorManager } from './MobileIndicatorManager';
 // The same saved layout opens with the same panes and inputs as on web (GLYDE-1345, GLYDE-1346).
 
 vi.mock('./render/NativeChartCanvasLayers', () => ({ NativeChartCanvas: () => null }));
+const picker = vi.hoisted(() => ({
+  open: undefined as undefined | (() => void),
+  select: undefined as undefined | ((indicator: unknown) => void),
+}));
+vi.mock('./interaction/useNativeTopBarActionRuntime', async (original) => {
+  const actual = await original<typeof import('./interaction/useNativeTopBarActionRuntime')>();
+  return {
+    ...actual,
+    useNativeTopBarActionRuntime: (options: Parameters<typeof actual.useNativeTopBarActionRuntime>[0]) => {
+      picker.open = options.onIndicatorsClick;
+      return actual.useNativeTopBarActionRuntime(options);
+    },
+  };
+});
+vi.mock('./render/NativeIndicatorsOverlay', () => ({
+  NativeIndicatorsOverlay: ({ onSelect }: { onSelect: (indicator: unknown) => void }) => {
+    picker.select = onSelect;
+    return null;
+  },
+}));
 vi.mock('react-native-reanimated', async (original) => ({
   ...(await original<typeof import('react-native-reanimated')>()),
   useSharedValue: (value: unknown) => React.useRef({ value }).current,
@@ -104,4 +125,10 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
   await chart.current!.activeChart().createStudy('cci');
   expect(panes()).toEqual([['rsi', 'stochastic'], ['cci'], ['adx'], ['cci']]);
   expect(add.mock.calls[4][0].inputs).toEqual({ input_Length: 20, input_Source: 'hlc3' });
+
+  // The picker's names have to be the ones a reopened layout uses (GLYDE-1349).
+  act(() => picker.open!());
+  act(() => picker.select!(getIndicatorById('sma')));
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(6));
+  expect(add.mock.calls[5][0].name).toBe('SMA');
 });

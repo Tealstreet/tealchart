@@ -670,7 +670,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             const currentInputs = study.getInputs();
             const defaultInputs: Record<string, unknown> = {};
             for (const def of inputDefs) {
-              // A source's default comes as its price, not its name: nothing to show or save.
+              // A source's default comes as its price, not its name, so there is nothing to show.
               if (def.type === 'source' && typeof def.defval !== 'string') continue;
               // Only set default if not already set
               if (!(def.id in currentInputs)) {
@@ -3099,9 +3099,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     if (this._tealScriptManager) {
-      this._tealScriptManager.setInputs(studyId, inputs);
-      // Also update the API's study state
       const study = this._chartApi.getStudyById(studyId);
+      // The study and its save merge these in, so the script has to run with the same set.
+      this._tealScriptManager.setInputs(studyId, { ...study?.getInputs(), ...inputs });
+      // Also update the API's study state
       if (study) {
         study.setInputs(inputs);
       }

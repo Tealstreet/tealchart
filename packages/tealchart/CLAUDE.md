@@ -499,8 +499,8 @@ instance without it was saved while indicators of one fixed range shared a pane,
 sharing (`sharesPane`, GLYDE-1345). Built-in signal markers use `display` to stay off the status
 line and the price scale (GLYDE-1347); the shared readout code still shows every zero, as Pine does.
 `getIndicatorInstanceName` names an instance when it is added and when a layout reopens it, so the
-legend reads the same after a reload (GLYDE-1349). A source input's default arrives as its price,
-so it is never shown or stored as an input value.
+legend reads the same after a reload (GLYDE-1349). An `input.source` default arrives as its price,
+so the legends leave it out.
 
 **Volume scale:** web and native scale volume to the bars on screen (`utils/visibleVolume.ts`),
 never to all loaded bars: an indicator's warm-up history must not resize them (GLYDE-1348).

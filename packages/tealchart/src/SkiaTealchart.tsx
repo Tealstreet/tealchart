@@ -1966,7 +1966,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   });
   const handleNativeIndicatorSelect = useCallback(
     (indicator: BuiltinIndicator) => {
-      void chartApi.createStudy(indicator.id, indicator.overlay, false, {}, {}, { displayName: indicator.name });
+      void chartApi.createStudy(indicator.id, indicator.overlay);
     },
     [chartApi],
   );
