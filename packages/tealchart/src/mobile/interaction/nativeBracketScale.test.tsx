@@ -24,6 +24,14 @@ const source = vi.hoisted(() => ({ positions: [] as PositionLineRenderData[] }))
 vi.mock('../../TealchartApi', () => ({
   getTealchartApiLineRenderSnapshot: () => ({ orderLines: [], positionLines: source.positions, executionLines: [] }),
 }));
+// One shared value for the hook's lifetime, as on a device; the suite's mock makes a new one per render.
+vi.mock('react-native-reanimated', async (importOriginal) => {
+  const { useRef } = await import('react');
+  return {
+    ...(await importOriginal<typeof import('react-native-reanimated')>()),
+    useSharedValue: <T,>(value: T) => useRef({ value }).current,
+  };
+});
 
 afterEach(cleanup);
 
@@ -287,6 +295,28 @@ describe('native scaled exit', () => {
     f.rerender(f.input);
     expect(f.scale().held).toBeNull();
   });
+
+  // The drag detached with the line, so its finalize never comes, and a leftover grab refuses every axis pinch.
+  it.each([...endings, ['a dismissal', (f) => f.scale().cancel()] as (typeof endings)[number]])(
+    '%s lets go of a grabber still under the finger',
+    (_name, end) => {
+      const f = fixture();
+      f.dragChip(55, -20);
+      const { state } = f.scale();
+      const from = f.grabberPoint(5);
+      const gesture = f.scaleGesture();
+      act(() => {
+        gesture.onTouchesDown({ changedTouches: [from], allTouches: [from] }, { fail: vi.fn() });
+        gesture.onUpdate({ x: from.x, y: from.y - 50, translationX: 0, translationY: -50 });
+      });
+      expect(state.grab.value).toMatchObject({ count: 5 });
+      expect(state.drag.value).toMatchObject({ price: 170 });
+      act(() => end(f));
+      expect(f.scale().held).toBeNull();
+      expect(state.grab.value).toBeNull();
+      expect(state.drag.value).toBeNull();
+    },
+  );
 
   it('judges the ladder on the position at release', () => {
     const f = fixture();

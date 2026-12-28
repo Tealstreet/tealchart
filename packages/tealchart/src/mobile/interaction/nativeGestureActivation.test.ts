@@ -317,13 +317,42 @@ describe('native gesture activation', () => {
     };
     const gesture = createNativeChartGesture(input as never) as any;
     expect(gesture.type).toBe('Simultaneous');
-    expect(gesture.gestures).toHaveLength(16);
+    expect(gesture.gestures.map((item: { id?: string; type?: string }) => item.id ?? item.type)).toEqual([
+      'bracketDragGesture',
+      'canvasTapGesture',
+      'selectedDrawingActionTapGesture',
+      'overlayActionTapGesture',
+      'orderDragGesture',
+      'orderLineContextMenuGesture',
+      'orderLineMenuDoubleTapGesture',
+      'leftToolRailToggleTapGesture',
+      'chartAxisPinchGesture',
+      'crosshairLongPressGesture',
+      'Exclusive',
+      'resetViewTapGesture',
+      'paneMaximizeTapGesture',
+      'priceAxisResetTapGesture',
+      'priceScaleGesture',
+      'timeScaleGesture',
+    ]);
 
     // Only a held Scale line puts anything ahead of the chart's gestures or beside them.
     const scale = { drag: { id: 'scaleDrag' }, dismissTap: { id: 'scaleDismissTap' } };
     const held = createNativeChartGesture({ ...input, bracketScaleGestures: scale } as never) as any;
-    expect(held.type).toBe('Exclusive');
-    expect(held.gestures).toEqual([scale.drag, { type: 'Simultaneous', gestures: [scale.dismissTap, gesture] }]);
+    // The pinch is manual and never ends by itself. UIKit resets linked recognizers together, so a pinch that waited
+    // on the Scale drag would leave the whole app deaf to touch after one pan.
+    const { chartAxisPinchGesture, ...linked } = input;
+    expect(held.type).toBe('Simultaneous');
+    expect(held.gestures[0]).toBe(chartAxisPinchGesture);
+    const waiting = held.gestures[1];
+    expect(waiting.type).toBe('Exclusive');
+    expect(waiting.gestures[0]).toBe(scale.drag);
+    expect(waiting.gestures[1].type).toBe('Simultaneous');
+    expect(waiting.gestures[1].gestures[0]).toBe(scale.dismissTap);
+    const flatten = (item: any): any[] => (item.gestures ? item.gestures.flatMap(flatten) : [item]);
+    expect(new Set(flatten(waiting.gestures[1]))).toEqual(
+      new Set([scale.dismissTap, ...Object.values(linked).filter(Boolean)]),
+    );
     const exclusive = gesture.gestures.find((candidate: { type?: string }) => candidate.type === 'Exclusive');
     expect(exclusive?.gestures).toEqual([drawingEditDragGesture, crosshairPanGesture, chartPanGesture]);
     expect(gesture.gestures).not.toContain(crosshairPanGesture);
@@ -1555,6 +1584,66 @@ describe('native gesture activation', () => {
         priceMax: expect.any(Number),
       }),
     );
+  });
+
+  it('starts no axis pinch while a Scale grabber is held, and pinches again once it is let go', () => {
+    const bracketScaleGrab = shared<unknown>({ count: 5 });
+    const panActive = shared(false);
+    const pinchActive = shared(false);
+    const priceScaleActive = shared(false);
+    const timeScaleActive = shared(false);
+    const viewport = sharedViewport(viewportValue);
+    const tradeLineRows = shared([]);
+    const tradeLineActionZones = shared([]);
+    const orderDragZones = shared([]);
+    const commitPanViewport = vi.fn();
+    const beginNativeViewportInteraction = vi.fn();
+    const chartAxisPinchGesture = createNativeChartAxisPinchGesture({
+      beginNativeViewportInteraction,
+      bracketDragActive: shared(false),
+      bracketDragInteractionState: createBracketDragState(),
+      bracketScaleGrab: bracketScaleGrab as never,
+      cancelNativeViewportInteraction: () => {},
+      chartAxisPinchGestureState: {
+        active: pinchActive,
+        sharedViewport: viewport,
+        startViewport: sharedViewport({ startTime: 0, endTime: 1, priceMin: 0, priceMax: 1 }),
+        metrics: gestureMetrics(),
+        priceAutoScale: priceAutoScale(),
+        activeAnchorTime: shared(0),
+        activeAnchorPrice: shared(0),
+        activeStartSpanX: shared(0),
+        activeStartSpanY: shared(0),
+      },
+      commitPanViewport,
+      frame,
+      orderDragState: createOrderDragState(),
+      orderDragZones,
+      panActive,
+      pinchActive,
+      priceScaleActive,
+      sharedViewport: viewport,
+      timeScaleActive,
+      tradeLabelHeight: 18,
+      tradeLineActionZones,
+      tradeLineRows,
+    }) as any;
+
+    const touches = [
+      { x: 60, y: 60 },
+      { x: 120, y: 100 },
+    ];
+    const stateManager = mockStateManager();
+    chartAxisPinchGesture.handlers.onTouchesDown({ changedTouches: [touches[1]], allTouches: touches }, stateManager);
+    expect(stateManager.failed).toBe(true);
+    expect(stateManager.activated).toBe(false);
+    expect(beginNativeViewportInteraction).not.toHaveBeenCalled();
+
+    bracketScaleGrab.value = null;
+    const next = mockStateManager();
+    chartAxisPinchGesture.handlers.onTouchesDown({ changedTouches: [touches[1]], allTouches: touches }, next);
+    expect(next.failed).toBe(false);
+    expect(next.activated).toBe(true);
   });
 
   it('leaves overlay control zones to overlay gesture owners instead of axis pinch touch starts', () => {

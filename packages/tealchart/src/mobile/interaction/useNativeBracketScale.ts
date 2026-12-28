@@ -117,6 +117,13 @@ export function useNativeBracketScale({
     [config, line, live],
   );
 
+  // The drag detaches with its line and never finalizes, and a leftover grab refuses every axis pinch.
+  useEffect(() => {
+    if (held) return;
+    grab.value = null;
+    drag.value = null;
+  }, [drag, grab, held]);
+
   const positionData = position?.positionData;
   const view = useMemo(
     () => (held && positionData ? { held, positionData, drag, symbol, tail } : null),

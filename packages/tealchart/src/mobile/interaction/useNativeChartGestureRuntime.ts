@@ -656,11 +656,13 @@ export function useNativeChartGestureRuntime({
     drawnTradeLabelLayoutRevision,
   ]);
 
+  const bracketScaleGrab = bracketScale.state.grab;
   const chartAxisPinchGesture = useMemo<GestureType>(() => {
     return createNativeChartAxisPinchGesture({
       beginNativeViewportInteraction: stableBeginNativeViewportInteraction,
       bracketDragActive,
       bracketDragInteractionState,
+      bracketScaleGrab,
       cancelNativeViewportInteraction: stableCancelNativeViewportInteraction,
       chartAxisPinchGestureState,
       commitPanViewport: stableCommitPanViewport,
@@ -683,6 +685,7 @@ export function useNativeChartGestureRuntime({
   }, [
     bracketDragActive,
     bracketDragInteractionState,
+    bracketScaleGrab,
     chartAxisPinchGestureState,
     chartInteractionFrame,
     controlZones,

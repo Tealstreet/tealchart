@@ -16,8 +16,8 @@ import { getNativeDarkLabelBackgroundColor, NATIVE_PRICE_AXIS_TAG_TEXT_COLOR } f
 import { getNativePriceAxisSingleLineTextBaselineOffset } from '../utils/priceAxisTagLayout';
 import { createNativeAxisLaneTagLayout, PRICE_AXIS_TAG_HEIGHT } from './nativeAxisTagLayout';
 import { NATIVE_PARTIAL_THUMB_CLEARANCE, NATIVE_PARTIAL_THUMB_HALF_WIDTH } from './NativeBracketDragPreviewLayer';
-import { NativePriceAxisTagAnimatedText, NativePriceAxisTagBox } from './NativePriceAxisTag';
 import { getNativeLiveTailPrice } from './nativeLiveTail';
+import { NativePriceAxisTagAnimatedText, NativePriceAxisTagBox } from './NativePriceAxisTag';
 import { formatNativeTradeLinePriceWorklet } from './nativePriceFormat';
 import { isNativeMainPaneVisible, sharedPriceToNativeY } from './nativeSharedViewport';
 import { measureNativeSkiaAxisCharacterWidth, NativeAnimatedSkiaText } from './nativeSkiaText';
@@ -109,7 +109,8 @@ function PriceTag({
     price.value === null ? '' : formatNativeTradeLinePriceWorklet(price.value, pricePrecision),
   );
   const textX = useDerivedValue(() => lane.x + (lane.width - text.value.length * characterWidth) / 2);
-  const textY = useDerivedValue(() => y.value + getNativePriceAxisSingleLineTextBaselineOffset(PRICE_AXIS_TAG_HEIGHT));
+  const baselineOffset = getNativePriceAxisSingleLineTextBaselineOffset(PRICE_AXIS_TAG_HEIGHT);
+  const textY = useDerivedValue(() => y.value + baselineOffset);
   return (
     <>
       <NativePriceAxisTagBox
@@ -244,7 +245,13 @@ function Pill({
         style="stroke"
         strokeWidth={1}
       />
-      <NativeAnimatedSkiaText x={textX} y={textY} text={text} font={axisFont} color={NATIVE_PRICE_AXIS_TAG_TEXT_COLOR} />
+      <NativeAnimatedSkiaText
+        x={textX}
+        y={textY}
+        text={text}
+        font={axisFont}
+        color={NATIVE_PRICE_AXIS_TAG_TEXT_COLOR}
+      />
     </>
   );
 }

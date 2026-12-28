@@ -6,6 +6,7 @@ import type { NativePaneRangeOverrides } from '../render/nativePaneRangeOverride
 import type { NativePaneDividerBand, NativePaneHeight } from './nativePaneDivider';
 import type { NativeViewportSharedValues } from '../render/nativeSharedViewport';
 import type { NativeOrderDragZone, NativeTradeLineActionZone, NativeTradeLineRow } from '../utils/tradeLineLayout';
+import type { NativeBracketScaleSharedValues } from './nativeBracketScale';
 import type { NativeCrosshairSharedValues } from './nativeCrosshair';
 import type { NativeGestureControlZone } from './nativeGestureControlZones';
 import type { NativeBracketDragInteractionState, NativeOrderDragInteractionState } from './nativeOemsDragState';
@@ -445,6 +446,8 @@ export interface NativeChartAxisPinchGestureInput {
   beginNativeViewportInteraction: () => void;
   bracketDragActive: SharedValue<boolean>;
   bracketDragInteractionState: NativeBracketDragInteractionState;
+  /** Set while a finger is on a Scale grabber. */
+  bracketScaleGrab?: NativeBracketScaleSharedValues['grab'];
   cancelNativeViewportInteraction: () => void;
   chartAxisPinchGestureState: NativeChartAxisPinchGestureState;
   commitPanViewport: (nextViewport: Viewport) => void;
@@ -469,6 +472,7 @@ export function createNativeChartAxisPinchGesture({
   beginNativeViewportInteraction,
   bracketDragActive,
   bracketDragInteractionState,
+  bracketScaleGrab,
   cancelNativeViewportInteraction,
   chartAxisPinchGestureState,
   commitPanViewport,
@@ -496,6 +500,7 @@ export function createNativeChartAxisPinchGesture({
       if (
         bracketDragActive.value ||
         bracketDragInteractionState.active.value ||
+        bracketScaleGrab?.value ||
         orderDragState.active.value
       ) {
         stateManager.fail();
