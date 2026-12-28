@@ -3,7 +3,9 @@ import type { Bar } from '../types';
 import { describe, expect, it } from 'vitest';
 
 import { executeScript, parse } from '@tealstreet/tealscript';
-import { getIndicatorById, resolveSavedIndicatorInputs } from './builtinIndicators';
+import { getIndicatorOutputAxisLabelSources } from '../rendering/indicatorOutputAxisLabels';
+import { getIndicatorOutputReadouts } from '../rendering/indicatorOutputReadouts';
+import { BUILTIN_INDICATORS, getIndicatorById, resolveSavedIndicatorInputs } from './builtinIndicators';
 
 function createBars(count: number): Bar[] {
   return Array.from({ length: count }, (_, index) => {
@@ -106,5 +108,68 @@ describe('CCI source', () => {
     expect(last(cci.code, resolveSavedIndicatorInputs(cci, {}))).toBeCloseTo(reference('close')!, 8);
     expect(resolveSavedIndicatorInputs(cci, { input_Length: 50 })).toEqual({ input_Length: 50, input_Source: 'close' });
     expect(resolveSavedIndicatorInputs(cci, { input_Source: 'hl2' })).toEqual({ input_Length: 20, input_Source: 'hl2' });
+  });
+});
+
+describe('signal markers in the legend and on the price axis', () => {
+  /** Titles shown for a script that ran on `bars`, from the helpers web and native both use. */
+  const shown = (code: string, bars: Bar[]) => {
+    const result = executeScript(parse(code), bars);
+    expect(result.errors).toEqual([]);
+    const plots = result.plots.map((plot) => ({ ...plot, scriptId: 'study' }));
+    const readouts = getIndicatorOutputReadouts({ plots, totalBarCount: bars.length });
+    return {
+      plots,
+      legend: readouts.filter((readout) => readout.statusLine).map(({ title, values }) => [title, Number(values[0])]),
+      dataWindow: readouts.filter((readout) => readout.dataWindow).map(({ title }) => title),
+      axis: getIndicatorOutputAxisLabelSources({
+        plots,
+        totalBarCount: bars.length,
+        indicatorPaneInfo: { study: { overlay: true } },
+        panes: [{ id: 'main', type: 'main' }],
+      }).map(({ title, value }) => [title, value]),
+    };
+  };
+  const titles = (entries: unknown[][]) => entries.map(([title]) => title);
+
+  it.each([
+    ['ma-cross-signals', ['Fast MA', 'Slow MA'], ['Buy', 'Sell']],
+    ['rsi-signals', ['RSI'], ['OB Signal', 'OS Signal']],
+    ['macd-signals', ['MACD', 'Signal', 'Histogram'], ['Bull Cross', 'Bear Cross']],
+  ])('%s shows its values and draws its markers without reading them out', (id, values, markers) => {
+    const swings = createBars(200).map((bar, index) => {
+      const price = 100 + Math.sin(index / 8) * 20;
+      return { ...bar, open: price, high: price + 1, low: price - 1, close: price };
+    });
+    const { plots, legend, axis, dataWindow } = shown(getIndicatorById(id)!.code, swings);
+    expect(titles(legend)).toEqual(values);
+    expect(titles(axis)).toEqual(values);
+    expect(dataWindow).toEqual([...values, ...markers]);
+    for (const title of markers) {
+      const marker = plots.find((plot) => plot.title === title)!;
+      expect(marker.display! & 1).toBe(1);
+      expect(finiteCount(marker.values)).toBeGreaterThan(0);
+    }
+  });
+
+  it('covers every built-in that draws markers', () => {
+    const drawing = BUILTIN_INDICATORS.filter(({ code }) => /\bplot(shape|char|arrow)\(/.test(code)).map(({ id }) => id);
+    expect(drawing).toEqual(['ma-cross-signals', 'rsi-signals', 'macd-signals']);
+  });
+
+  it('keeps a value that really is zero', () => {
+    const flat = createBars(80).map((bar) => ({ ...bar, open: 100, high: 101, low: 99, close: 100 }));
+    for (const id of ['momentum', 'macd-signals']) {
+      const { legend, axis } = shown(getIndicatorById(id)!.code, flat);
+      expect(legend.length).toBeGreaterThan(0);
+      expect(legend.every(([, value]) => value === 0)).toBe(true);
+      expect(axis.map(([, value]) => value)).toEqual(legend.map(() => 0));
+    }
+  });
+
+  it("leaves a script author's own markers reading out as Pine has them", () => {
+    const { legend, axis } = shown('//@version=6\nindicator("Own")\nplotshape(close < 0, "Mine")', createBars(10));
+    expect(legend).toEqual([['Mine', 0]]);
+    expect(axis).toEqual([['Mine', 0]]);
   });
 });

@@ -1218,8 +1218,10 @@ bullCross = ta.crossover(fastMA, slowMA)
 bearCross = ta.crossunder(fastMA, slowMA)
 plot(fastMA, "Fast MA", color=color.blue, linewidth=1)
 plot(slowMA, "Slow MA", color=color.orange, linewidth=1)
-plotshape(bullCross, title="Buy", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.small)
-plotshape(bearCross, title="Sell", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.small)`,
+// The marker is the reading: its true/false is no legend value or price.
+markerDisplay = display.all - display.status_line - display.price_scale
+plotshape(bullCross, title="Buy", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.small, display=markerDisplay)
+plotshape(bearCross, title="Sell", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.small, display=markerDisplay)`,
   },
   {
     id: 'bb-filled',
@@ -1397,8 +1399,10 @@ hline(oversold, "Oversold", color=color.green)
 hline(50, "Middle", color=color.gray)
 obSignal = ta.crossunder(rsiValue, overbought)
 osSignal = ta.crossover(rsiValue, oversold)
-plotshape(obSignal, title="OB Signal", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny)
-plotshape(osSignal, title="OS Signal", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny)`,
+// The marker is the reading: its true/false is no legend value or price.
+markerDisplay = display.all - display.status_line - display.price_scale
+plotshape(obSignal, title="OB Signal", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny, display=markerDisplay)
+plotshape(osSignal, title="OS Signal", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny, display=markerDisplay)`,
   },
   {
     id: 'macd-signals',
@@ -1417,8 +1421,10 @@ plot(signalLine, "Signal", color=color.orange, linewidth=2)
 plot(histLine, "Histogram", style=plot.style_histogram, linewidth=3, color=histLine >= 0 ? color.green : color.red)
 bullSignal = ta.crossover(macdLine, signalLine)
 bearSignal = ta.crossunder(macdLine, signalLine)
-plotshape(bullSignal, title="Bull Cross", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny)
-plotshape(bearSignal, title="Bear Cross", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny)`,
+// The marker is the reading: its true/false is no legend value or price.
+markerDisplay = display.all - display.status_line - display.price_scale
+plotshape(bullSignal, title="Bull Cross", style=shape.triangleup, location=location.bottom, color=color.green, size=size.tiny, display=markerDisplay)
+plotshape(bearSignal, title="Bear Cross", style=shape.triangledown, location=location.top, color=color.red, size=size.tiny, display=markerDisplay)`,
   },
 ];
 
