@@ -1475,7 +1475,7 @@ describe('TealchartWidget', () => {
           chart.widget.remove();
         });
 
-        it('keeps its selection, text edit and open properties when the market resolves', () => {
+        it('keeps its selection and open properties, and ends a text edit, when the market resolves', () => {
           const chart = open('early-taken-selected', bybitSymbol, 0);
           completeInit(chart.datafeed);
           draw(chart.widget, taken);
@@ -1493,7 +1493,7 @@ describe('TealchartWidget', () => {
           expect(chart.widget.getUserDrawingState()).toMatchObject({
             drawings: [{ id: 'drawing_1', createdAt: 2 }],
             selection: { drawingId: 'drawing_1', drawingIds: ['drawing_1'] },
-            textEdit: { drawingId: 'drawing_1' },
+            textEdit: null,
           });
           expect(panel._userDrawingPropertiesPanelDrawingId).toBe('drawing_1');
           expect(chart.widget.canUndoUserDrawingCommand()).toBe(false);

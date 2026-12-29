@@ -1011,15 +1011,6 @@ export class TealchartWidgetUI {
 
     const editor = this.userDrawingTextEditor;
     if (editor.value !== textEdit.value) editor.value = textEdit.value;
-    // The next label can be placed before a frame closes the last one's editor, which has lost focus by then.
-    if (this.userDrawingTextEditorDrawingId !== drawing.id) {
-      this.userDrawingTextEditorDrawingId = drawing.id;
-      queueMicrotask(() => {
-        if (this.userDrawingTextEditor !== editor) return;
-        editor.focus();
-        editor.select();
-      });
-    }
     editor.rows = Math.max(1, Math.min(8, editMetrics.lines.length));
     Object.assign(editor.style, {
       left: `${left}px`,
@@ -1033,6 +1024,12 @@ export class TealchartWidgetUI {
       fontStyle: drawing.style.fontStyle === 'italic' ? 'italic' : 'normal',
       textDecorationLine: resolveUserDrawingTextDecorationLine(drawing.style),
     });
+    // The next label can be placed before a frame closes the last one's editor, which has lost focus by then.
+    if (this.userDrawingTextEditorDrawingId !== drawing.id) {
+      this.userDrawingTextEditorDrawingId = drawing.id;
+      editor.focus();
+      editor.select();
+    }
   }
 
   /**

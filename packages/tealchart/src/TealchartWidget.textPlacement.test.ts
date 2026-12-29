@@ -4,6 +4,7 @@ import type { Bar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from '.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createUserDrawingState } from './drawings';
 import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 import { saveTealchartLayout } from './transformer/saveLoadIntegration';
@@ -46,6 +47,8 @@ describe('web text drawing placement', () => {
   let widget: TealchartWidget;
   let container: HTMLElement;
   let venue: string | undefined;
+  /** Symbol lookups the datafeed has not answered yet; null answers at once. */
+  let heldLookups: Array<() => void> | null;
 
   function flushFrames(): void {
     for (let i = 0; i < 20 && frames.size > 0; i++) {
@@ -64,6 +67,7 @@ describe('web text drawing placement', () => {
     });
     vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
     venue = undefined;
+    heldLookups = null;
     mountWidget();
   });
 
@@ -79,7 +83,11 @@ describe('web text drawing placement', () => {
         getSourceIdentity: () => venue && `${venue}:live`,
         onReady: (callback: (config: object) => void) => callback({ supported_resolutions: ['60'] }),
         searchSymbols: () => {},
-        resolveSymbol: (name: string, onResolve: (info: LibrarySymbolInfo) => void) => onResolve(symbolInfo(name)),
+        resolveSymbol: (name: string, onResolve: (info: LibrarySymbolInfo) => void) => {
+          const answer = () => onResolve(symbolInfo(name));
+          if (heldLookups) heldLookups.push(answer);
+          else answer();
+        },
         getBars: (_info: unknown, _resolution: unknown, _params: unknown, onResult: (result: Bar[], meta: object) => void) =>
           onResult(bars, {}),
         subscribeBars: () => {},
@@ -127,15 +135,18 @@ describe('web text drawing placement', () => {
     release(plot(), x, y);
     await settle();
   }
-  async function tap(x: number, y: number): Promise<void> {
+  function touchTap(x: number, y: number, { drawBetween = true } = {}): void {
     const touch = { identifier: 1, target: plot(), clientX: x, clientY: y } as unknown as Touch;
     const send = (type: string, touches: Touch[]) => {
       const event = new Event(type, { bubbles: true, cancelable: true });
       plot().dispatchEvent(Object.assign(event, { touches, targetTouches: touches, changedTouches: [touch] }));
     };
     send('touchstart', [touch]);
-    flushFrames();
+    if (drawBetween) flushFrames();
     send('touchend', []);
+  }
+  async function tap(x: number, y: number): Promise<void> {
+    touchTap(x, y);
     await settle();
   }
   function type(text: string): void {
@@ -407,5 +418,108 @@ describe('web text drawing placement', () => {
       widget.undoUserDrawingCommand();
       expect(ids()).toEqual([first, second]);
     });
+  });
+
+  // iOS Safari opens the keyboard only for a focus taken while the tap's own event is being handled.
+  describe('takes focus before the opening event ends', () => {
+    it('when a tap places a label', () => {
+      pickLabelTool();
+      touchTap(300, 200);
+      expect(editor()).not.toBeNull();
+      expect(document.activeElement).toBe(editor());
+    });
+
+    it('when a tap places the next label', () => {
+      pickLabelTool(true);
+      touchTap(300, 200);
+      type('First');
+      touchTap(500, 350);
+      expect(document.activeElement).toBe(editor());
+      expect(editor()!.value).toBe('');
+      flushFrames();
+      expect(document.activeElement).toBe(editor());
+      expect(texts()).toEqual(['First', '']);
+    });
+
+    async function placeLabel(): Promise<HTMLButtonElement> {
+      pickLabelTool();
+      await click(300, 200);
+      type('Range high');
+      widget.commitUserDrawingTextEdit();
+      flushFrames();
+      return container.querySelector<HTMLButtonElement>('button[aria-label="Edit drawing text"]')!;
+    }
+
+    it('when the edit button is clicked', async () => {
+      const button = await placeLabel();
+      expect(editor()).toBeNull();
+      button.click();
+      expect(editor()?.value).toBe('Range high');
+      expect(document.activeElement).toBe(editor());
+    });
+
+    it('when a label is double-tapped', async () => {
+      await placeLabel();
+      touchTap(300, 200);
+      flushFrames();
+      expect(editor()).toBeNull();
+      touchTap(300, 200);
+      expect(editor()?.value).toBe('Range high');
+      expect(document.activeElement).toBe(editor());
+    });
+  });
+
+  it.each(['Range high', ''])('settles the label "%s" when its market gets its venue', async (text) => {
+    widget.setSymbol('TEST:ETHUSDT');
+    await settle();
+    widget.setActiveUserDrawingTool('horizontalLine');
+    await click(400, 350);
+    heldLookups = [];
+    widget.setSymbol('ETHUSDT');
+    await settle();
+    pickLabelTool();
+    await click(300, 200);
+    if (text) type(text);
+    expect(texts()).toEqual(['']);
+    heldLookups.forEach((answer) => answer());
+    await settle();
+    const settled = text ? ['horizontalLine', text] : ['horizontalLine'];
+    expect.soft(texts()).toEqual(settled);
+    widget.commitUserDrawingTextEdit();
+    widget.undoUserDrawingCommand();
+    expect(texts()).toEqual(settled);
+  });
+
+  it.each<[string, () => void]>([
+    ['a layout import', () => widget.importUserDrawingStateFromLayout(createUserDrawingState())],
+    ['a state replacement', () => widget.setUserDrawingState(createUserDrawingState())],
+  ])('stops watching the mouse after %s ends the edit', async (_name, replace) => {
+    const watching = new Set<unknown>();
+    const { addEventListener, removeEventListener } = window;
+    vi.spyOn(window, 'addEventListener').mockImplementation((...args: Parameters<typeof addEventListener>) => {
+      if (args[0].startsWith('mouse')) watching.add(args[1]);
+      addEventListener.apply(window, args);
+    });
+    vi.spyOn(window, 'removeEventListener').mockImplementation((...args: Parameters<typeof removeEventListener>) => {
+      watching.delete(args[1]);
+      removeEventListener.apply(window, args);
+    });
+    pickLabelTool();
+    await click(300, 200);
+    type('Range high');
+    expect(watching.size).toBe(2);
+    replace();
+    expect(watching.size).toBe(0);
+    await settle();
+    expect(texts()).toEqual([]);
+  });
+
+  it('keeps the edit open when the host replaces the state around it', async () => {
+    pickLabelTool();
+    await click(300, 200);
+    widget.setUserDrawingState({ ...widget.getUserDrawingState(), magnetMode: 'strong' });
+    type('Range high');
+    await click(500, 350);
+    expect(texts()).toEqual(['Range high']);
   });
 });
