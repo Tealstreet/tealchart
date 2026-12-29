@@ -97,6 +97,21 @@ export function resolveResampleBase(
   return (base?.resolution as ResolutionString | undefined) ?? null;
 }
 
+/** The native that is the requested resolution, in the datafeed's own spelling: `1D` finds a listed `D`. */
+export function findNativeResolution(
+  resolution: string,
+  nativeResolutions: readonly string[],
+): ResolutionString | null {
+  if (nativeResolutions.includes(resolution)) return resolution as ResolutionString;
+  const requested = parseResolution(resolution);
+  if (!requested) return null;
+  const native = nativeResolutions.find((candidate) => {
+    const parsed = parseResolution(candidate);
+    return parsed !== null && sameResolution(parsed, requested);
+  });
+  return (native as ResolutionString | undefined) ?? null;
+}
+
 /**
  * The natives every buildable resolution is a multiple of, shortest unit first: `1`, `5`, `60`,
  * `1D`, `3D` give `1`, `1D`. They say in few words what a custom interval may be.

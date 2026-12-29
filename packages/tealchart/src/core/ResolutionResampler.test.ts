@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createCustomTimeframeOption,
+  findNativeResolution,
   MAX_HELD_BUCKETS,
   MAX_RESAMPLED_BASE_BARS,
   parseResolution,
@@ -82,8 +83,16 @@ it.each([
   expect(createCustomTimeframeOption(value as ResolutionString)).toEqual({ value, label, shortLabel, group });
 });
 
-// Review of #1661 (F1): epoch-anchored 3D put 2025-08-20 in a bucket opening 08-19;
-// TradingView restarts multi-day, -week and -month counts each calendar year.
+it.each([
+  ['1D', ['1', 'D'], 'D'],
+  ['D', ['D', '1D'], 'D'],
+  ['1', ['01'], '01'],
+  ['1M', ['1', '1W'], null],
+  ['nonsense', ['1'], null],
+])('finds %s in %j as %s', (resolution, natives, expected) => {
+  expect(findNativeResolution(resolution, natives)).toBe(expected);
+});
+
 it('reduces a native list to the resolutions the rest are multiples of', () => {
   expect(resolveBaseResolutions(['1M', '60', '3', '1D', '5', '1', 'D', '3D', '1W', '5S', 'nonsense'])).toEqual([
     '5S',
@@ -97,6 +106,8 @@ it('reduces a native list to the resolutions the rest are multiples of', () => {
   expect(resolveBaseResolutions(null)).toEqual([]);
 });
 
+// Review of #1661 (F1): epoch-anchored 3D put 2025-08-20 in a bucket opening 08-19;
+// TradingView restarts multi-day, -week and -month counts each calendar year.
 describe('resampleBucketStart', () => {
   const start = (time: number, resolution: string) => resampleBucketStart(time, parseResolution(resolution)!);
 

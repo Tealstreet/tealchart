@@ -20,6 +20,8 @@ import type { LayoutSelectorCallbacks } from './LayoutSelector';
 
 import {
   createCustomTimeframeOption,
+  findNativeResolution,
+  MAX_RESOLUTION_COUNT,
   parseResolution,
   resolveBaseResolutions,
   resolveResampleBase,
@@ -107,6 +109,19 @@ function resolveDrawingRailAllDrawingsState(state: UserDrawingState | undefined)
 function drawingToolTitleWithHotkey(tool: UserDrawingTool, label: string): string {
   const hotkey = DRAWING_TOOL_HOTKEY_LABEL.get(tool);
   return hotkey ? `${label} (${hotkey})` : label;
+}
+
+/** `1`, `2` and `3` as "1, 2 or 3". */
+function joinAlternatives(items: readonly string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items.at(-1)}` : (items[0] ?? '');
+}
+
+type ResolutionUnit = keyof typeof MAX_RESOLUTION_COUNT;
+
+/** The longest interval of a unit, as the menu writes it: "24 hours" for minutes. */
+function longestIntervalLabel(unit: ResolutionUnit): string {
+  const longest = `${MAX_RESOLUTION_COUNT[unit]}${unit === 'm' ? '' : unit}` as ResolutionString;
+  return createCustomTimeframeOption(longest)?.label ?? longest;
 }
 
 // ============================================================================
@@ -2523,14 +2538,16 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     void this.textInputDialog
       .request({
         title: 'Custom interval',
-        defaultValue: getResolutionLabel(this.state.interval),
+        defaultValue:
+          createCustomTimeframeOption(this.state.interval)?.shortLabel ?? getResolutionLabel(this.state.interval),
         selectDefaultValue: true,
         placeholder: 'e.g. 45m, 2h, 3D',
         submitLabel: 'Add',
         validate: (value) => this.validateCustomInterval(value),
       })
       .then((raw) => {
-        const interval = this.normalizeCustomInterval(raw);
+        const typed = this.normalizeCustomInterval(raw);
+        const interval = typed && this.resolveCustomInterval(typed);
         if (!interval || !this.el.isConnected) return;
         this.addFavoriteTimeframeValue(interval);
         this.handleTimeframeClick(interval);
@@ -2542,16 +2559,24 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (!interval) {
       return 'Enter a whole number above 0 with an optional unit: s, m, h, D, W or M. For example 45m, 2h or 3D.';
     }
-    if (!parseResolution(interval)) {
-      return 'Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.';
+    if (this.resolveCustomInterval(interval)) return null;
+    if (!this.supportedResolutions?.length) {
+      const units = Object.keys(MAX_RESOLUTION_COUNT) as ResolutionUnit[];
+      return `Enter at most ${joinAlternatives(units.map(longestIntervalLabel))}.`;
     }
-    if (!this.isIntervalOffered(interval)) {
-      const bases = resolveBaseResolutions(this.supportedResolutions).map((base) => this.getIntervalLabel(base));
-      const allowed = bases.length > 1 ? `${bases.slice(0, -1).join(', ')} or ${bases.at(-1)}` : bases[0];
-      const refusal = `${this.getIntervalLabel(interval)} is not supported for this market.`;
-      return allowed ? `${refusal} Allowed: multiples of ${allowed}.` : refusal;
-    }
-    return null;
+    const refusal = `${this.getIntervalLabel(interval)} is not supported for this market.`;
+    const bases = resolveBaseResolutions(this.supportedResolutions);
+    if (bases.length === 0) return refusal;
+    const limits = new Set(bases.map((base) => longestIntervalLabel(parseResolution(base)!.unit)));
+    const multiples = joinAlternatives(bases.map((base) => this.getIntervalLabel(base)));
+    return `${refusal} Allowed: multiples of ${multiples}, up to ${joinAlternatives([...limits])}.`;
+  }
+
+  /** The interval to switch to for a typed one, spelled as the datafeed lists it, or null when it cannot be shown. */
+  private resolveCustomInterval(interval: ResolutionString): ResolutionString | null {
+    if (!this.supportedResolutions?.length) return parseResolution(interval) ? interval : null;
+    const native = findNativeResolution(interval, this.supportedResolutions);
+    return native ?? (resolveResampleBase(interval, this.supportedResolutions) ? interval : null);
   }
 
   /** The custom-interval dialog renders over the chart root, beside the layout modal. */
@@ -2580,7 +2605,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   private getIntervalLabel(interval: ResolutionString): string {
     const option = AVAILABLE_TIMEFRAMES.find((timeframe) => timeframe.value === interval);
-    return option?.label ?? createCustomTimeframeOption(interval)?.label ?? interval;
+    return option?.label ?? createCustomTimeframeOption(interval)?.label ?? getResolutionLabel(interval);
   }
 
   private addFavoriteTimeframeValue(value: ResolutionString): void {
