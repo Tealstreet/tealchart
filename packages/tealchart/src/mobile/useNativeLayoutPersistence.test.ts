@@ -350,6 +350,80 @@ describe('a layout picked before the autosave', () => {
     expect(next.isDirty.get()).toBe(false);
   });
 
+  it.each([60, 0])('keeps an edit saved by hand while the same layout is loading (autosave %s)', async (delay) => {
+    const chart = await setup(`native-pick-same-saved-${delay}`, delay);
+    await act(async () => void (await chart.hook.result.current.saveNativeLayoutNow()));
+    const { getChartContent } = chart.adapter;
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const read = vi.spyOn(chart.adapter, 'getChartContent').mockImplementationOnce(async (id) => {
+      const content = await getChartContent.call(chart.adapter, id);
+      await gate;
+      return content;
+    });
+    const picking = chart.load(chart.current);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    chart.edit('15');
+    await act(async () => void (await chart.hook.result.current.saveNativeLayoutNow()));
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+    release();
+    await act(async () => void (await picking));
+
+    expect(chart.onApplyLayout.mock.calls.map(([settings]) => settings.interval)).toEqual(['15']);
+    expect(await chart.saved(chart.current)).toBe('15');
+  });
+
+  it('opens a layout with the save that was still on its way to it', async () => {
+    const chart = await setup('native-pick-waits-for-save', 0);
+    const write = holdBack(chart.adapter, 'updateChart');
+    let saving: Promise<void> = Promise.resolve();
+    act(() => void (saving = chart.hook.result.current.saveNativeLayoutNow()));
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalled());
+    await chart.pick(chart.a);
+    const picking = chart.load(chart.current);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
+    write.release();
+    await act(async () => void (await Promise.all([saving, picking])));
+
+    expect(chart.onApplyLayout.mock.lastCall![0].interval).toBe('240');
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.current);
+  });
+
+  it.each(['lands', 'never answers'])('opens after the save of the store it left (%s)', async (end) => {
+    const chart = await setup(`native-start-after-save-${end}`, 0.02);
+    const write = holdBack(chart.adapter, 'updateChart');
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalled());
+    const next = chart.swapStore();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(chart.hook.result.current.initialLayoutLoaded).toBe(false);
+    if (end === 'lands') write.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(end === 'lands' ? 5 : 6_000)));
+
+    expect(chart.hook.result.current.initialLayoutLoaded).toBe(true);
+    expect(chart.onApplyLayout.mock.calls.map(([settings]) => settings.interval)).toEqual([
+      end === 'lands' ? '240' : '60',
+    ]);
+    expect(next.currentLayout.get().layoutId).toBe(chart.current);
+  });
+
+  it('saves edits to a layout picked while the startup layout waits for a save', async () => {
+    const chart = await setup('native-pick-while-starting', 0.02);
+    const write = holdBack(chart.adapter, 'updateChart');
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalled());
+    const next = chart.swapStore();
+    await chart.pick(chart.a);
+    chart.hook.rerender({ settings: at('15'), store: next });
+    act(() => chart.hook.result.current.markNativeLayoutDirty());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.a)).toBe('15');
+
+    write.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5)));
+    expect(next.currentLayout.get().layoutId).toBe(chart.a);
+    expect(chart.onApplyLayout).toHaveBeenCalledTimes(1);
+  });
+
   it('does not save again for a pick that was reading when the chart moved to another store', async () => {
     const chart = await setup('native-pick-swap-reading');
     const read = holdBack(chart.adapter, 'getAllCharts');

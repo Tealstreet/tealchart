@@ -8,7 +8,7 @@ import { Alert } from 'react-native';
 
 import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
-import { isLayoutWritePending } from '../transformer/layoutWriteOrder';
+import { isLayoutWritePending, layoutWritesAnswered, readAfterLayoutWrites } from '../transformer/layoutWriteOrder';
 import {
   deleteLayout,
   getAllLayouts,
@@ -499,6 +499,9 @@ export function useNativeLayoutPersistence({
         setCurrentLayout({ layoutId: String(layoutId), layoutName });
         chartStore.isDirty.set(false);
         setNativeSaveStatus('idle');
+        // The pick replaces a startup layout still being read, so its edits count from here.
+        initialLayoutLoadedRef.current = true;
+        setInitialLayoutLoaded(true);
         return true;
       } finally {
         if (session === sessionRef.current) applyingLayoutRef.current = false;
@@ -659,7 +662,10 @@ export function useNativeLayoutPersistence({
         const currentLayout =
           (await loadNativeCurrentLayoutState(currentLayoutStorage, currentLayoutStorageKey)) ??
           chartStore.currentLayout.get();
+        // The list has the name, which a write still on its way may change too.
+        await layoutWritesAnswered(adapter, currentLayout.layoutId);
         const charts = await adapter.getAllCharts();
+        if (cancelled || selection !== selectionRevisionRef.current) return;
         const indexedCurrentLayout =
           currentLayout.layoutId != null
             ? charts.find((chart) => String(chart.id) === String(currentLayout.layoutId))
@@ -673,7 +679,7 @@ export function useNativeLayoutPersistence({
           return;
         }
 
-        const result = await loadAsTealchart(layoutId, adapter);
+        const result = await readAfterLayoutWrites(adapter, layoutId, () => loadAsTealchart(layoutId, adapter));
         if (cancelled || selection !== selectionRevisionRef.current) return;
         // Letting go of an unreadable layout makes the next save a new one, never a write over it.
         if (result.contentUnavailable) throw new Error(result.warnings.join('; '));

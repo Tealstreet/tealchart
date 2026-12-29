@@ -4,13 +4,14 @@ import type { UserDrawing } from '../drawings';
 import type { ResolutionString } from '../types';
 import type { TvChartContent, TvChartData } from './types';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createUserDrawingState } from '../drawings';
 import { readLayoutDrawings } from '../drawings/marketDrawings';
 import {
   deleteLayout,
   loadAsTealchart,
+  readPickedLayout,
   renameTealchartLayout,
   saveTealchartLayout,
   updateTealchartLayout,
@@ -283,5 +284,78 @@ describe('writes to one saved layout', () => {
     expect(await second).toBeInstanceOf(Error);
     expect(store.sent()).toEqual(['first']);
     expect(store.names.has('a')).toBe(false);
+  });
+
+  describe('before a layout is read', () => {
+    const setupRead = async () => {
+      const store = await setup();
+      store.adapter.getAllCharts = async () =>
+        [...store.names].map(([id, name]) => ({ id, name, symbol: '', resolution: '', timestamp: 0 }));
+      const read = vi.spyOn(store.adapter, 'getChartContent');
+      read.mockClear();
+      const pick = (id = 'a') => readPickedLayout(id, store.adapter).then(({ layoutName }) => layoutName);
+      return { ...store, pick, read };
+    };
+
+    it('are waited for, those behind them included', async () => {
+      const store = await setupRead();
+      void store.update('a', 'first');
+      void store.update('a', 'second');
+      const picked = store.pick();
+      await store.waiting[0]!.answer();
+      expect(store.read).not.toHaveBeenCalled();
+      await store.waiting[1]!.answer(new Error('offline'));
+      expect(await picked).toBe('first');
+      expect(store.read).toHaveBeenCalledTimes(1);
+    });
+
+    it('do not hold back a read of another layout', async () => {
+      const store = await setupRead();
+      void store.update('a', 'a');
+      expect(await store.pick('b')).toBe('Untitled');
+    });
+
+    it('make it read again when one began or ended during the read', async () => {
+      const store = await setupRead();
+      let answer = (_content: string) => undefined as void;
+      store.read.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      const picked = store.pick();
+      await store.settle();
+      void store.update('a', 'during');
+      answer('');
+      await store.settle();
+      expect(store.read).toHaveBeenCalledTimes(1);
+      await store.waiting[0]!.answer();
+      expect(await picked).toBe('during');
+      expect(store.read).toHaveBeenCalledTimes(2);
+    });
+
+    it('cannot keep it reading for ever', async () => {
+      const store = await setupRead();
+      store.read.mockImplementation(async () => {
+        void store.update('a', 'again');
+        await store.waiting.at(-1)!.answer();
+        return '';
+      });
+      expect(await store.pick()).toBe('again');
+      expect(store.read).toHaveBeenCalledTimes(3);
+    });
+
+    it('are waited for up to the limit, and once only', async () => {
+      const store = await setupRead();
+      vi.useFakeTimers();
+      try {
+        void store.update('a', 'late');
+        const picked = store.pick();
+        await vi.advanceTimersByTimeAsync(9_900);
+        expect(store.read).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(await picked).toBe('Untitled');
+        expect(await store.pick()).toBe('Untitled');
+        expect(store.read).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

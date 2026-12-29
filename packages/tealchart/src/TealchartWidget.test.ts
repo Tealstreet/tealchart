@@ -1744,6 +1744,52 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it.each([
+        { autosave: 'on', delay: 60 },
+        { autosave: 'off', delay: 0 },
+      ])(
+        'keeps an edit saved by hand while the same layout is loading (autosave $autosave)',
+        async ({ autosave, delay }) => {
+          const chart = await setup(`pick-same-saved-${autosave}`, delay);
+          const { getChartContent } = chart.adapter;
+          let release = () => undefined as void;
+          const gate = new Promise<void>((resolve) => (release = resolve));
+          const read = vi.spyOn(chart.adapter, 'getChartContent').mockImplementationOnce(async (id) => {
+            const content = await getChartContent.call(chart.adapter, id);
+            await gate;
+            return content;
+          });
+          chart.click(chart.b);
+          await vi.waitFor(() => expect(read).toHaveBeenCalled());
+          chart.draw('saved');
+          (chart.widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+          await vi.waitFor(() => expect(chart.store.isDirty.get()).toBe(false));
+          release();
+          await vi.waitFor(() => expect(chart.widget).toMatchObject({ _layoutSelectionPending: false }));
+
+          expect(chart.drawn()).toEqual(['b', 'saved']);
+          expect(await chart.saved(chart.b)).toEqual(['b', 'saved']);
+          chart.widget.remove();
+        },
+      );
+
+      it('opens a layout with the save that was still on its way to it', async () => {
+        const chart = await setup('pick-waits-for-save', 0);
+        const held = holdWrite(chart.adapter);
+        chart.draw('edit');
+        (chart.widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+        await vi.waitFor(() => expect(held.write).toHaveBeenCalled());
+        await chart.pick(chart.a);
+        chart.click(chart.b);
+        await settle(20);
+        expect(chart.store.currentLayout.get().layoutId).toBe(chart.a);
+        held.finish();
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutId).toBe(chart.b));
+
+        expect(chart.drawn()).toEqual(['b', 'edit']);
+        chart.widget.remove();
+      });
+
       it('writes after a save that is still running', async () => {
         const chart = await setup('pick-running-save', 0.001);
         const { updateChart } = chart.adapter;
@@ -2123,25 +2169,35 @@ describe('TealchartWidget', () => {
         expect(chart.store.isDirty.get()).toBe(end === 'fails');
       });
 
-      it('leaves a save that lands after its chart was replaced as it is', async () => {
-        const chartKey = 'replaced-mid-save';
+      it.each(['lands', 'never answers'])('opens after the save of the chart it replaces (%s)', async (end) => {
+        const chartKey = `replaced-mid-save-${end}`;
         const chart = await setup(chartKey, 0.001);
         const held = holdWrite(chart.adapter);
-        chart.draw('edit');
-        await vi.waitFor(() => expect(held.write).toHaveBeenCalled());
-        chart.widget.remove();
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.draw('edit');
+          await vi.waitFor(() => expect(held.write).toHaveBeenCalled());
+          chart.widget.remove();
 
-        const datafeed = createMockDatafeed();
-        const options = { chartKey, symbol: bybitSymbol, save_load_adapter: chart.adapter, auto_save_delay: 0.001 };
-        const next = createWidget(datafeed, options);
-        completeInit(datafeed);
-        await vi.waitFor(() => expect(next).toMatchObject({ _initialLayoutLoaded: true }));
-        expect(chart.store.isDirty.get()).toBe(false);
-        held.finish();
-        await settle(50);
-        expect(held.write).toHaveBeenCalledTimes(1);
-        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
-        next.remove();
+          const datafeed = createMockDatafeed();
+          const options = { chartKey, symbol: bybitSymbol, save_load_adapter: chart.adapter, auto_save_delay: 0.001 };
+          const next = createWidget(datafeed, options);
+          completeInit(datafeed);
+          await vi.advanceTimersByTimeAsync(5_000);
+          expect(next).toMatchObject({ _initialLayoutLoaded: false });
+          if (end === 'lands') held.finish();
+          else await vi.advanceTimersByTimeAsync(6_000);
+          await vi.waitFor(() => expect(next).toMatchObject({ _initialLayoutLoaded: true }));
+          const drawn = next.getUserDrawingState().drawings.map(({ id }) => id);
+          expect(drawn).toEqual(end === 'lands' ? ['b', 'edit'] : ['b']);
+          expect(chart.store.currentLayout.get().layoutId).toBe(chart.b);
+          expect(chart.store.isDirty.get()).toBe(false);
+          await vi.advanceTimersByTimeAsync(50);
+          expect(held.write).toHaveBeenCalledTimes(1);
+          next.remove();
+        } finally {
+          vi.useRealTimers();
+        }
       });
 
       it('autosaves into a late save as although the first layout never answers', async () => {

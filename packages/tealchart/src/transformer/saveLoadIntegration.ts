@@ -11,7 +11,7 @@ import type { TransformResult, TvChartData } from './types';
 import { keepStoredMarketDrawings } from '../drawings/marketDrawings';
 import { withTimeLimit } from '../utils/timeLimit';
 import { fromTvFormat } from './fromTvFormat';
-import { dropWaitingLayoutWrites, inLayoutWriteOrder } from './layoutWriteOrder';
+import { dropWaitingLayoutWrites, inLayoutWriteOrder, readAfterLayoutWrites } from './layoutWriteOrder';
 import { CURRENT_VERSION, migrateSettings } from './migrations';
 import { toTvFormat } from './toTvFormat';
 
@@ -168,16 +168,21 @@ export async function loadAsTealchart(
   return parseLayout(await adapter.getChartContent(chartId));
 }
 
-/** A picked layout and its name. With `limitMs`, each request has that long to answer. */
+/**
+ * A picked layout and its name, read once the writes to it have been answered.
+ * With `limitMs`, each request has that long to answer.
+ */
 export async function readPickedLayout(
   layoutId: string | number,
   adapter: ISaveLoadAdapter,
   limitMs?: number,
 ): Promise<{ layoutName: string; result: TransformResult<ChartSettings> }> {
   const answer = <T>(request: Promise<T>) => (limitMs ? withTimeLimit(request, limitMs) : request);
-  const charts = await answer(adapter.getAllCharts());
-  const layoutName = charts.find(({ id }) => String(id) === String(layoutId))?.name || 'Untitled';
-  return { layoutName, result: await answer(loadAsTealchart(layoutId, adapter)) };
+  return readAfterLayoutWrites(adapter, layoutId, async () => {
+    const charts = await answer(adapter.getAllCharts());
+    const layoutName = charts.find(({ id }) => String(id) === String(layoutId))?.name || 'Untitled';
+    return { layoutName, result: await answer(loadAsTealchart(layoutId, adapter)) };
+  });
 }
 
 /** Stored settings for a rewrite, which must never be built from fallback defaults. */

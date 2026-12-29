@@ -1,12 +1,24 @@
 import type { ISaveLoadAdapter } from './saveLoadIntegration';
 
+import { LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
+import { withTimeLimit } from '../utils/timeLimit';
+
 interface LayoutWrites {
-  last: Promise<unknown>;
+  /** The newest write, while it is waiting or has not been answered. */
+  last: Promise<unknown> | null;
+  /** Ends when `last` does, or once that has gone `LAYOUT_ANSWER_LIMIT_MS` without an answer. */
+  answered: Promise<unknown>;
+  /** Goes up when a write begins and when it ends. */
+  revision: number;
   deletions: number;
 }
 
 // By adapter, so every chart that shares a store shares the order.
 const writesByAdapter = new WeakMap<ISaveLoadAdapter, Map<string, LayoutWrites>>();
+
+function writesTo(adapter: ISaveLoadAdapter, layoutId: string | number): LayoutWrites | undefined {
+  return writesByAdapter.get(adapter)?.get(String(layoutId));
+}
 
 /**
  * Sends the writes to one saved layout one after another, so an older one can never land last.
@@ -20,30 +32,53 @@ export function inLayoutWriteOrder<T>(
   const layouts = writesByAdapter.get(adapter) ?? new Map<string, LayoutWrites>();
   writesByAdapter.set(adapter, layouts);
   const id = String(layoutId);
-  const earlier = layouts.get(id);
-  const writes = earlier ?? { last: Promise.resolve(), deletions: 0 };
+  const writes = layouts.get(id) ?? { last: null, answered: Promise.resolve(), revision: 0, deletions: 0 };
+  layouts.set(id, writes);
   const { deletions } = writes;
   const send = () => {
     if (writes.deletions !== deletions) throw new Error('Saved layout no longer exists');
     return write();
   };
-  const running = earlier ? earlier.last.then(send, send) : write();
+  const running = writes.last ? writes.last.then(send, send) : write();
   writes.last = running;
-  layouts.set(id, writes);
+  writes.revision += 1;
   const end = () => {
-    if (writes.last === running) layouts.delete(id);
+    writes.revision += 1;
+    if (writes.last === running) writes.last = null;
   };
-  void running.then(end, end);
+  writes.answered = withTimeLimit(running.then(end, end), LAYOUT_ANSWER_LIMIT_MS).catch(() => undefined);
   return running;
 }
 
 /** True while a write to this layout is waiting or has not been answered. */
 export function isLayoutWritePending(adapter: ISaveLoadAdapter, layoutId: string | number | null): boolean {
-  return layoutId != null && Boolean(writesByAdapter.get(adapter)?.has(String(layoutId)));
+  return layoutId != null && Boolean(writesTo(adapter, layoutId)?.last);
+}
+
+/** Waits for the newest write to this layout, until `LAYOUT_ANSWER_LIMIT_MS` after it began. */
+export async function layoutWritesAnswered(adapter: ISaveLoadAdapter, layoutId: string | number | null): Promise<void> {
+  if (layoutId != null) await writesTo(adapter, layoutId)?.answered;
+}
+
+/**
+ * Reads a layout once the writes to it have been answered, and again when one began or ended meanwhile,
+ * as the copy read may be the older one. `LAYOUT_PICK_PASSES` keeps constant writes from holding it for ever.
+ */
+export async function readAfterLayoutWrites<T>(
+  adapter: ISaveLoadAdapter,
+  layoutId: string | number,
+  read: () => Promise<T>,
+): Promise<T> {
+  for (let pass = 1; ; pass += 1) {
+    await layoutWritesAnswered(adapter, layoutId);
+    const revision = writesTo(adapter, layoutId)?.revision;
+    const layout = await read();
+    if (pass === LAYOUT_PICK_PASSES || revision === writesTo(adapter, layoutId)?.revision) return layout;
+  }
 }
 
 /** Drops the writes still waiting their turn, so none brings back a layout that is being deleted. */
 export function dropWaitingLayoutWrites(adapter: ISaveLoadAdapter, layoutId: string | number): void {
-  const writes = writesByAdapter.get(adapter)?.get(String(layoutId));
+  const writes = writesTo(adapter, layoutId);
   if (writes) writes.deletions += 1;
 }

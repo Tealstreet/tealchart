@@ -166,7 +166,7 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
-import { isLayoutWritePending } from './transformer/layoutWriteOrder';
+import { isLayoutWritePending, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
@@ -944,7 +944,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const layoutStore = this._chartStore?.currentLayout;
     if (!adapter || !layoutStore || !this._isCurrentLayoutMarket(request)) return;
 
-    const { layoutId, layoutName } = layoutStore.get();
+    const { layoutId } = layoutStore.get();
     if (!layoutId) {
       this._initialLayoutLoaded = true;
       return;
@@ -969,14 +969,14 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     import('./transformer').then(({ loadAsTealchart }) => {
       if (!isCurrent()) return;
-      loadAsTealchart(layoutId, adapter)
+      readAfterLayoutWrites(adapter, layoutId, () => loadAsTealchart(layoutId, adapter))
         .then((result) => {
           if (!isCurrent()) return;
           // Letting go of an unreadable layout makes the next save a new one, never a write over it.
           if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
           this._initialLayoutLoaded = true;
           this._layoutSelectionRevision += 1;
-          const name = layoutName || DEFAULT_LAYOUT_NAME;
+          const name = layoutStore.get().layoutName || DEFAULT_LAYOUT_NAME;
           this._handleLoadLayout(result.data, result.warnings, layoutId, name, { coldStart: true, ownerMarket });
           this._ui?.setCurrentLayout(layoutId, name);
         })
