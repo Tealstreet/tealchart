@@ -177,6 +177,8 @@ export interface TealchartWidgetUIOptions {
   /** Callback when order is moved */
   onOrderMove?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   onOrderMoveEnd?: (orderId: string, committed: boolean) => void;
+  /** Any trade line drag ended, sent or not */
+  onTradeLineDragEnd?: () => void;
   onOrderMoving?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   /** Callback when order is cancelled */
   onOrderCancel?: (orderId: string) => Awaitable<OemsActionResult>;
@@ -652,6 +654,7 @@ export class TealchartWidgetUI {
       onOrderMove: this.options.onOrderMove,
       onOrderMoving: this.options.onOrderMoving,
       onOrderMoveEnd: this.options.onOrderMoveEnd,
+      onTradeLineDragEnd: this.options.onTradeLineDragEnd,
       onOrderCancel: this.options.onOrderCancel,
       onPositionClose: this.options.onPositionClose,
       onPositionReverse: this.options.onPositionReverse,
@@ -750,6 +753,10 @@ export class TealchartWidgetUI {
 
   isViewportGestureActive(): boolean {
     return this.chartCore?.isViewportGestureActive() ?? false;
+  }
+
+  isTradeLineDragging(): boolean {
+    return this.chartCore?.isTradeLineDragging() ?? false;
   }
 
   /**
@@ -1411,6 +1418,7 @@ export class TealchartWidgetUI {
     this.indicatorPaneLegends.clear();
     this.indicatorsModal?.unmount();
     this.settingsModal?.unmount();
+    this.chartSettingsModal?.unmount();
     if (!preserveDom) {
       this.rootEl.remove();
     }

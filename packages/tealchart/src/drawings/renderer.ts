@@ -17,7 +17,7 @@ import type {
 import { resolveDrawingArrowHead } from './arrowGeometry';
 import { resolveUserDrawingGeometry } from './coordinates';
 import { paintUserDrawingFibLevels, resolveUserDrawingFibLevelFont } from './fibLevelPaint';
-import { resolveUserDrawingVisualPriceRangeMetrics } from './priceRange';
+import { resolveUserDrawingPriceDecimals, resolveUserDrawingVisualPriceRangeMetrics } from './priceRange';
 import {
   resolveUserDrawingHandlePoints,
   resolveUserDrawingPressureStrokeSegments,
@@ -1294,6 +1294,7 @@ function resolveDatePriceRangeLabelPoints(
 function renderPriceRangeGeometry(
   ctx: CanvasContext,
   geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'priceRange' }>,
+  pricePrecision?: number,
 ): void {
   const { rect, drawing } = geometry;
   if (drawing.style.fillVisible !== false && drawing.style.fillColor) {
@@ -1313,7 +1314,7 @@ function renderPriceRangeGeometry(
 
   const fontSize = normalizeUserDrawingFontSize(drawing.style.fontSize ?? 12);
   const fontFamily = normalizeUserDrawingFontFamily(drawing.style.fontFamily ?? 'sans-serif');
-  const label = resolveUserDrawingVisualPriceRangeMetrics(drawing.points[0], drawing.points[1]).label;
+  const label = resolveUserDrawingVisualPriceRangeMetrics(drawing.points[0], drawing.points[1], pricePrecision).label;
 
   ctx.font = `${fontSize}px ${fontFamily}`;
   ctx.fillStyle = drawing.style.textColor ?? drawing.style.lineColor;
@@ -1368,6 +1369,7 @@ function renderDateRangeGeometry(
 function renderDatePriceRangeGeometry(
   ctx: CanvasContext,
   geometry: Extract<ResolvedUserDrawingGeometry, { kind: 'datePriceRange' }>,
+  pricePrecision?: number,
 ): void {
   const { rect, drawing } = geometry;
   if (drawing.style.fillVisible !== false && drawing.style.fillColor) {
@@ -1387,7 +1389,7 @@ function renderDatePriceRangeGeometry(
 
   const fontSize = normalizeUserDrawingFontSize(drawing.style.fontSize ?? 12);
   const fontFamily = normalizeUserDrawingFontFamily(drawing.style.fontFamily ?? 'sans-serif');
-  const priceLabel = resolveUserDrawingVisualPriceRangeMetrics(drawing.points[0], drawing.points[1]).label;
+  const priceLabel = resolveUserDrawingVisualPriceRangeMetrics(drawing.points[0], drawing.points[1], pricePrecision).label;
   const dateLabel = geometry.dateMetrics.label;
 
   ctx.font = `${fontSize}px ${fontFamily}`;
@@ -1463,8 +1465,15 @@ function renderFibLevelGeometry(
     ResolvedUserDrawingGeometry,
     { kind: 'fibRetracement' | 'fibExtension' | 'trendBasedFibExtension' }
   >,
+  pricePrecision?: number,
 ): void {
-  paintUserDrawingFibLevels(ctx, geometry.drawing, geometry.fib, resolveUserDrawingFibLevelFont(geometry.drawing));
+  paintUserDrawingFibLevels(
+    ctx,
+    geometry.drawing,
+    geometry.fib,
+    resolveUserDrawingFibLevelFont(geometry.drawing),
+    resolveUserDrawingPriceDecimals(pricePrecision),
+  );
 }
 
 function renderBarsPatternGeometry(
@@ -1980,13 +1989,13 @@ export function renderUserDrawing(
         renderEllipseGeometry(ctx, geometry);
         break;
       case 'priceRange':
-        renderPriceRangeGeometry(ctx, geometry);
+        renderPriceRangeGeometry(ctx, geometry, space.pricePrecision);
         break;
       case 'dateRange':
         renderDateRangeGeometry(ctx, geometry);
         break;
       case 'datePriceRange':
-        renderDatePriceRangeGeometry(ctx, geometry);
+        renderDatePriceRangeGeometry(ctx, geometry, space.pricePrecision);
         break;
       case 'longPosition':
       case 'shortPosition':
@@ -1995,7 +2004,7 @@ export function renderUserDrawing(
       case 'fibRetracement':
       case 'fibExtension':
       case 'trendBasedFibExtension':
-        renderFibLevelGeometry(ctx, geometry);
+        renderFibLevelGeometry(ctx, geometry, space.pricePrecision);
         break;
       case 'barsPattern':
         renderBarsPatternGeometry(ctx, geometry);

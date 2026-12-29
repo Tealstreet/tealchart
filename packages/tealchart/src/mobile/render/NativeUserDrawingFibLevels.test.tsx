@@ -96,11 +96,12 @@ function flattenElements(node: ReactNode): ReactElement[] {
 }
 
 /** Mounts the native fib drawing and reads its picture the way Skia does: on demand, from the live viewport. */
-function mountFibDrawing(drawing: NativeFibLevelDrawing, sharedViewport: SharedViewport) {
+function mountFibDrawing(drawing: NativeFibLevelDrawing, sharedViewport: SharedViewport, pricePrecision?: number) {
   const element = AnimatedNativeFibLevelDrawingImpl({
     drawing,
     frame,
     opacity: 1,
+    pricePrecision,
     selected: false,
     sharedViewport,
   }) as ReactElement;
@@ -244,6 +245,14 @@ describe('native fib level drawings', () => {
     expect(new Set(texts.map((text) => text.color))).toEqual(new Set(['#00ff88']));
   });
 
+  it("shows level prices in the market's decimals, as web does", () => {
+    const levels = (pricePrecision?: number) =>
+      mountFibDrawing(createFibDrawing('fibRetracement'), createSharedViewport(), pricePrecision)().texts[0]!.text;
+    expect(levels(0.00001)).toBe(`0 ${secondAnchor.price.toFixed(5)}`);
+    expect(levels(1)).toBe(`0 ${secondAnchor.price.toFixed(0)}`);
+    expect(levels()).toBe(`0 ${secondAnchor.price.toFixed(2)}`);
+  });
+
   it('honours hidden lines and hidden labels', () => {
     const sharedViewport = createSharedViewport();
     const hiddenLines = mountFibDrawing(createFibDrawing('fibExtension', { lineVisible: false }), sharedViewport)();
@@ -275,6 +284,7 @@ describe('native fib level drawings', () => {
           height: frame.mainPane.height,
         },
       } as never,
+      pricePrecision: 0.001,
       sharedViewport: createSharedViewport() as never,
     }) as ReactElement<{ children?: ReactNode }>;
 
@@ -285,6 +295,9 @@ describe('native fib level drawings', () => {
       'fibRetracement',
       'fibExtension',
       'trendBasedFibExtension',
+    ]);
+    expect(fibChildren.map((child) => (child.props as { pricePrecision?: number }).pricePrecision)).toEqual([
+      0.001, 0.001, 0.001,
     ]);
   });
 });
