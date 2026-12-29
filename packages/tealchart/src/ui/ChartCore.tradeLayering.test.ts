@@ -131,10 +131,22 @@ describe('rule 1: empty canvas changes nothing', () => {
     expect(probe.tradeLinesInFront).toBe(false);
   });
 
-  it('does not treat the gap between two candles as a candle', async () => {
-    const { probe, tap, candleX, onCandle } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
-    tap((candleX(20) + candleX(21)) / 2, onCandle.y);
-    expect(probe.tradeLinesInFront).toBe(true);
+  // TEAL-1393 reversed this for a mouse on candles at least 5 px apart: the gap counts as its candle, so
+  // the hover does not switch there. A finger, and candles closer together, keep the body-wide hit.
+  it.each([
+    ['mouse', 30, false],
+    ['mouse', 100, true],
+    ['touch', 30, true],
+  ] as const)('gap between two candles, %s tap, %i bars across: trades stay in front %s', async (source, count, inFront) => {
+    const { probe, tap, touch, onCandle } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const viewport = { ...VIEWPORT, endTime: count * HOUR };
+    core.setViewport(viewport);
+    core.paint(DIRTY.FULL);
+    const x = (index: number) => probe.renderer.publicTimeToX(index * HOUR, viewport);
+    const gap = (x(20) + x(21)) / 2;
+    if (source === 'mouse') tap(gap, onCandle.y);
+    else { touch('touchstart', gap, onCandle.y); touch('touchend', gap, onCandle.y); }
+    expect(probe.tradeLinesInFront).toBe(inFront);
   });
 });
 
@@ -621,8 +633,38 @@ describe('hovering a candle', () => {
     chart.probe.tradeLinesInFront = inFront;
     expect(hover(chart, chart.emptyPlot.x, chart.emptyPlot.y)).toEqual(SHOWN);
     expect(hover(chart, chart.onCandle.x, chart.onCandle.y)).toEqual(HIDDEN);
-    expect(hover(chart, (chart.candleX(20) + chart.candleX(21)) / 2, chart.onCandle.y)).toEqual(SHOWN);
+    expect(hover(chart, (chart.candleX(20) + chart.candleX(21)) / 2, chart.onCandle.y)).toEqual(HIDDEN);
   });
+
+  it('never switches across neighbours from 5 px a bar, and keeps the crosshair below that', async () => {
+    const chart = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    core.setBars(Array.from({ length: 80 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })));
+    const sweep = (count: number) => {
+      core.setViewport({ ...VIEWPORT, endTime: count * HOUR });
+      core.paint(DIRTY.FULL);
+      return new Set(Array.from({ length: 60 }, (_, i) => hover(chart, 100 + i, chart.onCandle.y).cursor));
+    };
+    // The time axis is 382 px wide: 5.03 and 4.90 px a bar.
+    expect([...sweep(76)]).toEqual(['pointer']);
+    expect([...sweep(78)]).toEqual(['crosshair']);
+  });
+
+  it('leaves a label seen between raised candles its click, and stays a pointer across both', async () => {
+    const chart = await harness('order');
+    chart.probe.stage.getLayers().forEach((layer) => layer.draw());
+    chart.probe.tradeLinesInFront = false;
+    const button = chart.actionButton();
+    const y = button.y + button.height / 2;
+    const gap = Array.from({ length: 29 }, (_, i) => (chart.candleX(i) + chart.candleX(i + 1)) / 2)
+      .find((x) => x > button.x + 1 && x < button.x + button.width - 1)!;
+    expect(gap).toBeDefined();
+    for (let x = Math.ceil(button.x) + 1; x < button.x + button.width - 1; x += 1)
+      expect(hover(chart, x, y)).toEqual(HIDDEN);
+    chart.tap(gap, y);
+    expect(chart.probe.tradeLinesInFront).toBe(true);
+    expect(chart.action).not.toHaveBeenCalled();
+  });
+
 
   it('keeps the crosshair while the chart has no trade line or drawing to re-order', async () => {
     const chart = await harness('order');

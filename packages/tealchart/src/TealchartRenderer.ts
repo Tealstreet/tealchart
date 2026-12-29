@@ -81,7 +81,7 @@ import {
   UnifiedPaneLayout,
   Viewport,
 } from './types';
-import { isPointOnCandle } from './interaction/plotInputLayers';
+import { CANDLE_TARGET_MIN_SPACING, isPointOnCandle } from './interaction/plotInputLayers';
 import { countdownTargetMs } from './utils/countdownTarget';
 import { resolveLabelCollisionsWithinBounds } from './utils/labelCollision';
 import {
@@ -609,8 +609,23 @@ export class TealchartRenderer {
     }
   }
 
-  /** Whether a candle's body or wick is under the point, where `renderSeriesOnContext` paints it. */
-  isCandleAtPoint(bars: Bar[], viewport: Viewport, layout: UnifiedPaneLayout, x: number, y: number): boolean {
+  /** The pixels one candle takes on the time axis: its body and the gap beside it. */
+  candleSlotWidth(bars: Bar[], viewport: Viewport): number {
+    return this.getSlotWidth(bars, viewport, this.getTimeContentWidth());
+  }
+
+  /**
+   * Whether a candle's column is under the point, where `renderSeriesOnContext` paints it. With
+   * `fillSlot` the column also covers the gap beside the body, once candles are wide enough to aim at.
+   */
+  isCandleAtPoint(
+    bars: Bar[],
+    viewport: Viewport,
+    layout: UnifiedPaneLayout,
+    x: number,
+    y: number,
+    fillSlot = false,
+  ): boolean {
     if (this.jailbreakManager?.hasSettingEnabled('hideCandles')) return false;
     const pane = this.computePanesLayout(layout, this.options.height).find((candidate) => candidate.type === 'main');
     if (!pane || pane.height <= 0 || bars.length === 0) return false;
@@ -618,7 +633,10 @@ export class TealchartRenderer {
     if (y < pane.top || y >= pane.top + pane.height) return false;
     pane.yMin = viewport.priceMin;
     pane.yMax = viewport.priceMax;
-    const bodyWidth = this.candleBodyWidth(bars, viewport);
+    const slotWidth = this.candleSlotWidth(bars, viewport);
+    // Slots overlap by a hair, or rounding leaves a point on the seam between two in neither.
+    const bodyWidth =
+      fillSlot && slotWidth >= CANDLE_TARGET_MIN_SPACING ? slotWidth + 0.01 : this.candleBodyWidth(bars, viewport);
     // Bars are sorted by time and x rises with it, so only the columns near x are tested: hover
     // asks this every frame (TEAL-752). The pixel of margin keeps the edge to `isPointOnCandle`.
     const reach = bodyWidth / 2 + 1;

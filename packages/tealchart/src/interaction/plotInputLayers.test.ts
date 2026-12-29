@@ -48,12 +48,12 @@ describe('plotHoverShowsPointer', () => {
     ['a label', 'label', 'label', false, true],
     ['a drawing', 'drawing', 'canvas', false, true],
     ['a TP/SL band over canvas', 'canvas', 'lineBody', false, true],
-    ['a candle with something to re-order', 'candle', 'canvas', true, true],
-    ['a candle on a plain chart', 'candle', 'canvas', false, false],
+    ['a candle to aim at, with something to re-order', 'candle', 'canvas', true, true],
+    ['a candle on a plain or zoomed-out chart', 'candle', 'canvas', false, false],
     ['empty canvas', 'canvas', 'canvas', true, false],
     ['an armed tool', 'drawingTool', 'drawingTool', true, false],
-  ] as const)('%s', (_rule, tap, drag, candlesReorder, pointer) => {
-    expect(plotHoverShowsPointer(tap, drag, candlesReorder)).toBe(pointer);
+  ] as const)('%s', (_rule, tap, drag, candlesAreTargets, pointer) => {
+    expect(plotHoverShowsPointer(tap, drag, candlesAreTargets)).toBe(pointer);
   });
 });
 

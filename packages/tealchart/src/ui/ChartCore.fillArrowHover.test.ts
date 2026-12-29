@@ -61,12 +61,12 @@ afterEach(() => {
 });
 
 /** Two orders filled `hours` into the chart at price 50, with an order line on the same price. */
-async function harness(hours: number, candleHigh = 80) {
+async function harness(hours: number) {
   const container = document.createElement('div');
   document.body.append(container);
   core = new ChartCore({ container, width: 600, height: 480, margins: { left: 8, top: 0, right: 76, bottom: 32 },
     renderOptions: { showVolume: false, pricePrecision: 0.01 }, isAutoScale: () => false, onOrderCancel: vi.fn() });
-  core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: candleHigh, low: 20, close: 40, volume: 1 })));
+  core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
   const order = await api.createOrderLine();
@@ -84,7 +84,7 @@ async function harness(hours: number, candleHigh = 80) {
   core.paint(DIRTY.FULL);
   vi.advanceTimersByTime(FRAME * 4);
   const probe = core as unknown as {
-    crosshair: { x: number };
+    crosshair: { x: number; visible: boolean };
     renderer: { publicTimeToX(time: number, viewport: typeof VIEWPORT): number };
     priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
   };
@@ -105,8 +105,7 @@ const TOOLTIP = ['Buy · 2 orders', 'Avg 50.00', 'Size 3.00', 'Taker'];
 
 describe('hovering a fill arrow', () => {
   it('shows the orders behind it while the pointer is on it, at its own time between two bars', async () => {
-    // TEAL-1393: a candle now hides the tooltip like a label, so this arrow sits above the candles.
-    const { hover, arrow, probe } = await harness(5.3, 42);
+    const { hover, arrow, probe } = await harness(5.3);
     expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);
     // Still on the arrow, though the crosshair has snapped to a bar beyond it.
     expect(hover(arrow.x + 9, arrow.y)).toEqual(TOOLTIP);
@@ -118,14 +117,14 @@ describe('hovering a fill arrow', () => {
     expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);
   });
 
-  // TEAL-1393: with an order on the chart a candle takes the click, and every tooltip stands down there.
-  it('stays hidden where a candle under the arrow takes the click, and shows once nothing can be re-ordered', async () => {
-    const { hover, arrow } = await harness(5);
-    expect(hover(arrow.x, arrow.y)).toEqual([]);
-    core.setOrderLines([]);
-    core.paint(DIRTY.FULL);
-    vi.advanceTimersByTime(FRAME * 4);
+  // TEAL-1393: a candle hides the crosshair, but the arrow on it keeps its details, from one arrow test a frame.
+  it('shows over a candle that hides the crosshair', async () => {
+    const { hover, arrow, probe } = await harness(5);
+    const arrowTests = vi.spyOn(probe.renderer as unknown as { getFillTooltips(): unknown }, 'getFillTooltips');
     expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);
+    expect(probe.crosshair.visible).toBe(false);
+    expect(arrowTests).toHaveBeenCalledTimes(1);
+    expect(hover(arrow.x, arrow.y - 40)).toEqual([]);
   });
 
   it('paints the count with the chart, not only on hover', async () => {

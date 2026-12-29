@@ -100,7 +100,7 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
     tradeLinesInFront: boolean;
     stage: Konva.Stage;
     priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
-    _drawJailbreakTooltips(): void;
+    _drawJailbreakTooltips(ctx: unknown, x: number, y: number, fillsOnly?: boolean): void;
   };
   const tooltip = vi.spyOn(probe, '_drawJailbreakTooltips');
   const target = container.querySelector('.konvajs-content')!;
@@ -117,7 +117,9 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
     if (withTick) requestAnimationFrame(paintTick);
     target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
     vi.advanceTimersByTime(FRAME);
-    return { visible: probe.crosshair.visible, tooltips: tooltip.mock.calls.length, cursor: probe.stage.container().style.cursor };
+    // A candle still asks for a fill arrow's tooltip; this counts the crosshair's own.
+    const tooltips = tooltip.mock.calls.filter(([, , , fillsOnly]) => !fillsOnly).length;
+    return { visible: probe.crosshair.visible, tooltips, cursor: probe.stage.container().style.cursor };
   };
   const boxes = () => [...probe.priceLineManager.cachedLineGroups.values()].flatMap((group) => {
     const refs = group.getAttr('contentRefs') as { segmentRects?: Konva.Rect[]; buttonRects?: Konva.Rect[] } | undefined;
