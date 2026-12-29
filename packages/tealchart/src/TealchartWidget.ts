@@ -472,8 +472,6 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The layout save still running. Resolves false when it failed. */
   private _layoutSave: Promise<boolean> | null = null;
-  /** The edit revision that save holds. */
-  private _layoutSaveEdit = -1;
   /** The new layout being created for this selection. `first` when autosave makes it, not a Save As. */
   private _layoutCreation: { selection: number; first: boolean; startedAt: number } | null = null;
   /** Names still being written, by layout, so that a save queued behind one does not put the old name back. */
@@ -2865,11 +2863,12 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   /** True while a running write decides what the next autosave should hold, or where it goes. */
   private _awaitsLayoutWrite(adapter: ISaveLoadAdapter): boolean {
-    if (isLayoutWritePending(adapter, this._chartStore?.currentLayout.get().layoutId ?? null)) return true;
+    const layoutId = this._chartStore?.currentLayout.get().layoutId ?? null;
+    if (isLayoutWritePending(adapter, layoutId)) return true;
     const creation = this._layoutCreation;
     if (creation?.selection !== this._layoutSelectionRevision) return false;
     // A Save As that never ends must not stop autosave. A second first layout would be a duplicate.
-    return creation.first || Date.now() - creation.startedAt < LAYOUT_ANSWER_LIMIT_MS;
+    return creation.first ? layoutId === null : Date.now() - creation.startedAt < LAYOUT_ANSWER_LIMIT_MS;
   }
 
   private _autoSaves(): boolean {
@@ -2921,9 +2920,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._layoutCreation = creation;
     return this._trackLayoutSave(layoutName, first ? null : undefined, async (adapter) => {
       const { saveTealchartLayout } = await import('./transformer');
-      return saveTealchartLayout(settings, layoutName, adapter).finally(() => {
-        if (this._layoutCreation === creation) this._layoutCreation = null;
-      });
+      return saveTealchartLayout(settings, layoutName, adapter);
+    }).finally(() => {
+      if (this._layoutCreation === creation) this._layoutCreation = null;
     });
   }
 
@@ -2961,15 +2960,18 @@ export class TealchartWidget implements ITealchartWebWidget {
     };
     const running: Promise<boolean> = save(adapter)
       .then((layoutId) => {
-        // A layout created as the chart went away is still the one to open next, unless another chart took over.
-        if (this._disposed && this._ownsChartStore() && before === heldLayout()) {
-          if (selection === this._layoutSelectionRevision) this._chartStore?.currentLayout.set({ layoutId, layoutName });
-        }
-        if (!this._chartStore || !isCurrent()) return true;
-        this._initialLayoutLoaded = true;
-        this._chartStore.currentLayout.set({ layoutId, layoutName });
+        if (!this._chartStore) return true;
         // Edits made since are not in this layout, even when a save has put them in the one before it.
         const edited = edit !== this._layoutEditRevision;
+        // A layout saved as the chart went away is still the one to open next, unless another chart took over.
+        const untouched = before === heldLayout() && selection === this._layoutSelectionRevision;
+        if (this._disposed && untouched && this._ownsChartStore()) {
+          this._chartStore.currentLayout.set({ layoutId, layoutName });
+          if (!edited) this._chartStore.isDirty.set(false);
+        }
+        if (!isCurrent()) return true;
+        this._initialLayoutLoaded = true;
+        this._chartStore.currentLayout.set({ layoutId, layoutName });
         this._chartStore.isDirty.set(edited);
         if (edited && !this._autoSaveTimer) this._scheduleAutoSave();
         this._showSaveSuccess();
@@ -2987,7 +2989,6 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (this._layoutSave === running) this._layoutSave = null;
       });
     this._layoutSave = running;
-    this._layoutSaveEdit = edit;
     return running;
   }
 
@@ -3662,10 +3663,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (this._chartStore?.settings.get().symbol === this._currentMarketSymbol()) {
       this._chartStore.settings.setKey('userDrawingState', this.exportUserDrawingStateForLayout());
     }
-    // A save still running reports nothing once the chart is gone, so its state ends here.
-    if (this._ownsChartStore()) {
-      if (this._chartStore?.saveStatus.get() === 'saving') this._chartStore.saveStatus.set('idle');
-      if (this._layoutSave && this._layoutSaveEdit === this._layoutEditRevision) this._chartStore?.isDirty.set(false);
+    // A save still running shows no status once the chart is gone. Its edits stay unsaved until it lands.
+    if (this._ownsChartStore() && this._chartStore?.saveStatus.get() === 'saving') {
+      this._chartStore.saveStatus.set('idle');
     }
     // Mark as disposed to invalidate all in-flight async callbacks
     this._disposed = true;

@@ -372,11 +372,12 @@ export function useNativeLayoutPersistence({
 
   /** True while a running write decides what the next autosave should hold, or where it goes. */
   const awaitsLayoutWrite = useCallback(() => {
-    if (saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, chartStore.currentLayout.get().layoutId)) return true;
+    const { layoutId } = chartStore.currentLayout.get();
+    if (saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, layoutId)) return true;
     const creation = creationRef.current;
     if (creation?.selection !== selectionRevisionRef.current) return false;
     // A Save As that never ends must not stop autosave. A second first layout would be a duplicate.
-    return creation.first || Date.now() - creation.startedAt < LAYOUT_ANSWER_LIMIT_MS;
+    return creation.first ? layoutId == null : Date.now() - creation.startedAt < LAYOUT_ANSWER_LIMIT_MS;
   }, [chartStore, saveLoadAdapter]);
 
   const scheduleAutoSave = useCallback(() => {
@@ -531,19 +532,24 @@ export function useNativeLayoutPersistence({
     [applyPickedLayout, chartStore, scheduleAutoSave],
   );
 
-  const saveNativeLayoutNow = useCallback(async (): Promise<void> => {
-    if (!saveLoadAdapter) return;
-    clearSaveTimer();
-    await saveCurrentNativeLayout(saveLoadAdapter);
-  }, [clearSaveTimer, saveCurrentNativeLayout, saveLoadAdapter]);
-
-  /** Restarts the timer for edits that a write of another kind left unsaved. */
+  /** Restarts the timer for edits that a write left unsaved. */
   const resumeAutoSave = useCallback(
     (session: number) => {
       if (session === sessionRef.current && !pickPendingRef.current && chartStore.isDirty.get()) scheduleAutoSave();
     },
     [chartStore, scheduleAutoSave],
   );
+
+  const saveNativeLayoutNow = useCallback(async (): Promise<void> => {
+    if (!saveLoadAdapter) return;
+    const session = sessionRef.current;
+    clearSaveTimer();
+    try {
+      await saveCurrentNativeLayout(saveLoadAdapter);
+    } finally {
+      resumeAutoSave(session);
+    }
+  }, [clearSaveTimer, resumeAutoSave, saveCurrentNativeLayout, saveLoadAdapter]);
 
   const saveNativeLayoutAs = useCallback(
     async (layoutName: string): Promise<void> => {

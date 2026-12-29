@@ -260,7 +260,7 @@ or the creation of its first one, is unanswered; if that never ends, it is not a
 A Save As holds it off too, for `LAYOUT_ANSWER_LIMIT_MS` at most. A finished update counts only while its
 layout is still on the chart, and edits newer than a new layout leave the chart dirty, to be saved into it.
 A save that ends after its chart was removed or unmounted leaves the store to the chart that took over; with
-none, web still records a layout created meanwhile.
+none, web still records the layout. Its edits stay marked unsaved until that save has landed.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do
 not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
 An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both

@@ -599,6 +599,38 @@ describe('a layout picked before the autosave', () => {
     expect(await chart.saved(String(layoutId))).toBe('15');
   });
 
+  it('keeps an edit saved while the first layout is still being made', async () => {
+    const chart = await setup('native-save-beside-first-layout', 0.02);
+    chart.chartStore.currentLayout.set({ layoutId: null, layoutName: null });
+    const first = hold(chart.adapter, 'saveChart');
+    await vi.waitFor(() => expect(first.call).toHaveBeenCalledTimes(1));
+    const second = hold(chart.adapter, 'saveChart');
+    chart.edit('15');
+    act(() => void chart.hook.result.current.saveNativeLayoutNow());
+    first.finish();
+    await advance(5);
+    second.finish();
+    await advance(200);
+    expect(await chart.saved(String(chart.chartStore.currentLayout.get().layoutId))).toBe('15');
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+  });
+
+  it('autosaves into a late save as although the first layout never answers', async () => {
+    const chart = await setup('native-late-save-as-first-layout', 0.02);
+    chart.chartStore.currentLayout.set({ layoutId: null, layoutName: null });
+    const held = hold(chart.adapter, 'saveChart');
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
+    held.call.mockImplementationOnce(never);
+    chart.edit('15');
+    await advance(11_000);
+    expect(held.call).toHaveBeenCalledTimes(2);
+    held.finish();
+    await advance(200);
+    const { layoutId, layoutName } = chart.chartStore.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('15');
+  });
+
   it('autosaves a waiting edit after a save as failed', async () => {
     const chart = await setup('native-save-as-failed', 0.02);
     const held = hold(chart.adapter, 'saveChart');
