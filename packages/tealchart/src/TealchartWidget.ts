@@ -2314,8 +2314,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Lines changed (order/position updates, last-trade line)
     if (dirty & DIRTY.LINES) {
       const lineRenderSnapshot = getTealchartApiLineRenderSnapshot(this._chartApi);
+      // Either update may end a drag, and the host may remove the chart when it hears of that.
       this._ui.setOrderLines(lineRenderSnapshot.orderLines);
+      if (this._disposed) return;
       this._ui.setPositionLines(lineRenderSnapshot.positionLines);
+      if (this._disposed) return;
       this._ui.setExecutionLines(lineRenderSnapshot.executionLines);
       this._updateLastTradeLine();
     }

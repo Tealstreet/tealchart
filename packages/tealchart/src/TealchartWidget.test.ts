@@ -6791,9 +6791,9 @@ describe('TealchartWidget', () => {
 
       tradeLineDragging.value = false;
       widgetUiOptionsCalls.at(-1)!.onTradeLineDragEnd!();
-      expect(setViewportCalls).toHaveLength(1);
       expect(internals._viewport!.priceMax).toBeGreaterThan(held.priceMax);
       expect(internals._viewport!.endTime).toBe(held.endTime + MINUTE);
+      expect(setViewportCalls.at(-1)).toEqual(internals._viewport);
       widget.remove();
       setViewportCalls.length = 0;
       widgetUiOptionsCalls.at(-1)!.onTradeLineDragEnd!();

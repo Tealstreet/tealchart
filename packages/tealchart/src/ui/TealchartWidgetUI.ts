@@ -1418,6 +1418,7 @@ export class TealchartWidgetUI {
     this.indicatorPaneLegends.clear();
     this.indicatorsModal?.unmount();
     this.settingsModal?.unmount();
+    this.chartSettingsModal?.unmount();
     if (!preserveDom) {
       this.rootEl.remove();
     }

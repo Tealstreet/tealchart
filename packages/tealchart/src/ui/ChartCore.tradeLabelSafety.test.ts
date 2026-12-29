@@ -934,6 +934,49 @@ describe('line updates that arrive during a drag', () => {
     expect(chart.bracketEnd).not.toHaveBeenCalled();
   });
 
+  describe('of a TP line whose last move is unconfirmed', () => {
+    const drag = (chart: Chart, y: number) => {
+      const from = chart.band();
+      chart.mouse('mousedown', from);
+      chart.mouse('mousemove', { x: from.x, y: from.y - 10 });
+      chart.mouse('mousemove', { x: from.x, y });
+    };
+    /** Moves the TP line once, then holds it again while the host has yet to show the first move. */
+    const holdAgain = async () => {
+      const chart = await mountChart();
+      chart.bracketEnd.mockResolvedValue(undefined);
+      drag(chart, 100);
+      // Answered before the next frame: the raster here cannot draw the dimmed label of a call in flight.
+      document.querySelector('.konvajs-content')!.dispatchEvent(
+        new MouseEvent('mouseup', { bubbles: true, clientX: 30, clientY: 100, button: 0 }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      chart.redraw();
+      expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
+      drag(chart, 60);
+      expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+      const update = (brackets: object) => {
+        (chart.line as unknown as { setBrackets(next: object): void }).setBrackets(brackets);
+        chart.redraw();
+      };
+      return { chart, update };
+    };
+
+    it('ends the drag unsent when the host removes the TP', async () => {
+      const { chart, update } = await holdAgain();
+      update({ stopLoss: 40 });
+      expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+      chart.mouse('mouseup', { x: 30, y: 60 });
+      expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes on with the drag when the host shows the first move', async () => {
+      const { chart, update } = await holdAgain();
+      update({ takeProfit: chart.bracketEnd.mock.calls[0]![0] as number, stopLoss: 40 });
+      expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+    });
+  });
+
   it.each(HANDLES)('goes on with the drag of %s when its size, PnL or price changes', async (_name, kind, grab) => {
     const chart = await mountChart(kind);
     const from = grab(chart);

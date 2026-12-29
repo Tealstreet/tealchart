@@ -164,3 +164,25 @@ it('repaints the refitted axis when a Scale drag ends unsent', async () => {
   expect(paint).toHaveBeenCalled();
   widget.remove();
 });
+
+it('stops the frame when the host removes the chart as a line update ends the drag', async () => {
+  const { widget, core, mouse } = await openChart();
+  const order = await widget.activeChart().createOrderLine();
+  const ended = vi.fn(() => widget.remove());
+  order.onMove(vi.fn());
+  (order as unknown as { onMoveEnd(callback: () => void): void }).onMoveEnd(ended);
+  order.setPrice(100).setText('Limit').setQuantity('1');
+  await vi.advanceTimersByTimeAsync(400);
+  const group = [...core.priceLineManager.cachedLineGroups.values()].find(
+    (candidate) => candidate.getAttr('boundData').type === 'order',
+  )!;
+  const [segment] = (group.getAttr('contentRefs') as { segmentRects: Konva.Rect[] }).segmentRects;
+  const box = segment.getClientRect({ skipStroke: true });
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  mouse('mousedown', from.x, from.y);
+  mouse('mousemove', from.x, from.y - 20);
+  mouse('mousemove', from.x, from.y - 40);
+  order.setEditable(false);
+  expect(() => vi.advanceTimersByTime(400)).not.toThrow();
+  expect(ended).toHaveBeenCalledTimes(1);
+});

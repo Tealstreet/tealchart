@@ -1021,27 +1021,42 @@ export class ChartCore {
   private updateLinesUnderDrag(update: () => void): void {
     const before = this.getDragTerms();
     update();
-    if (before !== null && this.getDragTerms() !== before) this.priceLineManager?.cancelDrag();
+    if (!before) return;
+    const after = this.getDragTerms();
+    // A TP or SL the host has yet to show may appear during the drag; one that was there may not leave.
+    const lineLeft = (after?.lineShown ?? []).some((shown, index) => !shown && before.lineShown[index]);
+    if (after?.rules !== before.rules || lineLeft) this.priceLineManager?.cancelDrag();
   }
 
-  /** What the drag in progress was allowed to do, as one comparable value; null with no drag or no such line. */
-  private getDragTerms(): string | null {
+  /** What the drag in progress may do, from the host's own lines; null with no drag or no such line. */
+  private getDragTerms(): { rules: string; lineShown: boolean[] } | null {
     const id = this.priceLineManager?.getDragOwnerId();
     if (!id) return null;
-    const order = this.orderLines.find((line) => this.getOrderObjectId(line) === id);
-    if (this.priceLineManager?.getDragType() === 'order') return order ? `${order.editable}` : null;
-    const position = order ? undefined : this.positionLines.find((line) => this.getPositionObjectId(line) === id);
+    const order = this.tradingRuntime.getHostOrderLines().find((line) => this.getOrderObjectId(line) === id);
+    if (this.priceLineManager?.getDragType() === 'order') {
+      return order ? { rules: `${order.editable}`, lineShown: [] } : null;
+    }
+    const position = order
+      ? undefined
+      : this.tradingRuntime.getHostPositionLines().find((line) => this.getPositionObjectId(line) === id);
     const line = order ?? position;
     if (!line) return null;
+    const drawn = order
+      ? this.orderLines.find((candidate) => this.getOrderObjectId(candidate) === id)
+      : this.positionLines.find((candidate) => this.getPositionObjectId(candidate) === id);
     const dragLineId = this.priceLineManager?.getDragLineId();
-    return JSON.stringify([
-      order?.bracketsEditable,
-      position?.positionData?.isLong,
-      line.partialEnabled,
-      line.partialPercents,
-      // A chip may be placing its first TP or SL, so only a drag of the line itself needs the line.
-      dragLineId === id || tradingLineToBracketLines(line, String, '').some((bracket) => bracket.id === dragLineId),
-    ]);
+    return {
+      rules: JSON.stringify([
+        order?.bracketsEditable,
+        position?.positionData?.isLong,
+        line.partialEnabled,
+        line.partialPercents,
+      ]),
+      lineShown: [line, drawn].map(
+        (source) =>
+          !!source && tradingLineToBracketLines(source, String, '').some((bracket) => bracket.id === dragLineId),
+      ),
+    };
   }
 
   private getOrderObjectId(line: OrderLineRenderData): string {
