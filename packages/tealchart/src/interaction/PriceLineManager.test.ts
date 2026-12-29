@@ -753,6 +753,26 @@ describe('PriceLineManager order dragging', () => {
     );
   });
 
+  it('keeps a held order at its drawn price when the host updates its lines on a moved axis', () => {
+    let factor = 1;
+    const onOrderMove = vi.fn();
+    withManager(
+      (manager) => {
+        manager.update([draggableOrderBound(undefined)]);
+        const handle = dragHandle(manager);
+        handle.fire('dragstart');
+        handle.y(handle.y() + 20);
+        handle.fire('dragmove');
+        factor = 2;
+        manager.update([{ ...draggableOrderBound(undefined), originalY: 200, adjustedY: 200 }]);
+        expect(manager.getRenderedPriceAxisLabelBounds()[0].originalY).toBe(240);
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
+        expect(onOrderMove).toHaveBeenCalledExactlyOnceWith('order-1', 120);
+      },
+      { priceToY: (price) => price * factor, yToPrice: (y) => y / factor, onOrderMove },
+    );
+  });
+
   it('cancels a rescaled order drag without moving its cached handle or submitting an action', () => {
     let factor = 1;
     const onOrderMove = vi.fn();

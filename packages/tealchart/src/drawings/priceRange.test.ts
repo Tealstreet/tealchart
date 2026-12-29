@@ -21,6 +21,17 @@ describe('user drawing price range metrics', () => {
     });
   });
 
+  it("shows the price change in the market's decimals, and the percent in two", () => {
+    expect(resolveUserDrawingPriceRangeMetrics(0.0001, 0.00015, 0.00001).label).toBe('+0.00005 (+50.00%)');
+    expect(resolveUserDrawingPriceRangeMetrics(100, 112, 1).label).toBe('+12 (+12.00%)');
+    expect(resolveUserDrawingPriceRangeMetrics(1, 0.999999, 0.0001).label).toBe('0.0000 (0.00%)');
+    const [first, second] = [
+      { time: 1, price: 1.5 },
+      { time: 2, price: 1.2345 },
+    ];
+    expect(resolveUserDrawingVisualPriceRangeMetrics(first, second, 0.0001).label).toBe('-0.2655 (-17.70%)');
+  });
+
   it('omits percent when the start price is zero', () => {
     expect(resolveUserDrawingPriceRangeMetrics(0, 10)).toEqual({
       delta: 10,

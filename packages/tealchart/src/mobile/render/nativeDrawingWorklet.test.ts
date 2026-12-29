@@ -415,6 +415,7 @@ describe('all drawing families in the serialized native painter', () => {
         { startTime: { value: 0 }, endTime: { value: 100 }, priceMin: { value: 0 }, priceMax: { value: 100 } },
         { '12px sans-serif': Skia.Font(null, 12) },
         '12px sans-serif',
+        2,
       );
       expect(drawPath).toHaveBeenCalledTimes(ratios.length);
       ratios.forEach((ratio, index) => {
@@ -448,6 +449,7 @@ describe('all drawing families in the serialized native painter', () => {
       { startTime: { value: 0 }, endTime: { value: 100 }, priceMin: { value: 0 }, priceMax: { value: 200 } },
       { '12px sans-serif': Skia.Font(null, 12) },
       '12px sans-serif',
+      3,
     );
     const ratios = [0, 0.382, 0.618, 1, 1.272, 1.414, 1.618, 2, 2.618];
     expect(drawPath).toHaveBeenCalledTimes(ratios.length);
@@ -458,15 +460,15 @@ describe('all drawing families in the serialized native painter', () => {
       expect(path.lineTo.mock.calls[0][0]).toBe(200);
     });
     expect(drawText.mock.calls.map((call) => call[0])).toEqual([
-      '0 20.00',
-      '0.382 35.28',
-      '0.618 44.72',
-      '1 60.00',
-      '1.272 70.88',
-      '1.414 76.56',
-      '1.618 84.72',
-      '2.000 100.00',
-      '2.618 124.72',
+      '0 20.000',
+      '0.382 35.280',
+      '0.618 44.720',
+      '1 60.000',
+      '1.272 70.880',
+      '1.414 76.560',
+      '1.618 84.720',
+      '2.000 100.000',
+      '2.618 124.720',
     ]);
   });
 });

@@ -18,6 +18,7 @@ export function paintUserDrawingFibLevels(
   drawing: UserDrawing,
   fib: DrawingScreenFibLevels,
   font: string,
+  priceDecimals: number,
 ): void {
   'worklet';
   if (drawing.style.lineVisible !== false) {
@@ -37,6 +38,6 @@ export function paintUserDrawingFibLevels(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'bottom';
   for (const level of fib.levels) {
-    ctx.fillText(`${level.label} ${level.price.toFixed(2)}`, level.segment.start.x + 4, level.y - 2);
+    ctx.fillText(`${level.label} ${level.price.toFixed(priceDecimals)}`, level.segment.start.x + 4, level.y - 2);
   }
 }

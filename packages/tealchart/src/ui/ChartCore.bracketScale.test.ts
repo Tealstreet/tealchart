@@ -449,6 +449,20 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(onScale).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the second price last drawn when the price axis moves under a held grabber', async () => {
+    const { probe, hold, grabber, dragTo, fire, onScale } = await mount();
+    hold();
+    const from = grabber(5);
+    const to = { x: from.x, y: from.y - 80 };
+    dragTo(from, to, { release: false });
+    expect(core.isTradeLineDragging()).toBe(true);
+    const { price } = probe.bracketScale.getPending()!.drag!;
+    core.setViewport({ ...VIEWPORT, priceMax: VIEWPORT.priceMax * 1.2 });
+    core.paint(DIRTY.FULL);
+    fire('mouseup', to);
+    expect(onScale).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ count: 5, secondPrice: price }));
+  });
+
   it('panning the chart keeps the held line', async () => {
     const { probe, hold, dragTo } = await mount();
     hold();

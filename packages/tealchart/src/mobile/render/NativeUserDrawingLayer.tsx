@@ -12,6 +12,7 @@ import { createPicture, Group, Picture, Skia, Path as SkiaPath } from '@shopify/
 import { useDerivedValue } from 'react-native-reanimated';
 
 import { resolveUserDrawingFibLevelFont } from '../../drawings/fibLevelPaint';
+import { resolveUserDrawingPriceDecimals } from '../../drawings/priceRange';
 import { createNativeFibLevelFonts } from './nativeDrawingFonts';
 import { sharedPriceToNativeY, sharedTimeToNativeX } from './nativeSharedViewport';
 import { isNativeFibLevelDrawing, paintNativeFibLevelDrawing } from './nativeUserDrawingFibLevels';
@@ -380,19 +381,24 @@ export function AnimatedNativeFibLevelDrawingImpl({
   drawing,
   frame,
   opacity,
+  pricePrecision,
   selected,
   sharedViewport,
 }: {
   drawing: NativeFibLevelDrawing;
   frame: NativeChartFrame;
   opacity: number;
+  pricePrecision?: number;
   selected: boolean;
   sharedViewport: NativeViewportSharedValues;
 }) {
   const font = useMemo(() => resolveUserDrawingFibLevelFont(drawing), [drawing]);
   const fonts = useMemo(() => createNativeFibLevelFonts(drawing), [drawing]);
+  const priceDecimals = resolveUserDrawingPriceDecimals(pricePrecision);
   const picture = useDerivedValue(() =>
-    createPicture((canvas) => paintNativeFibLevelDrawing(canvas, drawing, frame, sharedViewport, fonts, font)),
+    createPicture((canvas) =>
+      paintNativeFibLevelDrawing(canvas, drawing, frame, sharedViewport, fonts, font, priceDecimals),
+    ),
   );
   const handlePath = useDerivedValue(() => createNativeUserDrawingHandlePath(drawing, frame, sharedViewport));
 
@@ -434,6 +440,7 @@ export function NativeUserDrawingLayerImpl({
   entries,
   frame,
   plotPrimitiveClip,
+  pricePrecision,
   sharedViewport,
 }: {
   draftAnchorColor?: string;
@@ -441,6 +448,7 @@ export function NativeUserDrawingLayerImpl({
   entries: readonly UserDrawingRenderEntry[];
   frame: NativeChartFrame;
   plotPrimitiveClip: SharedValue<NativePrimitiveClip>;
+  pricePrecision?: number;
   sharedViewport: NativeViewportSharedValues;
 }) {
   return (
@@ -454,6 +462,7 @@ export function NativeUserDrawingLayerImpl({
             drawing={entry.drawing}
             frame={frame}
             opacity={opacity}
+            pricePrecision={pricePrecision}
             selected={entry.selected}
             sharedViewport={sharedViewport}
           />

@@ -18,6 +18,7 @@ import { resolveDrawingArrowMark, resolveDrawingArrowMarker } from './arrowGeome
 import { resolveUserDrawingDateRangeMetrics } from './dateRange';
 import { resolveUserDrawingIconGeometry } from './iconGeometry';
 import { resolveUserDrawingInfoLineMetrics } from './infoLine';
+import { resolveUserDrawingPriceDecimals } from './priceRange';
 import { orderUserDrawingPositionLevels, resolveUserDrawingRiskRewardMetrics } from './riskReward';
 import {
   DEFAULT_USER_DRAWING_VOLUME_PROFILE_ROW_COUNT,
@@ -1514,8 +1515,8 @@ export function resolveRiskRewardPositionFromAnchors(
   };
 }
 
-function formatForecastPriceLabel(price: number): string {
-  return Number.isFinite(price) ? price.toFixed(2) : '';
+function formatForecastPriceLabel(price: number, pricePrecision?: number): string {
+  return Number.isFinite(price) ? price.toFixed(resolveUserDrawingPriceDecimals(pricePrecision)) : '';
 }
 
 export function resolveForecastFromAnchors(
@@ -1525,7 +1526,7 @@ export function resolveForecastFromAnchors(
 ): DrawingScreenForecast {
   const source = anchorToScreenPoint(sourceAnchor, space);
   const target = anchorToScreenPoint(targetAnchor, space);
-  const metrics = resolveUserDrawingInfoLineMetrics(sourceAnchor, targetAnchor, space.bars);
+  const metrics = resolveUserDrawingInfoLineMetrics(sourceAnchor, targetAnchor, space.bars, space.pricePrecision);
 
   return {
     source,
@@ -1535,8 +1536,8 @@ export function resolveForecastFromAnchors(
       x: (source.x + target.x) / 2,
       y: (source.y + target.y) / 2 - 4,
     },
-    sourceLabel: `Source ${formatForecastPriceLabel(sourceAnchor.price)}`,
-    targetLabel: `Target ${formatForecastPriceLabel(targetAnchor.price)}`,
+    sourceLabel: `Source ${formatForecastPriceLabel(sourceAnchor.price, space.pricePrecision)}`,
+    targetLabel: `Target ${formatForecastPriceLabel(targetAnchor.price, space.pricePrecision)}`,
     changeLabel: metrics.label,
   };
 }
@@ -1550,7 +1551,7 @@ export function resolveProjectionFromAnchors(
   const start = anchorToScreenPoint(startAnchor, space);
   const pivot = anchorToScreenPoint(pivotAnchor, space);
   const target = anchorToScreenPoint(targetAnchor, space);
-  const metrics = resolveUserDrawingInfoLineMetrics(pivotAnchor, targetAnchor, space.bars);
+  const metrics = resolveUserDrawingInfoLineMetrics(pivotAnchor, targetAnchor, space.bars, space.pricePrecision);
 
   return {
     start,
@@ -1562,9 +1563,9 @@ export function resolveProjectionFromAnchors(
       x: (pivot.x + target.x) / 2,
       y: (pivot.y + target.y) / 2 - 4,
     },
-    startLabel: `Start ${formatForecastPriceLabel(startAnchor.price)}`,
-    pivotLabel: `Pivot ${formatForecastPriceLabel(pivotAnchor.price)}`,
-    targetLabel: `Target ${formatForecastPriceLabel(targetAnchor.price)}`,
+    startLabel: `Start ${formatForecastPriceLabel(startAnchor.price, space.pricePrecision)}`,
+    pivotLabel: `Pivot ${formatForecastPriceLabel(pivotAnchor.price, space.pricePrecision)}`,
+    targetLabel: `Target ${formatForecastPriceLabel(targetAnchor.price, space.pricePrecision)}`,
     changeLabel: metrics.label,
   };
 }
@@ -3193,7 +3194,12 @@ export function resolveUserDrawingGeometry(
         kind: 'infoLine',
         drawing,
         segment: { start, end },
-        infoMetrics: resolveUserDrawingInfoLineMetrics(drawing.points[0], drawing.points[1], space.bars),
+        infoMetrics: resolveUserDrawingInfoLineMetrics(
+          drawing.points[0],
+          drawing.points[1],
+          space.bars,
+          space.pricePrecision,
+        ),
       };
     }
     case 'arrowLine': {

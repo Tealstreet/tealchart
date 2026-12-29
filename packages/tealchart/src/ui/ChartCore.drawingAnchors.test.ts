@@ -303,6 +303,39 @@ describe('ChartCore user drawings stay anchored to their candles (TEAL-413)', ()
     ).toBe(true);
   }
 
+  it("labels fib levels with the chart's own price decimals", async () => {
+    const core = await createCore({ top: 10 });
+    core.setViewport(TealchartRenderer.calculateViewport(bars));
+    const fib = makeDrawing<Extract<UserDrawing, { kind: 'fibRetracement' }>>({
+      id: 'fib',
+      kind: 'fibRetracement',
+      paneId: 'main',
+      points: [
+        { time: bars[20]!.time, price: 50_100.1234 },
+        { time: bars[40]!.time, price: 50_000 },
+      ],
+    });
+    core.setUserDrawingState({
+      version: 1,
+      activeTool: 'select',
+      selection: null,
+      draft: null,
+      textEdit: null,
+      drawings: [{ ...fib, style: { ...fib.style, labelsVisible: true } }],
+    });
+    const lastLevel = (pricePrecision?: number) => {
+      core.setRenderOptions({ showVolume: false, pricePrecision });
+      texts.length = 0;
+      core.paint(DIRTY.FULL);
+      return texts.find((text) => text.startsWith('1 '));
+    };
+
+    expect(lastLevel(0.0001)).toBe('1 50100.1234');
+    expect(lastLevel(1)).toBe('1 50100');
+    expect(lastLevel()).toBe('1 50100.12');
+    core.dispose();
+  });
+
   function zoomTime(viewport: Viewport, factor: number): Viewport {
     const centre = (viewport.startTime + viewport.endTime) / 2;
     const half = ((viewport.endTime - viewport.startTime) / 2) * factor;
