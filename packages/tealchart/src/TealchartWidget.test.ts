@@ -2213,6 +2213,39 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it.each(['fails', 'hangs'])(
+        'keeps a save unsaved when it is answered together with a late one and its repeat %s',
+        async (end) => {
+          const chart = await setup(`answered-together-${end}`, 0.05);
+          vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+          const answers: ((id: string) => void)[] = [];
+          const hold = () => new Promise<string>((resolve) => answers.push(resolve));
+          const write = vi
+            .spyOn(chart.adapter, 'updateChart')
+            .mockImplementationOnce(hold)
+            .mockImplementationOnce(hold);
+          if (end === 'fails') write.mockRejectedValueOnce(new Error('offline'));
+          else write.mockImplementationOnce(hold);
+          vi.useFakeTimers({ shouldAdvanceTime: true });
+          try {
+            chart.draw('first');
+            await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+            chart.draw('second');
+            await vi.advanceTimersByTimeAsync(11_000);
+            expect(write).toHaveBeenCalledTimes(2);
+            answers[1]!(chart.b);
+            answers[0]!(chart.b);
+            await vi.advanceTimersByTimeAsync(100);
+          } finally {
+            vi.useRealTimers();
+          }
+          expect(write).toHaveBeenCalledTimes(3);
+          expect(chart.store.isDirty.get()).toBe(true);
+          expect(chart.store.saveStatus.get()).toBe(end === 'fails' ? 'error' : 'saving');
+          chart.widget.remove();
+        },
+      );
+
       it('keeps showing a repeat that starts right after a save has succeeded', async () => {
         const chart = await setup('repeat-after-success', 0);
         const save = () =>

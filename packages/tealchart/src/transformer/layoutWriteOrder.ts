@@ -25,8 +25,8 @@ interface LayoutWrites {
   answered: Promise<unknown>;
   /** Goes up when a write begins and when it ends. */
   revision: number;
-  /** The writes asked for before the last delete, by place. While it runs they are not sent again. */
-  deletedUpTo: number;
+  /** The deletes that run or have succeeded. Writes up to the place each began at are not sent any more. */
+  deletes: { upTo: number }[];
   lastPlace: number;
   lastSent: number;
   /** Writes that are waiting or have not been answered. */
@@ -64,7 +64,7 @@ function openWrites(adapter: ISaveLoadAdapter, layoutId: string | number): Layou
     turn: null,
     answered: Promise.resolve(),
     revision: 0,
-    deletedUpTo: 0,
+    deletes: [],
     lastPlace: 0,
     lastSent: 0,
     open: 0,
@@ -76,6 +76,10 @@ function openWrites(adapter: ISaveLoadAdapter, layoutId: string | number): Layou
   };
   layouts.set(id, writes);
   return writes;
+}
+
+function isDeleted(writes: LayoutWrites, place: number): boolean {
+  return writes.deletes.some(({ upTo }) => place <= upTo);
 }
 
 /**
@@ -156,9 +160,14 @@ function takeTurn(writes: LayoutWrites, own: UnansweredWrite, send: () => Promis
   writes.revision += 1;
   writes.open += 1;
 
-  const settled = () => void writes.unanswered.delete(own);
+  const settle = (): Promise<void> | void => {
+    if (writes.repeat?.place === own.place) return writes.repeatTurn.then(() => void writes.unanswered.delete(own));
+    writes.unanswered.delete(own);
+  };
   const end = () => {
-    const decided = writes.repeat?.place === own.place ? writes.repeatTurn.then(settled) : settled();
+    const hasOlder = [...writes.unanswered].some(({ place }) => place < own.place);
+    // A store may answer several at once, and an older one that comes right after this has it sent again.
+    const decided = hasOlder ? new Promise((resolve) => setTimeout(resolve, 0)).then(settle) : settle();
     endTurn();
     writes.revision += 1;
     if (writes.newest && writes.newest.place > own.place) sendNewestAgain(writes);
@@ -168,7 +177,7 @@ function takeTurn(writes: LayoutWrites, own: UnansweredWrite, send: () => Promis
   };
   const run = async (): Promise<string> => {
     if (previous) await previous;
-    if (own.place <= writes.deletedUpTo) {
+    if (isDeleted(writes, own.place)) {
       own.place = writes.lastPlace;
       end();
       throw new Error('Saved layout no longer exists');
@@ -190,7 +199,7 @@ function takeTurn(writes: LayoutWrites, own: UnansweredWrite, send: () => Promis
 function sendNewestAgain(writes: LayoutWrites): void {
   const { newest } = writes;
   if (!newest || writes.repeat === newest) return;
-  if (newest.place <= writes.deletedUpTo) {
+  if (isDeleted(writes, newest.place)) {
     writes.heldRepeat = newest;
     return;
   }
@@ -212,7 +221,7 @@ function sendNewestAgain(writes: LayoutWrites): void {
   });
   settle(answer);
   outcome.catch((error) => {
-    if (newest.place <= writes.deletedUpTo) return;
+    if (isDeleted(writes, newest.place)) return;
     console.warn('[tealchart] A layout save could not be repeated over an older one:', error);
   });
 }
@@ -260,18 +269,18 @@ export async function readAfterLayoutWrites<T>(
 export function dropLayoutWrites(adapter: ISaveLoadAdapter, layoutId: string | number): (deleted: boolean) => void {
   const writes = writesTo(adapter, layoutId);
   if (!writes) return () => undefined;
-  const upTo = writes.lastPlace;
-  writes.deletedUpTo = upTo;
+  const own = { upTo: writes.lastPlace };
+  writes.deletes.push(own);
   if (writes.repeat) writes.heldRepeat = writes.repeat;
   writes.repeat = null;
   return (deleted) => {
-    if (writes.deletedUpTo !== upTo) return;
+    if (!deleted) writes.deletes = writes.deletes.filter((other) => other !== own);
     const { heldRepeat } = writes;
+    // Another delete covers it, which still runs or has succeeded.
+    if (!heldRepeat || (deleted ? heldRepeat.place > own.upTo : isDeleted(writes, heldRepeat.place))) return;
     writes.heldRepeat = null;
-    if (deleted) return;
-    writes.deletedUpTo = 0;
-    // A newer write has covered it since.
-    if (heldRepeat?.place !== writes.lastSent) return;
+    // A newer write may have covered it since.
+    if (deleted || heldRepeat.place !== writes.lastSent) return;
     writes.newest = heldRepeat;
     sendNewestAgain(writes);
   };

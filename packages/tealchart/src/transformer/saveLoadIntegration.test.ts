@@ -566,6 +566,43 @@ describe('writes to one saved layout', () => {
       expect(store.sent()).toEqual(['first', 'second', 'third', 'renamed']);
     });
 
+    it.each([
+      ['the first succeeds, then the second fails', [0, 1], [true, false], 0],
+      ['the second succeeds, then the first fails', [1, 0], [false, true], 0],
+      ['the first fails, then the second succeeds', [0, 1], [false, true], 0],
+      ['both fail', [1, 0], [false, false], 1],
+    ])('follow two deletes at once: %s', async (_name, order, succeeds, repeats) => {
+      const store = await setupLate('second');
+      const deletes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+      store.adapter.removeChart = () => new Promise((resolve, reject) => deletes.push({ resolve, reject }));
+      const deleting = [1, 2].map(() => deleteLayout('a', store.adapter).catch(() => undefined));
+      for (const [at, index] of order.entries()) {
+        if (succeeds[index]) deletes[index]!.resolve();
+        else deletes[index]!.reject(new Error('offline'));
+        await deleting[index];
+        // The late save fails between the two, or after both.
+        if (at === (repeats ? 0 : 1)) await store.waiting[0]!.answer(new Error('offline'));
+        else await store.settle();
+      }
+      expect(store.sent().slice(2)).toEqual(Array(repeats).fill('second'));
+    });
+
+    it('stay held until the last of two deletes has failed', async () => {
+      const store = await setupLate('second');
+      const refuse: (() => void)[] = [];
+      store.adapter.removeChart = () => new Promise((_, reject) => refuse.push(() => reject(new Error('offline'))));
+      const deleting = [1, 2].map(() => deleteLayout('a', store.adapter).catch(() => undefined));
+      await store.waiting[0]!.answer();
+      refuse[0]!();
+      await deleting[0];
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second']);
+      refuse[1]!();
+      await deleting[1];
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'second']);
+    });
+
     it('leave a rename its own answer when an update goes past it', async () => {
       const store = await setup();
       const rename = renameTealchartLayout('a', 'renamed', store.adapter);
