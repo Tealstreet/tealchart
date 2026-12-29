@@ -324,7 +324,9 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
 
   /** The action the object is pending on: the last one started, until it settles. */
   getAction(objectType: OemsActionObjectType, objectId: string): OemsAction<TState> | null {
-    return this.getObjectActions(objectType, objectId).find((action) => !action.overtaken) ?? null;
+    const actions = this.getObjectActions(objectType, objectId);
+    const last = actions[actions.length - 1];
+    return last && !last.overtaken ? last : null;
   }
 
   /** That action, after any it has overtaken. No two change the same field. */

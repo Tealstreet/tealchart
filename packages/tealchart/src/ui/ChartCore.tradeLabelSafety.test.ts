@@ -1005,6 +1005,27 @@ describe('line updates that arrive during a drag', () => {
       expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
     });
 
+    it('lets the order be cancelled once a later move is confirmed', async () => {
+      const { chart } = await moveOnce();
+      chart.move.mockResolvedValue(undefined);
+      const from = chart.text();
+      chart.mouse('mousedown', from);
+      chart.mouse('mousemove', { x: from.x, y: from.y + 20 });
+      chart.mouse('mousemove', { x: from.x, y: from.y + 40 });
+      document.querySelector('.konvajs-content')!.dispatchEvent(
+        new MouseEvent('mouseup', { bubbles: true, clientX: from.x, clientY: from.y + 40, button: 0 }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      chart.redraw();
+      chart.click(chart.button('cancel'));
+      expect(chart.cancel).not.toHaveBeenCalled();
+      (chart.line as unknown as { setPrice(price: number): void }).setPrice(chart.move.mock.lastCall![1] as number);
+      chart.redraw();
+      expect(isTakeProfitDrawn(chart)).toBe(true);
+      chart.click(chart.button('cancel'));
+      expect(chart.cancel).toHaveBeenCalledTimes(1);
+    });
+
     it('goes on with the drag when the host shows the first move', async () => {
       const { chart, update } = await holdAgain();
       update({ takeProfit: chart.bracketEnd.mock.calls[0]![0] as number, stopLoss: 40 });

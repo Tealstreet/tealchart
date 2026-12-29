@@ -278,4 +278,63 @@ describe('native bracket move hook admission', () => {
     });
     vi.unstubAllGlobals();
   });
+
+  it('keeps the preview of a first SL the host accepts at once, until its line has it', async () => {
+    const f = fixture();
+    const callbacks = { onMove: vi.fn(), onTPMoveEnd: vi.fn(), onSLMoveEnd: () => Promise.resolve() };
+    source.orders = [{ ...source.orders[0], callbacks } as OrderLineRenderData];
+    f.rerender(f.input);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => callback(0));
+    const gesture = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'sl', gesture));
+    f.lift();
+    await act(async () => f.result.current.commitBracketMove('order', 'order-1', 'sl', 80, undefined, gesture));
+    expect(f.state.activeObjectId.value).toBe('order-1');
+    source.orders = [{ ...source.orders[0], brackets: { takeProfit: 110, stopLoss: 80 } } as OrderLineRenderData];
+    f.rerender(f.input);
+    act(() => f.result.current.syncNativeOemsDragStateForSnapshot());
+    expect(f.state.activeObjectId.value).toBe('');
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a dropped order's preview when an earlier TP move of the line gives up", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => callback(0));
+    const f = fixture();
+    const callbacks = { onMove: () => new Promise<void>(() => {}), onTPMoveEnd: () => Promise.resolve() };
+    source.orders = [{ ...source.orders[0], callbacks } as OrderLineRenderData];
+    const order = {
+      active: { value: false },
+      activeObjectId: { value: '' },
+      activePrice: { value: 100 },
+      startPrice: { value: 100 },
+      pricePerPixel: { value: 1 },
+      touchArmed: { value: false },
+      touchObjectId: { value: '' },
+      touchSequence: { value: 0 },
+      touchStartedAt: { value: 0 },
+    };
+    const input = { ...f.input, orderDragState: order as unknown as NativeOemsLineRuntimeInput['orderDragState'] };
+    f.rerender(input);
+    const tp = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', tp));
+    f.lift();
+    await act(async () => f.result.current.commitBracketMove('order', 'order-1', 'tp', 120, undefined, tp));
+    f.rerender(input);
+    await act(async () => vi.advanceTimersByTimeAsync(29_900));
+
+    const gesture = { sequence: 1, startedAt: Date.now() };
+    order.touchSequence.value = gesture.sequence;
+    order.touchStartedAt.value = gesture.startedAt;
+    order.activeObjectId.value = 'order-1';
+    order.active.value = true;
+    act(() => f.result.current.beginOrderMove('order-1', gesture));
+    order.active.value = false;
+    act(() => f.result.current.commitOrderMove('order-1', 105, gesture));
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(order.activeObjectId.value).toBe('order-1');
+    f.unmount();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 });
