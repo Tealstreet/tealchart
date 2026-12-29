@@ -776,3 +776,136 @@ it('clears the TP preview when a chip is pressed in place while its last change 
   expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).toBeNull();
   expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
 });
+
+const HANDLES = [
+  ['an order', 'order', (chart: Chart) => chart.text()],
+  ['a TP line', 'order', (chart: Chart) => chart.band()],
+  ['a TP chip', 'position', (chart: Chart) => chart.button('tp')],
+] as const;
+
+describe('a price axis that moves under a held line', () => {
+  /** The price on screen for the held line: an order's own tag, or the TP preview's. */
+  const drawnPrice = (chart: Chart) => {
+    const preview = (core as unknown as { _bracketDragState: { price: number } | null })._bracketDragState;
+    if (preview) return preview.price;
+    const refs = chart.main().getAttr('contentRefs') as { priceAxisPrimaryText: Konva.Text };
+    return Number(refs.priceAxisPrimaryText.text().replace(/,/g, ''));
+  };
+  const moves = [
+    ['its range changes', () => core.setViewport({ ...VIEWPORT, priceMin: 10, priceMax: 130 })],
+    ['an indicator pane shortens it', () => core.setUnifiedPaneLayout({
+      panes: [
+        { id: 'main', type: 'main', heightRatio: 0.7, yMin: 0, yMax: 0, fixedRange: false },
+        { id: 'pane_1', type: 'indicator', heightRatio: 0.3, yMin: 0, yMax: 100, fixedRange: true },
+      ],
+      timeAxisHeight: TIME_AXIS_HEIGHT,
+    })],
+  ] as const;
+
+  describe.each(HANDLES)('%s', (_name, kind, grab) => {
+    it.each(moves)('sends the price last drawn when %s', async (_move, moveAxis) => {
+      const chart = await mountChart(kind);
+      core.setRenderOptions({ pricePrecision: 1e-6 });
+      chart.redraw();
+      const from = grab(chart);
+      const held = { x: from.x, y: chart.priceToY(80) };
+      chart.mouse('mousedown', from);
+      chart.mouse('mousemove', { x: from.x, y: from.y - 10 });
+      chart.mouse('mousemove', held);
+      moveAxis();
+      chart.redraw();
+      vi.advanceTimersByTime(100);
+      const drawn = drawnPrice(chart);
+      if (_name === 'an order') expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(drawn), 2);
+      chart.mouse('mouseup', held);
+      const sent = [...chart.move.mock.calls.map((call) => call[1]), ...chart.bracketEnd.mock.calls.map((call) => call[0])];
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toBeCloseTo(drawn, 5);
+      expect(sent[0]).toBeCloseTo(80, 0);
+    });
+  });
+
+  it('sends nothing for an order only pressed while the axis moves', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.mouse('mousedown', from);
+    moves[0][1]();
+    chart.redraw();
+    chart.mouse('mouseup', from);
+    expect(chart.move).not.toHaveBeenCalled();
+    expect(chart.moveEnd.mock.calls).toEqual([[expect.any(String), false]]);
+    vi.advanceTimersByTime(100);
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(60), 5);
+  });
+
+  it('sends nothing when the price drawn has left the visible scale', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    const held = { x: from.x, y: chart.priceToY(80) };
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', held);
+    core.setViewport({ ...VIEWPORT, priceMin: 0, priceMax: 70 });
+    chart.redraw();
+    chart.mouse('mouseup', held);
+    expect(chart.move).not.toHaveBeenCalled();
+  });
+});
+
+describe('line updates that arrive during a drag', () => {
+  it('draws an order at the price it moved to once the drag is cancelled', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    (chart.line as unknown as { setPrice(price: number): void }).setPrice(50);
+    chart.redraw();
+    expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    vi.advanceTimersByTime(100);
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(50), 5);
+    expect(chart.move).not.toHaveBeenCalled();
+  });
+
+  it('draws what a chart pan held back', async () => {
+    const chart = await mountChart();
+    chart.mouse('mousedown', { x: 300, y: 300 });
+    chart.mouse('mousemove', { x: 260, y: 300 });
+    (chart.line as unknown as { setPrice(price: number): void }).setPrice(50);
+    chart.redraw();
+    chart.mouse('mouseup', { x: 260, y: 300 });
+    vi.advanceTimersByTime(100);
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(50), 5);
+  });
+
+  it.each(HANDLES)('ends the drag of %s unsent once its line has left', async (name, kind, grab) => {
+    const chart = await mountChart(kind);
+    const from = grab(chart);
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: from.y - 10 });
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    core.setOrderLines([]);
+    core.setPositionLines([]);
+    core.paint(DIRTY.FULL);
+    expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+    chart.mouse('mouseup', { x: from.x, y: 150 });
+    vi.advanceTimersByTime(100);
+    expect(chart.move).not.toHaveBeenCalled();
+    expect(chart.bracketEnd).not.toHaveBeenCalled();
+    expect(chart.moveEnd.mock.calls).toEqual(name === 'an order' ? [[expect.any(String), false]] : []);
+    expect(chart.probe.priceLineManager.cachedLineGroups.size).toBe(0);
+  });
+
+  it('goes on with a drag while another line comes and goes', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    const other = await api.createOrderLine();
+    other.setPrice(20).setText('Limit').setQuantity('1');
+    chart.redraw();
+    other.remove();
+    chart.redraw();
+    chart.mouse('mouseup', { x: from.x, y: 150 });
+    expect(chart.move).toHaveBeenCalledTimes(1);
+  });
+});

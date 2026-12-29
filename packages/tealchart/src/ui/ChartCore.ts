@@ -168,6 +168,8 @@ export interface ChartCoreOptions {
   onOrderMove?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   /** Callback while an order is being dragged */
   onOrderMoveEnd?: (orderId: string, committed: boolean) => void;
+  /** Any trade line drag ended, sent or not: the price axis may move again. */
+  onTradeLineDragEnd?: () => void;
   onOrderMoving?: (orderId: string, newPrice: number) => Awaitable<OemsActionResult>;
   /** Callback when order cancel button clicked */
   onOrderCancel?: (orderId: string) => Awaitable<OemsActionResult>;
@@ -669,6 +671,7 @@ export class ChartCore {
             // A rebuild waits for the drag to end, and a drop that starts no action brings no frame of its own.
             this.scheduleRender();
             this.options.onOrderMoveEnd?.(orderId, committed);
+            this.options.onTradeLineDragEnd?.();
           },
           onOrderCancel: (orderId) => { if (this.labelPressTap?.labelActs) this.handleOrderCancel(orderId); },
           onPositionClose: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionClose(positionId); },
@@ -692,11 +695,13 @@ export class ChartCore {
             this._bracketDragState = null;
             this.renderCrosshairOverlay();
             this.scheduleRender();
+            this.options.onTradeLineDragEnd?.();
           },
           onTPSLDragCancel: () => {
             this._bracketDragState = null;
             this.renderCrosshairOverlay();
             this.scheduleRender();
+            this.options.onTradeLineDragEnd?.();
           },
           fontFamily: this.renderer.font,
           chartLabelMinX: this.getChartLabelMinX(),
@@ -722,7 +727,10 @@ export class ChartCore {
               this.viewport ?? TealchartRenderer.calculateViewport(this.bars),
               this.getUnifiedLayout(),
             ),
-          onChange: () => this.renderCrosshairOverlay(),
+          onChange: () => {
+            this.renderCrosshairOverlay();
+            if (!this.isTradeLineDragging()) this.options.onTradeLineDragEnd?.();
+          },
           onCommit: ({ side, lineId, firstPrice }, count, secondPrice) =>
             this.tradingRuntime.handleBracketScale(lineId, { side, count, firstPrice, secondPrice }),
           onCursorChange: (cursor) => this.applyCursor(cursor),
@@ -987,11 +995,11 @@ export class ChartCore {
   /**
    * Set order lines
    * Reference equality check - skip if same array (like React refs)
-   * Skips updates during drag since orders don't change while dragging chart
+   * Taken during a drag too: the host sends each change once, and a release acts on the newest lines.
    */
   setOrderLines(lines: OrderLineRenderData[]): void {
-    if (this.eventManager.getIsDragging() || this.priceLineManager?.isDragging()) return;
     this.tradingRuntime.setOrderLines(lines);
+    this.dropDragOfGoneLine();
     // An order that filled or went pending under its open menu takes the menu with it.
     const menuLineId = this.orderLineContextMenu?.lineId;
     if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
@@ -1001,15 +1009,21 @@ export class ChartCore {
   /**
    * Set position lines
    * Reference equality check - skip if same array
-   * Skips updates during drag since positions don't change while dragging chart
    */
   setPositionLines(lines: PositionLineRenderData[]): void {
-    if (this.eventManager.getIsDragging() || this.priceLineManager?.isDragging()) return;
     this.tradingRuntime.setPositionLines(lines);
+    this.dropDragOfGoneLine();
     this.bracketScale?.sync();
     const menuLineId = this.orderLineContextMenu?.lineId;
     if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
+  }
+
+  /** A drag whose order or position filled, closed or was cancelled has nothing left to move. */
+  private dropDragOfGoneLine(): void {
+    const id = this.priceLineManager?.getDragOwnerId();
+    if (!id || this.orderLines.some((line) => this.getOrderObjectId(line) === id)) return;
+    if (!this.positionLines.some((line) => this.getPositionObjectId(line) === id)) this.priceLineManager?.cancelDrag();
   }
 
   private getOrderObjectId(line: OrderLineRenderData): string {
@@ -2457,6 +2471,11 @@ export class ChartCore {
     return this.eventManager.isViewportGestureActive();
   }
 
+  /** An order, a TP/SL or a Scale grabber is held, so auto scale leaves the price axis where it is. */
+  isTradeLineDragging(): boolean {
+    return Boolean(this.priceLineManager?.isDragging() || this.bracketScale?.isDragging());
+  }
+
   canStartAnalysisSelection(): boolean {
     return !this.eventManager.getIsDragging() && !this.priceLineManager?.isDragging();
   }
@@ -2837,7 +2856,7 @@ export class ChartCore {
     this.drawBracketScale(ctx);
 
     // Hide crosshair during interactive line drag
-    const lineDragging = this.priceLineManager?.isDragging() || this.bracketScale?.isDragging() || false;
+    const lineDragging = this.isTradeLineDragging();
     if (!this.crosshair.visible || lineDragging) {
       this._plusButtonBounds = null;
       return;
@@ -3303,6 +3322,7 @@ export class ChartCore {
    */
   private updateInteractiveLines(): void {
     if (this.priceLineManager?.isDragging()) {
+      this.priceLineManager.redrawDrag();
       return;
     }
     // Every interactive line is positioned against the main pane, so a

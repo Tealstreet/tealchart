@@ -53,6 +53,7 @@ const setDrawingsCalls: DrawingOutput[][] = [];
 const updateBarCalls: Array<{ bar: Bar; bars: Bar[] }> = [];
 const setViewportCalls: Viewport[] = [];
 const viewportGestureActive = { value: false };
+const tradeLineDragging = { value: false };
 const setUserDrawingStateCalls: UserDrawingState[] = [];
 const setRenderOptionsCalls: Array<unknown> = [];
 const setExecutionLinesCalls: Array<unknown> = [];
@@ -68,6 +69,7 @@ const widgetUiOptionsCalls: Array<{
   onAutoScaleDisabled?: (paneId: string) => void;
   onAutoScaleEnabled?: (paneId: string) => void;
   onResetViewport?: () => void;
+  onTradeLineDragEnd?: () => void;
   isAutoScale?: (paneId: string) => boolean;
 }> = [];
 const clearPaneYOverridesCalls = { count: 0 };
@@ -147,6 +149,9 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     }
     isViewportGestureActive() {
       return viewportGestureActive.value;
+    }
+    isTradeLineDragging() {
+      return tradeLineDragging.value;
     }
     setCanvasOpacity() {}
     setDataUnavailable(reason: string | null) {
@@ -463,6 +468,7 @@ describe('TealchartWidget', () => {
     updateBarCalls.length = 0;
     setViewportCalls.length = 0;
     viewportGestureActive.value = false;
+    tradeLineDragging.value = false;
     setUserDrawingStateCalls.length = 0;
     setRenderOptionsCalls.length = 0;
     setExecutionLinesCalls.length = 0;
@@ -6766,6 +6772,32 @@ describe('TealchartWidget', () => {
       datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + 2 * MINUTE });
       expect(internals._viewport!.startTime).toBe(released.startTime + MINUTE);
       widget.remove();
+    });
+
+    it('leaves the price axis alone while a trade line is held, and catches up once it is let go', () => {
+      const datafeed = createMockDatafeed();
+      const widget = createWidget(datafeed, { interval: '1' as ResolutionString });
+      const bars = bars300();
+      completeInit(datafeed, bars);
+      const internals = widget as unknown as Internals;
+      const held = internals._viewport!;
+      tradeLineDragging.value = true;
+      setViewportCalls.length = 0;
+
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, high: bars.at(-1)!.high + 500 });
+      datafeed._subscribeCb?.({ ...bars.at(-1)!, time: newest(bars) + MINUTE });
+      expect(setViewportCalls).toHaveLength(0);
+      expect(internals._viewport).toBe(held);
+
+      tradeLineDragging.value = false;
+      widgetUiOptionsCalls.at(-1)!.onTradeLineDragEnd!();
+      expect(setViewportCalls).toHaveLength(1);
+      expect(internals._viewport!.priceMax).toBeGreaterThan(held.priceMax);
+      expect(internals._viewport!.endTime).toBe(held.endTime + MINUTE);
+      widget.remove();
+      setViewportCalls.length = 0;
+      widgetUiOptionsCalls.at(-1)!.onTradeLineDragEnd!();
+      expect(setViewportCalls).toHaveLength(0);
     });
   });
 
