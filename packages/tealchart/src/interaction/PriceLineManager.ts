@@ -994,10 +994,25 @@ export class PriceLineManager {
     refs.priceAxisPrimaryText.text(text);
 
     const width = Math.max(bound.width, this.options.growPriceAxisTagWidth?.(bound, text) ?? 0);
-    const paddingX = getPriceAxisTagPaddingX(bound);
+    this.setPriceAxisLabelWidth(refs, bound, width);
+  }
+
+  private setPriceAxisLabelWidth(refs: CachedLineContentRefs, bound: PriceLineLabelBounds, width: number): void {
+    const textWidth = Math.max(0, width - getPriceAxisTagPaddingX(bound) * 2);
     refs.priceAxisRect?.width(width);
-    refs.priceAxisPrimaryText.width(Math.max(0, width - paddingX * 2));
-    refs.priceAxisSecondaryText?.width(Math.max(0, width - paddingX * 2));
+    refs.priceAxisPrimaryText?.width(textWidth);
+    refs.priceAxisSecondaryText?.width(textWidth);
+  }
+
+  private setPriceAxisLabelX(refs: CachedLineContentRefs, bound: PriceLineLabelBounds, x: number): void {
+    const textX = x + getPriceAxisTagPaddingX(bound);
+    refs.priceAxisRect?.x(x);
+    refs.priceAxisPrimaryText?.x(textX);
+    refs.priceAxisSecondaryText?.x(textX);
+  }
+
+  private setAxisTagVisible(refs: CachedLineContentRefs, visible: boolean): void {
+    for (const node of [refs.priceAxisRect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(visible);
   }
 
   private updatePriceAxisLabelPosition(
@@ -1369,6 +1384,7 @@ export class PriceLineManager {
     // A drag waits for its end: destroying the dragged node would end it unreleased.
     if (this.endBracketPress || this.pressedButton || this.activeDrag) {
       this.needsFullRebuild = true;
+      this.followHeldRebuild();
       return;
     }
     const autoDraw = Konva.autoDrawEnabled;
@@ -1379,6 +1395,34 @@ export class PriceLineManager {
       Konva.autoDrawEnabled = autoDraw;
     }
     this.layer.draw();
+  }
+
+  /**
+   * What still moves while a rebuild waits: the held order's own line, and the tags of lines nobody can
+   * hold, the last price above all. Other tags make room for them where they can; their lines and texts wait.
+   */
+  private followHeldRebuild(): void {
+    this.redrawDrag();
+    const { priceToY } = this.options;
+    for (const bound of this.labelBounds) {
+      const group = this.cachedLineGroups.get(bound.lineId);
+      const refs = group?.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+      if (!group || !refs?.priceAxisRect || group === this.activeDrag?.group) continue;
+      const lineY = priceToY(bound.price);
+      const shift = lineY - (group.getAttr('lineY') as number);
+      if (bound.axisTagOverflowCount === undefined && !isTradeAxisTag(bound)) {
+        group.y(group.y() + shift);
+        group.setAttr('lineY', lineY);
+        this.setCurrentBound(group, bound);
+        this.updateLineContent(group, bound);
+        this.setPriceAxisLabelWidth(refs, bound, bound.width);
+        this.setPriceAxisLabelX(refs, bound, this.options.width - this.options.margins.right);
+        this.setAxisTagVisible(refs, !bound.axisTagHidden);
+      } else if (Math.abs(shift) <= 0.1 && refs.priceAxisRect.visible() === !bound.axisTagHidden) {
+        this.updatePriceAxisLabelPosition(group, bound, refs);
+      }
+    }
+    this.layer.batchDraw();
   }
 
   private rebuildLines(): void {
@@ -2021,7 +2065,7 @@ export class PriceLineManager {
 
   private bindAxisTag(group: Konva.Group, bound: PriceLineLabelBounds, refs: CachedLineContentRefs): void {
     const rect = refs.priceAxisRect!;
-    for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
+    this.setAxisTagVisible(refs, !bound.axisTagHidden);
     if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
     rect.listening(true);
     rect.hitFunc((context, shape) => {

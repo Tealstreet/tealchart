@@ -214,9 +214,12 @@ when the axis moves. The live-edge follow and its auto-scale refit wait while a 
 (`isTradeLineDragging`) and catch up on `onTradeLineDragEnd`. Native draws and commits one shared
 `activePrice`, so it never read the pointer again.
 Line updates are taken in during a web drag or pan, since a host sends each change once. A drag's end draws
-them. The drag ends and nothing is sent when an update removes the held line's own order or position, or
-changes what the release would mean (`ChartCore.getDragTerms`): the dragged bracket line, whether the line
-or its brackets may be edited, the position's side, or its partial sizes. A new size, PnL or price does not.
+them. Until then `PriceLineManager.followHeldRebuild` moves only what nobody can hold: the last-price tag
+follows the market, countdown and all, and the other axis tags make room for it. A tag that the new price
+folds into `+N`, and the held line's own, stay where they are, so they can touch it until the drag ends.
+The drag ends and nothing is sent when an update removes the held line's own order or position, or changes
+what the release would mean (`ChartCore.getDragTerms`): the dragged bracket line, whether the line or its
+brackets may be edited, the position's side, or its partial sizes. A new size, PnL or price does not.
 
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
 Web `PriceLineManager` reports every order drag end, including in-place,

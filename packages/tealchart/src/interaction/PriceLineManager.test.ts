@@ -773,6 +773,32 @@ describe('PriceLineManager order dragging', () => {
     );
   });
 
+  it('keeps the last-price tag on a price axis that widens under a held order, and hides it when it yields', () => {
+    withManager((manager) => {
+      manager.update([draggableOrderBound(undefined), makeLastTradeBound(300)]);
+      const handle = dragHandle(manager);
+      handle.fire('dragstart');
+      const { priceAxisRect: tag, priceAxisPrimaryText: text } = (manager as unknown as PriceLineManagerProbe)
+        .cachedLineGroups.get('last-trade')!
+        .getAttr('contentRefs') as { priceAxisRect: Konva.Rect; priceAxisPrimaryText: Konva.Text };
+      expect(tag.x()).toBe(720);
+      const inset = text.x() - tag.x();
+
+      const margins = { top: 0, right: 100, bottom: 0, left: 0 };
+      const wider = { ...makeLastTradeBound(310), width: 100 };
+      manager.setDimensions(800, 600, margins);
+      manager.update([draggableOrderBound(undefined), wider]);
+      expect([tag.x(), tag.width(), text.x()]).toEqual([700, 100, 700 + inset]);
+
+      manager.update([draggableOrderBound(undefined), { ...wider, axisTagHidden: true }]);
+      expect([tag.visible(), text.visible()]).toEqual([false, false]);
+      manager.update([draggableOrderBound(undefined), wider]);
+      expect([tag.visible(), text.visible()]).toEqual([true, true]);
+      expect(manager.isDragging()).toBe(true);
+      handle.fire('dragend', { evt: new MouseEvent('mouseup') });
+    });
+  });
+
   it('cancels a rescaled order drag without moving its cached handle or submitting an action', () => {
     let factor = 1;
     const onOrderMove = vi.fn();
