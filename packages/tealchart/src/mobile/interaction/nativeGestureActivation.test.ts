@@ -2091,6 +2091,84 @@ describe('native gesture activation', () => {
     expect(beginOrderMove.mock.invocationCallOrder[0]).toBeLessThan(commitOrderMove.mock.invocationCallOrder[0]);
   });
 
+  // Past the pane the drag still has a price, one beyond the scale the trader sees.
+  it.each([
+    ['above', -1],
+    ['below', 1],
+  ])('moves no order or TP/SL dropped %s the visible price scale', (_name, direction) => {
+    const viewport = sharedViewport(viewportValue);
+    const centerY = frame.mainPane.top + frame.mainPane.height / 2;
+    const price = (viewportValue.priceMin + viewportValue.priceMax) / 2;
+    const touch = { x: 80, y: centerY };
+    const onScale = direction * (frame.mainPane.height / 2 - 4);
+    const offScale = direction * (frame.mainPane.height / 2 + 4);
+    const commitOrderMove = vi.fn();
+    const orderDragState = createOrderDragState();
+    const order = createNativeOrderDragGesture({
+      beginOrderMove: vi.fn(),
+      commitOrderMove,
+      frame,
+      orderDragState,
+      orderDragZones: shared([{ objectId: 'order-1', price, x1: 40, x2: 120 }]),
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([]),
+      tradeLineRows: shared([{ objectType: 'order' as const, objectId: 'order-1', price }]),
+    }) as any;
+    const commitBracketMove = vi.fn();
+    const bracketDragInteractionState = createBracketDragState();
+    const bracket = createNativeBracketDragGesture({
+      beginBracketMove: vi.fn(),
+      bracketDragInteractionState,
+      clearNativeBracketDrag: vi.fn(),
+      commitBracketMove,
+      holdBracketScale: vi.fn(),
+      frame,
+      sharedViewport: viewport,
+      tradeLabelHeight: 18,
+      tradeLineActionZones: shared([
+        {
+          objectType: 'position' as const,
+          objectId: 'position-1',
+          actionType: 'tp' as const,
+          price,
+          entryPrice: price,
+          dragPrice: price,
+          partialEnabled: false,
+          positionNotional: 0,
+          positionIsLong: true,
+          color: '#00a8d8',
+          lineColor: '#00a8d8',
+          x1: 40,
+          x2: 120,
+        },
+      ]),
+      tradeLineRows: shared([{ objectType: 'position' as const, objectId: 'position-1', price }]),
+    }) as any;
+    const drop = (gesture: any, translationY: number) => {
+      gesture.handlers.onTouchesDown({ changedTouches: [touch], allTouches: [touch] }, mockStateManager());
+      gesture.handlers.onBegin?.(touch);
+      gesture.handlers.onStart(touch);
+      gesture.handlers.onUpdate({ translationX: 0, translationY });
+      gesture.handlers.onEnd({ translationX: 0, translationY }, true);
+      gesture.handlers.onFinalize({}, true);
+    };
+
+    drop(order, offScale);
+    expect(commitOrderMove).not.toHaveBeenCalled();
+    expect(orderDragState.active.value).toBe(false);
+    expect(orderDragState.activeObjectId.value).toBe('');
+    drop(order, onScale);
+    expect(commitOrderMove).toHaveBeenCalledTimes(1);
+
+    drop(bracket, offScale);
+    expect(commitBracketMove).not.toHaveBeenCalled();
+    expect(bracketDragInteractionState.active.value).toBe(false);
+    expect(bracketDragInteractionState.activeObjectId.value).toBe('');
+    drop(bracket, onScale);
+    expect(commitBracketMove).toHaveBeenCalledTimes(1);
+  });
+
   // Review B on #1573: a second finger cancels an active pan, and RNGH delivers onEnd(success=false)
   // before onFinalize(false). The end used to ignore success and commit the travelled distance.
   it('never commits an order move from a cancelled pan', () => {

@@ -163,6 +163,15 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(onTPMoveEnd).not.toHaveBeenCalled();
   });
 
+  it('holds nothing on a release over Scale above the price scale', async () => {
+    const { probe, chip, dragTo, onTPMoveEnd } = await mount();
+    const from = chip(0);
+    dragTo(from, { x: from.x + 55, y: -40 });
+    expect(probe.bracketScale.getPending()).toBeNull();
+    expect(probe._bracketDragState).toBeNull();
+    expect(onTPMoveEnd).not.toHaveBeenCalled();
+  });
+
   it.each([1, 2, 5, 10])('sends the request of grabber %i with both release prices', async (count) => {
     const { probe, hold, grabber, dragTo, onScale } = await mount();
     hold();
@@ -324,6 +333,65 @@ describe('scaled exit from a TP/SL drag', () => {
     // The same gesture, lifted: only the cancel made the difference.
     drag('touchend');
     expect(onScale).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['lands during', 'lands on the press of', 'rests before'])('a second finger that %s a grabber drag sends nothing and keeps the line', async (when) => {
+    const { probe, hold, grabber, onScale, container } = await mount();
+    hold();
+    const from = grabber(10);
+    const end = { x: from.x, y: from.y - 80 };
+    const target = container.querySelector('.konvajs-content')!;
+    const point = (identifier: number, at: Point) => ({ identifier, clientX: at.x, clientY: at.y, target });
+    const other = point(2, { x: from.x, y: from.y - 40 });
+    // The resting finger drifts too: its height is the one a drop would have been priced at.
+    const drifted = point(2, { x: from.x, y: from.y - 70 });
+    const send = (type: string, changed: ReturnType<typeof point>, touches: ReturnType<typeof point>[]) => {
+      target.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches, changedTouches: [changed] }),
+      );
+      vi.advanceTimersByTime(FRAME);
+    };
+    if (when === 'rests before') send('touchstart', other, [other]);
+    const resting = when === 'rests before' ? [other] : [];
+    send('touchstart', point(1, from), [...resting, point(1, from)]);
+    if (when === 'lands on the press of') {
+      send('touchstart', other, [point(1, from), other]);
+      resting.push(other);
+    }
+    for (const dy of [20, 80]) {
+      const at = point(1, { x: from.x, y: from.y - dy });
+      send('touchmove', at, [...resting, at]);
+    }
+    if (when === 'lands during') {
+      expect(probe.bracketScale.isDragging()).toBe(true);
+      send('touchstart', other, [point(1, end), other]);
+    }
+    expect(probe.bracketScale.isDragging()).toBe(false);
+    send('touchmove', point(1, end), [drifted, point(1, end)]);
+    send('touchend', point(1, end), [drifted]);
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
+  });
+
+  it.each(['before', 'after'])('a middle press %s a grabber drag begins sends nothing and keeps the line', async (when) => {
+    const { probe, hold, grabber, onScale, container } = await mount();
+    hold();
+    const from = grabber(10);
+    const target = container.querySelector('.konvajs-content')!;
+    const send = (type: string, dy: number, init: MouseEventInit = {}) => {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: from.x, clientY: from.y - dy, ...init }),
+      );
+      vi.advanceTimersByTime(FRAME);
+    };
+    send('mousedown', 0);
+    if (when === 'after') send('mousemove', 30);
+    send('mousedown', when === 'after' ? 30 : 0, { button: 1, buttons: 5 });
+    send('mousemove', 60, { buttons: 5 });
+    send('mousemove', 80, { buttons: 5 });
+    send('mouseup', 80, { buttons: 4 });
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
   });
 
   it('a grabber dragged away and back sends nothing and keeps the line', async () => {

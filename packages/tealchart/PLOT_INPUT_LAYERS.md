@@ -152,7 +152,8 @@ Paths are under `src/`. Each entry says what the item hits and the special case 
 - **Konva trade layer** (`interaction/PriceLineManager.ts`). Every listening node claims at mousedown
   or touchstart, before any layer rule runs.
   - The order drag rect selects on press.
-  - Buttons act on press (cancel, close, reverse); `ChartCore` then gates them on `tradeLinesInFront`.
+  - Buttons (cancel, close, reverse) take the press and act when it is released on them, as native's do;
+    `ChartCore` then gates them on `tradeLinesInFront`.
   - TP/SL chips: drag, or click on release.
   - Axis tags and "+N" tags select, or open the picker.
   - Passive hover rows are tagged `tealchartPassiveCrosshairHit`.

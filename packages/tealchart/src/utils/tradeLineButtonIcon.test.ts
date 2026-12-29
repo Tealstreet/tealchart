@@ -255,8 +255,8 @@ describe('trade-line button symbols match what the press does (TEAL-1186)', () =
     vi.spyOn(Konva.Node.prototype, 'startDrag').mockImplementation(() => undefined);
     try {
       for (const { hit } of web.buttons) {
-        // TP/SL act when their drag ends where it began; the others act on the press.
-        for (const type of ['mousedown', 'dragstart', 'dragend']) hit.fire(type, { evt: new MouseEvent('mousedown') });
+        // TP/SL act when their drag ends where it began; the others act on the release.
+        for (const type of ['mousedown', 'dragstart', 'dragend', 'mouseup']) hit.fire(type, { evt: new MouseEvent('mousedown') });
       }
       const symbols = web.buttons.map((button) => button.symbol);
       expect(effects).toHaveLength(symbols.length);

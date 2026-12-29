@@ -636,6 +636,25 @@ describe('PriceLineManager order dragging', () => {
     );
   });
 
+  it.each([
+    ['commits at any height for a host that names no price scale', undefined, 1],
+    ['cancels off the price scale the host names', () => ({ top: 90, bottom: 110 }), 0],
+  ])('%s', (_name, getPriceScaleBounds, moves) => {
+    const onOrderMove = vi.fn();
+    withManager(
+      (manager) => {
+        manager.update([draggableOrderBound(undefined)]);
+        const handle = dragHandle(manager);
+        handle.fire('dragstart');
+        handle.y(handle.y() - 160);
+        handle.fire('dragmove');
+        handle.fire('dragend');
+        expect(onOrderMove).toHaveBeenCalledTimes(moves);
+      },
+      { onOrderMove, getPriceScaleBounds },
+    );
+  });
+
   // The bug this covers: an amend the venue never echoed back in the shape the
   // action expected left the line pending, and pending refused every later drag
   // until the action timed out thirty seconds on.
@@ -1327,7 +1346,7 @@ describe('PriceLineManager order-line context-menu hit test', () => {
     });
   });
 
-  // Every guarded surface: the cancel and reverse/close buttons ACT on mousedown,
+  // Every guarded surface: the cancel and reverse/close buttons take the press on mousedown,
   // and the order body and TP/SL chips call startDrag directly, which bypasses
   // Konva's own left-button-only drag default. The bracket band keeps that default.
   describe('a right or middle press is left to the menu', () => {
@@ -1411,22 +1430,122 @@ describe('PriceLineManager order-line context-menu hit test', () => {
       const { actions, dispose, fire, rects, startDrag } = setup(surface);
       expect(rects.length).toBeGreaterThan(0);
       fire('mousedown', new MouseEvent('mousedown', { button: 2 }));
+      fire('mouseup', new MouseEvent('mouseup', { button: 2 }));
       fire('mousedown', new MouseEvent('mousedown', { button: 1 }));
+      fire('mouseup', new MouseEvent('mouseup', { button: 1 }));
       expect(startDrag).not.toHaveBeenCalled();
       for (const action of Object.values(actions)) expect(action).not.toHaveBeenCalled();
       dispose();
     });
 
     it.each(Object.entries(surfaces))('%s: a primary press and a touch still act', (_name, surface) => {
-      for (const evt of [new MouseEvent('mousedown', { button: 0 }), new Event('touchstart')]) {
-        const { actions, dispose, fire, startDrag } = setup(surface);
-        fire(evt.type, evt);
-        if (surface.drags) expect(startDrag, evt.type).toHaveBeenCalled();
+      for (const [press, release] of [
+        [new MouseEvent('mousedown', { button: 0 }), new MouseEvent('mouseup', { button: 0 })],
+        [new Event('touchstart'), new Event('touchend')],
+      ]) {
+        const { actions, dispose, rects, startDrag } = setup(surface);
+        for (const rect of rects) {
+          rect.fire(press.type, { evt: press });
+          rect.fire(release.type, { evt: release });
+        }
+        if (surface.drags) expect(startDrag, press.type).toHaveBeenCalled();
         for (const action of surface.acts) {
-          expect(actions[action as keyof typeof actions], `${evt.type} ${action}`).toHaveBeenCalled();
+          expect(actions[action as keyof typeof actions], `${press.type} ${action}`).toHaveBeenCalled();
         }
         dispose();
       }
+    });
+  });
+});
+
+describe('PriceLineManager cancel button press', () => {
+  const button = (icon: string) =>
+    ({ type: 'cancel', icon, backgroundColor: '#000', iconColor: '#fff', borderColor: '#000' }) as never;
+  const order = (icon = '×', actionState?: PriceLineLabelBounds['actionState']): PriceLineLabelBounds => {
+    const bound = makeOrderBound(100);
+    return { ...bound, actionState, chartLabel: { ...bound.chartLabel!, buttons: [button(icon)] } };
+  };
+
+  /** A manager with no chart around it, as a host that draws its own candles mounts it. */
+  function withButton(
+    run: (context: {
+      manager: PriceLineManager;
+      onOrderCancel: ReturnType<typeof vi.fn>;
+      send: (type: string, touches?: number) => void;
+    }) => void,
+  ): void {
+    stubCanvasContext();
+    const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+    const layer = new Konva.Layer();
+    stage.add(layer);
+    const onOrderCancel = vi.fn();
+    const manager = new PriceLineManager({
+      layer,
+      width: 800,
+      height: 600,
+      margins: { top: 0, right: 80, bottom: 0, left: 0 },
+      priceToY: (price) => price,
+      yToPrice: (y) => y,
+      onOrderCancel,
+    });
+    manager.update([order()]);
+    const group = (manager as unknown as PriceLineManagerProbe).cachedLineGroups.get('order-1')!;
+    const rects = group.find((node: Konva.Node) => node instanceof Konva.Rect && node.listening()) as Konva.Rect[];
+    // The window hears each event first, as it does in capture, then the button.
+    const send = (type: string, touches?: number) => {
+      const evt = touches === undefined ? new MouseEvent(type, { button: 0 }) : new Event(type);
+      if (touches !== undefined) Object.defineProperty(evt, 'touches', { value: Array.from({ length: touches }) });
+      window.dispatchEvent(evt);
+      rects.forEach((rect) => rect.fire(type, { evt }));
+    };
+    run({ manager, onOrderCancel, send });
+    manager.dispose();
+    stage.destroy();
+  }
+
+  it('cancels once when one finger presses and lifts', () => {
+    withButton(({ onOrderCancel, send }) => {
+      send('touchstart', 1);
+      send('touchend', 0);
+      expect(onOrderCancel).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('cancels nothing once a second finger lands on the same button', () => {
+    withButton(({ onOrderCancel, send }) => {
+      send('touchstart', 1);
+      send('touchstart', 2);
+      send('touchend', 1);
+      send('touchend', 0);
+      expect(onOrderCancel).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ['mouse, then a finger', 'mousedown', undefined, 'touchstart', 1, 'mouseup', undefined, 'touchend', 0],
+    ['finger, then a mouse', 'touchstart', 1, 'mousedown', undefined, 'touchend', 0, 'mouseup', undefined],
+  ] as const)('cancels nothing for a %s on the same button', (_name, ...events) => {
+    vi.useFakeTimers();
+    withButton(({ onOrderCancel, send }) => {
+      for (let i = 0; i < events.length; i += 2) {
+        send(events[i] as string, events[i + 1] as number | undefined);
+        // A browser sends each event in its own task, and a release ends the press after its own.
+        vi.advanceTimersByTime(1);
+      }
+      expect(onOrderCancel).not.toHaveBeenCalled();
+    });
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['went pending', order('×', { isPending: true } as PriceLineLabelBounds['actionState'])],
+    ['now offers another action there', order('✓')],
+  ])('cancels nothing when the line %s during the press', (_name, next) => {
+    withButton(({ manager, onOrderCancel, send }) => {
+      send('mousedown');
+      manager.update([next]);
+      send('mouseup');
+      expect(onOrderCancel).not.toHaveBeenCalled();
     });
   });
 });
@@ -1732,7 +1851,8 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       },
       click: (point: { x: number; y: number }) => {
         onOrderCancel.mockClear();
-        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        for (const type of ['mousedown', 'mouseup'])
+          stage.getIntersection(point)?.fire(type, { evt: new MouseEvent(type, { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
       stage,
@@ -2187,7 +2307,8 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
       },
       click: (point: { x: number; y: number }) => {
         onOrderCancel.mockClear();
-        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        for (const type of ['mousedown', 'mouseup'])
+          stage.getIntersection(point)?.fire(type, { evt: new MouseEvent(type, { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
       tap: (point: { x: number; y: number }) => {
