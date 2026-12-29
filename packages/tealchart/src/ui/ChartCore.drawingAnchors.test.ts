@@ -303,20 +303,6 @@ describe('ChartCore user drawings stay anchored to their candles (TEAL-413)', ()
     ).toBe(true);
   }
 
-  function zoomTime(viewport: Viewport, factor: number): Viewport {
-    const centre = (viewport.startTime + viewport.endTime) / 2;
-    const half = ((viewport.endTime - viewport.startTime) / 2) * factor;
-    return { ...viewport, startTime: centre - half, endTime: centre + half };
-  }
-
-  function fitPrices(viewport: Viewport): Viewport {
-    const visible = bars.filter((bar) => bar.time >= viewport.startTime && bar.time <= viewport.endTime);
-    const min = Math.min(...visible.map((bar) => bar.low));
-    const max = Math.max(...visible.map((bar) => bar.high));
-    const padding = (max - min) * 0.1;
-    return { ...viewport, priceMin: min - padding, priceMax: max + padding };
-  }
-
   it("labels fib levels with the chart's own price decimals", async () => {
     const core = await createCore({ top: 10 });
     core.setViewport(TealchartRenderer.calculateViewport(bars));
@@ -349,6 +335,20 @@ describe('ChartCore user drawings stay anchored to their candles (TEAL-413)', ()
     expect(lastLevel()).toBe('1 50100.12');
     core.dispose();
   });
+
+  function zoomTime(viewport: Viewport, factor: number): Viewport {
+    const centre = (viewport.startTime + viewport.endTime) / 2;
+    const half = ((viewport.endTime - viewport.startTime) / 2) * factor;
+    return { ...viewport, startTime: centre - half, endTime: centre + half };
+  }
+
+  function fitPrices(viewport: Viewport): Viewport {
+    const visible = bars.filter((bar) => bar.time >= viewport.startTime && bar.time <= viewport.endTime);
+    const min = Math.min(...visible.map((bar) => bar.low));
+    const max = Math.max(...visible.map((bar) => bar.high));
+    const padding = (max - min) * 0.1;
+    return { ...viewport, priceMin: min - padding, priceMax: max + padding };
+  }
 
   // 36 is the web top bar's height, which the widget passes as margins.top.
   it.each([
