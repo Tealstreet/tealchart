@@ -282,6 +282,7 @@ export function NativeChartCanvasLayersImpl({
             entries={userDrawingRenderEntries}
             frame={frame}
             plotPrimitiveClip={plotPrimitiveClip}
+            pricePrecision={pricePrecision}
             sharedViewport={sharedViewport}
           />
 

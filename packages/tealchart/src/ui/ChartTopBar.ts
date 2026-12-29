@@ -64,6 +64,7 @@ import { renderDrawingIcon } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement } from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory, type WebOverlayEnvironment } from './OverlayHost';
 import { LayoutSelector } from './LayoutSelector';
+import { Modal } from './Modal';
 import { TextInputDialog } from './TextInputDialog';
 import { appendTouchHitArea, isCoarsePointer } from './touchHitArea';
 import { IndicatorTemplateSelector, type IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
@@ -105,6 +106,11 @@ function drawingToolTitleWithHotkey(tool: UserDrawingTool, label: string): strin
 // ============================================================================
 // Types
 // ============================================================================
+
+/** Lets a host's own popups see that Escape closed a chart menu. A dialog over the menu still needs the key. */
+function markEscapeUsed(event: KeyboardEvent): void {
+  if (!Modal.isAnyOpen()) event.preventDefault();
+}
 
 export interface ChartTopBarOptions extends ComponentOptions {
   overlayHost?: WebOverlayHostFactory;
@@ -1763,9 +1769,9 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       closeActivePopover();
     };
     const closePopoverOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        closeActivePopover();
-      }
+      if (event.key !== 'Escape' || !this.selectedActionPopoverGroupId) return;
+      markEscapeUsed(event);
+      closeActivePopover();
     };
     document.addEventListener('mousedown', closePopoverOnOutsidePointer);
     document.addEventListener('touchstart', closePopoverOnOutsidePointer);
@@ -2152,10 +2158,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       closeActiveFlyout();
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        this.pinnedDrawingToolCategoryId = null;
-        closeActiveFlyout();
-      }
+      if (event.key !== 'Escape' || !activeFlyout) return;
+      markEscapeUsed(event);
+      this.pinnedDrawingToolCategoryId = null;
+      closeActiveFlyout();
     };
     document.addEventListener('mousedown', closeOnOutsidePointer);
     document.addEventListener('touchstart', closeOnOutsidePointer);

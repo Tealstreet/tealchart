@@ -476,6 +476,10 @@ export class PriceLineManager {
     originalPointerX?: number;
     originalPointerY?: number;
     originalPrice: number;
+    /** The price last shown for the drag, and the only one a release sends: the axis can move after it. */
+    drawnPrice?: number;
+    /** How far the pointer has carried an order. */
+    movedY?: number;
     startCenterX?: number;
     partialEnabled?: boolean;
     /** Set when the line offers Scale: the drag then reads native's one-row scale. */
@@ -711,7 +715,11 @@ export class PriceLineManager {
 
     for (const bound of this.labelBounds) {
       const cachedGroup = this.cachedLineGroups.get(bound.lineId);
-      if (cachedGroup) {
+      if (cachedGroup && cachedGroup === this.activeDrag?.group) {
+        // The trader holds this one: only its own price places it until the drag ends.
+        this.setCurrentBound(cachedGroup, bound);
+        this.redrawDrag();
+      } else if (cachedGroup) {
         const newY = priceToY(bound.price);
 
         // Update the group's Y position
@@ -769,6 +777,23 @@ export class PriceLineManager {
 
   isDragging(): boolean {
     return this.activeDrag !== null;
+  }
+
+  /** The order or position whose line, TP or SL is being dragged. */
+  getDragOwnerId(): string | null {
+    return this.activeDrag ? (this.activeDrag.positionId ?? this.activeDrag.lineId) : null;
+  }
+
+  /** Puts a held order back on its price once the axis has moved. The host draws a TP/SL preview from its price. */
+  redrawDrag(): void {
+    if (!this.activeDrag?.group) return;
+    const { group, drawnPrice, originalPrice } = this.activeDrag;
+    const y = this.options.priceToY(drawnPrice ?? originalPrice);
+    const shift = y - (group.getAttr('lineY') as number);
+    if (!Number.isFinite(shift) || Math.abs(shift) <= 0.1) return;
+    group.y(group.y() + shift);
+    group.setAttr('lineY', y);
+    this.layer.batchDraw();
   }
 
   private resolveBracketDragScale(
@@ -1838,9 +1863,10 @@ export class PriceLineManager {
   }
 
   /** Off the visible price scale a drop has a price nobody saw, so it cancels the drag. */
-  private isOnPriceScale(y: number): boolean {
+  private isOnPriceScale(price: number): boolean {
     if (!this.options.getPriceScaleBounds) return true;
     const scale = this.options.getPriceScaleBounds();
+    const y = this.options.priceToY(price);
     return scale !== null && y >= scale.top && y <= scale.bottom;
   }
 
@@ -1940,6 +1966,7 @@ export class PriceLineManager {
       const parent = parentBound();
       if (!parent) return;
       const price = yToPrice(pointerY());
+      activeDrag.drawnPrice = price;
       const startX = activeDrag.originalPointerX ?? 0;
       // The host's callback can end the drag, by a resize for one. It then gets no preview.
       if (bracketOf.bracketType === 'tp') {
@@ -1970,11 +1997,12 @@ export class PriceLineManager {
       }
       const finalY = pointerY();
       const startY = activeDrag.originalPointerY ?? activeDrag.originalAbsoluteY ?? finalY;
-      const price = yToPrice(finalY);
+      const price = activeDrag.drawnPrice;
       hitRect.y(originalY);
       this.activeDrag = null;
       const parent = parentBound();
-      if (!this.dragCancelled && isDragRelease(e.evt) && parent && Math.abs(finalY - startY) > DRAG_THRESHOLD && this.isOnPriceScale(finalY)) {
+      const released = !this.dragCancelled && isDragRelease(e.evt) && Math.abs(finalY - startY) > DRAG_THRESHOLD;
+      if (released && parent && price !== undefined && this.isOnPriceScale(price)) {
         if (bracketOf.bracketType === 'tp') {
           this.options.onTPDragEnd?.(parent, price, undefined);
         } else {
@@ -2329,6 +2357,8 @@ export class PriceLineManager {
         dragRect.y(dragStartY);
         const currentBound = this.getCurrentBound(activeDrag.group, bound);
         const movingPrice = yToPrice(movingY);
+        activeDrag.drawnPrice = movingPrice;
+        activeDrag.movedY = deltaY;
         this.updateDragPriceAxisLabel(activeDrag.group, currentBound, movingPrice);
         this.options.onOrderMoving?.(currentBound.lineId, movingPrice);
         this.applyFloatingLineOrder();
@@ -2347,10 +2377,7 @@ export class PriceLineManager {
           this.options.onCursorChange?.('crosshair');
           return;
         }
-        const finalY =
-          (activeDrag.group.getAttr('lineY') as number | undefined) ??
-          dragRect.getAbsolutePosition().y + TOUCH_TARGET_HEIGHT / 2;
-        const finalPrice = yToPrice(finalY);
+        const finalPrice = activeDrag.drawnPrice;
         const currentBound = this.getCurrentBound(activeDrag.group, bound);
 
         dragRect.y(dragStartY);
@@ -2358,8 +2385,9 @@ export class PriceLineManager {
         const committed =
           !this.dragCancelled &&
           isDragRelease(e.evt) &&
-          Math.abs(finalY - activeDrag.originalY) > 1 &&
-          this.isOnPriceScale(finalY);
+          finalPrice !== undefined &&
+          Math.abs(activeDrag.movedY ?? 0) > 1 &&
+          this.isOnPriceScale(finalPrice);
         if (committed) {
           // Dragging translates the whole group for smooth motion. The next
           // data-driven update must rebuild against the final price geometry
@@ -2605,6 +2633,7 @@ export class PriceLineManager {
             const currentCenterX = currentPointer?.x ?? currentPosition.x + buttonWidth / 2;
             const currentCenterY = currentPointer?.y ?? currentPosition.y + labelHeight / 2;
             const price = yToPrice(currentCenterY);
+            activeDrag.drawnPrice = price;
             const currentBound = this.getCurrentBound(group, bound);
             const partialPercent = this.resolveDragPartialPercent(
               activeDrag,
@@ -2666,7 +2695,7 @@ export class PriceLineManager {
               activeDrag.originalPointerY ?? activeDrag.originalAbsoluteY ?? activeDrag.originalY + labelHeight / 2;
             const deltaX = Math.abs(currentCenterX - dragStartX);
             const deltaY = Math.abs(currentCenterY - dragStartY);
-            const price = yToPrice(currentCenterY);
+            const price = activeDrag.drawnPrice;
             const currentBound = this.getCurrentBound(group, bound);
             const partialPercent = activeDrag.partialEnabled
               ? this.resolveDragPartialPercent(activeDrag, startCenterX, currentCenterX, currentBound.partialPercents)
@@ -2680,7 +2709,7 @@ export class PriceLineManager {
             this.activeDrag = null;
 
             const released = !this.dragCancelled && isDragRelease(e.evt);
-            const dropped = released && (onScale || moved) && this.isOnPriceScale(currentCenterY);
+            const dropped = released && (onScale || moved) && price !== undefined && this.isOnPriceScale(price);
             if (dropped && onScale) {
               this.options.onTPSLDragEnd?.();
               this.options.onBracketScaleStart?.(buttonType, currentBound.lineId, price, currentCenterX);

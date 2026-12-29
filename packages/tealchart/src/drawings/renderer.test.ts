@@ -632,6 +632,36 @@ describe('user drawing renderer', () => {
     expect(ctx.calls).toContain('fillText:+20.00 (+28.57%):50,20:#111:center:1:12px sans-serif');
   });
 
+  it.each([
+    ['priceRange', 2, ['+0.00005 (+50.00%)']],
+    ['datePriceRange', 2, ['+0.00005 (+50.00%)']],
+    ['infoLine', 2, ['+0.00005 (+50.00%) /']],
+    ['forecast', 2, ['Source 0.00010', 'Target 0.00015', '+0.00005 (+50.00%) /']],
+    ['projection', 3, ['Start 0.00010', 'Pivot 0.00015', 'Target 0.00012', '-0.00003 (-20.00%) /']],
+    ['fibRetracement', 2, ['0.5 0.00013', '1 0.00010']],
+    ['fibExtension', 2, ['0.00010', '0.00015']],
+    ['trendBasedFibExtension', 3, ['0.00012', '0.00017']],
+  ] as const)("shows a %s's prices with the market's decimals", (kind, count, labels) => {
+    const drawing = {
+      ...base,
+      id: 'small',
+      kind,
+      points: [
+        { time: 10, price: 0.0001 },
+        { time: 50, price: 0.00015 },
+        { time: 90, price: 0.00012 },
+      ].slice(0, count),
+    } as unknown as UserDrawing;
+    const texts = (pricePrecision?: number) => {
+      const ctx = new RecordingCanvasContext();
+      const small = { ...space, pricePrecision, pane: { ...space.pane, yMin: 0, yMax: 0.0002 } };
+      renderUserDrawing(ctx, drawing, small);
+      return ctx.calls.filter((call) => call.startsWith('fillText:')).join('\n');
+    };
+    for (const label of labels) expect(texts(0.00001)).toContain(label);
+    expect(texts()).not.toContain('0.0001');
+  });
+
   it('renders price range labels at the configured vertical position', () => {
     const ctx = new RecordingCanvasContext();
     const drawing: UserDrawing = {

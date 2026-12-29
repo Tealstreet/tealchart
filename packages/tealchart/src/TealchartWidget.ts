@@ -1543,9 +1543,11 @@ export class TealchartWidget implements ITealchartWebWidget {
    * by the newest bar's advance and the axis refits. Never under a drag or pinch:
    * writing the widget's pre-gesture window there snapped the chart back, and the
    * gesture's release re-bases `_liveEdgeBarTime` instead.
+   * Nor under a held order, TP/SL or Scale line, whose drop would then land on another
+   * price than the one drawn. Its release runs this again.
    */
   private _followLiveEdge(): void {
-    if (!this._viewport || this._ui?.isViewportGestureActive()) return;
+    if (!this._viewport || this._ui?.isViewportGestureActive() || this._ui?.isTradeLineDragging()) return;
     const newestTime = this._bars.at(-1)?.time;
     const previousNewestTime = this._liveEdgeBarTime;
     this._liveEdgeBarTime = newestTime;
@@ -2093,6 +2095,11 @@ export class TealchartWidget implements ITealchartWebWidget {
       onOrderMove: (orderId, newPrice) => this._chartApi.triggerOrderMove(orderId, newPrice),
       onOrderMoving: (orderId, newPrice) => this._chartApi.triggerOrderMoving(orderId, newPrice),
       onOrderMoveEnd: (orderId, committed) => this._chartApi.triggerOrderMoveEnd(orderId, committed),
+      onTradeLineDragEnd: () => {
+        if (this._disposed) return;
+        this._followLiveEdge();
+        this._scheduler.markDirty(DIRTY.VIEWPORT);
+      },
       onOrderCancel: (orderId) => this._chartApi.triggerOrderCancel(orderId),
       onPositionClose: (positionId) => this._chartApi.triggerPositionClose(positionId),
       onPositionReverse: (positionId) => this._chartApi.triggerPositionReverse(positionId),
@@ -2307,8 +2314,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Lines changed (order/position updates, last-trade line)
     if (dirty & DIRTY.LINES) {
       const lineRenderSnapshot = getTealchartApiLineRenderSnapshot(this._chartApi);
+      // Either update may end a drag, and the host may remove the chart when it hears of that.
       this._ui.setOrderLines(lineRenderSnapshot.orderLines);
+      if (this._disposed) return;
       this._ui.setPositionLines(lineRenderSnapshot.positionLines);
+      if (this._disposed) return;
       this._ui.setExecutionLines(lineRenderSnapshot.executionLines);
       this._updateLastTradeLine();
     }
