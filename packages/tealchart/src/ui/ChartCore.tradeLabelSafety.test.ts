@@ -609,7 +609,26 @@ describe('a drag while the price axis grows wider', () => {
     chart.mouse('mouseup', drop);
     const sent = [...chart.move.mock.calls, ...chart.bracketEnd.mock.calls];
     expect(sent).toHaveLength(1);
+    expect(kind === 'order' && chart.move.mock.calls.length ? sent[0][1] : sent[0][0]).toBeCloseTo(80, 1);
   });
+});
+
+it.each([
+  ['smaller', 6, () => core.resize(WIDTH, HEIGHT - 160)],
+  ['the same size again', 60, () => core.resize(WIDTH, HEIGHT)],
+] as const)('a TP line only pressed when the chart becomes %s', async (size, pull, resize) => {
+  const chart = await mountChart();
+  const at = chart.band();
+  chart.touch('touchstart', at);
+  resize();
+  vi.advanceTimersByTime(100);
+  for (const dy of [pull / 2, pull]) chart.touch('touchmove', { x: at.x, y: at.y - dy });
+  chart.touch('touchend', { x: at.x, y: at.y - pull });
+  expect(chart.bracketEnd).toHaveBeenCalledTimes(size === 'smaller' ? 0 : 1);
+  vi.advanceTimersByTime(100);
+  const again = chart.band();
+  chart.slide('touch', again, { x: again.x, y: again.y + 25 });
+  expect(chart.bracketEnd).toHaveBeenCalledTimes(size === 'smaller' ? 1 : 2);
 });
 
 describe('a drag that brings no price of its own', () => {
@@ -631,6 +650,28 @@ describe('a drag that brings no price of its own', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(chart.probe.priceLineManager.isDragging()).toBe(false);
     vi.advanceTimersByTime(100);
+    expect(tagLeft(chart)).toBeLessThan(before - 5);
+  });
+
+  it('puts an order back that is dropped while its accepted cancel is unconfirmed', async () => {
+    const chart = await mountChart();
+    chart.cancel.mockResolvedValue(undefined);
+    chart.click(chart.button('cancel'));
+    await vi.advanceTimersByTimeAsync(0);
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const from = chart.text();
+    const drop = { x: from.x, y: 150 };
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', drop);
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const before = tagLeft(chart);
+    chart.mouse('mouseup', drop);
+    vi.advanceTimersByTime(100);
+    expect(chart.move).not.toHaveBeenCalled();
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(60), 5);
     expect(tagLeft(chart)).toBeLessThan(before - 5);
   });
 

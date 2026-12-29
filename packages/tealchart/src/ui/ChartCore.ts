@@ -666,8 +666,8 @@ export class ChartCore {
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
           onOrderMoveEnd: (orderId, committed) => {
-            // A rebuild waits for the drag to end; one that sent nothing brings no frame of its own.
-            if (!committed) this.scheduleRender();
+            // A rebuild waits for the drag to end, and a drop that starts no action brings no frame of its own.
+            this.scheduleRender();
             this.options.onOrderMoveEnd?.(orderId, committed);
           },
           onOrderCancel: (orderId) => { if (this.labelPressTap?.labelActs) this.handleOrderCancel(orderId); },
@@ -1500,7 +1500,7 @@ export class ChartCore {
    * Resize the chart
    */
   resize(width: number, height: number): void {
-    // The price under a still finger changes with the size, so a held Scale grabber lets go unsent.
+    // The price under a still finger can change with the size, so a held Scale grabber lets go unsent.
     if (width !== this.options.width || height !== this.options.height) this.bracketScale?.endGrab();
     this.options.width = width;
     this.options.height = height;

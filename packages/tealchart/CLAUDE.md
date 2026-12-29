@@ -192,7 +192,8 @@ onto it. Web hosts that build their own `PriceLineManager` pass `getPriceScaleBo
 every height commits, as before.
 Only letting go drops a web drag (`isDragRelease`: a mouse or touch end). Konva also fires `dragend`
 for `touchcancel`, for `stopDrag` and when the dragged shape is destroyed; those put the line back and
-send nothing. A new chart width or height, and disposal, cancel the drag, a Scale grabber's included.
+send nothing. A new chart width or height, and disposal, cancel the drag, a Scale grabber's included; a
+resize also ends the press on a handle that has not moved yet.
 Any other rebuild waits for its end, as for a held button: a price axis that grew wider mid-drag moves
 no price, so the drag goes on. `ChartCore` asks for the frame that draws a held-back rebuild; a host with
 its own manager calls `update()` once the drag ends. A release that `acceptPointerEvent` refuses cancels.

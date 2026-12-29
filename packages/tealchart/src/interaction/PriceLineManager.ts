@@ -740,8 +740,9 @@ export class PriceLineManager {
    * Update dimensions
    */
   setDimensions(width: number, height: number, margins: ChartMargins): void {
-    // A resize moves every price under the pointer. A wider price axis moves none, so a drag outlives it.
-    if (this.activeDrag && (width !== this.options.width || height !== this.options.height)) this.cancelDrag();
+    // A resize can move the prices under the pointer, for a handle only pressed too. A wider price axis
+    // moves none, so a drag outlives it.
+    if (width !== this.options.width || height !== this.options.height) this.dropHandle();
     this.options.width = width;
     this.options.height = height;
     this.options.margins = margins;
@@ -998,7 +999,7 @@ export class PriceLineManager {
    */
   dispose(): void {
     document.removeEventListener('keydown', this.handleKeyDown, true);
-    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handlePress, true);
+    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.dropHandle, true);
     this.endBracketPress?.({ rebuild: false });
     this.endButtonPress?.({ rebuild: false });
     this.overflowMenu?.close();
@@ -2893,7 +2894,8 @@ export class PriceLineManager {
   };
 
   /** Capture hears a drag's own press before the drag exists, so a press heard during one is another. */
-  private handlePress = (): void => {
+  /** Ends the drag of a trade line, or the press that would start one, unsent. A held label button stays held. */
+  private dropHandle = (): void => {
     if (this.activeDrag) this.cancelDrag();
     const handle = this.armedHandle;
     this.armedHandle = null;
@@ -2903,6 +2905,6 @@ export class PriceLineManager {
 
   private setupCancelHandlers(): void {
     document.addEventListener('keydown', this.handleKeyDown, true);
-    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.handlePress, true);
+    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.dropHandle, true);
   }
 }
