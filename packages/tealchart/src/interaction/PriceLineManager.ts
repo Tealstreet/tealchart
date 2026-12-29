@@ -18,6 +18,7 @@ import Konva from 'konva';
 
 import { TRADE_LINE_ACCENT_RAIL_WIDTH, TRADE_LINE_DOTTED_DASH_PATTERN } from '../constants';
 import { PRICE_AXIS_RIGHT_PADDING } from '../types';
+import { countdownTargetMs } from '../utils/countdownTarget';
 import { resolvePriceLineAxisTagDomain, WEB_PRICE_AXIS_TAG_SIZING } from '../utils/priceAxisTagSizing';
 import { resolvePriceAxisTagStyle } from '../utils/priceAxisTagStyle';
 import { getTradeLineCheckIconPoints, isTradeLineSubmitIcon } from '../utils/tradeLineButtonIcon';
@@ -180,6 +181,7 @@ interface CachedLineContentRefs {
 interface CountdownTextNodeRef {
   text: Konva.Text;
   targetTime: number;
+  thenTime?: number;
 }
 
 interface TradingLineChartLabelLayout {
@@ -202,11 +204,11 @@ interface TradingLineChartLabelLayout {
 // ============================================================================
 
 /**
- * Format a countdown to a target timestamp.
+ * Format a countdown to a target timestamp, or to `thenTimeMs` once that has passed.
  */
-function formatCountdown(targetTimeMs: number): string {
+function formatCountdown(targetTimeMs: number, thenTimeMs: number | undefined): string {
   const now = Date.now();
-  const remaining = Math.max(0, targetTimeMs - now);
+  const remaining = Math.max(0, countdownTargetMs(targetTimeMs, thenTimeMs, now) - now);
   const totalSeconds = Math.floor(remaining / 1000);
   const totalMinutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
@@ -929,6 +931,7 @@ export class PriceLineManager {
     if (!refs) return;
     for (const ref of refs) {
       ref.targetTime = bound.countdownToTime;
+      ref.thenTime = bound.countdownThenTime;
     }
   }
 
@@ -950,7 +953,7 @@ export class PriceLineManager {
 
     if (refs.priceAxisSecondaryText) {
       if (bound.countdownToTime !== undefined) {
-        refs.priceAxisSecondaryText.text(formatCountdown(bound.countdownToTime));
+        refs.priceAxisSecondaryText.text(formatCountdown(bound.countdownToTime, bound.countdownThenTime));
       } else {
         refs.priceAxisSecondaryText.text(bound.label.secondaryText || '');
       }
@@ -1065,8 +1068,8 @@ export class PriceLineManager {
     let hasUpdates = false;
 
     for (const [, nodes] of this.countdownTextNodes) {
-      for (const { text, targetTime } of nodes) {
-        const newText = formatCountdown(targetTime);
+      for (const { text, targetTime, thenTime } of nodes) {
+        const newText = formatCountdown(targetTime, thenTime);
         if (text.text() !== newText) {
           text.text(newText);
           hasUpdates = true;
@@ -2149,7 +2152,9 @@ export class PriceLineManager {
   }
 
   private renderPriceAxisLabel(group: Konva.Group, bound: PriceLineLabelBounds, x: number, y: number): void {
-    const secondaryText = bound.countdownToTime ? formatCountdown(bound.countdownToTime) : bound.label.secondaryText;
+    const secondaryText = bound.countdownToTime
+      ? formatCountdown(bound.countdownToTime, bound.countdownThenTime)
+      : bound.label.secondaryText;
     const refs = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined) || {};
     const fontFamily = this.getTextFontFamily();
     const fontSize = getPriceAxisTagFontSize(bound);
@@ -2209,7 +2214,11 @@ export class PriceLineManager {
       // Store reference for efficient countdown updates
       if (bound.countdownToTime !== undefined) {
         const existing = this.countdownTextNodes.get(bound.lineId) || [];
-        existing.push({ text: secondaryTextNode, targetTime: bound.countdownToTime });
+        existing.push({
+          text: secondaryTextNode,
+          targetTime: bound.countdownToTime,
+          thenTime: bound.countdownThenTime,
+        });
         this.countdownTextNodes.set(bound.lineId, existing);
       }
     } else {
@@ -2854,7 +2863,9 @@ export class PriceLineManager {
       );
     }
 
-    const secondaryText = bound.countdownToTime ? formatCountdown(bound.countdownToTime) : bound.label.secondaryText;
+    const secondaryText = bound.countdownToTime
+      ? formatCountdown(bound.countdownToTime, bound.countdownThenTime)
+      : bound.label.secondaryText;
     const tagStyle = resolvePriceAxisTagStyle({ type: bound.type, label: bound.label, color: bound.color });
     const fontSize = getPriceAxisTagFontSize(bound);
     const paddingX = getPriceAxisTagPaddingX(bound);
@@ -2910,7 +2921,11 @@ export class PriceLineManager {
       // Store reference for efficient countdown updates
       if (bound.countdownToTime !== undefined) {
         const existing = this.countdownTextNodes.get(bound.lineId) || [];
-        existing.push({ text: tradingSecondaryTextNode, targetTime: bound.countdownToTime });
+        existing.push({
+          text: tradingSecondaryTextNode,
+          targetTime: bound.countdownToTime,
+          thenTime: bound.countdownThenTime,
+        });
         this.countdownTextNodes.set(bound.lineId, existing);
       }
     } else {

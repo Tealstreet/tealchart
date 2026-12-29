@@ -243,7 +243,7 @@ function makeOrderLine(overrides: Partial<OrderLineRenderData> = {}): OrderLineR
 }
 
 interface CountdownManagerProbe {
-  countdownTextNodes: Map<string, Array<{ targetTime: number }>>;
+  countdownTextNodes: Map<string, Array<{ text: { text: () => string }; targetTime: number }>>;
 }
 
 interface PriceLineManagerProbe {
@@ -1842,6 +1842,51 @@ describe('ChartCore viewport management', () => {
 
     expect(manager.countdownTextNodes.get('countdown-line')?.[0]?.targetTime).toBe(2_000);
     core.dispose();
+  });
+
+  describe('a countdown whose bar has closed before the next bar arrives', () => {
+    const close = Date.UTC(2026, 0, 1, 0, 1);
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const drawCountdown = async (type?: 'order') => {
+      const { ChartCore } = await import('./ChartCore');
+      const core = new ChartCore({ container, width: 800, height: 600 });
+      core.setBars(makeBars(5));
+      const show = (countdownToTime: number) => {
+        const label = { primaryText: '50000', secondaryText: '00:00', backgroundColor: '#26a69a', textColor: '#ffffff' };
+        const countdownThenTime = countdownToTime + 60_000;
+        core.setPriceLines([
+          { id: 'last', type, price: 50000, lineStyle: 'dashed', color: '#26a69a', label, countdownToTime, countdownThenTime },
+        ]);
+        core.paint(DIRTY.FULL);
+      };
+      show(close);
+      const { countdownTextNodes } = (core as unknown as { priceLineManager: CountdownManagerProbe }).priceLineManager;
+      return { core, show, text: () => countdownTextNodes.get('last')?.[0]?.text.text() };
+    };
+
+    it.each([undefined, 'order'] as const)('counts to the following close (line type %s)', async (type) => {
+      vi.setSystemTime(close - 2_000);
+      const { core, show, text } = await drawCountdown(type);
+      expect(text()).toBe('00:02');
+      vi.advanceTimersByTime(3_000);
+      expect(text()).toBe('00:59');
+      show(close);
+      expect(text()).toBe('00:59');
+      show(close + 60_000);
+      expect(text()).toBe('00:59');
+      vi.advanceTimersByTime(59_000);
+      expect(text()).toBe('01:00');
+      core.dispose();
+    });
+
+    it.each([undefined, 'order'] as const)('is first drawn that way too (line type %s)', async (type) => {
+      vi.setSystemTime(close + 1_000);
+      const { core, text } = await drawCountdown(type);
+      expect(text()).toBe('00:59');
+      core.dispose();
+    });
   });
 
   it('keeps fallback pane overflow membership on collision-cache hits (TEAL-309)', async () => {
