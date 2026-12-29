@@ -205,6 +205,8 @@ export function useNativeLayoutPersistence({
   // Counts changes of which layout the chart holds, so a save begun before one cannot undo it.
   const selectionRevisionRef = useRef(0);
   const loadRequestRef = useRef(0);
+  const pickPendingRef = useRef(false);
+  const mountedRef = useRef(true);
   const initialLayoutLoadedRef = useRef(false);
   const defaultLayoutEnsuredRef = useRef(false);
   const runningSaveRef = useRef<Promise<unknown> | null>(null);
@@ -310,23 +312,26 @@ export function useNativeLayoutPersistence({
   const saveNativeLayout = useCallback(async () => {
     saveTimerRef.current = null;
     if (!saveLoadAdapter || applyingLayoutRef.current || !chartStore.isDirty.get()) return;
+    // A pick writes these edits itself, and schedules this again if it leaves any.
+    if (pickPendingRef.current) return;
     // The save status already shows a failure.
     await saveCurrentNativeLayout(saveLoadAdapter).catch(() => undefined);
   }, [chartStore, saveCurrentNativeLayout, saveLoadAdapter]);
+
+  const scheduleAutoSave = useCallback(() => {
+    if (!autoSaveDelay || autoSaveDelay <= 0) return;
+    clearSaveTimer();
+    saveTimerRef.current = setTimeout(() => {
+      void saveNativeLayout();
+    }, autoSaveDelay * 1000);
+  }, [autoSaveDelay, clearSaveTimer, saveNativeLayout]);
 
   const markNativeLayoutDirty = useCallback(() => {
     if (!saveLoadAdapter || applyingLayoutRef.current || !initialLayoutLoadedRef.current) return;
     dirtyRevisionRef.current += 1;
     chartStore.isDirty.set(true);
-
-    const delay = autoSaveDelay;
-    if (!delay || delay <= 0) return;
-
-    clearSaveTimer();
-    saveTimerRef.current = setTimeout(() => {
-      void saveNativeLayout();
-    }, delay * 1000);
-  }, [autoSaveDelay, chartStore, clearSaveTimer, saveLoadAdapter, saveNativeLayout]);
+    scheduleAutoSave();
+  }, [chartStore, saveLoadAdapter, scheduleAutoSave]);
 
   const getNativeLayouts = useCallback(async (): Promise<LayoutMetadata[]> => {
     if (!saveLoadAdapter) return [];
@@ -356,10 +361,9 @@ export function useNativeLayoutPersistence({
     );
   }, [clearSaveTimer, hasEditsToAutoSave, saveCurrentNativeLayout, saveLoadAdapter]);
 
-  const loadNativeLayout = useCallback(
-    async (layoutId: string | number): Promise<boolean> => {
+  const applyPickedLayout = useCallback(
+    async (layoutId: string | number, request: number): Promise<boolean> => {
       if (!saveLoadAdapter) return true;
-      const request = ++loadRequestRef.current;
       const read = async () => {
         const layouts = await getAllLayouts(saveLoadAdapter);
         const layoutName = layouts.find((layout) => String(layout.id) === String(layoutId))?.name ?? 'Untitled';
@@ -403,6 +407,22 @@ export function useNativeLayoutPersistence({
       setCurrentLayout,
       setNativeSaveStatus,
     ],
+  );
+
+  const loadNativeLayout = useCallback(
+    async (layoutId: string | number): Promise<boolean> => {
+      const request = ++loadRequestRef.current;
+      pickPendingRef.current = true;
+      try {
+        return await applyPickedLayout(layoutId, request);
+      } finally {
+        if (request === loadRequestRef.current) {
+          pickPendingRef.current = false;
+          if (mountedRef.current && chartStore.isDirty.get()) scheduleAutoSave();
+        }
+      }
+    },
+    [applyPickedLayout, chartStore, scheduleAutoSave],
   );
 
   const saveNativeLayoutNow = useCallback(async (): Promise<void> => {
@@ -461,7 +481,13 @@ export function useNativeLayoutPersistence({
     [chartStore, clearSaveTimer, markNativeLayoutDirty, saveLoadAdapter, setCurrentLayout],
   );
 
-  useEffect(() => clearSaveTimer, [clearSaveTimer]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearSaveTimer();
+    };
+  }, [clearSaveTimer]);
   useEffect(() => clearSaveStatusTimers, [clearSaveStatusTimers]);
 
   useEffect(() => {

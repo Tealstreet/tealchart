@@ -117,6 +117,7 @@ Tealchart has no log or percent price scale. Native drawings already share
 
 A Long or Short position label shows price differences in the main pane's `pricePrecision`, passed
 as `DrawingCoordinateSpace.pricePrecision`; other panes, and hosts without a precision, keep two decimals.
+
 **Web pointer input under the top bar uses the same origin (TEAL-415, TEAL-417).**
 `ChartCore.getPaneAtY` and the crosshair snap's pane lookup use
 `RENDERED_PANE_TOP_OFFSET` too. `EventManager` converts vertical-pan pixels to
@@ -233,8 +234,8 @@ A pick retires a pending startup restore, survives its bare market gaining a ven
 and hands back to the startup layout if it never applies. A layout with missing or
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
 Where autosave is on, a pick first writes the edits it would replace, on web and native: it waits
-for a running save, saves, then reads the picked layout, and saves once more if the chart was edited
-meanwhile. Autosave leaves the writing to the pick until then. When that save fails, the chart asks
+for a running save, saves, then reads the picked layout, and does so again if the chart was edited
+meanwhile. The autosave timer leaves the writing to a pick that is under way. When that save fails, the chart asks
 before it loads anyway, so a layout deleted elsewhere never traps the user. Without autosave a pick
 drops unsaved edits, as before.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do

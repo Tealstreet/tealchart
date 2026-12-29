@@ -267,6 +267,27 @@ describe('a layout picked before the autosave', () => {
     expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
   });
 
+  it('writes after a save that is still running', async () => {
+    const chart = await setup('native-pick-running-save', 0.02);
+    const { updateChart } = chart.adapter;
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const write = vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(async (...args) => {
+      await gate;
+      return updateChart.apply(chart.adapter, args);
+    });
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    chart.edit('15');
+    const picking = chart.load(chart.a);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(write).toHaveBeenCalledTimes(1);
+    release();
+    await act(async () => void (await picking));
+
+    expect(await chart.saved(chart.current)).toBe('15');
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
+  });
+
   it.each([true, false])('asks before it drops an edit it could not save (answer: %s)', async (answer) => {
     const chart = await setup(`native-pick-fails-${answer}`);
     const ask = vi
