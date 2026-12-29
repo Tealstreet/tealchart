@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
-import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from './types';
+import type { UserDrawing } from './drawings';
+import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString, TealchartWidgetOptions } from './types';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { isUserDrawingLayoutStateEqual } from './drawings';
-import { clearChartStoreCache } from './state/chartState';
+import { createUserDrawingState, isUserDrawingLayoutStateEqual } from './drawings';
+import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
+import { StorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 
 vi.mock('./drawings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./drawings')>();
@@ -128,7 +130,7 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
     vi.unstubAllGlobals();
   });
 
-  function mountWidget() {
+  function mountWidget(options: Partial<TealchartWidgetOptions> = {}) {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const bars = makeBars(120);
@@ -136,7 +138,8 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       onReady: (cb: (config: object) => void) => cb({ supported_resolutions: ['60'] }),
       searchSymbols: (_input: string, _exchange: string, _type: string, onResult: (items: never[]) => void) =>
         onResult([]),
-      resolveSymbol: (_symbol: string, onResolve: (info: LibrarySymbolInfo) => void) => onResolve(symbolInfo),
+      resolveSymbol: (symbol: string, onResolve: (info: LibrarySymbolInfo) => void) =>
+        onResolve({ ...symbolInfo, name: symbol, ticker: symbol, description: symbol }),
       getBars: (
         _info: LibrarySymbolInfo,
         _resolution: string,
@@ -154,6 +157,7 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       gapDetection: { enabled: false },
       disableDebugOverlay: true,
       disable_default_layout_persistence: true,
+      ...options,
     });
     flushFrames();
     const core = (widget as unknown as { _ui: { chartCore: ChartCoreInternals } })._ui.chartCore;
@@ -178,6 +182,63 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
       new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons }),
     );
   }
+
+  it.each([
+    { label: 'Clear all drawings', left: [] },
+    { label: 'Hide all drawings', left: [{ id: 'eth', visible: false, locked: false }] },
+    { label: 'Lock all drawings', left: [{ id: 'eth', visible: true, locked: true }] },
+  ])('"$label" touches only the market on the chart, also after a reload', async ({ label, left }) => {
+    const options = {
+      chartKey: `rail-${label}`,
+      save_load_adapter: new StorageSaveLoadAdapter(localStorage, { namespace: label }),
+      auto_save_delay: 0.001,
+    };
+    const level = (id: string): UserDrawing => ({
+      id,
+      kind: 'horizontalLine',
+      paneId: 'main',
+      visible: true,
+      locked: false,
+      createdAt: 1,
+      updatedAt: 1,
+      price: 50_000,
+      style: { lineColor: '#f5c542', lineWidth: 1, lineStyle: 'solid' },
+    });
+    const kept = [{ id: 'btc', visible: true, locked: false }];
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirm);
+
+    const { widget, container } = mountWidget(options);
+    const press = () => railButton(container, label).click();
+    widget.setUserDrawingState(createUserDrawingState({ drawings: [level('btc')] }));
+    widget.setSymbol('ETHUSDT');
+    flushFrames();
+    expect(widget.getUserDrawingState().drawings).toEqual([]);
+    expect(railButton(container, label).disabled).toBe(true);
+
+    widget.setUserDrawingState(createUserDrawingState({ drawings: [level('eth')] }));
+    flushFrames();
+    if (label === 'Clear all drawings') {
+      confirm.mockReturnValueOnce(false);
+      press();
+      expect(widget.getUserDrawingState().drawings).toMatchObject([{ id: 'eth' }]);
+    }
+    press();
+    expect(confirm).toHaveBeenCalledTimes(label === 'Clear all drawings' ? 2 : 0);
+    expect(widget.getUserDrawingState().drawings).toMatchObject(left);
+
+    widget.setSymbol('BTCUSDT');
+    flushFrames();
+    expect(widget.getUserDrawingState().drawings).toMatchObject(kept);
+    await vi.waitFor(() => expect(getChartStore(options.chartKey).isDirty.get()).toBe(false));
+    widget.remove();
+    const reloaded = mountWidget(options).widget;
+    await vi.waitFor(() => expect(reloaded.getUserDrawingState().drawings).toMatchObject(kept));
+    reloaded.setSymbol('ETHUSDT');
+    flushFrames();
+    expect(reloaded.getUserDrawingState().drawings).toMatchObject(left);
+    reloaded.remove();
+  });
 
   const RULER = 'Measure date and price range';
 

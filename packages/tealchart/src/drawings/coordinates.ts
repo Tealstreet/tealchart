@@ -566,6 +566,8 @@ export interface DrawingCoordinateSpace {
   chartLeft: number;
   chartRight: number;
   bars?: readonly Bar[];
+  /** The market's price step, for a pane that shows its prices. */
+  pricePrecision?: number;
 }
 
 export interface ResolveUserDrawingInputPointOptions {
@@ -1492,6 +1494,7 @@ export function resolveRiskRewardPositionFromAnchors(
   const width = right - left;
   const metrics = resolveUserDrawingRiskRewardMetrics(kind, entryAnchor, targetAnchor, stopAnchor, {
     statsMode: options.statsMode,
+    pricePrecision: space.pricePrecision,
   });
 
   return {
