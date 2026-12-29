@@ -46,7 +46,7 @@ function makePlot(scriptId: string, values: (number | null)[]): PlotOutput {
 // handleViewportChange
 // ---------------------------------------------------------------------------
 
-describe('ViewportController.setMainPaneCover', () => {
+describe('ViewportController.setMainPaneCoverSource', () => {
   const HOUR = 3_600_000;
   const cover = { paneHeight: 150, coveredTop: 32 };
   const bars = makeBars(20);
@@ -59,7 +59,7 @@ describe('ViewportController.setMainPaneCover', () => {
     const controller = new ViewportController();
     expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeLessThan(32);
 
-    controller.setMainPaneCover(cover);
+    controller.setMainPaneCoverSource(() => cover);
 
     expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeCloseTo(32, 6);
     expect(headroomPx(controller.handleBarsLoaded(bars, HOUR))).toBeCloseTo(32, 6);
@@ -68,20 +68,22 @@ describe('ViewportController.setMainPaneCover', () => {
 
   it('leaves a price scale the user set by hand alone', () => {
     const controller = new ViewportController();
-    controller.setMainPaneCover(cover);
+    controller.setMainPaneCoverSource(() => cover);
     controller.disableAutoScale('main');
 
     expect(controller.handleViewportChange(window, bars, HOUR)).toEqual(window);
   });
 
-  it('reports a change, so the host fits again when the chart is resized', () => {
+  it('reads the cover again at every fit, so a resized pane needs no announcement', () => {
     const controller = new ViewportController();
+    let paneHeight = 600;
+    controller.setMainPaneCoverSource(() => ({ paneHeight, coveredTop: 32 }));
+    const tall = controller.handleViewportChange(window, bars, HOUR);
 
-    expect(controller.setMainPaneCover(cover)).toBe(true);
-    expect(controller.setMainPaneCover({ ...cover })).toBe(false);
-    expect(controller.setMainPaneCover({ ...cover, paneHeight: 600 })).toBe(true);
-    expect(controller.setMainPaneCover(null)).toBe(true);
-    expect(controller.setMainPaneCover(null)).toBe(false);
+    paneHeight = 150;
+    expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeCloseTo(32, 6);
+    paneHeight = 600;
+    expect(controller.handleViewportChange(window, bars, HOUR)).toEqual(tall);
   });
 });
 

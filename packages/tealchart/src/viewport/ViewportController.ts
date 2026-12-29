@@ -169,12 +169,9 @@ export class ViewportController {
   // Auto-scale delegation
   // ---------------------------------------------------------------------------
 
-  /**
-   * Chrome drawn over the main pane (the web top bar), which every fit clears. Returns whether
-   * it changed: the host then fits again through `handleViewportChange`.
-   */
-  setMainPaneCover(cover: PaneCover | null): boolean {
-    return this._autoScaleManager.setMainPaneCover(cover);
+  /** Where to read the chrome drawn over the main pane (the web top bar), which every fit clears. */
+  setMainPaneCoverSource(source: () => PaneCover | null): void {
+    this._autoScaleManager.setMainPaneCoverSource(source);
   }
 
   /**

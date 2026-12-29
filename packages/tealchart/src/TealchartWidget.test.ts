@@ -150,6 +150,10 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
     isViewportGestureActive() {
       return viewportGestureActive.value;
     }
+    getMainPaneCover() {
+      return null;
+    }
+
     isTradeLineDragging() {
       return tradeLineDragging.value;
     }
