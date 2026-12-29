@@ -1863,7 +1863,7 @@ order line and never as a bracket on the parent.
 An action owns its object **only while its callback is in the air**. Once the
 venue has answered, the action is merely waiting for a snapshot to echo the new
 state, and that wait must never cost the user their next gesture: a second change
-to the same price starts beside it and, once accepted, supersedes it (`superseded`), and an object that has left the snapshot
+to the same price starts beside it and, once accepted or shown by the host, supersedes it (`superseded`), and an object that has left the snapshot
 by then is dropped (`abandoned`) rather than held to the timeout. Both are restricted to
 `awaitingConfirmation` — a callback still in flight owns its object outright, so
 a host that clears and rebuilds its lines in one pass cannot cancel it.
@@ -1875,12 +1875,15 @@ second then waited out its 30 s for that old price to return. The first is then 
 line is `isPending` on the last action started only, so a lost echo cannot keep ✕ and the menus off for longer.
 
 **A refused second move goes back to the first, not to the host's older price.** So the first is given up only
-when the second is accepted. Until then both are on the line and the later one is drawn.
+when the second is accepted, or the host's line shows it, which can come before the answer. Until then both are
+on the line and the later one is drawn.
 
-**The host's old price is not an answer.** A line moved and then dragged back to the price the host still shows
-matches the host at once. That action (`matchesStaleHost`) is confirmed only after the host has shown another
-price, or `OEMS_STALE_ECHO_WAIT_MS` after its own answer, for a host that never shows the first move. Taken for
-an echo, it freed the line before the venue had answered, and the first move's echo then made it jump.
+**After a drag back, the host's old price is not an answer.** A line moved and then dragged back to the price
+the host still shows matches the host at once. That action (`matchesStaleHost`) is confirmed only after the host
+has shown another price, or `OEMS_STALE_ECHO_WAIT_MS` after its own answer, for a host that never shows the first
+move. Taken for an echo, it freed the line before the venue had answered, and the first move's echo then made it
+jump; one that takes longer than that wait still does. Two other old prices are still taken for an answer: the
+host's own, when a single move is within its tick, and an earlier move's echo, when a third move returns to it.
 
 **A TP or SL can leave while its line stays.** The host's own line decides, on web and native
 (`oemsLineState.getRemovedBracket`). One that no waiting action moved is no longer drawn. A moved one stays

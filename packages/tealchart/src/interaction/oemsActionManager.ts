@@ -79,8 +79,8 @@ export interface OemsActionObjectStatus<TState extends OemsActionState = OemsAct
 export interface OemsActionSettlement<TState extends OemsActionState = OemsActionState> {
   action: OemsAction<TState>;
   /**
-   * `superseded` is a second action changing the same field, accepted while the first was
-   * only waiting for the venue's echo; `abandoned` is the object, or the TP or SL it
+   * `superseded` is a second action changing the same field, accepted or shown by the host while
+   * the first was only waiting for the venue's echo; `abandoned` is the object, or the TP or SL it
    * moved, leaving the chart before that echo arrived. Neither says anything went wrong.
    */
   status: 'confirmed' | 'failed' | 'timedOut' | 'superseded' | 'abandoned';
@@ -255,7 +255,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       };
     }
     // A change keeps its wait: dropped, the line would jump back until its echo. One to the same field
-    // is given up once the new one is accepted, so a refusal goes back to it, not to the host's older price.
+    // is given up once the new one is accepted or shown, so a refusal goes back to it, not to an older price.
     const changes = getActionChanges(args.kind, args.originalState, args.optimisticState ?? args.originalState);
     for (const action of existing) {
       if (action.changes.size === 0) this.settleAction(action, 'superseded');
@@ -312,7 +312,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
           this.failAction(action, undefined);
           return;
         }
-        if (this.isCurrent(action)) this.supersede(existing, changes);
+        this.supersedeBefore(action);
         if (action.settleOnCallback) {
           this.settleAction(action, 'confirmed');
           return;
@@ -480,7 +480,12 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     this.onChange?.();
   }
 
-  /** Gives up the earlier waits for what an accepted action changes. */
+  /** Gives up the earlier waits for what an action changes, once it is accepted or the host shows it. */
+  private supersedeBefore(action: OemsAction<TState>): void {
+    const actions = this.getObjectActions(action.objectType, action.objectId);
+    this.supersede(actions.slice(0, Math.max(0, actions.indexOf(action))), action.changes);
+  }
+
   private supersede(earlier: readonly OemsAction<TState>[], changes: ReadonlySet<keyof TState>): void {
     for (const action of earlier) {
       if (this.isCurrent(action) && [...action.changes].some((key) => changes.has(key))) {
@@ -535,6 +540,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     for (const action of this.getObjectActions(objectType, objectId)) {
       // Settling calls the host, which may have settled the rest.
       if (!this.isCurrent(action) || !matches(action)) continue;
+      if (status === 'confirmed') this.supersedeBefore(action);
       this.settleAction(action, status);
       settled = true;
     }

@@ -489,6 +489,41 @@ describe('a second change to a line whose first is still waiting for its echo', 
     expect(f.drawn()).toMatchObject({ takeProfit: 125, pending: true });
   });
 
+  it.each(MOVES)('gives up the first %s%s too when the host shows the second before its answer', async (...move) => {
+    const [objectType, kind, field, first, second] = move;
+    const f = setup(objectType);
+    let answer = (): void => {};
+    await f.answered(kind, { [field]: first });
+    f.start(kind, { [field]: second }, new Promise<void>((resolve) => (answer = resolve)));
+    f.show({ ...HOST, [field]: second });
+    expect(f.settled).toEqual([`${objectType}${kind} superseded`, `${objectType}${kind} confirmed`]);
+    expect(f.drawn()).toEqual({ ...HOST, [field]: second, pending: false });
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.drawn()).toEqual({ ...HOST, [field]: second, pending: false });
+    expect(f.manager.getActions()).toEqual([]);
+  });
+
+  it('never draws the middle one of three moves once the host shows the last', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('TpMove', { takeProfit: 125 });
+    f.start('TpMove', { takeProfit: 120 }, new Promise(() => {}));
+    f.show({ ...HOST, takeProfit: 120 });
+    expect(f.drawn()).toMatchObject({ takeProfit: 120 });
+    expect(f.manager.getActions()).toEqual([]);
+  });
+
+  it('keeps an earlier move of another price when the host shows a later one first', async () => {
+    const f = setup('order');
+    await f.answered('SlMove', { stopLoss: 80 });
+    await f.answered('TpMove', { takeProfit: 120 });
+    f.start('TpMove', { takeProfit: 125 }, new Promise(() => {}));
+    f.show({ ...HOST, takeProfit: 125 });
+    expect(f.settled).toEqual(['orderTpMove superseded', 'orderTpMove confirmed']);
+    expect(f.drawn()).toEqual({ ...HOST, takeProfit: 125, stopLoss: 80, pending: false });
+  });
+
   it('names a removed TP once, though two of its moves wait', async () => {
     const f = setup('order');
     await f.answered('TpMove', { takeProfit: 120 });
