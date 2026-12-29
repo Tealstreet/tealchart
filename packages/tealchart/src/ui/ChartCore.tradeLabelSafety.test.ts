@@ -428,6 +428,45 @@ describe('a drop off the visible price scale', () => {
       expect(chart.move.mock.calls.length + chart.bracketEnd.mock.calls.length).toBe(1);
     });
 
+    const secondButtons = [
+      ['right', { button: 2, buttons: 3 }],
+      ['middle', { button: 1, buttons: 5 }],
+    ] as const;
+
+    it.each(secondButtons)('sends nothing once the %s button joins, before or after the drag begins', async (_button, press) => {
+      const chart = await mountChart(kind);
+      for (const begun of [false, true]) {
+        const from = grab(chart);
+        const mid = { x: from.x, y: from.y - 30 };
+        chart.mouse('mousedown', from, { buttons: 1 });
+        if (begun) chart.mouse('mousemove', mid, { buttons: 1 });
+        chart.mouse('mousedown', begun ? mid : from, press);
+        chart.mouse('mousemove', { x: from.x, y: 170 }, { buttons: press.buttons });
+        chart.mouse('mousemove', { x: from.x, y: 150 }, { buttons: press.buttons });
+        chart.mouse('mouseup', { x: from.x, y: 150 }, { button: 0, buttons: press.buttons - 1 });
+        chart.mouse('mouseup', { x: from.x, y: 150 }, { button: press.button });
+      }
+      expect(chart.move).not.toHaveBeenCalled();
+      expect(chart.bracketEnd).not.toHaveBeenCalled();
+      chart.slide('mouse', grab(chart), { x: grab(chart).x, y: 150 });
+      expect(chart.move.mock.calls.length + chart.bracketEnd.mock.calls.length).toBe(1);
+    });
+
+    it('keeps a refused finger refused when the mouse clicks the same handle', async () => {
+      const chart = await mountChart(kind);
+      const from = grab(chart);
+      const to = { x: from.x, y: 150 };
+      chart.touch('touchstart', other, { id: 2 });
+      chart.touch('touchstart', from, { others: [other] });
+      chart.mouse('mousedown', from, { buttons: 1 });
+      chart.touch('touchmove', { x: from.x, y: from.y - 30 }, { others: [other] });
+      chart.touch('touchmove', to, { others: [other] });
+      chart.touch('touchend', to, { others: [other] });
+      chart.touch('touchend', other, { id: 2 });
+      expect(chart.move).not.toHaveBeenCalled();
+      expect(chart.bracketEnd).not.toHaveBeenCalled();
+    });
+
     it.each(ends)('starts no drag under a resting finger, released %s', async (_end, y) => {
       const chart = await mountChart(kind);
       const from = grab(chart);

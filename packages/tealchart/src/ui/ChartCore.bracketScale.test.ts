@@ -373,6 +373,27 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
   });
 
+  it.each(['before', 'after'])('a middle press %s a grabber drag begins sends nothing and keeps the line', async (when) => {
+    const { probe, hold, grabber, onScale, container } = await mount();
+    hold();
+    const from = grabber(10);
+    const target = container.querySelector('.konvajs-content')!;
+    const send = (type: string, dy: number, init: MouseEventInit = {}) => {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: from.x, clientY: from.y - dy, ...init }),
+      );
+      vi.advanceTimersByTime(FRAME);
+    };
+    send('mousedown', 0);
+    if (when === 'after') send('mousemove', 30);
+    send('mousedown', when === 'after' ? 30 : 0, { button: 1, buttons: 5 });
+    send('mousemove', 60, { buttons: 5 });
+    send('mousemove', 80, { buttons: 5 });
+    send('mouseup', 80, { buttons: 4 });
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
+  });
+
   it('a grabber dragged away and back sends nothing and keeps the line', async () => {
     const { probe, hold, grabber, dragTo, fire, onScale } = await mount();
     hold();

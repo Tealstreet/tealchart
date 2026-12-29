@@ -175,19 +175,21 @@ client displacement, so moving the chart alone cannot activate or change scaling
 Escape balances the host press/release callbacks just as blur does.
 
 **A label button acts on release, and a drop off the price scale moves nothing.** Web cancel, close
-and reverse act when the press is released on the button it began on. Rebuilds wait while a button is
-held, as for a pressed TP/SL band: a new PnL width would slide the ✕ out from under the click. The
-release reads the newest lines, so a line that left, or went pending, does nothing. Sliding off,
+and reverse act when the press is released on the button it began on. Rebuilds wait while a button
+is held, as for a pressed TP/SL band: a new PnL width would slide the ✕ out from under the click.
+The release reads the newest lines, so a line that left, or went pending, does nothing. Sliding off,
 Escape, a second press or finger, a menu, a window blur and `cancelDrag()` all back out. On web a
-second press or finger also ends an order, TP/SL or Scale grabber drag, begun or only pressed, and no
-touch drag starts under a resting finger: Konva reports the first finger down, which could price the
-drop. A native TP/SL drag goes on when a second finger joins, at its own finger's price. An order, a TP/SL chip or line, or a
-Scale hold dropped above or below the main pane's visible rows (the top bar, the time axis, an
-indicator pane, the page) cancels the drag on web and native: its price would be one the trader never
-saw. Only height counts, so a drop past the price axis at a visible price still commits. The check
-reads the very price that would commit, never a second reading of the pointer. A native chip
-drag starts from the existing TP/SL price, so one that is off the scale must be dragged onto it. Web hosts that build their own
-`PriceLineManager` pass `getPriceScaleBounds`; without it every height commits, as before.
+second press or finger also ends an order, TP/SL or Scale grabber drag, begun or only pressed, and
+no touch drag starts under a resting finger: Konva reports the first finger down, which could price
+the drop. Konva hands `dragstart` the press's own old event, so each new press drops the drag the
+last one armed. A native TP/SL drag goes on when a second finger joins. An order, a TP/SL chip or
+line, or a Scale hold dropped above or below the main pane's visible rows (the top bar, the time
+axis, an indicator pane, the page) cancels the drag on web and native: its price would be one the
+trader never saw. Only height counts, so a drop past the price axis at a visible price still
+commits. The check reads the very price that would commit, never a second reading of the pointer. A
+native chip drag starts from the existing TP/SL price, so one that is off the scale must be dragged
+onto it. Web hosts that build their own `PriceLineManager` pass `getPriceScaleBounds`; without it
+every height commits, as before.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).

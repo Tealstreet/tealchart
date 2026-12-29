@@ -8,7 +8,7 @@ import {
   getOfferedBracketScale,
   resolveBracketScaleGrabbers,
 } from './bracketScale';
-import { isMultiTouch } from './multiTouch';
+import { isLonePress } from './lonePress';
 
 /** A TP/SL released on Scale: a held line at the first price, waiting for a grabber drag. */
 export interface PendingBracketScale {
@@ -191,7 +191,7 @@ export class BracketScaleOverlay {
     });
     hit.dragDistance(0);
     hit.on('dragstart', ({ evt }) => {
-      if (isMultiTouch(evt)) {
+      if (!isLonePress(evt)) {
         hit.stopDrag();
         return;
       }
