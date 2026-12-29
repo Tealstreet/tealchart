@@ -1986,6 +1986,17 @@ top the pill drops below and steps sideways off the thumb, and a row with no
 room above slides so the selected chip lands beside the finger. The selected
 chip is filled with the bracket colour, drawn larger, and the rest dim.
 
+Each pair of chips keeps room for either one to be the enlarged selection plus a
+4px gap (TEAL-1358), so the centres never depend on the selection and nothing
+moves as it changes. A row too wide for its zone takes more of the chart, then
+shrinks as a whole. Under 80% text (a phone split side by side) it becomes two
+rows of three in shared columns, on web too; `row` and
+`partialBracketScaleRowPitch` place the second. Near the pane top that block
+stays on the chart and may leave part of the selected chip under the thumb. Pass the growth you draw with as `activeScale`: laying the
+row out without it is what let 100% cover Scale near the price axis. The row and
+the finger travel are separate: beside the price axis Scale cannot fit right of
+the finger, so the row sits left of it and the bands still follow the travel.
+
 ## Frame timing on native
 
 Two bugs lived here, and both are invisible on web because the browser's

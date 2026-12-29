@@ -206,6 +206,7 @@ describe('partial scale layout', () => {
         const layout = resolveNativePartialScaleLayout({
           boundsLeft: 8,
           boundsRight: 380,
+          chartRight: 440,
           characterWidth: CHAR,
           dragStartX: 300,
           fingerX: 300,

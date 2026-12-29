@@ -9,8 +9,15 @@ import { DashPathEffect, Group, RoundedRect, Skia, Line as SkiaLine } from '@sho
 import { useDerivedValue } from 'react-native-reanimated';
 
 import { DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR } from '../../constants';
-import { partialBracketScalePercents, resolvePartialBracketScaleMarkers } from '../../interaction/partialBrackets';
-import { resolveNativePartialBracketZone } from '../interaction/nativePartialBracketZone';
+import {
+  partialBracketScalePercents,
+  partialBracketScaleRowPitch,
+  resolvePartialBracketScaleMarkers,
+} from '../../interaction/partialBrackets';
+import {
+  NATIVE_PARTIAL_PREVIEW_INSET_X,
+  resolveNativePartialBracketZone,
+} from '../interaction/nativePartialBracketZone';
 import { getNativeDarkLabelBackgroundColor, NATIVE_PRICE_AXIS_TAG_TEXT_COLOR } from '../utils/nativeColor';
 import { NATIVE_PRICE_AXIS_TAG_MIN_WIDTH, NATIVE_PRICE_AXIS_TAG_PADDING_X } from '../utils/nativePriceAxisLane';
 import {
@@ -37,6 +44,9 @@ export const NATIVE_PARTIAL_THUMB_CLEARANCE = 44;
 export const NATIVE_PARTIAL_THUMB_HALF_WIDTH = 30;
 const PARTIAL_SURFACE_GAP = 6;
 const PARTIAL_PANE_EDGE = 2;
+// Two rows are for a chart with no width to spare, so they give up some of both.
+const PARTIAL_STACKED_PADDING_X = 4;
+const PARTIAL_STACKED_OUTSET = NATIVE_PARTIAL_PREVIEW_INSET_X - PARTIAL_PANE_EDGE;
 export const NATIVE_BRACKET_PARTIAL_SCALE_PERCENTS = partialBracketScalePercents();
 export const NATIVE_BRACKET_PARTIAL_MARKER_TEXTS = NATIVE_BRACKET_PARTIAL_SCALE_PERCENTS.map(
   (percent) => `${percent}%`,
@@ -98,6 +108,8 @@ export interface NativePartialScaleLayout {
   /** Top of the scale row at its normal chip height; the selected chip grows
    *  around the row's centre line. */
   markerTop: number;
+  /** How far below the first row the second one sits, when there are two. */
+  rowPitch: number;
   labelTop: number;
   labelX: number;
 }
@@ -114,11 +126,17 @@ export interface NativePartialScaleLayout {
  * room even for the row it is pinned to the top and slid along so the selected
  * chip lands beside the finger instead of under it. Anything still level with
  * or below the touch point clears the thumb's width.
+ *
+ * Two rows on a narrow chart follow the same rules as one block, except that the
+ * whole block stays on the chart when it slides, over the price axis if need be.
+ * With the finger too near the pane top for that to clear the thumb completely,
+ * it goes where the thumb covers least of the selected chip.
  */
 export function resolveNativePartialScaleLayout({
   boundsLeft,
   boundsRight,
   characterWidth,
+  chartRight,
   dragStartX,
   fingerX,
   fingerY,
@@ -133,6 +151,8 @@ export function resolveNativePartialScaleLayout({
   boundsLeft: number;
   boundsRight: number;
   characterWidth: number;
+  /** The chart's outer edge, past the price axis. */
+  chartRight: number;
   dragStartX: number;
   fingerX: number;
   fingerY: number;
@@ -150,23 +170,37 @@ export function resolveNativePartialScaleLayout({
     currentX: fingerX,
     zoneLeft,
     zoneRight,
+    boundsLeft,
+    boundsRight,
     characterWidth,
     paddingX: PARTIAL_MARKER_PADDING_X,
+    stackedPaddingX: PARTIAL_STACKED_PADDING_X,
+    stackedOutset: PARTIAL_STACKED_OUTSET,
+    activeScale: NATIVE_PARTIAL_ACTIVE_MARKER_SCALE,
     scaleStep,
     scaleButton,
   });
   const top = paneTop + PARTIAL_PANE_EDGE;
   const bottom = paneBottom - PARTIAL_PANE_EDGE;
   const thumbTop = fingerY - NATIVE_PARTIAL_THUMB_CLEARANCE;
-  const activeHeight = PARTIAL_MARKER_HEIGHT * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE;
+  let active = markers[0];
+  for (const marker of markers) if (marker.isActive) active = marker;
+  const activeHeight = PARTIAL_MARKER_HEIGHT * active.scale;
+  const rowPitch = partialBracketScaleRowPitch(
+    PARTIAL_MARKER_HEIGHT,
+    NATIVE_PARTIAL_ACTIVE_MARKER_SCALE,
+    active.scale / NATIVE_PARTIAL_ACTIVE_MARKER_SCALE,
+  );
+  const stacked = markers[markers.length - 1].row > 0;
+  const blockHeight = activeHeight + (stacked ? rowPitch : 0);
   const labelHeight = PARTIAL_MAIN_LABEL_HEIGHT;
 
-  let rowTop = thumbTop - activeHeight;
+  let rowTop = thumbTop - blockHeight;
   let labelTop = rowTop - PARTIAL_SURFACE_GAP - labelHeight;
   if (labelTop < top) {
     if (rowTop < top) rowTop = top;
-    const below = Math.max(fingerY + NATIVE_PARTIAL_THUMB_CLEARANCE, rowTop + activeHeight + PARTIAL_SURFACE_GAP);
-    labelTop = below + labelHeight <= bottom ? below : rowTop + activeHeight + PARTIAL_SURFACE_GAP;
+    const below = Math.max(fingerY + NATIVE_PARTIAL_THUMB_CLEARANCE, rowTop + blockHeight + PARTIAL_SURFACE_GAP);
+    labelTop = below + labelHeight <= bottom ? below : rowTop + blockHeight + PARTIAL_SURFACE_GAP;
     // A pane too short for both still never draws them on top of each other.
     const overflow = labelTop + labelHeight - bottom;
     if (overflow > 0) {
@@ -176,25 +210,41 @@ export function resolveNativePartialScaleLayout({
   }
 
   // Slide the row only while it shares height with the thumb.
-  if (rowTop + activeHeight > thumbTop) {
-    let active = markers[0];
-    for (const marker of markers) if (marker.isActive) active = marker;
-    const half = (active.width * NATIVE_PARTIAL_ACTIVE_MARKER_SCALE) / 2;
+  if (rowTop + activeHeight + active.row * rowPitch > thumbTop) {
+    const half = (active.width * active.scale) / 2;
     const reach = NATIVE_PARTIAL_THUMB_HALF_WIDTH + half;
     if (Math.abs(active.centerX - fingerX) < reach) {
       const toLeft = fingerX - reach - active.centerX;
       const toRight = fingerX + reach - active.centerX;
-      const leftFits = active.centerX + toLeft - half >= boundsLeft;
-      const rightFits = active.centerX + toRight + half <= boundsRight;
-      const shift =
-        leftFits && (!rightFits || -toLeft <= toRight)
-          ? toLeft
-          : rightFits
-            ? toRight
-            : -toLeft <= toRight
-              ? toLeft
-              : toRight;
-      for (const marker of markers) marker.centerX += shift;
+      if (stacked) {
+        let blockLeft = Infinity;
+        let blockRight = -Infinity;
+        for (const marker of markers) {
+          const reachX = (marker.width * active.scale) / 2;
+          blockLeft = Math.min(blockLeft, marker.centerX - reachX);
+          blockRight = Math.max(blockRight, marker.centerX + reachX);
+        }
+        const minShift = boundsLeft - PARTIAL_STACKED_OUTSET - blockLeft;
+        const maxShift = Math.max(minShift, chartRight - PARTIAL_PANE_EDGE - blockRight);
+        const left = clampWorklet(toLeft, minShift, maxShift);
+        const right = clampWorklet(toRight, minShift, maxShift);
+        const leftClear = Math.min(reach, Math.abs(active.centerX + left - fingerX));
+        const rightClear = Math.min(reach, Math.abs(active.centerX + right - fingerX));
+        const goLeft = leftClear === rightClear ? Math.abs(left) <= Math.abs(right) : leftClear > rightClear;
+        for (const marker of markers) marker.centerX += goLeft ? left : right;
+      } else {
+        const leftFits = active.centerX + toLeft - half >= boundsLeft;
+        const rightFits = active.centerX + toRight + half <= boundsRight;
+        const shift =
+          leftFits && (!rightFits || -toLeft <= toRight)
+            ? toLeft
+            : rightFits
+              ? toRight
+              : -toLeft <= toRight
+                ? toLeft
+                : toRight;
+        for (const marker of markers) marker.centerX += shift;
+      }
     }
   }
 
@@ -209,6 +259,7 @@ export function resolveNativePartialScaleLayout({
   return {
     markers,
     markerTop: rowTop + (activeHeight - PARTIAL_MARKER_HEIGHT) / 2,
+    rowPitch,
     labelTop,
     labelX,
   };
@@ -237,13 +288,15 @@ export function NativePartialMarker({
   // The slot after the percentages is the Scale button, empty unless the line offers it.
   const inactiveMarkerFill = getNativeDarkLabelBackgroundColor();
   const text = useDerivedValue(() => layout.value.markers[markerIndex]?.text ?? '');
-  const markerWidth = useDerivedValue(
-    () => Math.ceil(text.value.length * axisCharacterWidth) + PARTIAL_MARKER_PADDING_X * 2,
-  );
+  const markerWidth = useDerivedValue(() => layout.value.markers[markerIndex]?.width ?? 0);
   const markerCenterX = useDerivedValue(() => layout.value.markers[markerIndex]?.centerX ?? -1000);
-  const markerTop = useDerivedValue(() => layout.value.markerTop);
+  const markerTop = useDerivedValue(
+    () => layout.value.markerTop + (layout.value.markers[markerIndex]?.row ?? 0) * layout.value.rowPitch,
+  );
   const markerX = useDerivedValue(() => markerCenterX.value - markerWidth.value / 2);
-  const markerTextX = useDerivedValue(() => markerX.value + PARTIAL_MARKER_PADDING_X);
+  const markerTextX = useDerivedValue(
+    () => markerCenterX.value - Math.ceil(text.value.length * axisCharacterWidth) / 2,
+  );
   const markerBaselineY = useDerivedValue(() => markerTop.value + 13);
   const isActive = useDerivedValue(
     () => dragState.activePartialEnabled.value && layout.value.markers[markerIndex]?.isActive === true,
@@ -256,7 +309,7 @@ export function NativePartialMarker({
     isActive.value ? DEFAULT_TRADE_LINE_FILLED_SEGMENT_TEXT_COLOR : NATIVE_PRICE_AXIS_TAG_TEXT_COLOR,
   );
   const markerTransform = useDerivedValue(() => {
-    const scale = isActive.value ? NATIVE_PARTIAL_ACTIVE_MARKER_SCALE : 1;
+    const scale = layout.value.markers[markerIndex]?.scale ?? 1;
     const centerY = markerTop.value + PARTIAL_MARKER_HEIGHT / 2;
     return [
       { translateX: markerCenterX.value },
@@ -309,7 +362,11 @@ export function NativePartialBoundaryLine({
 }) {
   // Same layout as the chips, so a boundary line cannot sit anywhere its chip
   // does not.
-  const markerX = useDerivedValue(() => layout.value.markers[markerIndex].centerX);
+  const markerX = useDerivedValue(() => {
+    const marker = layout.value.markers[markerIndex];
+    // A second row shares the first one's columns, and so its lines.
+    return marker.row > 0 ? -1000 : marker.centerX;
+  });
   const markerLineStart = useDerivedValue(() => ({ x: markerX.value, y: zoneTop.value }));
   const markerLineEnd = useDerivedValue(() => ({ x: markerX.value, y: zoneBottom.value }));
 
@@ -430,6 +487,7 @@ export function AnimatedBracketDragPreview({
       boundsLeft: partialZone.value.boundsLeft,
       boundsRight: partialZone.value.boundsRight,
       characterWidth: axisCharacterWidth,
+      chartRight: partialZone.value.chartRight,
       dragStartX: dragState.activeDragStartX.value,
       fingerX: dragState.activeDragCurrentX.value,
       fingerY: dragState.activeDragCurrentY.value,
@@ -444,7 +502,11 @@ export function AnimatedBracketDragPreview({
   );
   // The drawn zone spans the scale, smallest chip to largest.
   const armLeft = useDerivedValue(() => partialLayout.value.markers[0].centerX);
-  const armRight = useDerivedValue(() => partialLayout.value.markers[partialLayout.value.markers.length - 1].centerX);
+  const armRight = useDerivedValue(() => {
+    let right = armLeft.value;
+    for (const marker of partialLayout.value.markers) right = Math.max(right, marker.centerX);
+    return right;
+  });
   const armWidth = useDerivedValue(() => Math.max(1, armRight.value - armLeft.value));
   const zoneLeftOnBracket = useDerivedValue(() => ({ x: armLeft.value, y: y.value }));
   const zoneRightOnBracket = useDerivedValue(() => ({ x: armRight.value, y: y.value }));

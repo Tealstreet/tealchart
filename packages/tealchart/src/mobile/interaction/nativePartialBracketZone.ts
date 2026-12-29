@@ -21,7 +21,7 @@ function clampWorklet(value: number, min: number, max: number): number {
 export function resolveNativePartialBracketZone(
   frame: NativeChartFrame,
   dragStartX: number,
-): { boundsLeft: number; boundsRight: number; zoneLeft: number; zoneRight: number } {
+): { boundsLeft: number; boundsRight: number; chartRight: number; zoneLeft: number; zoneRight: number } {
   'worklet';
   const boundsLeft = frame.contentLeft + NATIVE_PARTIAL_PREVIEW_INSET_X;
   const boundsRight = Math.max(boundsLeft, frame.priceAxisLeft - NATIVE_PARTIAL_PREVIEW_INSET_X);
@@ -35,7 +35,7 @@ export function resolveNativePartialBracketZone(
     Math.min(boundsRight, zoneLeft + PARTIAL_BRACKET_MARKER_INTERVAL),
     boundsRight,
   );
-  return { boundsLeft, boundsRight, zoneLeft, zoneRight };
+  return { boundsLeft, boundsRight, chartRight: frame.priceAxisRight, zoneLeft, zoneRight };
 }
 
 /**
