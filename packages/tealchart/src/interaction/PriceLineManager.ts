@@ -30,7 +30,7 @@ import {
   normalizePartialBracketPercents,
   resolvePartialBracketScaleStep,
 } from './partialBrackets';
-import { isLonePress, isMultiTouch, isSecondaryMousePress } from './lonePress';
+import { isDragRelease, isLonePress, isMultiTouch, isSecondaryMousePress } from './lonePress';
 import { resolveTradingLineRowHitRect } from './tradingLineHitGeometry';
 
 // ============================================================================
@@ -740,9 +740,14 @@ export class PriceLineManager {
    * Update dimensions
    */
   setDimensions(width: number, height: number, margins: ChartMargins): void {
+    // A resize can move the prices under the pointer, for a handle only pressed too. A wider price axis
+    // moves none, so a drag outlives it.
+    const resized = width !== this.options.width || height !== this.options.height;
     this.options.width = width;
     this.options.height = height;
     this.options.margins = margins;
+    // After the new size is stored: the host hears of the cancelled drag and may resize again.
+    if (resized) this.dropHandle();
     this.needsFullRebuild = true;
     this.render();
   }
@@ -815,9 +820,9 @@ export class PriceLineManager {
     if (!this.activeDrag) return;
     const activeDrag = this.activeDrag;
     this.dragCancelled = true;
-    // stopDrag can synchronously fire dragend. Retire orders first so only this
+    // stopDrag can synchronously fire dragend. Retire the drag first so only this
     // cancellation path notifies the host, after all old-drag cleanup finishes.
-    if (activeDrag.type === 'order') this.activeDrag = null;
+    this.activeDrag = null;
     activeDrag.node.stopDrag();
     if (activeDrag.type === 'order') {
       this.restoreDraggedOrder(activeDrag);
@@ -829,11 +834,15 @@ export class PriceLineManager {
       activeDrag.node.y(activeDrag.originalY);
     }
     activeDrag.onCancel?.();
-    this.activeDrag = null;
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
     if (activeDrag.type === 'order') this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
+  }
+
+  /** The host refused the event that ended this drag: nothing was dropped, and the drag must not stay open. */
+  private cancelRefusedDrag(node: Konva.Node): void {
+    if (this.activeDrag?.node === node) this.cancelDrag();
   }
 
   /** Puts back what an order drag moved: its line, and the price it wrote into its axis tag. */
@@ -991,15 +1000,16 @@ export class PriceLineManager {
    * Dispose and clean up
    */
   dispose(): void {
+    document.removeEventListener('keydown', this.handleKeyDown, true);
+    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.dropHandle, true);
+    this.endBracketPress?.({ rebuild: false });
+    this.endButtonPress?.({ rebuild: false });
+    this.overflowMenu?.close();
+    this.cancelDrag();
     if (this.countdownTimer) {
       clearInterval(this.countdownTimer);
       this.countdownTimer = null;
     }
-    document.removeEventListener('keydown', this.handleKeyDown, true);
-    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handlePress, true);
-    this.endBracketPress?.({ rebuild: false });
-    this.endButtonPress?.({ rebuild: false });
-    this.overflowMenu?.close();
     this.group.destroy();
   }
 
@@ -1331,7 +1341,8 @@ export class PriceLineManager {
     // Konva arms a pressed band and drags it only once the pointer moves. A rebuild in between
     // would destroy it, so the pull would do nothing. The release rebuilds instead.
     // A pressed button waits too: a new label width would slide it out from under a click.
-    if (this.endBracketPress || this.pressedButton) {
+    // A drag waits for its end: destroying the dragged node would end it unreleased.
+    if (this.endBracketPress || this.pressedButton || this.activeDrag) {
       this.needsFullRebuild = true;
       return;
     }
@@ -1346,8 +1357,8 @@ export class PriceLineManager {
   }
 
   private rebuildLines(): void {
-    // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
-    // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
+    // `render` never rebuilds mid-drag, so this carries every committed amend, even one from
+    // inside onOrderMove.
     this.unslottedOrderLineIds.clear();
     this.resolveTradeLabelSlots();
     // Clear existing elements and cache
@@ -1741,7 +1752,7 @@ export class PriceLineManager {
       if (event.type === 'blur' && event.target !== window) return;
       if ('touches' in event && (event as TouchEvent).touches.length > 0) return;
       // After the event, so a drag it ends has committed before its node goes. A drag still going
-      // keeps the hold: destroying its node would fire dragend and commit an unreleased price.
+      // keeps the hold: destroying its node would end it unreleased.
       timer ??= setTimeout(() => {
         timer = undefined;
         if (!this.activeDrag) end();
@@ -1930,17 +1941,23 @@ export class PriceLineManager {
       if (!parent) return;
       const price = yToPrice(pointerY());
       const startX = activeDrag.originalPointerX ?? 0;
+      // The host's callback can end the drag, by a resize for one. It then gets no preview.
       if (bracketOf.bracketType === 'tp') {
         parent.callbacks?.onTPMove?.(price, 100);
+        if (this.activeDrag !== activeDrag) return;
         this.options.onTPMovePreview?.(parent.lineId, price, 100, startX, startX);
       } else {
         parent.callbacks?.onSLMove?.(price, 100);
+        if (this.activeDrag !== activeDrag) return;
         this.options.onSLMovePreview?.(parent.lineId, price, 100, startX, startX);
       }
     });
 
     hitRect.on('dragend', (e) => {
-      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) return;
+      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) {
+        this.cancelRefusedDrag(hitRect);
+        return;
+      }
       const activeDrag = this.activeDrag;
       hitRect.x(originalX);
       if (!activeDrag || activeDrag.type !== 'tpsl' || activeDrag.node !== hitRect) {
@@ -1957,7 +1974,7 @@ export class PriceLineManager {
       hitRect.y(originalY);
       this.activeDrag = null;
       const parent = parentBound();
-      if (!this.dragCancelled && parent && Math.abs(finalY - startY) > DRAG_THRESHOLD && this.isOnPriceScale(finalY)) {
+      if (!this.dragCancelled && isDragRelease(e.evt) && parent && Math.abs(finalY - startY) > DRAG_THRESHOLD && this.isOnPriceScale(finalY)) {
         if (bracketOf.bracketType === 'tp') {
           this.options.onTPDragEnd?.(parent, price, undefined);
         } else {
@@ -2319,7 +2336,10 @@ export class PriceLineManager {
       });
 
       dragRect.on('dragend', (e) => {
-        if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'end')) return;
+        if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'end')) {
+          this.cancelRefusedDrag(dragRect);
+          return;
+        }
         const activeDrag = this.activeDrag;
         if (!activeDrag || activeDrag.type !== 'order' || activeDrag.node !== dragRect || !activeDrag.group) {
           dragRect.y(dragStartY);
@@ -2336,7 +2356,10 @@ export class PriceLineManager {
         dragRect.y(dragStartY);
 
         const committed =
-          !this.dragCancelled && Math.abs(finalY - activeDrag.originalY) > 1 && this.isOnPriceScale(finalY);
+          !this.dragCancelled &&
+          isDragRelease(e.evt) &&
+          Math.abs(finalY - activeDrag.originalY) > 1 &&
+          this.isOnPriceScale(finalY);
         if (committed) {
           // Dragging translates the whole group for smooth motion. The next
           // data-driven update must rebuild against the final price geometry
@@ -2597,6 +2620,7 @@ export class PriceLineManager {
 
             if (buttonType === 'tp') {
               currentBound.callbacks?.onTPMove?.(price, partialPercent);
+              if (this.activeDrag !== activeDrag) return;
               this.options.onTPMovePreview?.(
                 currentBound.lineId,
                 price,
@@ -2607,6 +2631,7 @@ export class PriceLineManager {
               );
             } else {
               currentBound.callbacks?.onSLMove?.(price, partialPercent);
+              if (this.activeDrag !== activeDrag) return;
               this.options.onSLMovePreview?.(
                 currentBound.lineId,
                 price,
@@ -2619,7 +2644,10 @@ export class PriceLineManager {
           });
 
           hitRect.on('dragend', (e) => {
-            if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) return;
+            if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) {
+              this.cancelRefusedDrag(hitRect);
+              return;
+            }
             const activeDrag = this.activeDrag;
             if (!activeDrag || activeDrag.type !== 'tpsl' || activeDrag.node !== hitRect) {
               hitRect.x(originalX);
@@ -2651,26 +2679,28 @@ export class PriceLineManager {
             hitRect.y(activeDrag.originalY);
             this.activeDrag = null;
 
-            if (!this.dragCancelled && (onScale || moved) && !this.isOnPriceScale(currentCenterY)) {
-              this.options.onTPSLDragCancel?.();
-            } else if (!this.dragCancelled && onScale) {
+            const released = !this.dragCancelled && isDragRelease(e.evt);
+            const dropped = released && (onScale || moved) && this.isOnPriceScale(currentCenterY);
+            if (dropped && onScale) {
               this.options.onTPSLDragEnd?.();
               this.options.onBracketScaleStart?.(buttonType, currentBound.lineId, price, currentCenterX);
-            } else if (!this.dragCancelled && moved) {
+            } else if (dropped) {
               if (buttonType === 'tp') {
                 this.options.onTPDragEnd?.(currentBound, price, partialPercent);
               } else {
                 this.options.onSLDragEnd?.(currentBound, price, partialPercent);
               }
               this.options.onTPSLDragEnd?.();
-            } else if (!this.dragCancelled && !currentBound.actionState?.isPending) {
+            } else {
               // The click shares this hit rect with the drag, but not its rule:
               // a drag supersedes an unconfirmed action, a click would simply
               // submit the same one twice.
-              if (buttonType === 'tp') {
-                this.options.onTPClick?.(currentBound);
-              } else {
-                this.options.onSLClick?.(currentBound);
+              if (released && !onScale && !moved && !currentBound.actionState?.isPending) {
+                if (buttonType === 'tp') {
+                  this.options.onTPClick?.(currentBound);
+                } else {
+                  this.options.onSLClick?.(currentBound);
+                }
               }
               this.options.onTPSLDragCancel?.();
             }
@@ -2870,8 +2900,8 @@ export class PriceLineManager {
     if (e.key === 'Escape') this.cancelDrag();
   };
 
-  /** Capture hears a drag's own press before the drag exists, so a press heard during one is another. */
-  private handlePress = (): void => {
+  /** Ends the drag of a trade line, or the press that would start one, unsent. A held label button stays held. */
+  private dropHandle = (): void => {
     if (this.activeDrag) this.cancelDrag();
     const handle = this.armedHandle;
     this.armedHandle = null;
@@ -2881,6 +2911,7 @@ export class PriceLineManager {
 
   private setupCancelHandlers(): void {
     document.addEventListener('keydown', this.handleKeyDown, true);
-    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.handlePress, true);
+    // Capture hears a drag's own press before the drag exists, so a press heard during one is another.
+    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.dropHandle, true);
   }
 }

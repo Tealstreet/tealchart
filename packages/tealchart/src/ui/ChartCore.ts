@@ -665,7 +665,11 @@ export class ChartCore {
           growPriceAxisTagWidth: (bound, text) =>
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
-          onOrderMoveEnd: (orderId, committed) => this.options.onOrderMoveEnd?.(orderId, committed),
+          onOrderMoveEnd: (orderId, committed) => {
+            // A rebuild waits for the drag to end, and a drop that starts no action brings no frame of its own.
+            this.scheduleRender();
+            this.options.onOrderMoveEnd?.(orderId, committed);
+          },
           onOrderCancel: (orderId) => { if (this.labelPressTap?.labelActs) this.handleOrderCancel(orderId); },
           onPositionClose: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionClose(positionId); },
           onPositionReverse: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionReverse(positionId); },
@@ -687,10 +691,12 @@ export class ChartCore {
           onTPSLDragEnd: () => {
             this._bracketDragState = null;
             this.renderCrosshairOverlay();
+            this.scheduleRender();
           },
           onTPSLDragCancel: () => {
             this._bracketDragState = null;
             this.renderCrosshairOverlay();
+            this.scheduleRender();
           },
           fontFamily: this.renderer.font,
           chartLabelMinX: this.getChartLabelMinX(),
@@ -1494,6 +1500,8 @@ export class ChartCore {
    * Resize the chart
    */
   resize(width: number, height: number): void {
+    // The price under a still finger can change with the size, so a held Scale grabber lets go unsent.
+    if (width !== this.options.width || height !== this.options.height) this.bracketScale?.endGrab();
     this.options.width = width;
     this.options.height = height;
     this.chartContainer.style.width = `${width}px`;
@@ -1611,6 +1619,8 @@ export class ChartCore {
    * Dispose and clean up
    */
   dispose(preserveDom = false): void {
+    // First: an ended drag asks for a frame, which must be cancelled with the rest.
+    this.priceLineManager?.cancelDrag();
     this.stopWatchingDevicePixelRatio?.();
     this.stopWatchingDevicePixelRatio = undefined;
     if (this.rafId !== null) {

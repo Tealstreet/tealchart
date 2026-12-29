@@ -95,6 +95,7 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
     line = position;
     position.onClose(close).onReverse(reverse).setBrackets({}).onTPMoveEnd(bracketEnd).onSLMoveEnd(bracketEnd);
     position.setPrice(60).setText('Long').setQuantity('370').setLineLength(50);
+    position.setPositionData({ entryPrice: 60, notional: 60, isLong: true });
   }
   const redraw = () => {
     core.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
@@ -535,4 +536,243 @@ describe('a drop off the visible price scale', () => {
     chip.slide('mouse', chip.button('tp'), { x: chip.button('tp').x, y: chip.priceToY(85) });
     expect(chip.bracketEnd).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('an interrupted drag', () => {
+  const previewState = () => (core as unknown as { _bracketDragState: unknown })._bracketDragState;
+  const interruptions = [
+    ['the phone cancels the touch', (chart: Chart, at: Point) => chart.touch('touchcancel', at)],
+    ['the chart is resized', () => core.resize(HEIGHT, WIDTH)],
+    ['the chart is removed', () => core.dispose()],
+  ] as const;
+
+  describe.each([
+    ['an order', 'order', (chart: Chart) => chart.text()],
+    ['a TP line', 'order', (chart: Chart) => chart.band()],
+    ['a TP chip', 'position', (chart: Chart) => chart.button('tp')],
+  ] as const)('of %s', (name, kind, grab) => {
+    it.each(interruptions)('sends nothing when %s', async (_interruption, interrupt) => {
+      const chart = await mountChart(kind);
+      const from = grab(chart);
+      const mid = { x: from.x, y: 150 };
+      chart.touch('touchstart', from);
+      chart.touch('touchmove', { x: from.x, y: from.y - 30 });
+      chart.touch('touchmove', mid);
+      expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+      if (name !== 'an order') expect(previewState()).not.toBeNull();
+      interrupt(chart, mid);
+      expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+      expect(previewState()).toBeNull();
+      chart.touch('touchmove', { x: from.x, y: 170 });
+      chart.touch('touchend', { x: from.x, y: 170 });
+      expect(chart.move).not.toHaveBeenCalled();
+      expect(chart.bracketEnd).not.toHaveBeenCalled();
+      expect(chart.moveEnd.mock.calls).toEqual(name === 'an order' ? [[expect.any(String), false]] : []);
+    });
+  });
+
+  it.each([
+    ['the phone cancels the touch', (chart: Chart) => chart.touch('touchcancel', { x: 60, y: 150 })],
+    ['the chart is resized', () => core.resize(WIDTH, HEIGHT - 100)],
+  ] as const)('puts an order back on its price when %s, and it still drags', async (_name, interrupt) => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.touch('touchstart', from);
+    chart.touch('touchmove', { x: from.x, y: 150 });
+    interrupt(chart);
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(60), 5);
+    expect(chart.text().y).toBeCloseTo(chart.priceToY(60), 5);
+    chart.slide('touch', chart.text(), { x: from.x, y: 150 });
+    expect(chart.move).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a drag while the price axis grows wider', () => {
+  it.each([
+    ['an order', 'order', (chart: Chart) => chart.text()],
+    ['a TP line', 'order', (chart: Chart) => chart.band()],
+    ['a TP chip', 'position', (chart: Chart) => chart.button('tp')],
+  ] as const)('goes on, and sends %s once, where it is dropped', async (_name, kind, grab) => {
+    const chart = await mountChart(kind);
+    const from = grab(chart);
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    const before = core.getPriceAxisWidth();
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    expect(core.getPriceAxisWidth()).toBeGreaterThan(before);
+    expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+    expect(chart.move).not.toHaveBeenCalled();
+    expect(chart.bracketEnd).not.toHaveBeenCalled();
+    const drop = { x: from.x, y: chart.priceToY(80) };
+    chart.mouse('mousemove', drop);
+    chart.mouse('mouseup', drop);
+    const sent = [...chart.move.mock.calls, ...chart.bracketEnd.mock.calls];
+    expect(sent).toHaveLength(1);
+    expect(kind === 'order' && chart.move.mock.calls.length ? sent[0][1] : sent[0][0]).toBeCloseTo(80, 1);
+  });
+});
+
+it.each([
+  ['smaller', 6, () => core.resize(WIDTH, HEIGHT - 160)],
+  ['the same size again', 60, () => core.resize(WIDTH, HEIGHT)],
+] as const)('a TP line only pressed when the chart becomes %s', async (size, pull, resize) => {
+  const chart = await mountChart();
+  const at = chart.band();
+  chart.touch('touchstart', at);
+  resize();
+  vi.advanceTimersByTime(100);
+  for (const dy of [pull / 2, pull]) chart.touch('touchmove', { x: at.x, y: at.y - dy });
+  chart.touch('touchend', { x: at.x, y: at.y - pull });
+  expect(chart.bracketEnd).toHaveBeenCalledTimes(size === 'smaller' ? 0 : 1);
+  vi.advanceTimersByTime(100);
+  const again = chart.band();
+  chart.slide('touch', again, { x: again.x, y: again.y + 25 });
+  expect(chart.bracketEnd).toHaveBeenCalledTimes(size === 'smaller' ? 1 : 2);
+});
+
+it('keeps the size a host sets while a resize cancels its drag', async () => {
+  const chart = await mountChart();
+  const from = chart.text();
+  chart.touch('touchstart', from);
+  chart.touch('touchmove', { x: from.x, y: 150 });
+  chart.moveEnd.mockImplementationOnce(() => core.resize(WIDTH - 100, HEIGHT - 80));
+  core.resize(WIDTH, HEIGHT - 40);
+  expect(chart.moveEnd).toHaveBeenCalledExactlyOnceWith(expect.any(String), false);
+  expect(chart.probe.priceLineManager.options).toMatchObject({ width: WIDTH - 100, height: HEIGHT - 80 });
+  expect(chart.move).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['TP line', 'order', (chart: Chart) => chart.band()],
+  ['TP chip', 'position', (chart: Chart) => chart.button('tp')],
+] as const)('draws no %s preview once the host ends the drag from its move callback', async (_name, kind, grab) => {
+  const chart = await mountChart(kind);
+  const onTPMove = vi.fn(() => core.resize(WIDTH, HEIGHT - 40));
+  (chart.line as unknown as { onTPMove(callback: () => void): void }).onTPMove(onTPMove);
+  chart.redraw();
+  const from = grab(chart);
+  chart.mouse('mousedown', from);
+  for (const dy of [20, 40]) chart.mouse('mousemove', { x: from.x, y: from.y - dy });
+  expect(onTPMove).toHaveBeenCalled();
+  expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).toBeNull();
+  chart.mouse('mouseup', { x: from.x, y: from.y - 40 });
+  expect(chart.bracketEnd).not.toHaveBeenCalled();
+});
+
+describe('a drag that brings no price of its own', () => {
+  const tagLeft = (chart: Chart) =>
+    (chart.main().getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect.getClientRect({ skipStroke: true }).x;
+
+  it.each([
+    ['an order', 'order', (chart: Chart) => chart.text()],
+    ['a TP chip', 'position', (chart: Chart) => chart.button('tp')],
+  ] as const)('draws the rebuild it held back once %s goes back', async (_name, kind, grab) => {
+    const chart = await mountChart(kind);
+    const from = grab(chart);
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const before = tagLeft(chart);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(tagLeft(chart)).toBeLessThan(before - 5);
+  });
+
+  it('puts an order back that is dropped while its accepted cancel is unconfirmed', async () => {
+    const chart = await mountChart();
+    chart.cancel.mockResolvedValue(undefined);
+    chart.click(chart.button('cancel'));
+    await vi.advanceTimersByTimeAsync(0);
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const from = chart.text();
+    const drop = { x: from.x, y: 150 };
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', drop);
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const before = tagLeft(chart);
+    chart.mouse('mouseup', drop);
+    vi.advanceTimersByTime(100);
+    expect(chart.move).not.toHaveBeenCalled();
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(60), 5);
+    expect(tagLeft(chart)).toBeLessThan(before - 5);
+  });
+
+  it('draws it after a TP chip is dropped on Scale', async () => {
+    const chart = await mountChart('position');
+    const position = chart.line as unknown as {
+      setPartialEnabled(enabled: boolean): void;
+      setBracketScale(config: object): { onBracketScale(callback: () => boolean): void };
+    };
+    position.setPartialEnabled(true);
+    position.setBracketScale({ size: 370, lotSize: 1, tickSize: 0.5, minSize: 1 }).onBracketScale(() => true);
+    chart.redraw();
+    const from = chart.button('tp');
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x + 20, y: from.y - 40 });
+    chart.mouse('mousemove', { x: from.x + 55, y: from.y - 60 });
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const before = tagLeft(chart);
+    chart.mouse('mouseup', { x: from.x + 55, y: from.y - 60 });
+    vi.advanceTimersByTime(100);
+    expect((core as unknown as { bracketScale: { getPending(): unknown } }).bracketScale.getPending()).not.toBeNull();
+    expect(tagLeft(chart)).toBeLessThan(before - 5);
+    expect(chart.bracketEnd).not.toHaveBeenCalled();
+  });
+
+  it('asks for no frame once the chart is gone', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.touch('touchstart', from);
+    chart.touch('touchmove', { x: from.x, y: 150 });
+    vi.advanceTimersByTime(100);
+    const draw = vi.spyOn(core as unknown as { renderMainCanvas(): void }, 'renderMainCanvas');
+    core.dispose();
+    vi.advanceTimersByTime(100);
+    expect(chart.moveEnd).toHaveBeenCalledExactlyOnceWith(expect.any(String), false);
+    expect(draw).not.toHaveBeenCalled();
+  });
+});
+
+it('still cancels an order when the chart is resized while its ✕ is held', async () => {
+  const chart = await mountChart();
+  const at = chart.button('cancel');
+  chart.mouse('mousedown', at);
+  core.resize(WIDTH + 1, HEIGHT);
+  chart.mouse('mouseup', at);
+  expect(chart.cancel).toHaveBeenCalledTimes(1);
+});
+
+it('clears the TP preview when a chip is pressed in place while its last change is unconfirmed', async () => {
+  const chart = await mountChart('position');
+  (chart.line as unknown as { setBrackets(brackets: object): void }).setBrackets({ takeProfit: 75 });
+  chart.bracketEnd.mockResolvedValue(undefined);
+  chart.redraw();
+  const chip = chart.button('tp');
+  const drop = { x: chip.x, y: chart.priceToY(85) };
+  chart.mouse('mousedown', chip);
+  chart.mouse('mousemove', drop);
+  // Answered before the next frame: the raster here cannot draw the dimmed label of a call in flight.
+  document.querySelector('.konvajs-content')!.dispatchEvent(
+    new MouseEvent('mouseup', { bubbles: true, clientX: drop.x, clientY: drop.y, button: 0 }),
+  );
+  expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(0);
+  chart.redraw();
+  expect(chart.main().getAttr('boundData').actionState).toMatchObject({ isPending: true, isAwaitingCallback: false });
+  const at = chart.button('tp');
+  chart.mouse('mousedown', at);
+  chart.mouse('mousemove', { x: at.x, y: at.y - 3 });
+  expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).not.toBeNull();
+  chart.mouse('mouseup', { x: at.x, y: at.y - 3 });
+  expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).toBeNull();
+  expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
 });
