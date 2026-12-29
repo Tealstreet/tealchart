@@ -116,7 +116,7 @@ import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { defaultViewport } from '../viewport/liveEdge';
-import { applyAutoScale, intervalToMs } from '../viewport/viewScale';
+import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
 import { readDevicePixelRatio, watchDevicePixelRatio } from './devicePixelRatio';
@@ -813,7 +813,7 @@ export class ChartCore {
       onViewportChangeInternal: (vp) => {
         // Internal update during drag - no external callback to avoid parent re-renders
         // Apply auto-scale during drag so price axis fits visible candles in real time
-        this.viewport = this.options.isAutoScale?.('main') ? applyAutoScale(vp, this.bars) : vp;
+        this.viewport = this.options.isAutoScale?.('main') ? this.fitPriceAxis(vp) : vp;
         this.scheduleRender();
       },
       onPaneYRangeChange: (paneId, yMin, yMax) => {
@@ -2040,7 +2040,7 @@ export class ChartCore {
       this.paneYOverrides.delete(paneId);
       this.options.onAutoScaleEnabled?.(paneId);
       if (paneId === 'main' && this.viewport) {
-        this.viewport = applyAutoScale(this.viewport, this.bars);
+        this.viewport = this.fitPriceAxis(this.viewport);
         this.options.onViewportChange?.(this.viewport);
       }
     } else {
@@ -2055,12 +2055,26 @@ export class ChartCore {
     this.scheduleRender();
   }
 
+  private fitPriceAxis(viewport: Viewport): Viewport {
+    return applyAutoScale(viewport, this.bars, undefined, this.getMainPaneCover());
+  }
+
+  /** The top bar's share of the main pane, which is painted from the canvas's top edge behind it. */
+  getMainPaneCover(): PaneCover | null {
+    const mainPane = computePaneGeometry({
+      paneLayout: this.getUnifiedLayout(),
+      height: this.options.height,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
+    }).find((pane) => pane.type === 'main');
+    return mainPane ? { paneHeight: mainPane.height, coveredTop: (this.options.margins?.top ?? 0) - mainPane.top } : null;
+  }
+
   /** Auto-scale back on for every pane; unlike `resetViewport`, the time range stays. */
   private resetPriceScale(): void {
     this.paneYOverrides.clear();
     for (const pane of this.getUnifiedLayout().panes) this.options.onAutoScaleEnabled?.(pane.id);
     if (this.viewport) {
-      this.viewport = applyAutoScale(this.viewport, this.bars);
+      this.viewport = this.fitPriceAxis(this.viewport);
       this.options.onViewportChange?.(this.viewport);
     }
     this.scheduleRender();

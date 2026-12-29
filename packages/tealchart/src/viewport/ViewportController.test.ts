@@ -46,6 +46,47 @@ function makePlot(scriptId: string, values: (number | null)[]): PlotOutput {
 // handleViewportChange
 // ---------------------------------------------------------------------------
 
+describe('ViewportController.setMainPaneCoverSource', () => {
+  const HOUR = 3_600_000;
+  const cover = { paneHeight: 150, coveredTop: 32 };
+  const bars = makeBars(20);
+  const highest = Math.max(...bars.map((bar) => bar.high));
+  const window: Viewport = { startTime: bars[0].time, endTime: bars[19].time, priceMin: 0, priceMax: 1 };
+  const headroomPx = (viewport: Viewport) =>
+    ((viewport.priceMax - highest) / (viewport.priceMax - viewport.priceMin)) * cover.paneHeight;
+
+  it('fits every auto-scaled view below the cover', () => {
+    const controller = new ViewportController();
+    expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeLessThan(32);
+
+    controller.setMainPaneCoverSource(() => cover);
+
+    expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeCloseTo(32, 6);
+    expect(headroomPx(controller.handleBarsLoaded(bars, HOUR))).toBeCloseTo(32, 6);
+    expect(headroomPx(controller.handleReset(bars, HOUR))).toBeCloseTo(32, 6);
+  });
+
+  it('leaves a price scale the user set by hand alone', () => {
+    const controller = new ViewportController();
+    controller.setMainPaneCoverSource(() => cover);
+    controller.disableAutoScale('main');
+
+    expect(controller.handleViewportChange(window, bars, HOUR)).toEqual(window);
+  });
+
+  it('reads the cover again at every fit, so a resized pane needs no announcement', () => {
+    const controller = new ViewportController();
+    let paneHeight = 600;
+    controller.setMainPaneCoverSource(() => ({ paneHeight, coveredTop: 32 }));
+    const tall = controller.handleViewportChange(window, bars, HOUR);
+
+    paneHeight = 150;
+    expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeCloseTo(32, 6);
+    paneHeight = 600;
+    expect(controller.handleViewportChange(window, bars, HOUR)).toEqual(tall);
+  });
+});
+
 describe('ViewportController.handleViewportChange', () => {
   it('applies auto-scale and captures viewScale', () => {
     const controller = new ViewportController();

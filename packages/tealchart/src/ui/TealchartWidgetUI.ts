@@ -28,6 +28,7 @@ import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadout
 import type { DirtyFlags } from '../rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from '../settings/chartSettingsControls';
 import type { ChartStore, PlotStyleOverride } from '../state/chartState';
+import type { PaneCover } from '../viewport/viewScale';
 import type {
   Awaitable,
   Bar,
@@ -757,6 +758,10 @@ export class TealchartWidgetUI {
 
   isTradeLineDragging(): boolean {
     return this.chartCore?.isTradeLineDragging() ?? false;
+  }
+
+  getMainPaneCover(): PaneCover | null {
+    return this.chartCore?.getMainPaneCover() ?? null;
   }
 
   /**

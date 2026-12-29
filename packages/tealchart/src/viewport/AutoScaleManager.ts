@@ -9,6 +9,7 @@
 
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Bar, Viewport } from '../types';
+import type { PaneCover } from './viewScale';
 
 import { applyAutoScale, getVisiblePlotRange } from './viewScale';
 
@@ -18,6 +19,12 @@ export class AutoScaleManager {
    * 'main' is the key for the main chart pane.
    */
   private _paneAutoScale = new Map<string, boolean>();
+  private _getMainPaneCover: () => PaneCover | null = () => null;
+
+  /** Chrome over the main pane that fitted candles stay below, read at every fit. */
+  setMainPaneCoverSource(source: () => PaneCover | null): void {
+    this._getMainPaneCover = source;
+  }
 
   /**
    * Check if auto-scale is enabled for a given pane.
@@ -78,7 +85,7 @@ export class AutoScaleManager {
     if (!this.isAutoScale('main')) {
       return viewport;
     }
-    return applyAutoScale(viewport, bars, padding);
+    return applyAutoScale(viewport, bars, padding, this._getMainPaneCover());
   }
 
   /**

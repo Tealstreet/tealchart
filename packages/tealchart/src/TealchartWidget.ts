@@ -538,6 +538,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
     this._datafeed = options.datafeed;
     this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
+    this._viewportController.setMainPaneCoverSource(() => this._ui?.getMainPaneCover() ?? null);
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
     this._requestedSymbol = options.symbol;
@@ -832,6 +833,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._lastContainerHeight = height;
           if (this._ui) {
             this._ui.resize(width, height);
+            this._refitUnderTopBar();
           }
         }
       });
@@ -1577,6 +1579,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
     this._viewport = fitted;
     this._ui?.setViewport(fitted);
+  }
+
+  /** A new main pane height changes how much of it the top bar covers. Bars still to load fit when they land. */
+  private _refitUnderTopBar(): void {
+    if (this._barsAreForRequestedMarket()) this._followLiveEdge();
   }
 
   /**
@@ -2468,6 +2475,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
       this._ui.setActiveIndicators(activeIndicators, indicatorPaneInfo);
     }
+
+    if (dirty & DIRTY.LAYOUT) this._refitUnderTopBar();
 
     // Tell ChartCore to paint — synchronous, no second RAF
     this._ui.paint(dirty);

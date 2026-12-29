@@ -138,14 +138,36 @@ export function captureViewScale(viewport: Viewport, bars: Bar[], intervalMs: nu
   };
 }
 
+/** Chrome drawn over the top of the main pane, such as the web top bar, in pixels. */
+export interface PaneCover {
+  paneHeight: number;
+  coveredTop: number;
+}
+
+/** Chrome never pushes the candles out of more than this share of the pane. */
+const MAX_COVERED_SHARE = 0.5;
+
+/** Raises the range's top until `highest` is drawn below the cover; a range that clears it is unchanged. */
+function clearPaneCover(viewport: Viewport, highest: number, cover: PaneCover | null | undefined): Viewport {
+  if (!cover || !(cover.paneHeight > 0) || !(cover.coveredTop > 0)) return viewport;
+  const share = Math.min(cover.coveredTop / cover.paneHeight, MAX_COVERED_SHARE);
+  const priceMax = (highest - share * viewport.priceMin) / (1 - share);
+  return priceMax > viewport.priceMax ? { ...viewport, priceMax } : viewport;
+}
+
 /**
  * Auto-scale the price axis to fit visible bars with padding.
  *
  * Returns a new viewport with priceMin/priceMax adjusted to fit the visible
  * candles. Time axis is left unchanged. If no visible bars exist, returns the
- * viewport unchanged.
+ * viewport unchanged. With `cover`, the highest price also stays below the chrome over the pane.
  */
-export function applyAutoScale(viewport: Viewport, bars: Bar[], padding: number = 0.1): Viewport {
+export function applyAutoScale(
+  viewport: Viewport,
+  bars: Bar[],
+  padding: number = 0.1,
+  cover?: PaneCover | null,
+): Viewport {
   const bbox = getVisibleBarsBoundingBox(bars, viewport.startTime, viewport.endTime);
   if (!bbox) return viewport;
 
@@ -154,18 +176,18 @@ export function applyAutoScale(viewport: Viewport, bars: Bar[], padding: number 
   if (dataRange === 0) {
     // All visible bars are the same price — use a small default range
     const safePadding = Math.abs(bbox.highest) * 0.01 || 1;
-    return {
-      ...viewport,
-      priceMax: bbox.highest + safePadding,
-      priceMin: bbox.lowest - safePadding,
-    };
+    return clearPaneCover(
+      { ...viewport, priceMax: bbox.highest + safePadding, priceMin: bbox.lowest - safePadding },
+      bbox.highest,
+      cover,
+    );
   }
 
-  return {
-    ...viewport,
-    priceMax: bbox.highest + dataRange * padding,
-    priceMin: bbox.lowest - dataRange * padding,
-  };
+  return clearPaneCover(
+    { ...viewport, priceMax: bbox.highest + dataRange * padding, priceMin: bbox.lowest - dataRange * padding },
+    bbox.highest,
+    cover,
+  );
 }
 
 export function zoomViewportTimeRange(viewport: Viewport, factor: number): Viewport {

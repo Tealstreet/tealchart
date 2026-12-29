@@ -11,6 +11,7 @@
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { Bar, Viewport, ViewScaleState } from '../types';
 import type { MarketSwitchPlacement } from './liveEdge';
+import type { PaneCover } from './viewScale';
 
 import { TealchartRenderer } from '../TealchartRenderer';
 import { isSubMinuteIntervalMs } from '../utils/intervalMs';
@@ -167,6 +168,11 @@ export class ViewportController {
   // ---------------------------------------------------------------------------
   // Auto-scale delegation
   // ---------------------------------------------------------------------------
+
+  /** Where to read the chrome drawn over the main pane (the web top bar), which every fit clears. */
+  setMainPaneCoverSource(source: () => PaneCover | null): void {
+    this._autoScaleManager.setMainPaneCoverSource(source);
+  }
 
   /**
    * Check if auto-scale is enabled for a given pane.
