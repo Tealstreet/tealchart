@@ -183,6 +183,9 @@ describe('user drawing hit testing', () => {
     expect(hitTestUserDrawing(drawing, { x: 90, y: 20 }, space)?.handle).toBe('end');
     expect(hitTestUserDrawing(drawing, { x: 50, y: 50 }, space)?.drawing.id).toBe('fib');
     expect(hitTestUserDrawing(drawing, { x: 50, y: 60 }, space, { tolerance: 1 })).toBeNull();
+    // The 0.236 level, back down from the end of the move at 80.
+    expect(hitTestUserDrawing(drawing, { x: 50, y: 34.16 }, space, { tolerance: 1 })?.drawing.id).toBe('fib');
+    expect(hitTestUserDrawing(drawing, { x: 50, y: 65.84 }, space, { tolerance: 1 })).toBeNull();
   });
 
   it('hits Fibonacci extension levels and endpoint handles', () => {

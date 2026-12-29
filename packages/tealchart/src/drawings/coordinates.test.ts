@@ -481,6 +481,57 @@ describe('user drawing coordinates', () => {
     expect(position.stopLine).toEqual({ start: { x: 60, y: 95 }, end: { x: 210, y: 95 } });
   });
 
+  it.each([
+    { kind: 'longPosition' as const, profit: 110, loss: 95, profitY: 20, lossY: 95, labels: ['+10.00 (+10.00%)', '-5.00 (-5.00%)', '2.00'] },
+    { kind: 'shortPosition' as const, profit: 95, loss: 110, profitY: 95, lossY: 20, labels: ['+5.00 (+5.00%)', '-10.00 (-10.00%)', '0.50'] },
+  ])('puts a $kind target on the profit side whichever level was clicked first', ({ kind, profit, loss, profitY, lossY, labels }) => {
+    const entry = { time: 1_000, price: 100 };
+    for (const [first, second] of [[profit, loss], [loss, profit]] as const) {
+      const position = resolveRiskRewardPositionFromAnchors(
+        kind, entry, { time: 3_000, price: first }, { time: 3_000, price: second }, space,
+      );
+      expect(position.targetLine.start.y).toBe(profitY);
+      expect(position.stopLine.start.y).toBe(lossY);
+      expect(position.profitRect.y).toBe(Math.min(70, profitY));
+      expect(position.riskRect.y).toBe(Math.min(70, lossY));
+      expect([position.rewardLabel, position.riskLabel, position.ratioLabel]).toEqual([
+        `Reward ${labels[0]}`, `Risk ${labels[1]}`, `R:R ${labels[2]}`,
+      ]);
+      expect([position.targetMisplaced, position.stopMisplaced]).toEqual([false, false]);
+    }
+  });
+
+  it.each([
+    { name: 'long, both below', kind: 'longPosition' as const, target: 95, stop: 90, reward: 'Invalid target -5.00 (-5.00%)', risk: 'Risk -10.00 (-10.00%)', misplaced: [true, false] },
+    { name: 'long, both above', kind: 'longPosition' as const, target: 110, stop: 105, reward: 'Reward +10.00 (+10.00%)', risk: 'Invalid stop +5.00 (+5.00%)', misplaced: [false, true] },
+    { name: 'short, both above', kind: 'shortPosition' as const, target: 105, stop: 110, reward: 'Invalid target -5.00 (-5.00%)', risk: 'Risk -10.00 (-10.00%)', misplaced: [true, false] },
+    { name: 'short, both below', kind: 'shortPosition' as const, target: 90, stop: 95, reward: 'Reward +10.00 (+10.00%)', risk: 'Invalid stop +5.00 (+5.00%)', misplaced: [false, true] },
+  ])('marks a level on the wrong side of the entry as invalid: $name', ({ kind, target, stop, reward, risk, misplaced }) => {
+    for (const statsMode of ['full', 'compact'] as const) {
+      const position = resolveRiskRewardPositionFromAnchors(
+        kind, { time: 1_000, price: 100 }, { time: 3_000, price: target }, { time: 3_000, price: stop }, space, { statsMode },
+      );
+      const compact = (label: string) => (statsMode === 'compact' ? label.replace(/^(Reward|Risk) /, '') : label);
+      expect(position.rewardLabel).toBe(compact(reward));
+      expect(position.riskLabel).toBe(compact(risk));
+      expect(position.ratioLabel).toBe('R:R --');
+      expect([position.targetMisplaced, position.stopMisplaced]).toEqual(misplaced);
+    }
+  });
+
+  it('accepts a target or a stop placed exactly on the entry', () => {
+    const entry = { time: 1_000, price: 100 };
+    const labels = (first: number, second: number) => {
+      const position = resolveRiskRewardPositionFromAnchors(
+        'longPosition', entry, { time: 3_000, price: first }, { time: 3_000, price: second }, space,
+      );
+      return [position.rewardLabel, position.riskLabel, position.ratioLabel];
+    };
+    expect(labels(100, 110)).toEqual(['Reward +10.00 (+10.00%)', 'Risk 0.00 (0.00%)', 'R:R --']);
+    expect(labels(95, 100)).toEqual(['Reward 0.00 (0.00%)', 'Risk -5.00 (-5.00%)', 'R:R 0.00']);
+    expect(labels(100, 100)).toEqual(['Reward 0.00 (0.00%)', 'Risk 0.00 (0.00%)', 'R:R --']);
+  });
+
   it('resolves bars pattern candles from source bars at a placement anchor', () => {
     const pattern = resolveBarsPatternFromAnchors(
       { time: 1_000, price: 100 },
@@ -514,28 +565,39 @@ describe('user drawing coordinates', () => {
 
     expect(retracement.rect).toEqual({ x: 10, y: 20, width: 200, height: 100 });
     expect(retracement.levels.map(({ ratio, label, price }) => ({ ratio, label, price }))).toEqual([
-      { ratio: 0, label: '0', price: 90 },
-      { ratio: 0.236, label: '0.236', price: 94.72 },
-      { ratio: 0.382, label: '0.382', price: 97.64 },
+      { ratio: 0, label: '0', price: 110 },
+      { ratio: 0.236, label: '0.236', price: expect.closeTo(105.28) },
+      { ratio: 0.382, label: '0.382', price: expect.closeTo(102.36) },
       { ratio: 0.5, label: '0.5', price: 100 },
-      { ratio: 0.618, label: '0.618', price: 102.36 },
-      { ratio: 0.786, label: '0.786', price: 105.72 },
-      { ratio: 1, label: '1', price: 110 },
-      { ratio: 1.618, label: '1.618', price: 122.36 },
-      { ratio: 2.618, label: '2.618', price: 142.36 },
+      { ratio: 0.618, label: '0.618', price: expect.closeTo(97.64) },
+      { ratio: 0.786, label: '0.786', price: expect.closeTo(94.28) },
+      { ratio: 1, label: '1', price: 90 },
+      { ratio: 1.618, label: '1.618', price: expect.closeTo(77.64) },
+      { ratio: 2.618, label: '2.618', price: expect.closeTo(57.64) },
     ]);
     expect(retracement.levels.map((level) => level.y)).toEqual([
-      120,
-      96.4,
-      81.8,
-      70,
-      58.2,
-      expect.closeTo(41.4),
       20,
-      -41.8,
-      expect.closeTo(-141.8),
+      expect.closeTo(43.6),
+      expect.closeTo(58.2),
+      70,
+      expect.closeTo(81.8),
+      expect.closeTo(98.6),
+      120,
+      expect.closeTo(181.8),
+      expect.closeTo(281.8),
     ]);
     expect(retracement.levels[3]?.segment).toEqual({ start: { x: 10, y: 70 }, end: { x: 210, y: 70 } });
+  });
+
+  it('measures a retracement of a fall back up from its low', () => {
+    const { levels } = resolveFibRetracementFromAnchors({ time: 1_000, price: 110 }, { time: 3_000, price: 90 }, space);
+    const priceAt = (ratio: number) => levels.find((level) => level.ratio === ratio)?.price;
+
+    expect(priceAt(0)).toBe(90);
+    expect(priceAt(0.618)).toBeCloseTo(102.36);
+    expect(priceAt(1)).toBe(110);
+    // Past the start of the move, above its high.
+    expect(priceAt(1.618)).toBeCloseTo(122.36);
   });
 
   it('resolves Fibonacci extension levels from two anchors', () => {
@@ -1848,15 +1910,15 @@ describe('user drawing coordinates', () => {
       fib: {
         rect: { x: 10, y: 20, width: 200, height: 100 },
         levels: [
-          { ratio: 0, label: '0', price: 90, y: 120 },
-          { ratio: 0.236, label: '0.236', price: 94.72, y: 96.4 },
-          { ratio: 0.382, label: '0.382', price: 97.64, y: 81.8 },
-          { ratio: 0.5, label: '0.5', price: 100, y: 70 },
-          { ratio: 0.618, label: '0.618', price: 102.36, y: 58.2 },
-          { ratio: 0.786, label: '0.786', price: 105.72, y: expect.closeTo(41.4) },
-          { ratio: 1, label: '1', price: 110, y: 20 },
-          { ratio: 1.618, label: '1.618', price: 122.36, y: -41.8 },
-          { ratio: 2.618, label: '2.618', price: 142.36, y: expect.closeTo(-141.8) },
+          { ratio: 0, label: '0', price: expect.closeTo(110), y: expect.closeTo(20) },
+          { ratio: 0.236, label: '0.236', price: expect.closeTo(105.28), y: expect.closeTo(43.6) },
+          { ratio: 0.382, label: '0.382', price: expect.closeTo(102.36), y: expect.closeTo(58.2) },
+          { ratio: 0.5, label: '0.5', price: expect.closeTo(100), y: expect.closeTo(70) },
+          { ratio: 0.618, label: '0.618', price: expect.closeTo(97.64), y: expect.closeTo(81.8) },
+          { ratio: 0.786, label: '0.786', price: expect.closeTo(94.28), y: expect.closeTo(98.6) },
+          { ratio: 1, label: '1', price: expect.closeTo(90), y: expect.closeTo(120) },
+          { ratio: 1.618, label: '1.618', price: expect.closeTo(77.64), y: expect.closeTo(181.8) },
+          { ratio: 2.618, label: '2.618', price: expect.closeTo(57.64), y: expect.closeTo(281.8) },
         ],
       },
     });

@@ -2845,6 +2845,19 @@ label Konva does not drag holds the press instead of panning, and DOM chrome ove
 `CHART_CHROME_ATTR` so `EventManager` ignores presses on it. The reset button is revealed by hover
 geometry, never by an element over the plot.
 
+## Fib retracement and position levels
+
+A **fib retracement** is measured back from the end of the move, as in TradingView: 0 at the second
+anchor, 1 at the first, and 1.618 past the first. Web paint, hit testing and native share
+`resolveFibRetracementFromAnchors`. The stored anchors carry no direction flag, so a drawing saved before
+this rule reads the new way too: its lines at 0, 0.5 and 1 stay, the labels swap ends, and the other levels
+move. Fib extension (0 at the first anchor, 1 at the second) and trend-based extension project forwards.
+
+A **long or short position** takes its target and stop from their side of the entry, not the click order
+(`orderUserDrawingPositionLevels`), on every paint: the stored anchors are never reordered. With both levels on one side there is no valid plan: the wrong one reads "Invalid target" or
+"Invalid stop" (compact too), R:R reads `--`, and a target that loses is painted red. Native does not draw
+position tools.
+
 ## Web ruler and drawing rail state (TEAL-855)
 
 `TealchartWidgetUI` re-renders the top bar and rail only when `getUserDrawingToolbarStateKey` changes,
