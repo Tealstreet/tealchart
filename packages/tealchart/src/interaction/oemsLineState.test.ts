@@ -33,10 +33,8 @@ const positionLine = (overrides: Partial<PositionLineRenderData> = {}): Position
     ...overrides,
   }) as PositionLineRenderData;
 
-const pendingManager = () => {
-  const manager = new OemsActionManager<OemsTradingLineState>();
-  return manager;
-};
+const pendingManager = (settled: string[] = []) =>
+  new OemsActionManager<OemsTradingLineState>({ onSettle: (settlement) => settled.push(settlement.status) });
 
 describe('getOems*ObjectId', () => {
   // The adapter's id, never the venue's. On most venues an amend is a cancel
@@ -230,7 +228,8 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
     },
   } as const;
   const start = (objectType: 'order' | 'position', kind: 'TpMove' | 'SlMove' | 'Move', change: object) => {
-    const manager = pendingManager();
+    const settled: string[] = [];
+    const manager = pendingManager(settled);
     let answer = (): void => {};
     manager.startAction({
       objectType,
@@ -249,6 +248,7 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
       show: (brackets: object | null) => confirm(manager, [line(brackets)] as never),
       drawn: (brackets: object | null) => apply(line(brackets) as never, manager),
       pending: () => manager.getActions().length > 0,
+      settled,
     };
   };
 
@@ -260,8 +260,15 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
     await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS - 1);
     expect(action.drawn({ stopLoss: 90 }).brackets).toEqual({ takeProfit: 120, stopLoss: 90 });
     await vi.advanceTimersByTimeAsync(1);
-    expect(action.pending()).toBe(false);
+    expect(action.settled).toEqual(['abandoned']);
     expect(action.drawn({ stopLoss: 90 }).brackets).toEqual({ stopLoss: 90 });
+  });
+
+  it('reports a callback that never answered as timed out, though its TP is gone', async () => {
+    const action = start('order', 'TpMove', { takeProfit: 120 });
+    action.show({ stopLoss: 90 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(action.settled).toEqual(['timedOut']);
   });
 
   it('counts the wait from the answer when the SL left before it', async () => {

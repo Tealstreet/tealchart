@@ -426,7 +426,8 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
 
   private timeOutAction(action: OemsAction<TState>): void {
     if (!this.isCurrent(action)) return;
-    this.settleAction(action, action.bracketRemoved ? 'abandoned' : 'timedOut');
+    const abandoned = action.bracketRemoved && action.phase === 'awaitingConfirmation';
+    this.settleAction(action, abandoned ? 'abandoned' : 'timedOut');
   }
 
   private settleAction(

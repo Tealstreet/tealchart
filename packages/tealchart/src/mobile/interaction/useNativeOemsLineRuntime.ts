@@ -172,6 +172,10 @@ function nativeBracketMoveCallback(
   return bracketType === 'tp' ? line?.callbacks?.onTPMoveEnd : line?.callbacks?.onSLMoveEnd;
 }
 
+function nativeBracketField(bracketType: NativeTradeLineBracketType) {
+  return bracketType === 'tp' ? 'takeProfit' : 'stopLoss';
+}
+
 function nativeBracketLeaseKey(
   objectType: NativeTradeLineObjectType,
   objectId: string,
@@ -213,6 +217,8 @@ export interface NativeOemsLineRuntime {
     objectId: string,
     bracketType: NativeTradeLineBracketType,
     gesture: NativeOrderMoveGesture,
+    /** The drag took hold of the TP or SL line itself, so one must exist. Its chip can also place a first one. */
+    lineDrag?: boolean,
   ) => void;
   beginOrderMove: (objectId: string, gesture: NativeOrderMoveGesture) => void;
   clearNativeBracketDrag: () => void;
@@ -452,6 +458,7 @@ export function useNativeOemsLineRuntime({
       objectId: string,
       bracketType: NativeTradeLineBracketType,
       gesture: NativeOrderMoveGesture,
+      lineDrag?: boolean,
     ) => {
       if (!bracketMoveLifetime.active) return;
       if (!hasNativeBracketTouchState(bracketDragInteractionState)) return;
@@ -471,9 +478,12 @@ export function useNativeOemsLineRuntime({
       );
       // A new TP/SL drag replaces a held Scale line.
       cancelBracketScale();
-      const captured = nativeBracketMoveCallback(line, bracketType)
-        ? { ...line!, callbacks: { ...line!.callbacks } }
-        : undefined;
+      // The host may have removed the line's TP or SL while the touch was on its way here.
+      const removed = lineDrag && !hasBracketPrice(line?.brackets?.[nativeBracketField(bracketType)]);
+      const captured =
+        !removed && nativeBracketMoveCallback(line, bracketType)
+          ? { ...line!, callbacks: { ...line!.callbacks } }
+          : undefined;
       bracketMoveLease.begin(nativeBracketLeaseKey(objectType, objectId, bracketType), gesture, captured);
     },
     [bracketDragInteractionState, bracketMoveLease, bracketMoveLifetime, cancelBracketScale],
@@ -588,7 +598,7 @@ export function useNativeOemsLineRuntime({
         objectType,
         objectId,
       );
-      const bracketField = bracketType === 'tp' ? 'takeProfit' : 'stopLoss';
+      const bracketField = nativeBracketField(bracketType);
       const removedUnderDrag =
         hasBracketPrice(captured.brackets?.[bracketField]) && !hasBracketPrice(current?.brackets?.[bracketField]);
       if (

@@ -172,6 +172,18 @@ describe('native bracket move hook admission', () => {
     expect(f.state.activeObjectId.value).toBe('');
   });
 
+  it('sends nothing for a TP line the host removed before the drag began', () => {
+    const f = fixture();
+    source.orders = [{ ...source.orders[0], brackets: null } as OrderLineRenderData];
+    f.rerender(f.input);
+    const gesture = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', gesture, true));
+    f.lift();
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, gesture));
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.state.activeObjectId.value).toBe('');
+  });
+
   it('still places the first TP of an order that has none', () => {
     const f = fixture();
     source.orders = [{ ...source.orders[0], brackets: null } as OrderLineRenderData];
