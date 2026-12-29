@@ -254,7 +254,7 @@ describe('a tap on a bare trade line is a canvas tap', () => {
     handle.fire('dragstart');
     pointer.mockReturnValue({ x, y: y + dy });
     handle.fire('dragmove');
-    handle.fire('dragend');
+    handle.fire('dragend', { evt: new MouseEvent('mouseup') });
     pointer.mockRestore();
   };
   const selectedLineId = (probe: { priceLineManager: unknown }) =>

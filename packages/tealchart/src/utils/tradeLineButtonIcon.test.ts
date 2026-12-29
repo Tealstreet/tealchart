@@ -256,7 +256,8 @@ describe('trade-line button symbols match what the press does (TEAL-1186)', () =
     try {
       for (const { hit } of web.buttons) {
         // TP/SL act when their drag ends where it began; the others act on the release.
-        for (const type of ['mousedown', 'dragstart', 'dragend', 'mouseup']) hit.fire(type, { evt: new MouseEvent('mousedown') });
+        for (const type of ['mousedown', 'dragstart']) hit.fire(type, { evt: new MouseEvent('mousedown') });
+        for (const type of ['dragend', 'mouseup']) hit.fire(type, { evt: new MouseEvent('mouseup') });
       }
       const symbols = web.buttons.map((button) => button.symbol);
       expect(effects).toHaveLength(symbols.length);

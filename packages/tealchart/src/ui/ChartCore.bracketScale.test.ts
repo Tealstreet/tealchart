@@ -305,6 +305,23 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(probe.bracketScale.getPending()).toBeNull();
   });
 
+  it('a chart resized under a still grabber sends nothing and keeps the line', async () => {
+    const { probe, hold, grabber, dragTo, fire, onScale } = await mount();
+    hold();
+    const from = grabber(5);
+    const at = { x: from.x, y: from.y - 80 };
+    dragTo(from, at, { release: false });
+    expect(probe.bracketScale.isDragging()).toBe(true);
+    core.resize(700, 420);
+    vi.advanceTimersByTime(FRAME * 4);
+    fire('mouseup', at);
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
+    const again = grabber(5);
+    dragTo(again, { x: again.x, y: again.y - 60 });
+    expect(onScale).toHaveBeenCalledTimes(1);
+  });
+
   it('a cancelled touch sends nothing and keeps the line', async () => {
     const { probe, hold, grabber, onScale, container } = await mount();
     hold();

@@ -17,3 +17,8 @@ export function isLonePress(event: Event | undefined): boolean {
   if (isSecondaryMousePress(event) || isMultiTouch(event)) return false;
   return !(typeof MouseEvent !== 'undefined' && event instanceof MouseEvent && event.buttons > 1);
 }
+
+/** The user let go. Konva also ends a drag on a cancelled touch, and, with no event, when its shape is stopped or destroyed. */
+export function isDragRelease(event: Event | undefined): boolean {
+  return event?.type === 'mouseup' || event?.type === 'touchend';
+}

@@ -8,7 +8,7 @@ import {
   getOfferedBracketScale,
   resolveBracketScaleGrabbers,
 } from './bracketScale';
-import { isLonePress } from './lonePress';
+import { isDragRelease, isLonePress } from './lonePress';
 
 /** A TP/SL released on Scale: a held line at the first price, waiting for a grabber drag. */
 export interface PendingBracketScale {
@@ -107,6 +107,11 @@ export class BracketScaleOverlay {
     this.options.onChange();
   }
 
+  /** Ends a grabber's drag, or its press, unsent. The line stays held. */
+  endGrab(): void {
+    for (const hit of [...this.hits.values()]) hit.stopDrag();
+  }
+
   /** Re-checks the held line against the current position and moves its grabbers with the chart. */
   sync(): void {
     const pending = this.pending;
@@ -169,9 +174,7 @@ export class BracketScaleOverlay {
    * Capture hears a press before Konva arms its drag, so a grabber armed or dragging here is another
    * press's: it ends unsent and the line stays held.
    */
-  private readonly handleSecondPress = (): void => {
-    for (const hit of [...this.hits.values()]) hit.stopDrag();
-  };
+  private readonly handleSecondPress = (): void => this.endGrab();
 
   private clearHits(): void {
     for (const hit of this.hits.values()) {
@@ -228,12 +231,9 @@ export class BracketScaleOverlay {
     if (!pending) return;
     this.updateDrag(hit, count);
     const pointer = hit.getStage()?.getPointerPosition();
-    // Konva ends a drag on a cancelled touch too, and `stopDrag` ends one with no event: neither is a release.
     // Dragged back to where it was picked up: the user put it back.
     const returned =
-      !event ||
-      event.type === 'touchcancel' ||
-      event.type === 'pointercancel' ||
+      !isDragRelease(event) ||
       !pointer ||
       !this.dragStart ||
       Math.hypot(pointer.x - this.dragStart.x, pointer.y - this.dragStart.y) <= DRAG_THRESHOLD;
