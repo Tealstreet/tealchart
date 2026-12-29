@@ -39,6 +39,8 @@ export interface OemsAction<TState extends OemsActionState = OemsActionState> {
   timeoutId: ReturnType<typeof setTimeout> | null;
   confirmsRemoved: boolean;
   settleOnCallback: boolean;
+  /** The host's line no longer has the TP or SL this action moved. */
+  bracketRemoved: boolean;
 }
 
 export interface OemsActionStartArgs<TState extends OemsActionState = OemsActionState> {
@@ -72,8 +74,8 @@ export interface OemsActionSettlement<TState extends OemsActionState = OemsActio
   action: OemsAction<TState>;
   /**
    * `superseded` is a second action taking the object while the first was only
-   * waiting for the venue's echo; `abandoned` is the object leaving the chart
-   * before that echo arrived. Neither says anything went wrong.
+   * waiting for the venue's echo; `abandoned` is the object, or the TP or SL it
+   * moved, leaving the chart before that echo arrived. Neither says anything went wrong.
    */
   status: 'confirmed' | 'failed' | 'timedOut' | 'superseded' | 'abandoned';
   error?: unknown;
@@ -121,6 +123,9 @@ export interface OemsActionManagerOptions<TState extends OemsActionState = OemsA
 }
 
 const DEFAULT_OEMS_ACTION_TIMEOUT_MS = 30000;
+
+/** How long a moved TP or SL may be missing from the host's line: an amend can be a cancel and a place. */
+export const OEMS_REMOVED_BRACKET_WAIT_MS = 2000;
 
 export function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
   return typeof value === 'object' && value !== null && 'then' in value && typeof value.then === 'function';
@@ -336,6 +341,14 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     return true;
   }
 
+  /** Whether the host's line still has the TP or SL the action moved. Missing, the action soon gives it up. */
+  setBracketRemoved(objectType: OemsActionObjectType, objectId: string, removed: boolean): void {
+    const action = this.getAction(objectType, objectId);
+    if (!action || action.bracketRemoved === removed) return;
+    action.bracketRemoved = removed;
+    if (action.phase === 'awaitingConfirmation') this.rearmTimeout(action);
+  }
+
   confirmRemoved(objectType: OemsActionObjectType, objectId: string): boolean {
     const action = this.getAction(objectType, objectId);
     if (!action || !action.confirmsRemoved) return false;
@@ -384,6 +397,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       timeoutId,
       confirmsRemoved: Boolean(args.confirmsRemoved),
       settleOnCallback: Boolean(args.settleOnCallback),
+      bracketRemoved: false,
     };
     actionRef.current = action;
     return action;
@@ -392,7 +406,17 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   private advancePastCallback(action: OemsAction<TState>): void {
     if (!this.isCurrent(action)) return;
     action.phase = 'awaitingConfirmation';
+    if (action.bracketRemoved) this.rearmTimeout(action);
     this.onChange?.();
+  }
+
+  private rearmTimeout(action: OemsAction<TState>): void {
+    if (action.timeoutId) this.clearTimer(action.timeoutId);
+    const left = Math.max(0, action.expiresAt - this.now());
+    action.timeoutId = this.setTimer(
+      () => this.timeOutAction(action),
+      action.bracketRemoved ? Math.min(left, OEMS_REMOVED_BRACKET_WAIT_MS) : left,
+    );
   }
 
   private failAction(action: OemsAction<TState>, error: unknown): void {
@@ -402,7 +426,8 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
 
   private timeOutAction(action: OemsAction<TState>): void {
     if (!this.isCurrent(action)) return;
-    this.settleAction(action, 'timedOut');
+    const abandoned = action.bracketRemoved && action.phase === 'awaitingConfirmation';
+    this.settleAction(action, abandoned ? 'abandoned' : 'timedOut');
   }
 
   private settleAction(

@@ -3698,7 +3698,7 @@ describe('trade line bodies start drags but claim no tap', () => {
     const activation = { x: touch.x, y: touch.y + 2, translationX: 0, translationY: 0 };
     gesture.handlers.onStart(activation);
     expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-1');
-    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-1', 'tp', expect.objectContaining({ sequence: 1 }));
+    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-1', 'tp', expect.objectContaining({ sequence: 1 }), true);
     expect(state.activeDragStartY.value).toBe(activation.y);
     gesture.handlers.onUpdate({ translationX: 0, translationY: 20 });
     gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
@@ -3728,7 +3728,7 @@ describe('trade line bodies start drags but claim no tap', () => {
     gesture.handlers.onEnd({ translationX: 0, translationY: 20 }, true);
     expect(onSelectTradeLine).toHaveBeenCalledWith('order', 'order-a');
     expect(onSelectTradeLine).not.toHaveBeenCalledWith('order', 'order-b');
-    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.anything());
+    expect(beginBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.anything(), true);
     expect(commitBracketMove).toHaveBeenCalledWith('order', 'order-a', 'tp', expect.any(Number), undefined, expect.anything());
   });
 

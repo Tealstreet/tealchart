@@ -276,6 +276,7 @@ export interface NativeBracketDragGestureInput {
     objectId: string,
     bracketType: NativeTradeLineBracketType,
     gesture: NativeOrderMoveGesture,
+    lineDrag?: boolean,
   ) => void;
   bracketDragInteractionState: NativeBracketDragInteractionState;
   clearNativeBracketDrag: () => void;
@@ -361,10 +362,12 @@ export function createNativeBracketDragGesture({
       if (bracketDragInteractionState.activeTouchSequence) {
         bracketDragInteractionState.activeTouchSequence.value = bracketDragInteractionState.touchSequence.value;
       }
-      runOnJS(beginBracketMove)(zone.objectType, zone.objectId, zone.actionType as NativeTradeLineBracketType, {
+      const gesture = {
         sequence: bracketDragInteractionState.touchSequence.value,
         startedAt: bracketDragInteractionState.touchStartedAt.value,
-      });
+      };
+      const bracketType = zone.actionType as NativeTradeLineBracketType;
+      runOnJS(beginBracketMove)(zone.objectType, zone.objectId, bracketType, gesture, zone.lineDrag === true);
     }
   };
   return Gesture.Pan()

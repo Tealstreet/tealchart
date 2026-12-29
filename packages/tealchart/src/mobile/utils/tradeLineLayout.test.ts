@@ -290,6 +290,14 @@ describe('native trade line layout', () => {
     );
     expect(noStopCallback?.actionZones.filter((zone) => zone.lineDrag).map((zone) => zone.actionType)).toEqual(['tp']);
 
+    const actionState = { kind: 'orderTpMove', isPending: true, isAwaitingCallback: false, isAwaitingConfirmation: true };
+    const [removed] = buildNativeTradeLineGeometries(
+      [createOrderLine({ bracketsEditable: true, callbacks, actionState: { ...actionState, removedBracket: 'tp' } })],
+      [],
+      options,
+    );
+    expect(removed?.actionZones.filter((zone) => zone.lineDrag).map((zone) => zone.actionType)).toEqual(['sl']);
+
     const [legacy] = buildNativeTradeLineGeometries([createOrderLine({ callbacks })], [], options);
     expect(legacy?.actionZones.some((zone) => zone.lineDrag)).toBe(false);
   });

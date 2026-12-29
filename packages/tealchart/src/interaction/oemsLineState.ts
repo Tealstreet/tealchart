@@ -1,5 +1,5 @@
 import type { OrderLineRenderData, PositionLineRenderData } from '../types';
-import type { OemsActionManager, OemsActionState } from './oemsActionManager';
+import type { OemsAction, OemsActionManager, OemsActionObjectType, OemsActionState } from './oemsActionManager';
 
 /**
  * The adapter between trade-line render data and the optimistic action engine.
@@ -81,6 +81,61 @@ export function applyOemsBracketActionState<
   return { ...nextBrackets } as TBracket;
 }
 
+const BRACKET_FIELDS = { tp: 'takeProfit', sl: 'stopLoss' } as const;
+type BracketSide = keyof typeof BRACKET_FIELDS;
+
+/** A price of 0 draws no TP or SL line, so it is none. */
+export function hasBracketPrice(price: number | undefined): price is number {
+  return typeof price === 'number' && price > 0;
+}
+
+/**
+ * The TP and SL an action began with that the host's line has since lost: the one it `moved`, and any
+ * it only carried along (`kept`). The host is right about both, but a moved one may be mid-amend.
+ */
+function getRemovedBrackets(
+  action: OemsAction<OemsTradingLineState>,
+  hostState: OemsTradingLineState,
+): { moved?: BracketSide; kept: BracketSide[] } {
+  const removed: { moved?: BracketSide; kept: BracketSide[] } = { kept: [] };
+  for (const side of ['tp', 'sl'] as const) {
+    const field = BRACKET_FIELDS[side];
+    const before = action.originalState[field];
+    if (!hasBracketPrice(before) || hasBracketPrice(hostState[field])) continue;
+    if (action.optimisticState[field] === before) removed.kept.push(side);
+    else removed.moved = side;
+  }
+  return removed;
+}
+
+/** `state` with the carried-along brackets the host removed set to `value`. */
+function withKeptBrackets(
+  state: OemsTradingLineState,
+  kept: readonly BracketSide[],
+  value: (field: 'takeProfit' | 'stopLoss') => number | undefined,
+): OemsTradingLineState {
+  if (kept.length === 0) return state;
+  const next = { ...state };
+  for (const side of kept) next[BRACKET_FIELDS[side]] = value(BRACKET_FIELDS[side]);
+  return next;
+}
+
+/** Holds one line's action against what the host shows now. */
+function confirmOemsLineState(
+  manager: OemsActionManager<OemsTradingLineState>,
+  objectType: OemsActionObjectType,
+  objectId: string,
+  hostState: OemsTradingLineState,
+): void {
+  const action = manager.getAction(objectType, objectId);
+  if (!action) return;
+  const { moved, kept } = getRemovedBrackets(action, hostState);
+  manager.setBracketRemoved(objectType, objectId, moved !== undefined);
+  // A bracket the action never touched, and the host has removed, is nothing to wait for.
+  const actual = withKeptBrackets(hostState, kept, (field) => action.optimisticState[field]);
+  manager.confirmState(objectType, objectId, actual);
+}
+
 export function applyOemsOrderActionState(
   line: OrderLineRenderData,
   manager: OemsActionManager<OemsTradingLineState>,
@@ -91,18 +146,24 @@ export function applyOemsOrderActionState(
   if (!manager.getAction('order', objectId)) {
     return line.actionState === undefined ? line : { ...line, actionState: undefined };
   }
-  const status = manager.getObjectStatus('order', objectId, getOemsOrderLineState(line));
+  const hostState = getOemsOrderLineState(line);
+  const status = manager.getObjectStatus('order', objectId, hostState);
   if (!status.action) return { ...line, actionState: undefined };
+  const { moved, kept } = getRemovedBrackets(status.action, hostState);
 
   return {
     ...line,
     price: typeof status.state.price === 'number' ? status.state.price : line.price,
-    brackets: applyOemsBracketActionState(line.brackets, status.state),
+    brackets: applyOemsBracketActionState(
+      line.brackets,
+      withKeptBrackets(status.state, kept, () => undefined),
+    ),
     actionState: {
       kind: status.action.kind,
       isPending: status.isPending,
       isAwaitingCallback: status.isAwaitingCallback,
       isAwaitingConfirmation: status.isAwaitingConfirmation,
+      ...(moved && { removedBracket: moved }),
     },
   };
 }
@@ -117,18 +178,24 @@ export function applyOemsPositionActionState(
   if (!manager.getAction('position', objectId)) {
     return line.actionState === undefined ? line : { ...line, actionState: undefined };
   }
-  const status = manager.getObjectStatus('position', objectId, getOemsPositionLineState(line));
+  const hostState = getOemsPositionLineState(line);
+  const status = manager.getObjectStatus('position', objectId, hostState);
   if (!status.action) return { ...line, actionState: undefined };
+  const { moved, kept } = getRemovedBrackets(status.action, hostState);
 
   return {
     ...line,
     price: typeof status.state.price === 'number' ? status.state.price : line.price,
-    brackets: applyOemsBracketActionState(line.brackets, status.state),
+    brackets: applyOemsBracketActionState(
+      line.brackets,
+      withKeptBrackets(status.state, kept, () => undefined),
+    ),
     actionState: {
       kind: status.action.kind,
       isPending: status.isPending,
       isAwaitingCallback: status.isAwaitingCallback,
       isAwaitingConfirmation: status.isAwaitingConfirmation,
+      ...(moved && { removedBracket: moved }),
     },
   };
 }
@@ -139,8 +206,7 @@ export function confirmOemsOrderLineSnapshots(
 ): void {
   const seen = new Set(lines.map((line) => getOemsOrderObjectId(line)));
   for (const line of lines) {
-    const objectId = getOemsOrderObjectId(line);
-    if (manager.getAction('order', objectId)) manager.confirmState('order', objectId, getOemsOrderLineState(line));
+    confirmOemsLineState(manager, 'order', getOemsOrderObjectId(line), getOemsOrderLineState(line));
   }
 
   // An object that left the snapshot can never be confirmed against it. A
@@ -163,9 +229,7 @@ export function confirmOemsPositionLineSnapshots(
 ): void {
   const seen = new Set(lines.map((line) => getOemsPositionObjectId(line)));
   for (const line of lines) {
-    const objectId = getOemsPositionObjectId(line);
-    if (manager.getAction('position', objectId))
-      manager.confirmState('position', objectId, getOemsPositionLineState(line));
+    confirmOemsLineState(manager, 'position', getOemsPositionObjectId(line), getOemsPositionLineState(line));
   }
 
   // An object that left the snapshot can never be confirmed against it. A

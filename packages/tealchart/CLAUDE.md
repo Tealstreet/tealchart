@@ -1857,6 +1857,15 @@ is dropped (`abandoned`) rather than held to the timeout. Both are restricted to
 `awaitingConfirmation` — a callback still in flight owns its object outright, so
 a host that clears and rebuilds its lines in one pass cannot cancel it.
 
+**A TP or SL can leave while its line stays.** The host's own line decides, on web and native
+(`oemsLineState.getRemovedBrackets`). One the waiting action only carried along is no longer drawn, and
+is not waited for. The one it moved stays drawn at most `OEMS_REMOVED_BRACKET_WAIT_MS`, counted from the
+venue's answer or the removal, whichever is later, because an amend can be a cancel and a place; back in
+time, it waits on as before. Until then `actionState.removedBracket` names it and its line can't be dragged.
+Its chip still can, as a chip also places a first TP or SL. A native TP/SL drag whose TP or SL the host
+removes under the finger sends nothing, nor does one of a line whose TP or SL had already left the host's
+data when the drag began; web ends the drag of a line, not of a chip, there.
+
 **A `confirmsRemoved` action keeps its object either way** — cancel, close and
 reverse. It is confirmed by the line leaving the feed, so there is no echo to
 give up waiting for, and letting a second click through would submit the same
