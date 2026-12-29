@@ -200,6 +200,14 @@ describe('native scaled exit', () => {
     expect(f.state.activeObjectId.value).toBe('');
   });
 
+  it('holds nothing on a release over Scale above the price scale', () => {
+    const f = fixture();
+    f.dragChip(55, -110);
+    expect(f.scale().held).toBeNull();
+    expect(f.state.activeObjectId.value).toBe('');
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+  });
+
   it('leaves the percentages to the left as they were', () => {
     const f = fixture();
     f.dragChip(-55, -40);

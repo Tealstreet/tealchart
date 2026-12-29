@@ -8,7 +8,7 @@
  * - Price axis labels
  */
 import type { BracketDragScale } from '../rendering/bracketDragPreview';
-import type { ChartMargins, PriceLineLabelBounds, RenderOptions } from '../types';
+import type { ChartLabelButton, ChartMargins, PriceLineLabelBounds, RenderOptions } from '../types';
 import type { WebOverlayHostFactory } from '../ui/OverlayHost';
 import { ContextMenu } from '../ui/ContextMenu';
 import { isTradeAxisTag } from '../rendering/tradeAxisTagLayout';
@@ -160,9 +160,6 @@ const TRADE_LINE_BASE_DRAW_TIER: Record<string, number> = { order: 1, position: 
 function isSecondaryMousePress(evt: Event | undefined): boolean {
   return typeof MouseEvent !== 'undefined' && evt instanceof MouseEvent && evt.button !== 0;
 }
-
-/** Buttons that act when a press on them is released on them. TP and SL chips are drags instead. */
-type PressButton = 'cancel' | 'close' | 'reverse';
 
 function baseDrawRank(bound: PriceLineLabelBounds): number {
   const tier = bound.fixed ? 3 : (TRADE_LINE_BASE_DRAW_TIER[bound.type ?? 'price'] ?? 0);
@@ -509,9 +506,9 @@ export class PriceLineManager {
   private needsFullRebuild: boolean = true;
   /** Ends the hold a pressed TP/SL line band has on rebuilds; null while none is pressed. */
   private endBracketPress: ((options?: { rebuild: boolean }) => void) | null = null;
-  /** The button under a press in progress, by identity: a tick can rebuild its node before the release. */
-  private pressedButton: { lineId: string; type: PressButton; icon: string } | null = null;
-  private endButtonPress: (() => void) | null = null;
+  /** The cancel, close or reverse button a press is held on. Rebuilds wait, so a tick cannot move it. */
+  private pressedButton: Konva.Node | null = null;
+  private endButtonPress: ((options?: { rebuild: boolean }) => void) | null = null;
   private selectedLineId: string | null = null;
   private hoveredLineIds: Set<string> = new Set();
   /**
@@ -828,10 +825,7 @@ export class PriceLineManager {
     if (activeDrag.type === 'order') this.activeDrag = null;
     activeDrag.node.stopDrag();
     if (activeDrag.type === 'order') {
-      if (activeDrag.group) {
-        activeDrag.group.y(activeDrag.originalGroupY ?? 0);
-        activeDrag.group.setAttr('lineY', activeDrag.originalY);
-      }
+      this.restoreDraggedOrder(activeDrag);
       activeDrag.node.y(activeDrag.originalNodeY ?? activeDrag.originalY - TOUCH_TARGET_HEIGHT / 2);
     } else {
       if (activeDrag.originalX !== undefined) {
@@ -845,6 +839,14 @@ export class PriceLineManager {
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
     if (activeDrag.type === 'order') this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
+  }
+
+  /** Puts back what an order drag moved: its line, and the price it wrote into its axis tag. */
+  private restoreDraggedOrder({ group, originalGroupY, originalY }: NonNullable<typeof this.activeDrag>): void {
+    if (!group) return;
+    group.y(originalGroupY ?? 0);
+    group.setAttr('lineY', originalY);
+    this.updateLineContent(group, group.getAttr('boundData') as PriceLineLabelBounds);
   }
 
   getDragType(): 'order' | 'tpsl' | null {
@@ -1000,7 +1002,7 @@ export class PriceLineManager {
     }
     document.removeEventListener('keydown', this.handleKeyDown, true);
     this.endBracketPress?.({ rebuild: false });
-    this.endButtonPress?.();
+    this.endButtonPress?.({ rebuild: false });
     this.overflowMenu?.close();
     this.group.destroy();
   }
@@ -1332,7 +1334,8 @@ export class PriceLineManager {
   private render(): void {
     // Konva arms a pressed band and drags it only once the pointer moves. A rebuild in between
     // would destroy it, so the pull would do nothing. The release rebuilds instead.
-    if (this.endBracketPress) {
+    // A pressed button waits too: a new label width would slide it out from under a click.
+    if (this.endBracketPress || this.pressedButton) {
       this.needsFullRebuild = true;
       return;
     }
@@ -1760,28 +1763,33 @@ export class PriceLineManager {
     this.endBracketPress = end;
   }
 
-  /** Holds the pressed button until the press is over, wherever it is released. */
-  private beginButtonPress(button: NonNullable<typeof this.pressedButton>): void {
-    this.endButtonPress?.();
+  /** Holds the pressed button, and rebuilds, until the press is over, wherever it is released. */
+  private beginButtonPress(button: Konva.Node): void {
+    this.endButtonPress?.({ rebuild: false });
     this.pressedButton = button;
     // Another press (a second finger, another mouse button) or a menu takes the pointer at once.
     const interruptions = ['mousedown', 'touchstart', 'contextmenu'] as const;
     const releases = ['mouseup', 'touchend', 'touchcancel', 'blur'] as const;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const onInterrupted = () => end();
     const onRelease = (event: Event) => {
       // Capture also hears every element's blur; only the window's ends the press.
       if (event.type === 'blur' && event.target instanceof Node) return;
       // After the event, so a release on the button still finds its press.
       timer ??= setTimeout(end);
     };
-    const end = () => {
+    const end = ({ rebuild } = { rebuild: true }) => {
       clearTimeout(timer);
-      for (const type of interruptions) window.removeEventListener(type, end, true);
+      for (const type of interruptions) window.removeEventListener(type, onInterrupted, true);
       for (const type of releases) window.removeEventListener(type, onRelease, true);
       this.pressedButton = null;
       this.endButtonPress = null;
+      // A drag another finger holds would lose its node; the next update rebuilds instead.
+      if (!rebuild || !this.needsFullRebuild || this.activeDrag) return;
+      this.needsFullRebuild = false;
+      this.render();
     };
-    for (const type of interruptions) window.addEventListener(type, end, true);
+    for (const type of interruptions) window.addEventListener(type, onInterrupted, true);
     for (const type of releases) window.addEventListener(type, onRelease, true);
     this.endButtonPress = end;
   }
@@ -1791,30 +1799,29 @@ export class PriceLineManager {
     hitRect: Konva.Rect,
     group: Konva.Group,
     bound: PriceLineLabelBounds,
-    type: PressButton,
-    icon: string,
+    button: ChartLabelButton,
   ): void {
     hitRect.on('mousedown touchstart', (e) => {
       if (isSecondaryMousePress(e.evt)) return;
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
       e.cancelBubble = true;
-      const { lineId } = this.getCurrentBound(group, bound);
-      this.selectLine(lineId);
-      this.beginButtonPress({ lineId, type, icon });
+      this.selectLine(this.getCurrentBound(group, bound).lineId);
+      this.beginButtonPress(hitRect);
     });
     hitRect.on('mouseup touchend', (e) => {
-      const pressed = this.pressedButton;
-      if (!pressed || isSecondaryMousePress(e.evt)) return;
-      const currentBound = this.getCurrentBound(group, bound);
-      if (pressed.lineId !== currentBound.lineId || pressed.type !== type || pressed.icon !== icon) return;
-      this.endButtonPress?.();
+      if (this.pressedButton !== hitRect || isSecondaryMousePress(e.evt)) return;
+      this.pressedButton = null;
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) return;
+      // Read from the newest lines: the drawn ones can be older while this press holds a rebuild.
+      const { lineId } = this.getCurrentBound(group, bound);
+      const line = this.labelBounds.find((candidate) => candidate.lineId === lineId);
+      const offered = line?.chartLabel?.buttons?.some(({ type, icon }) => type === button.type && icon === button.icon);
       // Unlike a drag, a button has nothing to supersede: the action sits unconfirmed until the
       // line leaves the feed, and a second click would submit the same one again.
-      if (currentBound.actionState?.isPending) return;
-      if (type === 'cancel') this.options.onOrderCancel?.(currentBound.lineId);
-      else if (type === 'close') this.options.onPositionClose?.(currentBound.lineId);
-      else this.options.onPositionReverse?.(currentBound.lineId);
+      if (!offered || line?.actionState?.isPending) return;
+      if (button.type === 'cancel') this.options.onOrderCancel?.(lineId);
+      else if (button.type === 'close') this.options.onPositionClose?.(lineId);
+      else if (button.type === 'reverse') this.options.onPositionReverse?.(lineId);
       this.options.onCursorChange?.('crosshair');
     });
   }
@@ -2333,8 +2340,7 @@ export class PriceLineManager {
           // instead of reusing that temporary group transform.
           this.needsFullRebuild = true;
         } else {
-          activeDrag.group.y(activeDrag.originalGroupY ?? 0);
-          activeDrag.group.setAttr('lineY', activeDrag.originalY);
+          this.restoreDraggedOrder(activeDrag);
         }
         this.dragCancelled = false;
         this.activeDrag = null;
@@ -2689,7 +2695,7 @@ export class PriceLineManager {
           hitRect.setAttr('tealchartCursor', 'pointer');
           this.clipTouchTargetToLabelSlot(hitRect, bound.lineId, i);
 
-          this.bindButtonPress(hitRect, group, bound, button.type, button.icon);
+          this.bindButtonPress(hitRect, group, bound, button);
           this.bindLineSelectOnPress(hitRect, bound.lineId);
           buttonGroup.add(hitRect);
         } else if (button.type === 'reverse') {
@@ -2709,7 +2715,7 @@ export class PriceLineManager {
           hitRect.setAttr('tealchartCursor', 'pointer');
           this.clipTouchTargetToLabelSlot(hitRect, bound.lineId, i);
 
-          this.bindButtonPress(hitRect, group, bound, button.type, button.icon);
+          this.bindButtonPress(hitRect, group, bound, button);
           this.bindLineSelectOnPress(hitRect, bound.lineId);
           buttonGroup.add(hitRect);
         } else {

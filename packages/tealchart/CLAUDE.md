@@ -175,12 +175,14 @@ client displacement, so moving the chart alone cannot activate or change scaling
 Escape balances the host press/release callbacks just as blur does.
 
 **A label button acts on release, and a drop off the price scale moves nothing.** Web cancel, close
-and reverse act when the press is released on the same button, matched by line and button rather than
-by node, because a tick can rebuild the label in between. Sliding off, Escape, a second press or
-finger, a menu, a window blur and `cancelDrag()` all back out. An order, a TP/SL chip or line, or a
+and reverse act when the press is released on the button it began on. Rebuilds wait while a button is
+held, as for a pressed TP/SL band: a new PnL width would slide the ✕ out from under the click. The
+release reads the newest lines, so a line that left, or went pending, does nothing. Sliding off,
+Escape, a second press or finger, a menu, a window blur and `cancelDrag()` all back out. An order, a TP/SL chip or line, or a
 Scale hold dropped above or below the main pane's visible rows (the top bar, the time axis, an
 indicator pane, the page) cancels the drag on web and native: its price would be one the trader never
-saw. Only height counts, so a drop past the price axis at a visible price still commits. Web hosts that build their own
+saw. Only height counts, so a drop past the price axis at a visible price still commits. A native chip
+drag starts from the existing TP/SL price, so one that is off the scale must be dragged onto it. Web hosts that build their own
 `PriceLineManager` pass `getPriceScaleBounds`; without it every height commits, as before.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
@@ -2512,7 +2514,7 @@ back as a direct child of a plain `GestureDetector`.
 - **A trade-line rebuild draws the scene and the hit canvas together, at once (TEAL-1007).** `PriceLineManager.render`
   destroys the nodes the hit canvas points at, and the last-trade tag's text alone rebuilds it on a price tick. Leaving the
   draw to Konva's next frame flashed the tooltip and lost presses. Never refresh the hit canvas alone: cancel, close and
-  reverse act on press, so they would act on a control not on screen yet. Moves and re-orders may batch: both canvases lag alike.
+  reverse act on the control pressed, so they would act on one not on screen yet. Moves and re-orders may batch: both canvases lag alike.
 - **Per-chart interval persistence**: the interval lives in the chartKey-scoped `chartStore.settings`. A widget created with an explicit `interval` uses (and persists) it; created without one, it restores the interval a prior widget with the same `chartKey` persisted, else defaults to `'60'`. `setResolution` writes the new interval back to the store (via `_handleIntervalChange` → `_startDataLoad`, which persists `newInterval`). The store is held in a **process-lifetime** `chartStoreCache` (`getChartStore`), so tests must call `clearChartStoreCache()` (from `state/chartState`) in `afterEach` to avoid interval bleed across tests.
 - Resolution inputs are normalized at Tealchart API boundaries and in shared viewport math. Accept string resolutions (`'1h'`, `'60'`) and legacy numeric minute resolutions (`60`); keep missing interval semantics intact where `undefined`/`null` means "not provided" (for example, widget construction and `setSymbol`).
 

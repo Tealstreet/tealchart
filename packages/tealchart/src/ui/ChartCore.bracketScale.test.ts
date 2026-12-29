@@ -163,6 +163,15 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(onTPMoveEnd).not.toHaveBeenCalled();
   });
 
+  it('holds nothing on a release over Scale above the price scale', async () => {
+    const { probe, chip, dragTo, onTPMoveEnd } = await mount();
+    const from = chip(0);
+    dragTo(from, { x: from.x + 55, y: -40 });
+    expect(probe.bracketScale.getPending()).toBeNull();
+    expect(probe._bracketDragState).toBeNull();
+    expect(onTPMoveEnd).not.toHaveBeenCalled();
+  });
+
   it.each([1, 2, 5, 10])('sends the request of grabber %i with both release prices', async (count) => {
     const { probe, hold, grabber, dragTo, onScale } = await mount();
     hold();

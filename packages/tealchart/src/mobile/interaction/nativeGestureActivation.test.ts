@@ -2116,14 +2116,13 @@ describe('native gesture activation', () => {
       tradeLineRows: shared([{ objectType: 'order' as const, objectId: 'order-1', price }]),
     }) as any;
     const commitBracketMove = vi.fn();
-    const holdBracketScale = vi.fn();
     const bracketDragInteractionState = createBracketDragState();
     const bracket = createNativeBracketDragGesture({
       beginBracketMove: vi.fn(),
       bracketDragInteractionState,
       clearNativeBracketDrag: vi.fn(),
       commitBracketMove,
-      holdBracketScale,
+      holdBracketScale: vi.fn(),
       frame,
       sharedViewport: viewport,
       tradeLabelHeight: 18,
@@ -2164,7 +2163,6 @@ describe('native gesture activation', () => {
 
     drop(bracket, offScale);
     expect(commitBracketMove).not.toHaveBeenCalled();
-    expect(holdBracketScale).not.toHaveBeenCalled();
     expect(bracketDragInteractionState.active.value).toBe(false);
     expect(bracketDragInteractionState.activeObjectId.value).toBe('');
     drop(bracket, onScale);

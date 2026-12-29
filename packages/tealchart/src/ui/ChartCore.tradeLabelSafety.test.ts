@@ -49,6 +49,8 @@ beforeEach(() => {
 afterEach(() => {
   core.dispose();
   api.dispose();
+  // Konva queues draws in one module-wide frame: left owed, no later test would draw again.
+  vi.advanceTimersByTime(20);
   clearChartStoreCache();
   document.body.replaceChildren();
   vi.useRealTimers();
@@ -81,15 +83,18 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
   core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 14, high: 16, low: 12, close: 15, volume: 1 })));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
+  let line: { setText(text: string): unknown };
   if (kind === 'order') {
-    const line = await api.createOrderLine();
-    line.setCancellable(true).onCancel(cancel).onMove(move).setBrackets({ takeProfit: 75, stopLoss: 40 })
+    const order = await api.createOrderLine();
+    line = order;
+    order.setCancellable(true).onCancel(cancel).onMove(move).setBrackets({ takeProfit: 75, stopLoss: 40 })
       .setBracketsEditable(true).onTPMoveEnd(bracketEnd).onSLMoveEnd(bracketEnd);
-    line.setPrice(60).setText('Limit').setQuantity('370').setLineLength(50);
+    order.setPrice(60).setText('Limit').setQuantity('370').setLineLength(50);
   } else {
-    const line = await api.createPositionLine();
-    line.onClose(close).onReverse(reverse).setBrackets({}).onTPMoveEnd(bracketEnd).onSLMoveEnd(bracketEnd);
-    line.setPrice(60).setText('Long').setQuantity('370').setLineLength(50);
+    const position = await api.createPositionLine();
+    line = position;
+    position.onClose(close).onReverse(reverse).setBrackets({}).onTPMoveEnd(bracketEnd).onSLMoveEnd(bracketEnd);
+    position.setPrice(60).setText('Long').setQuantity('370').setLineLength(50);
   }
   const redraw = () => {
     core.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
@@ -163,7 +168,7 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
   };
   const click = (at: Point) => { mouse('mousedown', at); mouse('mouseup', at); };
   return {
-    band, bracketEnd, button, cancel, click, close, main, mouse, move, moveEnd, probe, redraw, reverse, slide, text, touch,
+    band, bracketEnd, button, cancel, click, close, line, main, mouse, move, moveEnd, probe, redraw, reverse, slide, text, touch,
     priceToY: (price: number) => probe.priceLineManager.options.priceToY(price),
   };
 }
@@ -269,18 +274,42 @@ describe('a label button acts on release', () => {
     expect(cancel).not.toHaveBeenCalled();
   });
 
-  it('acts when a tick rebuilt the label between the press and the release', async () => {
-    const { button, cancel, main, mouse, redraw } = await mountChart();
+  it('forgets a press Escape ended', async () => {
+    const { button, cancel, click, mouse } = await mountChart();
     const at = button('cancel');
     mouse('mousedown', at);
-    const pressed = main();
-    core.setPriceLines([
-      { id: 'last', price: 20, color: '#00ff00', lineStyle: 'dotted', label: { primaryText: '20', backgroundColor: '#00ff00', textColor: '#000000' } },
-    ]);
-    redraw();
-    expect(main()).not.toBe(pressed);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     mouse('mouseup', at);
+    expect(cancel).not.toHaveBeenCalled();
+    click(at);
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the button under a click while a tick changes the label, then draws the change', async () => {
+    const { button, close, main, mouse, line, redraw, reverse } = await mountChart('position');
+    const held = main();
+    const at = { x: button('close').x + 7, y: button('close').y };
+    mouse('mousedown', at);
+    line.setText('Long and a much longer text');
+    redraw();
+    expect(main()).toBe(held);
+    mouse('mouseup', at);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(reverse).not.toHaveBeenCalled();
+    expect(main()).not.toBe(held);
+    // The control: without the hold this click would have landed outside the ✕.
+    expect(Math.abs(button('close').x - at.x)).toBeGreaterThan(8);
+  });
+
+  it('does nothing when the line left while its button was held', async () => {
+    const { button, cancel, mouse, probe } = await mountChart();
+    const at = button('cancel');
+    mouse('mousedown', at);
+    core.setOrderLines([]);
+    core.paint(DIRTY.FULL);
+    mouse('mouseup', at);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(probe.priceLineManager.cachedLineGroups.size).toBe(0);
   });
 });
 
@@ -305,10 +334,36 @@ describe('a drop off the visible price scale', () => {
     expect(text().y).toBeCloseTo(at.y, 5);
   });
 
-  it('moves no order for a finger that ends below the chart', async () => {
-    const { move, slide, text } = await mountChart();
+  it('moves an order for a finger that ends on the scale, never below the chart', async () => {
+    const { move, priceToY, slide, text } = await mountChart();
     slide('touch', text(), { x: text().x, y: HEIGHT + 60 });
     expect(move).not.toHaveBeenCalled();
+    slide('touch', text(), { x: text().x, y: priceToY(80) });
+    expect(move).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves no order dropped on an indicator pane', async () => {
+    const { move, redraw, slide, text } = await mountChart();
+    core.setUnifiedPaneLayout({
+      panes: [
+        { id: 'main', type: 'main', heightRatio: 0.7, yMin: 0, yMax: 0, fixedRange: false },
+        { id: 'pane_1', type: 'indicator', heightRatio: 0.3, yMin: 0, yMax: 100, fixedRange: true },
+      ],
+      timeAxisHeight: TIME_AXIS_HEIGHT,
+    });
+    redraw();
+    slide('mouse', text(), { x: text().x, y: HEIGHT * 0.85 });
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it('puts the old price back in the axis tag', async () => {
+    const { main, slide, text } = await mountChart();
+    const tag = () => (main().getAttr('contentRefs') as { priceAxisPrimaryText: Konva.Text }).priceAxisPrimaryText.text();
+    const before = tag();
+    const group = main();
+    slide('mouse', text(), { x: text().x, y: -60 });
+    expect(main()).toBe(group);
+    expect(tag()).toBe(before);
   });
 
   it.each(offScale)('sets no TP from the chip or the TP line when released %s', async (_name, y) => {
