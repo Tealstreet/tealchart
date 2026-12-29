@@ -268,11 +268,14 @@ native that covers any edit made before autosave starts a new layout: a live can
 On native a pick ends when the chart's store or adapter changes, or it unmounts: the settings may be
 another market's by then, so it writes, asks and loads nothing more. Without autosave a pick drops
 unsaved edits, as before.
-A layout is read only after the writes to it have been answered, for a pick and at startup alike
-(`readAfterLayoutWrites`), and read again when one began or ended meanwhile, a Save pressed during the read
-for one: the copy read may be the older one. A write is waited for until `LAYOUT_ANSWER_LIMIT_MS` after it
-began. Then the stored copy opens, and a later save from it can still replace what that write lands.
-Only writes through the same adapter object are seen, not those of another tab, device or adapter.
+A layout is read once the writes to it have been answered, those begun during the wait included, for a pick
+and at startup alike (`readAfterLayoutWrites`). It is read again when a write began or ended during the read,
+since the copy read may be the older one. Each write is waited for until `LAYOUT_ANSWER_LIMIT_MS` after it was
+asked for. Then the stored copy opens, and a later save from it can still replace what that write lands.
+Only writes through the same adapter object are seen, not those of another tab, device or adapter: a chart
+without `save_load_adapter` makes its own. What replaces an owed startup layout on native is a pick, a Save As or a
+delete, never a rename (`markStartupLayoutSettled`): marking it settled any earlier would let a save write
+over a layout the chart never showed.
 Updates and renames of one layout go through `inLayoutWriteOrder`, one after another for every chart that
 shares the adapter object, because a write that timed out can still land. Only that layout waits: new layouts,
 other layouts and deletes do not, and a delete drops the writes still waiting. One already sent can bring the

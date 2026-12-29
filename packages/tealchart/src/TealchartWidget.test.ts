@@ -1790,6 +1790,30 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it('keeps an edit saved by hand while the pick waits for an earlier save', async () => {
+        const chart = await setup('pick-same-saved-twice', 0);
+        const save = () =>
+          (chart.widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+        const first = holdWrite(chart.adapter);
+        chart.draw('first');
+        save();
+        await vi.waitFor(() => expect(first.write).toHaveBeenCalledTimes(1));
+        chart.click(chart.b);
+        await settle();
+        chart.draw('second');
+        save();
+        const second = holdWrite(chart.adapter);
+        await settle();
+        first.finish();
+        await settle();
+        second.finish();
+        await vi.waitFor(() => expect(chart.widget).toMatchObject({ _layoutSelectionPending: false }));
+
+        expect(chart.drawn()).toEqual(['b', 'first', 'second']);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'first', 'second']);
+        chart.widget.remove();
+      });
+
       it('writes after a save that is still running', async () => {
         const chart = await setup('pick-running-save', 0.001);
         const { updateChart } = chart.adapter;
@@ -2192,8 +2216,13 @@ describe('TealchartWidget', () => {
           expect(drawn).toEqual(end === 'lands' ? ['b', 'edit'] : ['b']);
           expect(chart.store.currentLayout.get().layoutId).toBe(chart.b);
           expect(chart.store.isDirty.get()).toBe(false);
+          // A save that lands after that leaves the new chart as it is.
+          held.finish();
           await vi.advanceTimersByTimeAsync(50);
           expect(held.write).toHaveBeenCalledTimes(1);
+          expect(next.getUserDrawingState().drawings.map(({ id }) => id)).toEqual(drawn);
+          expect(chart.store.isDirty.get()).toBe(false);
+          expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
           next.remove();
         } finally {
           vi.useRealTimers();

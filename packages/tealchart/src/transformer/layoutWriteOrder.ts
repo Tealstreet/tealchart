@@ -55,9 +55,18 @@ export function isLayoutWritePending(adapter: ISaveLoadAdapter, layoutId: string
   return layoutId != null && Boolean(writesTo(adapter, layoutId)?.last);
 }
 
-/** Waits for the newest write to this layout, until `LAYOUT_ANSWER_LIMIT_MS` after it began. */
-export async function layoutWritesAnswered(adapter: ISaveLoadAdapter, layoutId: string | number | null): Promise<void> {
-  if (layoutId != null) await writesTo(adapter, layoutId)?.answered;
+/**
+ * Waits for the writes to this layout, those begun meanwhile included, and gives the revision it then has.
+ * Each is waited for until `LAYOUT_ANSWER_LIMIT_MS` after it was asked for.
+ */
+async function layoutWritesAnswered(adapter: ISaveLoadAdapter, layoutId: string | number): Promise<number> {
+  let waitedFor: Promise<unknown> | undefined;
+  for (let wait = 1; ; wait += 1) {
+    const writes = writesTo(adapter, layoutId);
+    if (!writes || writes.answered === waitedFor || wait > LAYOUT_PICK_PASSES) return writes?.revision ?? 0;
+    waitedFor = writes.answered;
+    await waitedFor;
+  }
 }
 
 /**
@@ -66,14 +75,14 @@ export async function layoutWritesAnswered(adapter: ISaveLoadAdapter, layoutId: 
  */
 export async function readAfterLayoutWrites<T>(
   adapter: ISaveLoadAdapter,
-  layoutId: string | number,
+  layoutId: string | number | null,
   read: () => Promise<T>,
 ): Promise<T> {
+  if (layoutId == null) return read();
   for (let pass = 1; ; pass += 1) {
-    await layoutWritesAnswered(adapter, layoutId);
-    const revision = writesTo(adapter, layoutId)?.revision;
+    const revision = await layoutWritesAnswered(adapter, layoutId);
     const layout = await read();
-    if (pass === LAYOUT_PICK_PASSES || revision === writesTo(adapter, layoutId)?.revision) return layout;
+    if (pass === LAYOUT_PICK_PASSES || revision === (writesTo(adapter, layoutId)?.revision ?? 0)) return layout;
   }
 }
 

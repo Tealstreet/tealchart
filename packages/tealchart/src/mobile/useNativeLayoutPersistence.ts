@@ -8,7 +8,7 @@ import { Alert } from 'react-native';
 
 import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
-import { isLayoutWritePending, layoutWritesAnswered, readAfterLayoutWrites } from '../transformer/layoutWriteOrder';
+import { isLayoutWritePending, readAfterLayoutWrites } from '../transformer/layoutWriteOrder';
 import {
   deleteLayout,
   getAllLayouts,
@@ -275,6 +275,12 @@ export function useNativeLayoutPersistence({
     }, 500);
   }, [chartStore, clearSaveStatusTimers]);
 
+  /** The chart holds the startup layout, or another took its place while it was read. Its edits count from here. */
+  const markStartupLayoutSettled = useCallback(() => {
+    initialLayoutLoadedRef.current = true;
+    setInitialLayoutLoaded(true);
+  }, []);
+
   const setCurrentLayout = useCallback(
     (state: CurrentLayoutState) => {
       showsDeletedLayoutRef.current = false;
@@ -313,6 +319,7 @@ export function useNativeLayoutPersistence({
       try {
         const layoutId = await running;
         if (!isCurrent()) return;
+        markStartupLayoutSettled();
         setCurrentLayout({ layoutId, layoutName });
         // Edits made since are not in this layout, even when a save has put them in the one before it.
         chartStore.isDirty.set(edit !== dirtyRevisionRef.current);
@@ -324,7 +331,7 @@ export function useNativeLayoutPersistence({
         if (runningSaveRef.current === running) runningSaveRef.current = null;
       }
     },
-    [chartStore, setCurrentLayout, setNativeSaveStatus, showSaveSuccess],
+    [chartStore, markStartupLayoutSettled, setCurrentLayout, setNativeSaveStatus, showSaveSuccess],
   );
 
   const createNativeLayout = useCallback(
@@ -499,9 +506,7 @@ export function useNativeLayoutPersistence({
         setCurrentLayout({ layoutId: String(layoutId), layoutName });
         chartStore.isDirty.set(false);
         setNativeSaveStatus('idle');
-        // The pick replaces a startup layout still being read, so its edits count from here.
-        initialLayoutLoadedRef.current = true;
-        setInitialLayoutLoaded(true);
+        markStartupLayoutSettled();
         return true;
       } finally {
         if (session === sessionRef.current) applyingLayoutRef.current = false;
@@ -513,6 +518,7 @@ export function useNativeLayoutPersistence({
       chartStore,
       clearSaveTimer,
       hasEditsToAutoSave,
+      markStartupLayoutSettled,
       saveLoadAdapter,
       setCurrentLayout,
       setNativeSaveStatus,
@@ -622,6 +628,7 @@ export function useNativeLayoutPersistence({
         runningSaveRef.current = null;
         if (chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
         showsDeletedLayoutRef.current = true;
+        markStartupLayoutSettled();
         markNativeLayoutDirty();
       }
     },
@@ -629,6 +636,7 @@ export function useNativeLayoutPersistence({
       chartStore,
       clearSaveTimer,
       markNativeLayoutDirty,
+      markStartupLayoutSettled,
       resumeAutoSave,
       saveLoadAdapter,
       setCurrentLayout,
@@ -646,8 +654,7 @@ export function useNativeLayoutPersistence({
     clearSaveTimer();
 
     if (!saveLoadAdapter) {
-      initialLayoutLoadedRef.current = true;
-      setInitialLayoutLoaded(true);
+      markStartupLayoutSettled();
       return;
     }
 
@@ -655,52 +662,50 @@ export function useNativeLayoutPersistence({
     // into loadInitialLayout: it is a nested function over a mutable binding.
     const adapter = saveLoadAdapter;
     let cancelled = false;
-    const selection = ++selectionRevisionRef.current;
+    selectionRevisionRef.current += 1;
 
     async function loadInitialLayout(): Promise<void> {
+      // A pick, a Save As or a delete gives the chart another layout. A rename does not.
+      const isOwed = () => !cancelled && !initialLayoutLoadedRef.current && !applyingLayoutRef.current;
+      let applying = false;
       try {
         const currentLayout =
           (await loadNativeCurrentLayoutState(currentLayoutStorage, currentLayoutStorageKey)) ??
           chartStore.currentLayout.get();
         // The list has the name, which a write still on its way may change too.
-        await layoutWritesAnswered(adapter, currentLayout.layoutId);
-        const charts = await adapter.getAllCharts();
-        if (cancelled || selection !== selectionRevisionRef.current) return;
-        const indexedCurrentLayout =
-          currentLayout.layoutId != null
-            ? charts.find((chart) => String(chart.id) === String(currentLayout.layoutId))
-            : null;
-        const defaultLayout = indexedCurrentLayout ?? charts.find((chart) => chart.name === DEFAULT_LAYOUT_NAME);
-        const layoutId = defaultLayout?.id ?? null;
-        const layoutName = defaultLayout?.name ?? null;
-
-        if (!layoutId) {
+        const found = await readAfterLayoutWrites(adapter, currentLayout.layoutId, async () => {
+          const charts = await adapter.getAllCharts();
+          const layout =
+            charts.find(({ id }) => currentLayout.layoutId != null && String(id) === String(currentLayout.layoutId)) ??
+            charts.find(({ name }) => name === DEFAULT_LAYOUT_NAME);
+          if (!layout) return null;
+          return {
+            layout,
+            result: await readAfterLayoutWrites(adapter, layout.id, () => loadAsTealchart(layout.id, adapter)),
+          };
+        });
+        if (!isOwed()) return;
+        if (!found) {
           setCurrentLayout({ layoutId: null, layoutName: null });
           return;
         }
-
-        const result = await readAfterLayoutWrites(adapter, layoutId, () => loadAsTealchart(layoutId, adapter));
-        if (cancelled || selection !== selectionRevisionRef.current) return;
+        const { layout, result } = found;
         // Letting go of an unreadable layout makes the next save a new one, never a write over it.
         if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
 
+        // A Save As still running holds what the chart showed before this.
+        selectionRevisionRef.current += 1;
+        applying = true;
         applyingLayoutRef.current = true;
         await onApplyLayoutRef.current(result.data, { coldLaunch: true });
-        setCurrentLayout({
-          layoutId,
-          layoutName: layoutName ?? DEFAULT_LAYOUT_NAME,
-        });
+        if (cancelled) return;
+        setCurrentLayout({ layoutId: layout.id, layoutName: layout.name });
         chartStore.isDirty.set(false);
       } catch {
-        if (!cancelled && selection === selectionRevisionRef.current) {
-          setCurrentLayout({ layoutId: null, layoutName: null });
-        }
+        if (applying ? !cancelled : isOwed()) setCurrentLayout({ layoutId: null, layoutName: null });
       } finally {
-        applyingLayoutRef.current = false;
-        if (!cancelled) {
-          initialLayoutLoadedRef.current = true;
-          setInitialLayoutLoaded(true);
-        }
+        if (applying && !cancelled) applyingLayoutRef.current = false;
+        if (isOwed()) markStartupLayoutSettled();
       }
     }
 
@@ -716,7 +721,15 @@ export function useNativeLayoutPersistence({
       pickPendingRef.current = false;
       runningSaveRef.current = null;
     };
-  }, [chartStore, clearSaveTimer, currentLayoutStorage, currentLayoutStorageKey, saveLoadAdapter, setCurrentLayout]);
+  }, [
+    chartStore,
+    clearSaveTimer,
+    currentLayoutStorage,
+    currentLayoutStorageKey,
+    markStartupLayoutSettled,
+    saveLoadAdapter,
+    setCurrentLayout,
+  ]);
 
   useEffect(() => {
     if (!saveLoadAdapter || !initialLayoutLoaded || !readyToCreateDefaultLayout || defaultLayoutEnsuredRef.current) {

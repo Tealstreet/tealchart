@@ -309,6 +309,19 @@ describe('writes to one saved layout', () => {
       expect(store.read).toHaveBeenCalledTimes(1);
     });
 
+    it('are waited for when they begin during the wait', async () => {
+      const store = await setupRead();
+      void store.update('a', 'first');
+      const picked = store.pick();
+      await store.settle();
+      void store.update('a', 'second');
+      await store.waiting[0]!.answer();
+      expect(store.read).not.toHaveBeenCalled();
+      await store.waiting[1]!.answer();
+      expect(await picked).toBe('second');
+      expect(store.read).toHaveBeenCalledTimes(1);
+    });
+
     it('do not hold back a read of another layout', async () => {
       const store = await setupRead();
       void store.update('a', 'a');
