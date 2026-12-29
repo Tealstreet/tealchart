@@ -12,6 +12,7 @@ import {
   deleteLayout,
   getAllLayouts,
   loadAsTealchart,
+  readPickedLayout,
   renameTealchartLayout,
   saveTealchartLayout,
   updateTealchartLayout,
@@ -343,15 +344,17 @@ export function useNativeLayoutPersistence({
     return getAllLayouts(saveLoadAdapter);
   }, [saveLoadAdapter]);
 
+  const autoSaves = Boolean(saveLoadAdapter && autoSaveDelay && autoSaveDelay > 0);
+
   /** Edits autosave has still to write. */
   const hasEditsToAutoSave = useCallback(
     () =>
-      Boolean(saveLoadAdapter && autoSaveDelay && autoSaveDelay > 0) &&
+      autoSaves &&
       initialLayoutLoadedRef.current &&
       !applyingLayoutRef.current &&
       !showsDeletedLayoutRef.current &&
       chartStore.isDirty.get(),
-    [autoSaveDelay, chartStore, saveLoadAdapter],
+    [autoSaves, chartStore],
   );
 
   /**
@@ -387,11 +390,6 @@ export function useNativeLayoutPersistence({
       if (!saveLoadAdapter) return true;
       const session = sessionRef.current;
       const isCurrent = () => request === loadRequestRef.current;
-      const read = async () => {
-        const layouts = await getAllLayouts(saveLoadAdapter);
-        const layoutName = layouts.find((layout) => String(layout.id) === String(layoutId))?.name ?? 'Untitled';
-        return { layoutName, result: await loadAsTealchart(layoutId, saveLoadAdapter) };
-      };
       const saveThenRead = async () => {
         const saved = await autoSaveNow(isCurrent);
         if (!isCurrent()) return null;
@@ -400,7 +398,12 @@ export function useNativeLayoutPersistence({
           if (!isCurrent()) return null;
           if (!discard) return 'kept' as const;
         }
-        const layout = await withTimeLimit(read(), LAYOUT_ANSWER_LIMIT_MS);
+        // Autosave waits for the pick, so only then must the pick end.
+        const layout = await readPickedLayout(
+          layoutId,
+          saveLoadAdapter,
+          autoSaves ? LAYOUT_ANSWER_LIMIT_MS : undefined,
+        );
         return { ...layout, saved };
       };
 
@@ -430,6 +433,7 @@ export function useNativeLayoutPersistence({
     },
     [
       autoSaveNow,
+      autoSaves,
       chartStore,
       clearSaveTimer,
       hasEditsToAutoSave,
@@ -500,11 +504,14 @@ export function useNativeLayoutPersistence({
     async (layoutId: string | number): Promise<void> => {
       if (!saveLoadAdapter) return;
       clearSaveTimer();
+      const session = sessionRef.current;
       await deleteLayout(layoutId, saveLoadAdapter);
       const currentLayout = chartStore.currentLayout.get();
       if (currentLayout.layoutId && String(currentLayout.layoutId) === String(layoutId)) {
-        selectionRevisionRef.current += 1;
         setCurrentLayout({ layoutId: null, layoutName: null });
+        // The chart moved to another store meanwhile: what it shows now was not deleted.
+        if (session !== sessionRef.current) return;
+        selectionRevisionRef.current += 1;
         showsDeletedLayoutRef.current = true;
         markNativeLayoutDirty();
       }

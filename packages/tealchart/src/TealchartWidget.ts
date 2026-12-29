@@ -2843,10 +2843,14 @@ export class TealchartWidget implements ITealchartWebWidget {
     return this._createSavedLayout(DEFAULT_LAYOUT_NAME);
   }
 
+  private _autoSaves(): boolean {
+    const { auto_save_delay: delay, save_load_adapter: adapter } = this._options;
+    return Boolean(adapter && delay && delay > 0);
+  }
+
   /** Edits autosave has still to write, an open text edit included. */
   private _hasEditsToAutoSave(): boolean {
-    const { auto_save_delay: delay, save_load_adapter: adapter } = this._options;
-    if (!adapter || !delay || delay <= 0 || this._isStartupLayoutOwed()) return false;
+    if (!this._autoSaves() || this._isStartupLayoutOwed()) return false;
     this._settleUserDrawingText();
     if (!this._chartStore?.isDirty.get()) return false;
     return (
@@ -2865,6 +2869,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._autoSaveTimer = null;
       return await withTimeLimit(this._saveChartToItsLayout(), LAYOUT_ANSWER_LIMIT_MS);
     } catch {
+      if (this._disposed) return false;
       // It may still land. Until then nobody knows what is stored.
       this._chartStore?.saveStatus.set('error');
       this._scheduler.markDirty(DIRTY.FULL);
@@ -5488,10 +5493,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (this._initialLayoutRequest) this._initialLayoutRequest = { ...this._initialLayoutRequest, generation: -1 };
 
     const read = async () => {
-      const { loadAsTealchart, getAllLayouts } = await import('./transformer');
-      const layouts = await getAllLayouts(adapter);
-      const layoutName = layouts.find((layout) => layout.id === layoutId)?.name || 'Untitled';
-      return { layoutName, result: await loadAsTealchart(layoutId, adapter) };
+      const { readPickedLayout } = await import('./transformer');
+      // Autosave waits for the pick, so only then must the pick end.
+      return readPickedLayout(layoutId, adapter, this._autoSaves() ? LAYOUT_ANSWER_LIMIT_MS : undefined);
     };
     const saveThenRead = async () => {
       // Reads again after an edit made while it was reading: the pick may be the layout on the chart.
@@ -5500,7 +5504,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         const saved = await this._autoSaveNow();
         if (!isCurrent()) return null;
         if (!saved && !confirm('Your last changes could not be saved. Load the layout and lose them?')) return null;
-        const layout = await withTimeLimit(read(), LAYOUT_ANSWER_LIMIT_MS);
+        const layout = await read();
         if (!isCurrent()) return null;
         if (!saved || pass === 3 || !this._hasEditsToAutoSave()) return layout;
       }

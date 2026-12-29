@@ -1804,6 +1804,55 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it('puts no error on the chart that replaces a removed one', async () => {
+        const chart = await setup('pick-removed');
+        vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(() => new Promise<never>(() => undefined));
+        const confirm = vi.spyOn(window, 'confirm');
+        chart.draw('edit');
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.click(chart.a);
+          chart.widget.remove();
+          chart.store.saveStatus.set('idle');
+          await vi.advanceTimersByTimeAsync(11_000);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(chart.store.saveStatus.get()).toBe('idle');
+        expect(confirm).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { autosave: 'on', delay: 60, answer: 6_000 },
+        { autosave: 'off', delay: 0, answer: 15_000 },
+      ])('loads from a slow store that holds many layouts (autosave $autosave)', async ({ autosave, delay, answer }) => {
+        const chart = await setup(`pick-slow-${autosave}`, delay);
+        const { getAllCharts, getChartContent } = chart.adapter;
+        for (let index = 0; index < 5; index += 1) {
+          await chart.adapter.saveChart({ content: '{}', name: `Other ${index}`, resolution: '60', symbol: 'BTCUSDT' });
+        }
+        const slowly = async <T>(reply: () => Promise<T>) => {
+          await new Promise((resolve) => setTimeout(resolve, answer));
+          return reply();
+        };
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          vi.spyOn(chart.adapter, 'getAllCharts').mockImplementation(() =>
+            slowly(() => getAllCharts.call(chart.adapter)),
+          );
+          const read = vi
+            .spyOn(chart.adapter, 'getChartContent')
+            .mockImplementation((id) => slowly(() => getChartContent.call(chart.adapter, id)));
+          chart.click(chart.a);
+          await vi.advanceTimersByTimeAsync(2 * answer + 500);
+          expect(read).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(chart.store.currentLayout.get()).toEqual({ layoutId: chart.a, layoutName: 'A' });
+        chart.widget.remove();
+      });
+
       it('loads although the host changes the drawings on every read', async () => {
         const chart = await setup('pick-busy-host');
         const { getAllCharts } = chart.adapter;

@@ -407,4 +407,45 @@ describe('a layout picked before the autosave', () => {
     expect((await chart.adapter.getAllCharts()).map(({ name }) => name)).toEqual(['A']);
     expect(chart.chartStore.isDirty.get()).toBe(false);
   });
+
+  it.each([
+    { autosave: 'on', delay: 60, answer: 6_000 },
+    { autosave: 'off', delay: 0, answer: 15_000 },
+  ])('loads from a slow store that holds many layouts (autosave $autosave)', async ({ autosave, delay, answer }) => {
+    const chart = await setup(`native-pick-slow-${autosave}`, delay);
+    chart.chartStore.isDirty.set(false);
+    const { getAllCharts, getChartContent } = chart.adapter;
+    for (let index = 0; index < 5; index += 1) await saveTealchartLayout(at('15'), `Other ${index}`, chart.adapter);
+    const slowly = async <T>(reply: () => Promise<T>) => {
+      await new Promise((resolve) => setTimeout(resolve, answer));
+      return reply();
+    };
+    vi.spyOn(chart.adapter, 'getAllCharts').mockImplementation(() => slowly(() => getAllCharts.call(chart.adapter)));
+    const read = vi
+      .spyOn(chart.adapter, 'getChartContent')
+      .mockImplementation((id) => slowly(() => getChartContent.call(chart.adapter, id)));
+    const picking = chart.load(chart.a).catch((error: Error) => error);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2 * answer + 500)));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await picking).toBe(true);
+    expect(chart.chartStore.currentLayout.get()).toEqual({ layoutId: chart.a, layoutName: 'A' });
+  });
+
+  it('keeps the edits of a store the chart moved to while a layout was being deleted', async () => {
+    const chart = await setup('native-pick-swap-deleting');
+    let finish = () => undefined as void;
+    vi.spyOn(chart.adapter, 'removeChart').mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const deleting = chart.hook.result.current.deleteNativeLayout(chart.current);
+    const next = chart.swapStore();
+    await waitFor(() => expect(chart.hook.result.current.initialLayoutLoaded).toBe(true));
+    const held = String(next.currentLayout.get().layoutId);
+    await act(async () => {
+      finish();
+      await deleting;
+    });
+    chart.hook.rerender({ settings: at('15'), store: next });
+    act(() => chart.hook.result.current.markNativeLayoutDirty());
+    expect(await chart.pick(chart.a)).toBe(true);
+    expect(await chart.saved(held)).toBe('15');
+  });
 });

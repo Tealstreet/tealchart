@@ -243,9 +243,11 @@ unreadable content (`contentUnavailable`) never replaces what the chart holds.
 Where autosave is on, a pick first writes the edits it would replace, on web and native: it waits
 for a running save, saves, then reads the picked layout. If the chart was edited meanwhile it does so
 again: up to three passes on web, two on native, where a live candle counts as an edit. The autosave timer
-leaves the writing to a pick that is under way. Each save and read has `LAYOUT_ANSWER_LIMIT_MS` to answer.
+leaves the writing to a pick that is under way, so then each save and each read request has
+`LAYOUT_ANSWER_LIMIT_MS` to answer; a pick reads the list and one layout, never every layout.
 When the save fails or gives no answer, the chart asks before it loads anyway, so a layout deleted
-elsewhere never traps the user. What a deleted layout left on the chart is not saved again by a pick.
+elsewhere never traps the user. What a deleted layout left on the chart is not saved again by a pick. On
+native that covers any edit made before autosave starts a new layout: a live candle counts as one there.
 On native a pick ends when the chart's store or adapter changes, or it unmounts: the settings may be
 another market's by then, so it writes, asks and loads nothing more. Without autosave a pick drops
 unsaved edits, as before.
