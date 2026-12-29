@@ -5759,12 +5759,13 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._chartStore.saveStatus.set('success');
     this._scheduler.markDirty(DIRTY.FULL);
 
+    // Another save may show its own status by then.
     setTimeout(() => {
-      if (!this._chartStore) return;
+      if (this._chartStore?.saveStatus.get() !== 'success') return;
       this._chartStore.saveStatus.set('success-fading');
       this._scheduler.markDirty(DIRTY.FULL);
       setTimeout(() => {
-        if (!this._chartStore) return;
+        if (this._chartStore?.saveStatus.get() !== 'success-fading') return;
         this._chartStore.saveStatus.set('idle');
         this._scheduler.markDirty(DIRTY.FULL);
       }, 500);

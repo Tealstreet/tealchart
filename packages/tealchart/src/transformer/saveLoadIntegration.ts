@@ -278,13 +278,14 @@ export async function getAllLayouts(adapter: ISaveLoadAdapter): Promise<LayoutMe
  * @param adapter - SaveLoadAdapter instance
  */
 export async function deleteLayout(chartId: string | number, adapter: ISaveLoadAdapter): Promise<void> {
-  const restoreWrites = dropLayoutWrites(adapter, chartId);
+  const endDelete = dropLayoutWrites(adapter, chartId);
   try {
     await adapter.removeChart(chartId);
   } catch (error) {
-    restoreWrites();
+    endDelete(false);
     throw error;
   }
+  endDelete(true);
 }
 
 // ============================================================================

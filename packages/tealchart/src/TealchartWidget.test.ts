@@ -2185,6 +2185,31 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it('keeps showing a repeat that starts right after a save has succeeded', async () => {
+        const chart = await setup('repeat-after-success', 0);
+        const save = () =>
+          (chart.widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+        const held = holdWrite(chart.adapter);
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.draw('first');
+          save();
+          await vi.advanceTimersByTimeAsync(11_000);
+          chart.draw('second');
+          save();
+          await vi.waitFor(() => expect(chart.store.saveStatus.get()).toBe('success'));
+          held.write.mockImplementationOnce(() => new Promise<never>(() => undefined));
+          held.finish();
+          await vi.advanceTimersByTimeAsync(3_000);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(held.write).toHaveBeenCalledTimes(3);
+        expect(chart.store.saveStatus.get()).toBe('saving');
+        expect(chart.store.isDirty.get()).toBe(true);
+        chart.widget.remove();
+      });
+
       it('reports a slow save that a rename went past as saved, under the new name', async () => {
         const chart = await setup('rename-past-slow-save', 0.05);
         const held = holdWrite(chart.adapter);

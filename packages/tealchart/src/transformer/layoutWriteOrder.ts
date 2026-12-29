@@ -12,7 +12,8 @@ interface LayoutUpdate {
 interface LayoutWrite {
   /** Goes up with every write asked for. One that is sent again keeps its own. */
   place: number;
-  write: () => Promise<unknown>;
+  isRename: boolean;
+  write: () => Promise<string>;
   /** The newest update this write holds, which a rename that goes past an unanswered write needs. */
   update?: LayoutUpdate;
 }
@@ -24,21 +25,25 @@ interface LayoutWrites {
   answered: Promise<unknown>;
   /** Goes up when a write begins and when it ends. */
   revision: number;
-  deletions: number;
+  /** The writes asked for before the last delete, by place. While it runs they are not sent again. */
+  deletedUpTo: number;
   lastPlace: number;
+  lastSent: number;
   /** Writes that are waiting or have not been answered. */
   open: number;
   /** The newest write sent, for as long as an older one may still land on top of it. */
   newest: LayoutWrite | null;
   /** The write that already waits for its turn to be sent again. */
   repeat: LayoutWrite | null;
+  /** The write a delete kept from being sent again, in case the layout stays. */
+  heldRepeat: LayoutWrite | null;
   unanswered: Set<UnansweredWrite>;
 }
 
 interface UnansweredWrite {
   place: number;
   /** Gives the caller of this write the outcome of the newer one that goes past it. */
-  follow?: (newer: Promise<string>, isRename: boolean) => void;
+  follow: (newer: Promise<string>, byRename: boolean) => void;
 }
 
 // By adapter, so every chart that shares a store shares the order.
@@ -56,11 +61,13 @@ function openWrites(adapter: ISaveLoadAdapter, layoutId: string | number): Layou
     turn: null,
     answered: Promise.resolve(),
     revision: 0,
-    deletions: 0,
+    deletedUpTo: 0,
     lastPlace: 0,
+    lastSent: 0,
     open: 0,
     newest: null,
     repeat: null,
+    heldRepeat: null,
     unanswered: new Set(),
   };
   layouts.set(id, writes);
@@ -87,39 +94,52 @@ export function renameInLayoutWriteOrder(
 ): Promise<string> {
   const writes = openWrites(adapter, layoutId);
   return sendInOrder(writes, true, () => {
-    const update = writes.unanswered.size > 0 ? writes.newest?.update : undefined;
+    const mayBeCovered = writes.unanswered.size > 0 || writes.repeat || writes.heldRepeat;
+    const update = mayBeCovered ? (writes.newest ?? writes.heldRepeat)?.update : undefined;
     if (!update) return { write: rename };
     return { update, write: () => update.write().then(rename) };
   });
 }
 
-/** `build` makes the write when its turn comes. Its answer is that of the newer write if one goes past it. */
+/** `build` makes the write when its turn comes. */
 function sendInOrder(
   writes: LayoutWrites,
   isRename: boolean,
-  build: () => { write: () => Promise<string>; update?: LayoutUpdate },
+  build: () => Pick<LayoutWrite, 'write' | 'update'>,
 ): Promise<string> {
   writes.lastPlace += 1;
   const place = writes.lastPlace;
-  let settle = (_outcome: Promise<string>) => undefined as void;
-  const outcome = new Promise<string>((resolve) => (settle = resolve));
-  // An update that goes past a rename may not hold the new name, so that rename waits for its own answer.
-  const follow = (newer: Promise<string>, byRename: boolean) => {
-    if (byRename || !isRename) settle(newer);
-  };
+  const { follow, outcome, settle } = trackOutcome(isRename);
   const answer = takeTurn(writes, { place, follow }, () => {
-    const newest = { place, ...build() };
+    const newest = { place, isRename, ...build() };
     writes.newest = newest;
-    for (const older of writes.unanswered) older.follow?.(outcome, isRename);
+    writes.lastSent = place;
+    for (const older of writes.unanswered) older.follow(outcome, isRename);
     return newest.write();
   });
-  const settleOwn = () => settle(answer);
-  answer.then(settleOwn, settleOwn);
+  settle(answer);
   return outcome;
 }
 
-function takeTurn<T>(writes: LayoutWrites, own: UnansweredWrite, send: () => Promise<T>): Promise<T> {
-  const { deletions, turn: previous } = writes;
+/** The outcome of a write is its own answer or, once a newer write goes past it, the outcome of that one. */
+function trackOutcome(isRename: boolean) {
+  let resolve = (_outcome: Promise<string>) => undefined as void;
+  const outcome = new Promise<string>((settled) => (resolve = settled));
+  return {
+    outcome,
+    settle: (answer: Promise<string>) => {
+      const own = () => resolve(answer);
+      answer.then(own, own);
+    },
+    // An update that goes past a rename may not hold the new name, so that rename waits for its own answer.
+    follow: (newer: Promise<string>, byRename: boolean) => {
+      if (byRename || !isRename) resolve(newer);
+    },
+  };
+}
+
+function takeTurn(writes: LayoutWrites, own: UnansweredWrite, send: () => Promise<string>): Promise<string> {
+  const { turn: previous } = writes;
   let passOn = () => undefined as void;
   const turn = new Promise<void>((resolve) => (passOn = resolve));
   const endTurn = () => {
@@ -130,15 +150,6 @@ function takeTurn<T>(writes: LayoutWrites, own: UnansweredWrite, send: () => Pro
   writes.revision += 1;
   writes.open += 1;
 
-  const run = async (): Promise<T> => {
-    if (previous) await previous;
-    if (writes.deletions !== deletions) throw new Error('Saved layout no longer exists');
-    const answer = send();
-    writes.unanswered.add(own);
-    withTimeLimit(answer, LAYOUT_ANSWER_LIMIT_MS).then(endTurn, endTurn);
-    return answer;
-  };
-  const running = run();
   const end = () => {
     writes.unanswered.delete(own);
     endTurn();
@@ -147,28 +158,51 @@ function takeTurn<T>(writes: LayoutWrites, own: UnansweredWrite, send: () => Pro
     writes.open -= 1;
     if (writes.open === 0) writes.newest = null;
   };
-  writes.answered = withTimeLimit(running.then(end, end), LAYOUT_ANSWER_LIMIT_MS).catch(() => undefined);
+  const run = async (): Promise<string> => {
+    if (previous) await previous;
+    if (own.place <= writes.deletedUpTo) {
+      own.place = writes.lastPlace;
+      end();
+      throw new Error('Saved layout no longer exists');
+    }
+    const answer = send();
+    writes.unanswered.add(own);
+    // Before the next write is let go, which must not find this one unanswered.
+    answer.then(end, end);
+    withTimeLimit(answer, LAYOUT_ANSWER_LIMIT_MS).then(endTurn, endTurn);
+    return answer;
+  };
+  const running = run();
+  writes.answered = withTimeLimit(running, LAYOUT_ANSWER_LIMIT_MS).catch(() => undefined);
   return running;
 }
 
 /** An older write has been answered, also when with an error, and may have landed on top of the newest one. */
 function sendNewestAgain(writes: LayoutWrites): void {
-  const { deletions, newest } = writes;
+  const { newest } = writes;
   if (!newest || writes.repeat === newest) return;
+  if (newest.place <= writes.deletedUpTo) {
+    writes.heldRepeat = newest;
+    return;
+  }
   writes.repeat = newest;
-  const own = { place: newest.place };
-  takeTurn(writes, own, async () => {
+  const { follow, outcome, settle } = trackOutcome(newest.isRename);
+  const own = { place: newest.place, follow };
+  const answer = takeTurn(writes, own, async () => {
     if (writes.repeat === newest) writes.repeat = null;
     if (writes.newest !== newest) {
       // Nothing is sent, so nothing can land on top of the newer one.
       own.place = writes.lastPlace;
-      return;
+      return '';
     }
-    const answer = newest.write();
-    newest.update?.onRepeat?.(answer);
-    await answer;
-  }).catch((error) => {
-    if (writes.deletions !== deletions) return;
+    // From now on only this answer tells whether the write is stored.
+    for (const earlier of writes.unanswered) if (earlier.place === newest.place) earlier.follow(outcome, true);
+    newest.update?.onRepeat?.(outcome);
+    return newest.write();
+  });
+  settle(answer);
+  outcome.catch((error) => {
+    if (newest.place <= writes.deletedUpTo) return;
     console.warn('[tealchart] A layout save could not be repeated over an older one:', error);
   });
 }
@@ -210,20 +244,25 @@ export async function readAfterLayoutWrites<T>(
 }
 
 /**
- * Drops the writes still waiting their turn, and those to be sent again, so none brings back a layout that is
- * being deleted. The result puts the latter back, for when the layout could not be deleted.
+ * Drops the writes still waiting their turn, so none brings back a layout that is being deleted, and holds those
+ * to be sent again. Called with the outcome of the delete, the result sends them after all if the layout stays.
  */
-export function dropLayoutWrites(adapter: ISaveLoadAdapter, layoutId: string | number): () => void {
+export function dropLayoutWrites(adapter: ISaveLoadAdapter, layoutId: string | number): (deleted: boolean) => void {
   const writes = writesTo(adapter, layoutId);
   if (!writes) return () => undefined;
-  const { newest } = writes;
-  const mayBeCovered = newest !== null && [...writes.unanswered].some(({ place }) => place < newest.place);
-  writes.deletions += 1;
-  writes.newest = null;
+  const upTo = writes.lastPlace;
+  writes.deletedUpTo = upTo;
+  if (writes.repeat) writes.heldRepeat = writes.repeat;
   writes.repeat = null;
-  return () => {
-    if (!mayBeCovered || writes.newest) return;
-    writes.newest = newest;
+  return (deleted) => {
+    if (writes.deletedUpTo !== upTo) return;
+    const { heldRepeat } = writes;
+    writes.heldRepeat = null;
+    if (deleted) return;
+    writes.deletedUpTo = 0;
+    // A newer write has covered it since.
+    if (heldRepeat?.place !== writes.lastSent) return;
+    writes.newest = heldRepeat;
     sendNewestAgain(writes);
   };
 }

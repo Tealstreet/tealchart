@@ -397,7 +397,8 @@ export function useNativeLayoutPersistence({
         chartStore.isDirty.set(true);
         const repeated = () => answer.then(() => layoutId);
         // The save status already shows a failure.
-        trackNativeLayoutSave(name ?? layoutName, layoutId, repeated, { edit, settings }).catch(() => undefined);
+        const newName = renamesRef.current.get(layoutId) ?? name ?? layoutName;
+        trackNativeLayoutSave(newName, layoutId, repeated, { edit, settings }).catch(() => undefined);
       };
       return updateTealchartLayout(layoutId, settings, layoutName, adapter, onRepeat);
     },

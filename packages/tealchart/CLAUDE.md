@@ -289,12 +289,14 @@ an answer for `LAYOUT_ANSWER_LIMIT_MS` lets the next go, and an update that was 
 the newer write. A rename ends with that of a newer rename only, and one that goes past an unanswered write sends
 the newest update first, as it may have read older content. The late write can still land on top, so once it is
 answered, also with an error, the newest write is sent again. The chart tracks that repeat like a save (`onRepeat`):
-its edits are unsaved until it is answered. The costs: a repeat can replace what another tab or device stored
-meanwhile, and a write that lands without ever being answered cannot be noticed. A delete drops the repeats too, and
-puts them back if it fails. Autosave holds off for a write to the layout on the chart that may still be answered in
-time, for a Save As as long, and for the creation of the first layout until it ends; if that never does, nothing is
-autosaved until the page reloads. A finished update counts only while its layout is still on the chart, and edits
-newer than a new layout leave the chart dirty, to be saved into it.
+while the layout is on the chart, its edits are unsaved until it is answered, and only that answer counts for the
+save it repeats. The costs: a repeat can replace what another tab or device stored meanwhile, a write that lands
+without ever being answered cannot be noticed, a repeat that fails once the layout has left the chart is only
+logged, and in a store without `updateChart` a rename can still read older content when several writes hang at once.
+A delete holds the repeats back and sends them if the layout stays. Autosave holds off for a write to the layout on
+the chart that may still be answered in time, for a Save As as long, and for the creation of the first layout until
+it ends; if that never does, nothing is autosaved until the page reloads. A finished update counts only while its
+layout is still on the chart, and edits newer than a new layout leave the chart dirty, to be saved into it.
 A save that ends after its chart was removed or unmounted leaves the store to the chart that took over; with
 none, web still records the layout. Its edits stay marked unsaved until that save has landed.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do

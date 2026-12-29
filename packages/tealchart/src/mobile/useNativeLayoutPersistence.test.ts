@@ -11,6 +11,7 @@ import { DEFAULT_LAYOUT_NAME } from '../layoutDefaults';
 import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
 import { loadAsTealchart, saveTealchartLayout, updateTealchartLayout } from '../transformer/saveLoadIntegration';
+import { StorageSaveLoadAdapter } from '../transformer/storageSaveLoadAdapter';
 import {
   loadNativeCurrentLayoutState,
   resolveNativeDefaultLayoutPersistence,
@@ -792,6 +793,29 @@ describe('a layout picked before the autosave', () => {
     expect(chart.chartStore.saveStatus.get()).toBe('idle');
     expect(chart.chartStore.isDirty.get()).toBe(false);
     if (action === 'rename') expect(chart.chartStore.currentLayout.get().layoutName).toBe('New');
+  });
+
+  it('keeps the new name when a save is repeated while the rename is on its way', async () => {
+    const chart = await setup('native-rename-during-repeat', 0.05);
+    const late = holdWrite(chart.adapter);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(late.write).toHaveBeenCalledTimes(1);
+    // Every later write takes three seconds.
+    late.write.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      return StorageSaveLoadAdapter.prototype.updateChart.apply(chart.adapter as StorageSaveLoadAdapter, args);
+    });
+    const renaming = chart.hook.result.current.renameNativeLayout(chart.current, 'New');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+    late.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)));
+    await renaming;
+    expect(chart.chartStore.currentLayout.get().layoutName).toBe('New');
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    const layouts = await chart.adapter.getAllCharts();
+    expect(layouts.find(({ id }) => id === chart.current)?.name).toBe('New');
+    expect(await chart.saved(chart.current)).toBe('15');
   });
 
   /** Leaves the Default layout for A while Default's save has had no answer. */
