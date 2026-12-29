@@ -64,6 +64,7 @@ import { renderDrawingIcon } from './dom';
 import { mountWebFloatingElement, positionFixedFloatingElement } from './FloatingLayer';
 import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory, type WebOverlayEnvironment } from './OverlayHost';
 import { LayoutSelector } from './LayoutSelector';
+import { Modal } from './Modal';
 import { TextInputDialog } from './TextInputDialog';
 import { appendTouchHitArea, isCoarsePointer } from './touchHitArea';
 import { IndicatorTemplateSelector, type IndicatorTemplateCallbacks } from './IndicatorTemplateSelector';
@@ -105,6 +106,11 @@ function drawingToolTitleWithHotkey(tool: UserDrawingTool, label: string): strin
 // ============================================================================
 // Types
 // ============================================================================
+
+/** Lets a host's own popups see that Escape closed a chart menu. A dialog over the menu still needs the key. */
+function markEscapeUsed(event: KeyboardEvent): void {
+  if (!Modal.isAnyOpen()) event.preventDefault();
+}
 
 export interface ChartTopBarOptions extends ComponentOptions {
   overlayHost?: WebOverlayHostFactory;
@@ -1764,17 +1770,16 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     };
     const closePopoverOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !this.selectedActionPopoverGroupId) return;
-      event.preventDefault();
+      markEscapeUsed(event);
       closeActivePopover();
     };
     document.addEventListener('mousedown', closePopoverOnOutsidePointer);
     document.addEventListener('touchstart', closePopoverOnOutsidePointer);
-    // Marks the key as used, for a host's own popups. On window, so a dialog on top reads it first.
-    window.addEventListener('keydown', closePopoverOnEscape);
+    document.addEventListener('keydown', closePopoverOnEscape);
     this.selectedActionSurfaceCleanup.push(
       () => document.removeEventListener('mousedown', closePopoverOnOutsidePointer),
       () => document.removeEventListener('touchstart', closePopoverOnOutsidePointer),
-      () => window.removeEventListener('keydown', closePopoverOnEscape),
+      () => document.removeEventListener('keydown', closePopoverOnEscape),
     );
   }
 
@@ -2154,18 +2159,17 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !activeFlyout) return;
-      event.preventDefault();
+      markEscapeUsed(event);
       this.pinnedDrawingToolCategoryId = null;
       closeActiveFlyout();
     };
     document.addEventListener('mousedown', closeOnOutsidePointer);
     document.addEventListener('touchstart', closeOnOutsidePointer);
-    // On window for the same reason as the selected drawing's popover.
-    window.addEventListener('keydown', closeOnEscape);
+    document.addEventListener('keydown', closeOnEscape);
     this.drawingToolRailCleanup.push(
       () => document.removeEventListener('mousedown', closeOnOutsidePointer),
       () => document.removeEventListener('touchstart', closeOnOutsidePointer),
-      () => window.removeEventListener('keydown', closeOnEscape),
+      () => document.removeEventListener('keydown', closeOnEscape),
     );
 
     if (this.pinnedDrawingToolCategoryId) {
