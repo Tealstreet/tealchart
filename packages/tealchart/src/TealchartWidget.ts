@@ -1054,7 +1054,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _adoptMarketSymbol(resolved: string): void {
     const previousMarket = this._currentMarketSymbol();
     if (resolved === previousMarket) return;
-    if (previousMarket.includes(':')) this._settleUserDrawingText();
+    this._settleUserDrawingText();
     this._resolvedSymbolNames.set(this._requestedSymbol, resolved);
     if (previousMarket.includes(':')) {
       this._switchMarketDrawings(previousMarket);
@@ -3697,11 +3697,16 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
     }
     this._userDrawingState = state;
+    if (this._textPlacement && !this._findTextPlacement()) this._endTextPlacement();
     this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());
     this._options.onUserDrawingStateChange?.(state);
     this._refreshUserDrawingObjectTreePanel();
     this._refreshUserDrawingPropertiesPanel();
     this._scheduler.markDirty(DIRTY.USER_DRAWINGS);
+    // iOS Safari shows the keyboard only for focus taken inside the tap's own event, so do not wait for the frame.
+    if (state.textEdit && state.textEdit.drawingId !== previousState.textEdit?.drawingId) {
+      this._ui?.setUserDrawingState(this._userDrawingState);
+    }
     if (options.markLayoutDirty !== false && !isUserDrawingLayoutStateEqual(previousState, state)) {
       this._markDirty();
     }
@@ -5210,9 +5215,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     const renew = (id: string) => renewed.get(id) ?? id;
     if (this._userDrawingPropertiesPanelDrawingId)
       this._userDrawingPropertiesPanelDrawingId = renew(this._userDrawingPropertiesPanelDrawingId);
-    if (this._textPlacement) this._textPlacement.drawingId = renew(this._textPlacement.drawingId);
     this._handleUserDrawingEditEnd();
-    const { selection, textEdit } = state;
+    const { selection } = state;
     return {
       ...state,
       drawings,
@@ -5221,7 +5225,6 @@ export class TealchartWidget implements ITealchartWebWidget {
         drawingId: renew(selection.drawingId),
         ...(selection.drawingIds && { drawingIds: selection.drawingIds.map(renew) }),
       },
-      textEdit: textEdit && { ...textEdit, drawingId: renew(textEdit.drawingId) },
     };
   }
 
