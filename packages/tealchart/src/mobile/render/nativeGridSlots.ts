@@ -1,3 +1,5 @@
+import { startsTimeAxisPeriod } from '../../rendering/axisMarkers';
+
 const NATIVE_PRICE_GRID_MIN_LABEL_SPACING = 24;
 /**
  * Indicator panes are a fraction of the main pane's height but carry a full
@@ -18,7 +20,7 @@ export interface NativeTimeGridSlot {
   visible: boolean;
   time: number;
   step: number;
-  showMonthLabel: boolean;
+  startsPeriod: boolean;
 }
 
 /**
@@ -170,23 +172,17 @@ export function getNativeTimeGridSlot(input: {
       visible: false,
       time: 0,
       step: 0,
-      showMonthLabel: false,
+      startsPeriod: false,
     };
   }
 
   const firstMarker = Math.ceil(input.startTime / step) * step;
   const time = firstMarker + input.index * step;
-  const date = new Date(time);
-  const previousDate = new Date(time - step);
-  const showMonthLabel =
-    input.index === 0 ||
-    date.getMonth() !== previousDate.getMonth() ||
-    date.getFullYear() !== previousDate.getFullYear();
 
   return {
     visible: time >= input.startTime && time <= input.endTime,
     time,
     step,
-    showMonthLabel,
+    startsPeriod: input.index === 0 || startsTimeAxisPeriod(time, step),
   };
 }

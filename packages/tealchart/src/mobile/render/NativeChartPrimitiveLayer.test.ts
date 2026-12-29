@@ -107,7 +107,7 @@ describe('NativeChartPrimitiveLayer', () => {
         startTime: 14_400_000,
         endTime: 72_000_000,
         chartWidth: frame.contentWidth,
-      }).showMonthLabel,
+      }).startsPeriod,
     ).toBe(true);
   });
 
