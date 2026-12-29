@@ -72,7 +72,7 @@ export function resolveNativeTimeGridSlotModel({
   });
   const x = nativeTimeToXFromViewport({ endTime, frame, startTime, time: slot.time });
   const labelText = fitNativeAxisTextToCharacterCountWorklet(
-    formatTimeAxisLabel(slot.time, showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS), slot.showMonthLabel),
+    formatTimeAxisLabel(slot.time, showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS), slot.startsPeriod),
     maxCharacters,
   );
 
@@ -168,7 +168,7 @@ function getNativeStaticTimeGridSlots({
     });
     const x = projection.timeToX(slot.time);
     const labelText = fitNativeAxisTextToCharacterCountWorklet(
-      formatTimeAxisLabel(slot.time, showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS), slot.showMonthLabel),
+      formatTimeAxisLabel(slot.time, showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS), slot.startsPeriod),
       maxCharacters,
     );
 

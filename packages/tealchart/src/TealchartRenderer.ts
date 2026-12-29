@@ -982,10 +982,10 @@ export class TealchartRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    for (const { time, showMonthLabel, step } of timeMarkers) {
+    for (const { time, startsPeriod, step } of timeMarkers) {
       const x = this.timeToX(time, viewport, chartWidth);
       if (x < margins.left - overscanPx || x > options.width + overscanPx) continue;
-      const label = this.formatTimeLabel(time, step, showMonthLabel);
+      const label = this.formatTimeLabel(time, step, startsPeriod);
       ctx.fillText(label, x, axisY);
     }
   }
@@ -3888,8 +3888,8 @@ export class TealchartRenderer {
    * Format time label based on step size (TradingView style)
    * Adapts format based on zoom level - from HH:MM to just year
    */
-  private formatTimeLabel(time: number, step: number, showMonthLabel = false): string {
-    return formatTimeAxisLabel(time, step, showMonthLabel);
+  private formatTimeLabel(time: number, step: number, startsPeriod = false): string {
+    return formatTimeAxisLabel(time, step, startsPeriod);
   }
 
   /**
