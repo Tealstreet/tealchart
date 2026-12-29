@@ -4,7 +4,7 @@ import type { UserDrawing } from '../drawings';
 import type { ResolutionString } from '../types';
 import type { TvChartContent, TvChartData } from './types';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUserDrawingState } from '../drawings';
 import { readLayoutDrawings } from '../drawings/marketDrawings';
@@ -284,6 +284,392 @@ describe('writes to one saved layout', () => {
     expect(await second).toBeInstanceOf(Error);
     expect(store.sent()).toEqual(['first']);
     expect(store.names.has('a')).toBe(false);
+  });
+
+  describe('one of which gets no answer in time', () => {
+    const LIMIT = 10_000;
+
+    beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => void vi.useRealTimers());
+
+    /** `first` has gone unanswered for the whole limit, and those asked for meanwhile were sent and answered. */
+    async function setupLate(...later: string[]) {
+      const store = await setup();
+      const first = store.update('a', 'first');
+      const results = later.map((name) => store.update('a', name));
+      await vi.advanceTimersByTimeAsync(LIMIT - 200);
+      expect(store.sent()).toEqual(['first']);
+      await vi.advanceTimersByTimeAsync(400);
+      for (let next = 1; next <= later.length; next += 1) await store.waiting[next]!.answer();
+      return { ...store, first, results };
+    }
+
+    it('no longer hold back the ones behind it', async () => {
+      const store = await setupLate('second', 'third');
+      expect(store.sent()).toEqual(['first', 'second', 'third']);
+      expect(await Promise.all(store.results)).toEqual(['a', 'a']);
+      expect(store.names.get('a')).toBe('third');
+    });
+
+    it.each([undefined, new Error('offline')])('give it their own outcome when they go past it (%s)', async (error) => {
+      const store = await setupLate();
+      const second = store.update('a', 'second');
+      await store.waiting[1]!.answer(error);
+      expect(await second).toEqual(error ?? 'a');
+      expect(await store.first).toEqual(error ?? 'a');
+    });
+
+    it.each([undefined, new Error('offline')])('are stored again over the late one (%s)', async (error) => {
+      const store = await setupLate('second', 'third');
+      await store.waiting[0]!.answer(error);
+      expect(store.sent()).toEqual(['first', 'second', 'third', 'third']);
+      await store.waiting[3]!.answer();
+      expect(store.names.get('a')).toBe('third');
+    });
+
+    it('tell their caller about the repeat and how it ends', async () => {
+      const store = await setupLate();
+      const { data } = await loadAsTealchart('a', store.adapter);
+      const onRepeat = vi.fn();
+      void updateTealchartLayout('a', { ...data, marketDrawings: {} }, 'second', store.adapter, onRepeat);
+      await store.settle();
+      await store.waiting[1]!.answer();
+      expect(onRepeat).not.toHaveBeenCalled();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await store.waiting[0]!.answer();
+      expect(onRepeat).toHaveBeenCalledTimes(1);
+      const repeated = expect(onRepeat.mock.calls[0]![0]).rejects.toThrow('offline');
+      await store.waiting[2]!.answer(new Error('offline'));
+      await repeated;
+      expect(warn).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+    });
+
+    it.each([undefined, new Error('offline')])('count only once their repeat is answered (%s)', async (error) => {
+      const store = await setupLate();
+      const second = store.update('a', 'second');
+      const done = vi.fn();
+      void second.then(done);
+      await vi.advanceTimersByTimeAsync(LIMIT + 100);
+      await store.waiting[0]!.answer();
+      expect(store.sent()).toEqual(['first', 'second', 'second']);
+      // The first answer to the second write is late too, and may be from before the first one landed.
+      await store.waiting[1]!.answer(error ? undefined : new Error('timed out'));
+      expect(done).not.toHaveBeenCalled();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await store.waiting[2]!.answer(error);
+      warn.mockRestore();
+      expect(await second).toEqual(error ?? 'a');
+    });
+
+    it.each([undefined, new Error('offline')])('end as the repeat that waits behind them does (%s)', async (error) => {
+      const store = await setupLate();
+      const second = store.update('a', 'second');
+      const done = vi.fn();
+      void second.then(done);
+      await store.settle();
+      await store.waiting[0]!.answer();
+      // In time, but the first may have landed on top of it, or failed to: only the repeat can tell.
+      await store.waiting[1]!.answer(error ? undefined : new Error('timed out'));
+      expect(store.sent()).toEqual(['first', 'second', 'second']);
+      expect(done).not.toHaveBeenCalled();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await store.waiting[2]!.answer(error);
+      warn.mockRestore();
+      expect(await second).toEqual(error ?? 'a');
+    });
+
+    it.each([undefined, new Error('offline')])(
+      'end as a newer one sent instead of their repeat (%s)',
+      async (error) => {
+        const store = await setupLate();
+        const second = store.update('a', 'second');
+        await store.settle();
+        const third = store.update('a', 'third');
+        await store.waiting[0]!.answer();
+        await store.waiting[1]!.answer();
+        expect(store.sent()).toEqual(['first', 'second', 'third']);
+        await store.waiting[2]!.answer(error);
+        expect(await second).toEqual(error ?? 'a');
+        expect(await third).toEqual(error ?? 'a');
+        expect(store.sent()).toEqual(['first', 'second', 'third']);
+      },
+    );
+
+    it('keep the answer of a rename when an update is sent instead of its repeat', async () => {
+      const store = await setupLate();
+      const renamed = renameTealchartLayout('a', 'renamed', store.adapter);
+      await store.settle();
+      const third = store.update('a', 'third');
+      await store.waiting[0]!.answer();
+      // The rename sends the newest update first.
+      await store.waiting[1]!.answer();
+      await store.waiting[2]!.answer();
+      expect(await renamed).toBe('a');
+      await store.waiting[3]!.answer(new Error('offline'));
+      expect(await third).toBeInstanceOf(Error);
+      expect(store.sent()).toEqual(['first', 'first', 'renamed', 'third']);
+    });
+
+    it('keep their own answer when a delete drops the repeat that waits behind them', async () => {
+      const store = await setupLate();
+      const second = store.update('a', 'second');
+      await store.settle();
+      await store.waiting[0]!.answer();
+      await deleteLayout('a', store.adapter);
+      await store.waiting[1]!.answer();
+      expect(await second).toBe('a');
+      expect(store.sent()).toEqual(['first', 'second']);
+    });
+
+    it('do not hold a failed write against the rename behind it', async () => {
+      const store = await setup();
+      vi.spyOn(store.adapter, 'saveChart').mockImplementationOnce(() => {
+        throw new Error('refused');
+      });
+      const failed = store.update('a', 'first');
+      const renamed = renameTealchartLayout('a', 'renamed', store.adapter);
+      expect(await failed).toBeInstanceOf(Error);
+      await store.settle();
+      expect(store.sent()).toEqual(['renamed']);
+      await store.waiting[0]!.answer();
+      expect(await renamed).toBe('a');
+    });
+
+    it('are not sent again when a newer one is waiting already', async () => {
+      const store = await setupLate('second');
+      void store.update('a', 'third');
+      void store.update('a', 'fourth');
+      await store.waiting[0]!.answer();
+      await store.waiting[2]!.answer();
+      await store.waiting[3]!.answer();
+      expect(store.sent()).toEqual(['first', 'second', 'third', 'fourth']);
+      expect(store.names.get('a')).toBe('fourth');
+    });
+
+    it('are sent again once for several late ones answered together', async () => {
+      const store = await setup();
+      for (const name of ['1', '2', '3', '4', '5', 'newest']) void store.update('a', name);
+      await vi.advanceTimersByTimeAsync(LIMIT * 5 + 500);
+      expect(store.sent()).toHaveLength(6);
+      await store.waiting[5]!.answer();
+      await Promise.all(store.waiting.slice(0, 5).map(({ answer }) => answer()));
+      await store.waiting[6]!.answer();
+      // One was sent at the first late answer, and one covers all that came while it was on its way.
+      await store.waiting[7]!.answer();
+      expect(store.sent().slice(6)).toEqual(['newest', 'newest']);
+      expect(store.names.get('a')).toBe('newest');
+    });
+
+    /** A store without `updateChart` that keeps what it is given, and answers or fails each save when told to. */
+    async function setupContents() {
+      const { data } = await loadAsTealchart('a', createAdapter(JSON.stringify(createForeignTvLayout())));
+      const held: ((error?: Error) => Promise<void>)[] = [];
+      let stored = { name: 'Old', content: JSON.stringify(createForeignTvLayout()) };
+      const adapter: ISaveLoadAdapter = {
+        ...createAdapter(),
+        getChartContent: async () => stored.content,
+        saveChart: ({ name, content }) =>
+          new Promise((resolve, reject) => {
+            held.push((error) => {
+              if (!error) stored = { name, content };
+              if (error) reject(error);
+              else resolve('a');
+              return vi.advanceTimersByTimeAsync(1).then(() => undefined);
+            });
+          }),
+      };
+      const update = (interval: string) =>
+        updateTealchartLayout(
+          'a',
+          { ...data, interval: interval as ResolutionString, marketDrawings: {} },
+          'Old',
+          adapter,
+        );
+      const result = async () => [stored.name, (await loadAsTealchart('a', adapter)).data.interval];
+      return { adapter, held, result, update };
+    }
+
+    it('keep its edits when a rename goes past it', async () => {
+      const store = await setupContents();
+      const edit = store.update('15');
+      const rename = renameTealchartLayout('a', 'New', store.adapter);
+      await vi.advanceTimersByTimeAsync(LIMIT + 100);
+      expect(store.held).toHaveLength(2);
+      await store.held[1]!();
+      await store.held[0]!();
+      await store.held[2]!();
+      expect(await store.result()).toEqual(['New', '15']);
+      // The rename is stored again over the late save, with the edits.
+      await store.held[3]!();
+      await store.held[4]!();
+      expect(await Promise.all([edit, rename])).toEqual(['a', 'a']);
+      expect(await store.result()).toEqual(['New', '15']);
+      expect(store.held).toHaveLength(5);
+    });
+
+    it('keep their edits when the late one lands with two renames on their way', async () => {
+      const store = await setupContents();
+      void store.update('5');
+      const second = store.update('15');
+      await vi.advanceTimersByTimeAsync(LIMIT + 100);
+      await store.held[1]!();
+      const older = renameTealchartLayout('a', 'A', store.adapter);
+      const rename = renameTealchartLayout('a', 'B', store.adapter);
+      await vi.advanceTimersByTimeAsync(1);
+      // The first rename has sent the edits once more when the late one lands, and then fails.
+      await store.held[2]!();
+      await store.held[0]!();
+      await store.held[3]!(new Error('offline'));
+      for (let next = 4; next < store.held.length; next += 1) await store.held[next]!();
+      // The newer rename was sent instead of repeating the older one, which ends as that does.
+      expect(await Promise.all([second, older, rename])).toEqual(['a', 'a', 'a']);
+      expect(await store.result()).toEqual(['B', '15']);
+    });
+
+    it('are not replaced by an older one when a delete is refused', async () => {
+      const store = await setupLate('second');
+      let refuse = () => undefined as void;
+      store.adapter.removeChart = () => new Promise((_, reject) => (refuse = () => reject(new Error('offline'))));
+      const deleting = deleteLayout('a', store.adapter).catch((error: Error) => error.message);
+      await store.waiting[0]!.answer(new Error('offline'));
+      void store.update('a', 'third');
+      await store.settle();
+      await store.waiting[2]!.answer();
+      refuse();
+      expect(await deleting).toBe('offline');
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'third']);
+      expect(store.names.get('a')).toBe('third');
+    });
+
+    it('are not replaced by an older one when a rename is made during a delete', async () => {
+      const store = await setupLate();
+      void store.update('a', 'second');
+      await store.settle();
+      void store.update('a', 'third');
+      let refuse = () => undefined as void;
+      store.adapter.removeChart = () => new Promise((_, reject) => (refuse = () => reject(new Error('offline'))));
+      // The repeat of the second waits behind the third, which is on its way when the delete begins.
+      await store.waiting[0]!.answer();
+      await store.waiting[1]!.answer();
+      const deleting = deleteLayout('a', store.adapter).catch((error: Error) => error.message);
+      await store.waiting[2]!.answer();
+      const renamed = renameTealchartLayout('a', 'renamed', store.adapter);
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'third', 'renamed']);
+      await store.waiting[3]!.answer();
+      expect(await renamed).toBe('a');
+      refuse();
+      expect(await deleting).toBe('offline');
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'third', 'renamed']);
+    });
+
+    it.each([
+      ['the first succeeds, then the second fails', [0, 1], [true, false], 0],
+      ['the second succeeds, then the first fails', [1, 0], [false, true], 0],
+      ['the first fails, then the second succeeds', [0, 1], [false, true], 0],
+      ['both fail', [1, 0], [false, false], 1],
+    ])('follow two deletes at once: %s', async (_name, order, succeeds, repeats) => {
+      const store = await setupLate('second');
+      const deletes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+      store.adapter.removeChart = () => new Promise((resolve, reject) => deletes.push({ resolve, reject }));
+      const deleting = [1, 2].map(() => deleteLayout('a', store.adapter).catch(() => undefined));
+      for (const [at, index] of order.entries()) {
+        if (succeeds[index]) deletes[index]!.resolve();
+        else deletes[index]!.reject(new Error('offline'));
+        await deleting[index];
+        // The late save fails between the two, or after both.
+        if (at === (repeats ? 0 : 1)) await store.waiting[0]!.answer(new Error('offline'));
+        else await store.settle();
+      }
+      expect(store.sent().slice(2)).toEqual(Array(repeats).fill('second'));
+    });
+
+    it('stay held until the last of two deletes has failed', async () => {
+      const store = await setupLate('second');
+      const refuse: (() => void)[] = [];
+      store.adapter.removeChart = () => new Promise((_, reject) => refuse.push(() => reject(new Error('offline'))));
+      const deleting = [1, 2].map(() => deleteLayout('a', store.adapter).catch(() => undefined));
+      await store.waiting[0]!.answer();
+      refuse[0]!();
+      await deleting[0];
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second']);
+      refuse[1]!();
+      await deleting[1];
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'second']);
+    });
+
+    it('leave a rename its own answer when an update goes past it', async () => {
+      const store = await setup();
+      const rename = renameTealchartLayout('a', 'renamed', store.adapter);
+      const done = vi.fn();
+      void rename.then(done);
+      void store.update('a', 'second');
+      await vi.advanceTimersByTimeAsync(LIMIT + 100);
+      await store.waiting[1]!.answer();
+      expect(done).not.toHaveBeenCalled();
+      await store.waiting[0]!.answer();
+      expect(done).toHaveBeenCalledTimes(1);
+    });
+
+    it('still count when it is answered late and nothing newer was sent', async () => {
+      const store = await setupLate();
+      await store.waiting[0]!.answer();
+      expect(await store.first).toBe('a');
+      void store.update('a', 'second');
+      await store.waiting[1]!.answer();
+      expect(store.sent()).toEqual(['first', 'second']);
+    });
+
+    it('do not bring back a layout deleted since', async () => {
+      const store = await setupLate('second');
+      await deleteLayout('a', store.adapter);
+      await store.waiting[0]!.answer(new Error('gone'));
+      expect(store.sent()).toEqual(['first', 'second']);
+      expect(store.names.has('a')).toBe(false);
+    });
+
+    it.each(['before', 'after'])(
+      'are stored again when the layout could not be deleted, sent %s that',
+      async (when) => {
+        const store = await setupLate(...(when === 'before' ? ['second'] : []));
+        store.adapter.removeChart = async () => {
+          throw new Error('offline');
+        };
+        await expect(deleteLayout('a', store.adapter)).rejects.toThrow('offline');
+        if (when === 'after') void store.update('a', 'second');
+        await store.settle();
+        await store.waiting[1]!.answer();
+        await store.waiting[2]?.answer();
+        await store.waiting[0]!.answer();
+        expect(store.names.get('a')).toBe('first');
+        await store.waiting.at(-1)!.answer();
+        expect(store.sent().at(-1)).toBe('second');
+        expect(store.names.get('a')).toBe('second');
+      },
+    );
+
+    it('come to an end in a store that is always slower than the limit', async () => {
+      const store = await setup();
+      const { saveChart } = store.adapter;
+      store.adapter.saveChart = (data) => {
+        const answer = saveChart(data);
+        const { length } = store.waiting;
+        setTimeout(() => void store.waiting[length - 1]!.answer(), LIMIT * 1.5);
+        return answer;
+      };
+      for (const name of ['first', 'second', 'third']) void store.update('a', name);
+      await vi.advanceTimersByTimeAsync(LIMIT * 20);
+      const { length } = store.sent();
+      await vi.advanceTimersByTimeAsync(LIMIT * 20);
+      expect(store.sent()).toHaveLength(length);
+      expect(length).toBeLessThan(8);
+      expect(store.names.get('a')).toBe('third');
+    });
   });
 
   describe('before a layout is read', () => {

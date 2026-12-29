@@ -11,6 +11,7 @@ import { DEFAULT_LAYOUT_NAME } from '../layoutDefaults';
 import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
 import { loadAsTealchart, saveTealchartLayout, updateTealchartLayout } from '../transformer/saveLoadIntegration';
+import { StorageSaveLoadAdapter } from '../transformer/storageSaveLoadAdapter';
 import {
   loadNativeCurrentLayoutState,
   resolveNativeDefaultLayoutPersistence,
@@ -704,6 +705,163 @@ describe('a layout picked before the autosave', () => {
     expect(ask).toHaveBeenCalledTimes(method === 'updateChart' ? 1 : 0);
   });
 
+  /** The next write to the store waits until it is let go, and only then lands or fails. */
+  function holdWrite(adapter: ISaveLoadAdapter) {
+    const { updateChart } = adapter;
+    let finish = (_error?: Error) => undefined as void;
+    const gate = new Promise<void>((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve());
+    });
+    const write = vi.spyOn(adapter, 'updateChart').mockImplementationOnce(async (...args) => {
+      await gate;
+      return updateChart!.apply(adapter, args);
+    });
+    return { write, finish };
+  }
+
+  it.each([undefined, new Error('offline')])(
+    'autosaves past a save that gets no answer in time (%s)',
+    async (error) => {
+      const chart = await setup(`native-autosave-past-hung-${error}`, 0.05);
+      const held = holdWrite(chart.adapter);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      expect(held.write).toHaveBeenCalledTimes(1);
+      chart.edit('15');
+      await act(async () => void (await vi.advanceTimersByTimeAsync(9_000)));
+      expect(held.write).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2_000)));
+      expect(await chart.saved(chart.current)).toBe('15');
+      // The old save lands on top, or fails: the newer one is written again, and is what the chart reports.
+      held.finish(error);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+      expect(held.write).toHaveBeenCalledTimes(3);
+      expect(await chart.saved(chart.current)).toBe('15');
+      expect(chart.chartStore.isDirty.get()).toBe(false);
+      expect(chart.chartStore.saveStatus.get()).toBe('idle');
+    },
+  );
+
+  it('leaves a layout whose save had no answer in time without waiting for it again', async () => {
+    const chart = await setup('native-pick-again-past-hung');
+    const held = holdWrite(chart.adapter);
+    const ask = vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[0]?.onPress?.());
+    const first = chart.load(chart.a);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+    expect(await first).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const second = chart.load(chart.a);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    expect(await second).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    held.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.current)).toBe('240');
+  });
+
+  it('shows an edit as unsaved again when it could not be stored over a late save', async () => {
+    const chart = await setup('native-repeat-fails', 0.05);
+    const held = holdWrite(chart.adapter);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12_000)));
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+    held.write.mockRejectedValueOnce(new Error('offline'));
+    held.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(chart.chartStore.saveStatus.get()).toBe('error');
+    expect(chart.chartStore.isDirty.get()).toBe(true);
+    expect(await chart.pick(chart.a)).toBe(true);
+    expect(await chart.saved(chart.current)).toBe('15');
+  });
+
+  it.each(['fails', 'hangs'])('keeps a save unsaved when the repeat already queued behind it %s', async (end) => {
+    const chart = await setup(`native-queued-repeat-${end}`, 0.05);
+    const late = holdWrite(chart.adapter);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    let answerNewer = (_id: string) => undefined as void;
+    late.write.mockImplementationOnce(() => new Promise((resolve) => (answerNewer = resolve)));
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+    expect(late.write).toHaveBeenCalledTimes(2);
+    if (end === 'fails') late.write.mockRejectedValueOnce(new Error('offline'));
+    else late.write.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    late.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    answerNewer(chart.current);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(late.write).toHaveBeenCalledTimes(3);
+    expect(chart.chartStore.isDirty.get()).toBe(true);
+    expect(chart.chartStore.saveStatus.get()).toBe(end === 'fails' ? 'error' : 'saving');
+  });
+
+  it.each(['fails', 'hangs'])(
+    'keeps a save unsaved when it is answered together with a late one and its repeat %s',
+    async (end) => {
+      const chart = await setup(`native-answered-together-${end}`, 0.05);
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const answers: ((id: string) => void)[] = [];
+      const hold = () => new Promise<string>((resolve) => answers.push(resolve));
+      const write = vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(hold).mockImplementationOnce(hold);
+      if (end === 'fails') write.mockRejectedValueOnce(new Error('offline'));
+      else write.mockImplementationOnce(hold);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      chart.edit('15');
+      await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+      expect(write).toHaveBeenCalledTimes(2);
+      answers[1]!(chart.current);
+      answers[0]!(chart.current);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      expect(write).toHaveBeenCalledTimes(3);
+      expect(chart.chartStore.isDirty.get()).toBe(true);
+      expect(chart.chartStore.saveStatus.get()).toBe(end === 'fails' ? 'error' : 'saving');
+    },
+  );
+
+  it.each(['save', 'rename'])('does not call a slow %s failed when an autosave went past it', async (action) => {
+    const chart = await setup(`native-slow-${action}`, 0.05);
+    const held = holdWrite(chart.adapter);
+    const { renameNativeLayout, saveNativeLayoutNow } = chart.hook.result.current;
+    const outcome = (action === 'save' ? saveNativeLayoutNow() : renameNativeLayout(chart.current, 'New')).then(
+      () => 'done',
+      (error: Error) => error,
+    );
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12_000)));
+    expect(await outcome).toBe('done');
+    held.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2_000)));
+    expect(await chart.saved(chart.current)).toBe('15');
+    expect(chart.chartStore.saveStatus.get()).toBe('idle');
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+    if (action === 'rename') expect(chart.chartStore.currentLayout.get().layoutName).toBe('New');
+  });
+
+  it('keeps the new name when a save is repeated while the rename is on its way', async () => {
+    const chart = await setup('native-rename-during-repeat', 0.05);
+    const late = holdWrite(chart.adapter);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(late.write).toHaveBeenCalledTimes(1);
+    // Every later write takes three seconds.
+    late.write.mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      return StorageSaveLoadAdapter.prototype.updateChart.apply(chart.adapter as StorageSaveLoadAdapter, args);
+    });
+    const renaming = chart.hook.result.current.renameNativeLayout(chart.current, 'New');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+    late.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)));
+    await renaming;
+    expect(chart.chartStore.currentLayout.get().layoutName).toBe('New');
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    const layouts = await chart.adapter.getAllCharts();
+    expect(layouts.find(({ id }) => id === chart.current)?.name).toBe('New');
+    expect(await chart.saved(chart.current)).toBe('15');
+  });
+
   /** Leaves the Default layout for A while Default's save has had no answer. */
   async function leaveUnanswered(chart: Awaited<ReturnType<typeof setup>>) {
     vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[1]?.onPress?.());
@@ -1002,18 +1160,17 @@ describe('a layout picked before the autosave', () => {
     expect(store.isDirty.get()).toBe(false);
   });
 
-  it('holds autosave for a layout returned to whose old save has no answer', async () => {
+  it('autosaves a layout returned to although its old save has no answer', async () => {
     const chart = await setup('native-autosave-returned', 60);
     const finish = await leaveUnanswered(chart);
     await chart.pick(chart.current);
     chart.edit('15');
     await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
-    expect(chart.adapter.updateChart).toHaveBeenCalledTimes(1);
-    expect(chart.chartStore.saveStatus.get()).toBe('saving');
-    await finish();
-    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
     expect(await chart.saved(chart.current)).toBe('15');
     expect(chart.chartStore.isDirty.get()).toBe(false);
+    await finish();
+    expect(chart.adapter.updateChart).toHaveBeenCalledTimes(3);
+    expect(await chart.saved(chart.current)).toBe('15');
   });
 
   it.each(['rename', 'delete'])('still autosaves the edit after a %s of another layout', async (action) => {
