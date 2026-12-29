@@ -741,7 +741,7 @@ export class PriceLineManager {
    */
   setDimensions(width: number, height: number, margins: ChartMargins): void {
     // A resize moves every price under the pointer. A wider price axis moves none, so a drag outlives it.
-    if (width !== this.options.width || height !== this.options.height) this.cancelDrag();
+    if (this.activeDrag && (width !== this.options.width || height !== this.options.height)) this.cancelDrag();
     this.options.width = width;
     this.options.height = height;
     this.options.margins = margins;
@@ -835,6 +835,11 @@ export class PriceLineManager {
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
     if (activeDrag.type === 'order') this.options.onOrderMoveEnd?.(activeDrag.lineId, false);
+  }
+
+  /** The host refused the event that ended this drag: nothing was dropped, and the drag must not stay open. */
+  private cancelRefusedDrag(node: Konva.Node): void {
+    if (this.activeDrag?.node === node) this.cancelDrag();
   }
 
   /** Puts back what an order drag moved: its line, and the price it wrote into its axis tag. */
@@ -992,16 +997,16 @@ export class PriceLineManager {
    * Dispose and clean up
    */
   dispose(): void {
-    if (this.countdownTimer) {
-      clearInterval(this.countdownTimer);
-      this.countdownTimer = null;
-    }
     document.removeEventListener('keydown', this.handleKeyDown, true);
     for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handlePress, true);
     this.endBracketPress?.({ rebuild: false });
     this.endButtonPress?.({ rebuild: false });
     this.overflowMenu?.close();
     this.cancelDrag();
+    if (this.countdownTimer) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+    }
     this.group.destroy();
   }
 
@@ -1943,7 +1948,10 @@ export class PriceLineManager {
     });
 
     hitRect.on('dragend', (e) => {
-      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) return;
+      if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) {
+        this.cancelRefusedDrag(hitRect);
+        return;
+      }
       const activeDrag = this.activeDrag;
       hitRect.x(originalX);
       if (!activeDrag || activeDrag.type !== 'tpsl' || activeDrag.node !== hitRect) {
@@ -2322,7 +2330,10 @@ export class PriceLineManager {
       });
 
       dragRect.on('dragend', (e) => {
-        if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'end')) return;
+        if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'end')) {
+          this.cancelRefusedDrag(dragRect);
+          return;
+        }
         const activeDrag = this.activeDrag;
         if (!activeDrag || activeDrag.type !== 'order' || activeDrag.node !== dragRect || !activeDrag.group) {
           dragRect.y(dragStartY);
@@ -2625,7 +2636,10 @@ export class PriceLineManager {
           });
 
           hitRect.on('dragend', (e) => {
-            if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) return;
+            if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) {
+              this.cancelRefusedDrag(hitRect);
+              return;
+            }
             const activeDrag = this.activeDrag;
             if (!activeDrag || activeDrag.type !== 'tpsl' || activeDrag.node !== hitRect) {
               hitRect.x(originalX);

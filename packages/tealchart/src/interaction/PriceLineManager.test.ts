@@ -2752,3 +2752,41 @@ it.each([
     manager.dispose(); stage.destroy();
   }
 });
+
+it('puts the line back when the host refuses the event that ends its drag, and draws later updates', () => {
+  stubCanvasContext();
+  const stage = new Konva.Stage({ container: createContainer(), width: 800, height: 600 });
+  const layer = new Konva.Layer();
+  stage.add(layer);
+  const move = vi.fn();
+  const end = vi.fn();
+  const manager = new PriceLineManager({
+    layer, width: 800, height: 600,
+    margins: { top: 0, right: 80, bottom: 0, left: 0 },
+    priceToY: (price) => price, yToPrice: (y) => y,
+    acceptPointerEvent: (_event, _node, phase) => phase !== 'end',
+    onOrderMove: move,
+    onOrderMoveEnd: end,
+  });
+  const groups = () => (manager as unknown as PriceLineManagerProbe).cachedLineGroups;
+  try {
+    manager.update([{ ...makeOrderBound(200), lineId: 'order', draggable: true }]);
+    const handle = groups().get('order')!.findOne((node: Konva.Node) => node instanceof Konva.Rect && node.draggable()) as Konva.Rect;
+    const at = (type: string, clientY: number) => {
+      const evt = new MouseEvent(type, { clientX: 20, clientY, button: 0 });
+      stage.setPointersPositions(evt);
+      return evt;
+    };
+    handle.startDrag({ evt: at('mousedown', 200) });
+    handle.fire('dragmove', { evt: at('mousemove', 260) });
+    handle.stopDrag(at('mouseup', 260));
+    expect(manager.isDragging()).toBe(false);
+    expect(move).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalledExactlyOnceWith('order', false);
+    expect(groups().get('order')!.getAttr('lineY')).toBe(200);
+    manager.update([]);
+    expect(groups().size).toBe(0);
+  } finally {
+    manager.dispose(); stage.destroy();
+  }
+});

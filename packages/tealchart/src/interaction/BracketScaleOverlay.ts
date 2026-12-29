@@ -107,6 +107,11 @@ export class BracketScaleOverlay {
     this.options.onChange();
   }
 
+  /** Ends a grabber's drag, or its press, unsent. The line stays held. */
+  endGrab(): void {
+    for (const hit of [...this.hits.values()]) hit.stopDrag();
+  }
+
   /** Re-checks the held line against the current position and moves its grabbers with the chart. */
   sync(): void {
     const pending = this.pending;
@@ -169,9 +174,7 @@ export class BracketScaleOverlay {
    * Capture hears a press before Konva arms its drag, so a grabber armed or dragging here is another
    * press's: it ends unsent and the line stays held.
    */
-  private readonly handleSecondPress = (): void => {
-    for (const hit of [...this.hits.values()]) hit.stopDrag();
-  };
+  private readonly handleSecondPress = (): void => this.endGrab();
 
   private clearHits(): void {
     for (const hit of this.hits.values()) {

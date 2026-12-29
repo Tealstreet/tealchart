@@ -666,7 +666,7 @@ export class ChartCore {
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
           onOrderMoveEnd: (orderId, committed) => {
-            // Lines stand still during a drag; one that sent nothing owes them the updates it held back.
+            // A rebuild waits for the drag to end; one that sent nothing brings no frame of its own.
             if (!committed) this.scheduleRender();
             this.options.onOrderMoveEnd?.(orderId, committed);
           },
@@ -691,6 +691,7 @@ export class ChartCore {
           onTPSLDragEnd: () => {
             this._bracketDragState = null;
             this.renderCrosshairOverlay();
+            this.scheduleRender();
           },
           onTPSLDragCancel: () => {
             this._bracketDragState = null;
@@ -1499,6 +1500,8 @@ export class ChartCore {
    * Resize the chart
    */
   resize(width: number, height: number): void {
+    // The price under a still finger changes with the size, so a held Scale grabber lets go unsent.
+    if (width !== this.options.width || height !== this.options.height) this.bracketScale?.endGrab();
     this.options.width = width;
     this.options.height = height;
     this.chartContainer.style.width = `${width}px`;

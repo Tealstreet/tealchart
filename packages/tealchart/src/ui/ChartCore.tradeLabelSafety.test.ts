@@ -612,6 +612,75 @@ describe('a drag while the price axis grows wider', () => {
   });
 });
 
+describe('a drag that brings no price of its own', () => {
+  const tagLeft = (chart: Chart) =>
+    (chart.main().getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect.getClientRect({ skipStroke: true }).x;
+
+  it.each([
+    ['an order', 'order', (chart: Chart) => chart.text()],
+    ['a TP chip', 'position', (chart: Chart) => chart.button('tp')],
+  ] as const)('draws the rebuild it held back once %s goes back', async (_name, kind, grab) => {
+    const chart = await mountChart(kind);
+    const from = grab(chart);
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const before = tagLeft(chart);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(tagLeft(chart)).toBeLessThan(before - 5);
+  });
+
+  it('draws it after a TP chip is dropped on Scale', async () => {
+    const chart = await mountChart('position');
+    const position = chart.line as unknown as {
+      setPartialEnabled(enabled: boolean): void;
+      setBracketScale(config: object): { onBracketScale(callback: () => boolean): void };
+    };
+    position.setPartialEnabled(true);
+    position.setBracketScale({ size: 370, lotSize: 1, tickSize: 0.5, minSize: 1 }).onBracketScale(() => true);
+    chart.redraw();
+    const from = chart.button('tp');
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x + 20, y: from.y - 40 });
+    chart.mouse('mousemove', { x: from.x + 55, y: from.y - 60 });
+    core.setRenderOptions({ pricePrecision: 1e-10 });
+    chart.redraw();
+    vi.advanceTimersByTime(100);
+    const before = tagLeft(chart);
+    chart.mouse('mouseup', { x: from.x + 55, y: from.y - 60 });
+    vi.advanceTimersByTime(100);
+    expect((core as unknown as { bracketScale: { getPending(): unknown } }).bracketScale.getPending()).not.toBeNull();
+    expect(tagLeft(chart)).toBeLessThan(before - 5);
+    expect(chart.bracketEnd).not.toHaveBeenCalled();
+  });
+
+  it('asks for no frame once the chart is gone', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.touch('touchstart', from);
+    chart.touch('touchmove', { x: from.x, y: 150 });
+    vi.advanceTimersByTime(100);
+    const draw = vi.spyOn(core as unknown as { renderMainCanvas(): void }, 'renderMainCanvas');
+    core.dispose();
+    vi.advanceTimersByTime(100);
+    expect(chart.moveEnd).toHaveBeenCalledExactlyOnceWith(expect.any(String), false);
+    expect(draw).not.toHaveBeenCalled();
+  });
+});
+
+it('still cancels an order when the chart is resized while its ✕ is held', async () => {
+  const chart = await mountChart();
+  const at = chart.button('cancel');
+  chart.mouse('mousedown', at);
+  core.resize(WIDTH + 1, HEIGHT);
+  chart.mouse('mouseup', at);
+  expect(chart.cancel).toHaveBeenCalledTimes(1);
+});
+
 it('clears the TP preview when a chip is pressed in place while its last change is unconfirmed', async () => {
   const chart = await mountChart('position');
   (chart.line as unknown as { setBrackets(brackets: object): void }).setBrackets({ takeProfit: 75 });
