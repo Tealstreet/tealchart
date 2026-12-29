@@ -3,14 +3,38 @@ import type { ISaveLoadAdapter } from './saveLoadIntegration';
 import { LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
 import { withTimeLimit } from '../utils/timeLimit';
 
+/** An update stands in for the updates before it, and a rename for the renames before it. */
+type LayoutWriteKind = 'update' | 'rename';
+
+interface LayoutWrite {
+  kind: LayoutWriteKind;
+  /** Goes up with every write asked for. One that is sent again keeps its own. */
+  place: number;
+  write: () => Promise<unknown>;
+}
+
 interface LayoutWrites {
-  /** The newest write, while it is waiting or has not been answered. */
-  last: Promise<unknown> | null;
-  /** Ends when `last` does, or once that has gone `LAYOUT_ANSWER_LIMIT_MS` without an answer. */
+  /** The newest turn: until its write is answered, or has gone `LAYOUT_ANSWER_LIMIT_MS` without an answer. */
+  turn: Promise<void> | null;
+  /** Ends when the newest write does, or `LAYOUT_ANSWER_LIMIT_MS` after it was asked for. */
   answered: Promise<unknown>;
   /** Goes up when a write begins and when it ends. */
   revision: number;
   deletions: number;
+  lastPlace: number;
+  /** Writes that are waiting or have not been answered. */
+  open: number;
+  /** The newest write sent of each kind, for as long as an older one may still land on top of it. */
+  sent: Map<LayoutWriteKind, LayoutWrite>;
+  unanswered: Set<{ place: number; overtake: () => void }>;
+}
+
+/** A newer write was sent before this one was answered, so its answer no longer says what is stored. */
+export class LayoutWriteOvertakenError extends Error {
+  constructor() {
+    super('A newer save of this layout was sent before this one was answered');
+    this.name = 'LayoutWriteOvertakenError';
+  }
 }
 
 // By adapter, so every chart that shares a store shares the order.
@@ -21,38 +45,104 @@ function writesTo(adapter: ISaveLoadAdapter, layoutId: string | number): LayoutW
 }
 
 /**
- * Sends the writes to one saved layout one after another, so an older one can never land last.
- * A write that never ends holds back only its own layout.
+ * Sends the writes to one saved layout one after another. One without an answer after `LAYOUT_ANSWER_LIMIT_MS`
+ * lets the next go. It may still land on top of those, so they are sent again once it has been answered.
  */
 export function inLayoutWriteOrder<T>(
   adapter: ISaveLoadAdapter,
   layoutId: string | number,
+  kind: LayoutWriteKind,
   write: () => Promise<T>,
 ): Promise<T> {
   const layouts = writesByAdapter.get(adapter) ?? new Map<string, LayoutWrites>();
   writesByAdapter.set(adapter, layouts);
   const id = String(layoutId);
-  const writes = layouts.get(id) ?? { last: null, answered: Promise.resolve(), revision: 0, deletions: 0 };
+  const writes: LayoutWrites = layouts.get(id) ?? {
+    turn: null,
+    answered: Promise.resolve(),
+    revision: 0,
+    deletions: 0,
+    lastPlace: 0,
+    open: 0,
+    sent: new Map(),
+    unanswered: new Set(),
+  };
   layouts.set(id, writes);
-  const { deletions } = writes;
-  const send = () => {
-    if (writes.deletions !== deletions) throw new Error('Saved layout no longer exists');
+  writes.lastPlace += 1;
+  const entry = { kind, place: writes.lastPlace, write };
+  return takeTurn(writes, entry.place, () => {
+    writes.sent.set(kind, entry);
     return write();
-  };
-  const running = writes.last ? writes.last.then(send, send) : write();
-  writes.last = running;
-  writes.revision += 1;
-  const end = () => {
-    writes.revision += 1;
-    if (writes.last === running) writes.last = null;
-  };
-  writes.answered = withTimeLimit(running.then(end, end), LAYOUT_ANSWER_LIMIT_MS).catch(() => undefined);
-  return running;
+  });
 }
 
-/** True while a write to this layout is waiting or has not been answered. */
+function takeTurn<T>(writes: LayoutWrites, place: number, send: () => Promise<T>): Promise<T> {
+  const { deletions, turn: previous } = writes;
+  let passOn = () => undefined as void;
+  const turn = new Promise<void>((resolve) => (passOn = resolve));
+  const endTurn = () => {
+    if (writes.turn === turn) writes.turn = null;
+    passOn();
+  };
+  writes.turn = turn;
+  writes.revision += 1;
+  writes.open += 1;
+
+  let overtaken = false;
+  let giveUp = (_error: Error) => undefined as void;
+  const own = {
+    place,
+    overtake: () => {
+      overtaken = true;
+      giveUp(new LayoutWriteOvertakenError());
+    },
+  };
+  const run = async (): Promise<T> => {
+    if (previous) await previous;
+    if (writes.deletions !== deletions) throw new Error('Saved layout no longer exists');
+    for (const older of writes.unanswered) if (older.place < place) older.overtake();
+    writes.unanswered.add(own);
+    const answer = send();
+    withTimeLimit(answer, LAYOUT_ANSWER_LIMIT_MS).then(endTurn, endTurn);
+    return answer;
+  };
+  const running = run();
+  const end = () => {
+    endTurn();
+    writes.unanswered.delete(own);
+    writes.revision += 1;
+    if (overtaken && writes.deletions === deletions) sendAgainAfter(writes, place);
+    writes.open -= 1;
+    if (writes.open === 0) writes.sent.clear();
+  };
+  writes.answered = withTimeLimit(running.then(end, end), LAYOUT_ANSWER_LIMIT_MS).catch(() => undefined);
+  return new Promise<T>((resolve, reject) => {
+    giveUp = reject;
+    running.then(resolve, reject);
+  });
+}
+
+/** Sends the writes after `place` again, up to the newest one sent by now, as an older one may cover them. */
+function sendAgainAfter(
+  writes: LayoutWrites,
+  place: number,
+  upTo = Math.max(...[...writes.sent.values()].map((write) => write.place)),
+): void {
+  const [next] = [...writes.sent.values()]
+    .filter((write) => write.place > place && write.place <= upTo)
+    .sort((a, b) => a.place - b.place);
+  if (!next) return;
+  takeTurn(writes, next.place, async () => {
+    const isNewest = writes.sent.get(next.kind) === next;
+    // Sent again, it covers in turn whatever was sent after it.
+    sendAgainAfter(writes, next.place, isNewest ? undefined : upTo);
+    if (isNewest) await next.write();
+  }).catch((error) => console.warn('[tealchart] A layout save could not be repeated over an older one:', error));
+}
+
+/** True while a write to this layout is waiting, or may still be answered in time. */
 export function isLayoutWritePending(adapter: ISaveLoadAdapter, layoutId: string | number | null): boolean {
-  return layoutId != null && Boolean(writesTo(adapter, layoutId)?.last);
+  return layoutId != null && Boolean(writesTo(adapter, layoutId)?.turn);
 }
 
 /**

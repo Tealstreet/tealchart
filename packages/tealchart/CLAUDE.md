@@ -283,12 +283,16 @@ over a layout the chart never showed. A startup layout waits for a Save As still
 layout at a time (`applyLayoutInTurn`): adding the indicators takes several steps, and two at once would leave both
 sets on the chart. One that had to wait its turn is read again, as it may have been written meanwhile.
 Updates and renames of one layout go through `inLayoutWriteOrder`, one after another for every chart that
-shares the adapter object, because a write that timed out can still land. Only that layout waits: new layouts,
-other layouts and deletes do not, and a delete drops the writes still waiting. One already sent can bring the
-layout back in a store without `updateChart`. Autosave holds off only while a write to the layout on the chart,
-or the creation of its first one, is unanswered; if that never ends, it is not autosaved until the page reloads.
-A Save As holds it off too, for `LAYOUT_ANSWER_LIMIT_MS` at most. A finished update counts only while its
-layout is still on the chart, and edits newer than a new layout leave the chart dirty, to be saved into it.
+shares the adapter object. Only that layout waits: new layouts, other layouts and deletes do not, and a delete
+drops the writes still waiting. One already sent can bring the layout back in a store without `updateChart`.
+A write without an answer for `LAYOUT_ANSWER_LIMIT_MS` lets the next go. It can still land on top of the newer
+ones, so once it is answered, also with an error, the newest update and rename sent since are sent again in
+their order. Its own caller gets a `LayoutWriteOvertakenError` as soon as a newer write is sent, so a late answer
+never reports on the chart. One that lands without ever being answered cannot be noticed, and a repeat that fails
+is only logged. Autosave holds off for a write to the layout on the chart that may still be answered in time, for a
+Save As as long, and for the creation of the first layout until it ends; if that never does, nothing is autosaved
+until the page reloads. A finished update counts only while its layout is still on the chart, and edits newer
+than a new layout leave the chart dirty, to be saved into it.
 A save that ends after its chart was removed or unmounted leaves the store to the chart that took over; with
 none, web still records the layout. Its edits stay marked unsaved until that save has landed.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do

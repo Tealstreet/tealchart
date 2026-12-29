@@ -131,7 +131,7 @@ export async function updateTealchartLayout(
     const next = settings.marketDrawings ? settings : keepStoredMarketDrawings(settings, readStoredLayout(content));
     return { ...toTvFormat(next, layoutName), id: chartId };
   };
-  return inLayoutWriteOrder(adapter, chartId, async () => {
+  return inLayoutWriteOrder(adapter, chartId, 'update', async () => {
     if (adapter.updateChart) return adapter.updateChart(chartId, build);
     return adapter.saveChart(build(settings.marketDrawings ? '' : await adapter.getChartContent(chartId)));
   });
@@ -144,7 +144,7 @@ export async function renameTealchartLayout(
   adapter: ISaveLoadAdapter,
 ): Promise<string> {
   const build = (content: string) => ({ ...toTvFormat(readStoredLayout(content), layoutName), id: chartId });
-  return inLayoutWriteOrder(adapter, chartId, async () => {
+  return inLayoutWriteOrder(adapter, chartId, 'rename', async () => {
     if (adapter.updateChart) return adapter.updateChart(chartId, build);
     return adapter.saveChart(build(await adapter.getChartContent(chartId)));
   });

@@ -704,6 +704,59 @@ describe('a layout picked before the autosave', () => {
     expect(ask).toHaveBeenCalledTimes(method === 'updateChart' ? 1 : 0);
   });
 
+  /** The next write to the store waits until it is let go, and only then lands or fails. */
+  function holdWrite(adapter: ISaveLoadAdapter) {
+    const { updateChart } = adapter;
+    let finish = (_error?: Error) => undefined as void;
+    const gate = new Promise<void>((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve());
+    });
+    const write = vi.spyOn(adapter, 'updateChart').mockImplementationOnce(async (...args) => {
+      await gate;
+      return updateChart!.apply(adapter, args);
+    });
+    return { write, finish };
+  }
+
+  it.each([undefined, new Error('offline')])(
+    'autosaves past a save that gets no answer in time (%s)',
+    async (error) => {
+      const chart = await setup(`native-autosave-past-hung-${error}`, 0.05);
+      const held = holdWrite(chart.adapter);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      expect(held.write).toHaveBeenCalledTimes(1);
+      chart.edit('15');
+      await act(async () => void (await vi.advanceTimersByTimeAsync(9_000)));
+      expect(held.write).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2_000)));
+      expect(await chart.saved(chart.current)).toBe('15');
+      // The old save lands on top, or fails: the newer one is written again, and is what the chart reports.
+      held.finish(error);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+      expect(held.write).toHaveBeenCalledTimes(3);
+      expect(await chart.saved(chart.current)).toBe('15');
+      expect(chart.chartStore.isDirty.get()).toBe(false);
+      expect(chart.chartStore.saveStatus.get()).toBe('idle');
+    },
+  );
+
+  it('leaves a layout whose save had no answer in time without waiting for it again', async () => {
+    const chart = await setup('native-pick-again-past-hung');
+    const held = holdWrite(chart.adapter);
+    const ask = vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[0]?.onPress?.());
+    const first = chart.load(chart.a);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+    expect(await first).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const second = chart.load(chart.a);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    expect(await second).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    held.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.current)).toBe('240');
+  });
+
   /** Leaves the Default layout for A while Default's save has had no answer. */
   async function leaveUnanswered(chart: Awaited<ReturnType<typeof setup>>) {
     vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[1]?.onPress?.());
@@ -1002,18 +1055,17 @@ describe('a layout picked before the autosave', () => {
     expect(store.isDirty.get()).toBe(false);
   });
 
-  it('holds autosave for a layout returned to whose old save has no answer', async () => {
+  it('autosaves a layout returned to although its old save has no answer', async () => {
     const chart = await setup('native-autosave-returned', 60);
     const finish = await leaveUnanswered(chart);
     await chart.pick(chart.current);
     chart.edit('15');
     await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
-    expect(chart.adapter.updateChart).toHaveBeenCalledTimes(1);
-    expect(chart.chartStore.saveStatus.get()).toBe('saving');
-    await finish();
-    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
     expect(await chart.saved(chart.current)).toBe('15');
     expect(chart.chartStore.isDirty.get()).toBe(false);
+    await finish();
+    expect(chart.adapter.updateChart).toHaveBeenCalledTimes(3);
+    expect(await chart.saved(chart.current)).toBe('15');
   });
 
   it.each(['rename', 'delete'])('still autosaves the edit after a %s of another layout', async (action) => {

@@ -2105,6 +2105,59 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it.each([undefined, new Error('offline')])(
+        'autosaves past a save that gets no answer in time (%s)',
+        async (error) => {
+          const chart = await setup(`autosave-past-hung-${error}`, 0.05);
+          const held = holdWrite(chart.adapter);
+          vi.useFakeTimers({ shouldAdvanceTime: true });
+          try {
+            chart.draw('first');
+            await vi.waitFor(() => expect(held.write).toHaveBeenCalledTimes(1));
+            chart.draw('second');
+            await vi.advanceTimersByTimeAsync(9_000);
+            expect(held.write).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(await chart.saved(chart.b)).toEqual(['b', 'first', 'second']);
+            // The old save lands on top, or fails: the newer one is written again, and is what the chart reports.
+            held.finish(error);
+            await vi.advanceTimersByTimeAsync(2_000);
+          } finally {
+            vi.useRealTimers();
+          }
+          expect(held.write).toHaveBeenCalledTimes(3);
+          expect(await chart.saved(chart.b)).toEqual(['b', 'first', 'second']);
+          expect(chart.store.isDirty.get()).toBe(false);
+          expect(chart.store.saveStatus.get()).toBe('idle');
+          chart.widget.remove();
+        },
+      );
+
+      it('leaves a layout whose save had no answer in time without waiting for it again', async () => {
+        const chart = await setup('pick-again-past-hung');
+        const held = holdWrite(chart.adapter);
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        chart.draw('edit');
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.click(chart.a);
+          await vi.advanceTimersByTimeAsync(11_000);
+          expect(confirm).toHaveBeenCalledTimes(1);
+          expect(chart.store.currentLayout.get().layoutId).toBe(chart.b);
+          chart.click(chart.a);
+          await vi.advanceTimersByTimeAsync(1_000);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(chart.store.currentLayout.get().layoutId).toBe(chart.a);
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        held.finish();
+        await settle();
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        chart.widget.remove();
+      });
+
       it('writes an edit made during a save as to the new layout alone', async () => {
         const chart = await setup('edit-during-save-as', 0.001);
         const held = holdCreate(chart.adapter);
@@ -2341,17 +2394,17 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
-      it('holds autosave for a layout returned to whose old save has no answer', async () => {
+      it('autosaves a layout returned to although its old save has no answer', async () => {
         const chart = await setup('autosave-returned');
         const held = await leaveUnanswered(chart);
         await chart.pick(chart.b);
         (chart.widget as unknown as { _options: { auto_save_delay: number } })._options.auto_save_delay = 0.001;
         chart.draw('newer');
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(held.write).toHaveBeenCalledTimes(1);
-        expect(chart.store.saveStatus.get()).toBe('saving');
-        held.finish();
         await vi.waitFor(() => expect(chart.store.isDirty.get()).toBe(false));
+        expect(await chart.saved(chart.b)).toEqual(['b', 'newer']);
+        held.finish();
+        await settle();
+        expect(held.write).toHaveBeenCalledTimes(3);
         expect(await chart.saved(chart.b)).toEqual(['b', 'newer']);
         chart.widget.remove();
       });

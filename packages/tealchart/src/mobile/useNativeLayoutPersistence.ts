@@ -8,7 +8,11 @@ import { Alert } from 'react-native';
 
 import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
-import { isLayoutWritePending, readAfterLayoutWrites } from '../transformer/layoutWriteOrder';
+import {
+  isLayoutWritePending,
+  LayoutWriteOvertakenError,
+  readAfterLayoutWrites,
+} from '../transformer/layoutWriteOrder';
 import {
   deleteLayout,
   getAllLayouts,
@@ -369,7 +373,9 @@ export function useNativeLayoutPersistence({
         chartStore.isDirty.set(edit !== dirtyRevisionRef.current);
         showSaveSuccess();
       } catch (error) {
-        if (isCurrent()) setNativeSaveStatus('error');
+        // The newer save holds the edits of one it overtook too, and is the one to report.
+        const overtaken = error instanceof LayoutWriteOvertakenError && runningSaveRef.current !== running;
+        if (!overtaken && isCurrent()) setNativeSaveStatus('error');
         throw error;
       } finally {
         if (runningSaveRef.current === running) runningSaveRef.current = null;
@@ -491,8 +497,8 @@ export function useNativeLayoutPersistence({
     async (isCurrent: () => boolean): Promise<boolean> => {
       if (!saveLoadAdapter || !isCurrent() || !hasEditsToAutoSave()) return true;
       try {
-        // An older write must not land on top of this one.
-        while (runningSaveRef.current) {
+        // An older write must not land on top of this one, for as long as it may still be answered in time.
+        while (runningSaveRef.current && awaitsLayoutWrite()) {
           await withTimeLimit(
             runningSaveRef.current.catch(() => undefined),
             LAYOUT_ANSWER_LIMIT_MS,
@@ -508,7 +514,14 @@ export function useNativeLayoutPersistence({
         return false;
       }
     },
-    [clearSaveTimer, hasEditsToAutoSave, saveCurrentNativeLayout, saveLoadAdapter, setNativeSaveStatus],
+    [
+      awaitsLayoutWrite,
+      clearSaveTimer,
+      hasEditsToAutoSave,
+      saveCurrentNativeLayout,
+      saveLoadAdapter,
+      setNativeSaveStatus,
+    ],
   );
 
   const applyPickedLayout = useCallback(

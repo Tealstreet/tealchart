@@ -166,7 +166,7 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
-import { isLayoutWritePending, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
+import { isLayoutWritePending, LayoutWriteOvertakenError, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
@@ -2932,8 +2932,10 @@ export class TealchartWidget implements ITealchartWebWidget {
   private async _autoSaveNow(): Promise<boolean> {
     if (!this._hasEditsToAutoSave()) return true;
     try {
-      // An older write must not land on top of this one.
-      while (this._layoutSave) await withTimeLimit(this._layoutSave, LAYOUT_ANSWER_LIMIT_MS);
+      // An older write must not land on top of this one, for as long as it may still be answered in time.
+      const { save_load_adapter: adapter } = this._options;
+      while (this._layoutSave && this._awaitsLayoutWrite(adapter!))
+        await withTimeLimit(this._layoutSave, LAYOUT_ANSWER_LIMIT_MS);
       if (this._disposed || !this._hasEditsToAutoSave()) return true;
       if (this._autoSaveTimer) clearTimeout(this._autoSaveTimer);
       this._autoSaveTimer = null;
@@ -3023,6 +3025,8 @@ export class TealchartWidget implements ITealchartWebWidget {
         return true;
       })
       .catch((error) => {
+        // The newer save holds these edits too, and is the one to report.
+        if (error instanceof LayoutWriteOvertakenError && this._layoutSave !== running) return false;
         this._logger?.error(LogCategory.Layout, 'Failed to save layout', error);
         if (!this._chartStore || !isCurrent()) return false;
         this._chartStore.saveStatus.set('error');
