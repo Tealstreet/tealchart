@@ -251,11 +251,13 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     }
     // A change to something else keeps its wait: dropped, the line would jump back until its echo.
     const changes = getActionChanges(args.kind, args.originalState, args.optimisticState ?? args.originalState);
-    for (const action of [...existing]) {
+    for (const action of existing) {
       const isReplaced = action.changes.size === 0 || [...action.changes].some((key) => changes.has(key));
       if (isReplaced) this.settleAction(action, 'superseded');
       else action.overtaken = true;
     }
+    // The callback may answer at once and start nothing, so the line is told here that it is free.
+    if (newest?.overtaken) this.onChange?.();
 
     let callbackResult: Awaitable<OemsActionResult>;
     try {

@@ -136,4 +136,40 @@ describe('shared OEMS trading runtime', () => {
     expect(runtime.oemsActions.getActions()).toHaveLength(0);
     expect(runtime.getPositionLines()[0]?.actionState).toBeUndefined();
   });
+
+  it.each([
+    ['refuses', () => false],
+    [
+      'throws on',
+      () => {
+        throw new Error('refused');
+      },
+    ],
+    ['finishes', () => undefined],
+  ] as const)('frees the line at once when the host %s the next move without a promise', async (_name, onSl) => {
+    const { api, runtime, sync, changed } = setup();
+    const adapter = await api.createPositionLine();
+    adapter
+      .setPrice(100)
+      .setBrackets({ takeProfit: 110, stopLoss: 90 })
+      .onTPMoveEnd(() => Promise.resolve())
+      .onSLMoveEnd(onSl as () => void);
+    sync();
+    const drop = (side: 'tp' | 'sl', price: number) => {
+      const line = runtime.getPositionLines()[0]!;
+      const bound = { lineId: line.id, type: 'position', price: line.price, callbacks: line.callbacks };
+      runtime.handleBracketMoveEnd(side, bound as Parameters<OemsTradingRuntime['handleBracketMoveEnd']>[1], price);
+    };
+    drop('tp', 120);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(runtime.getPositionLines()[0]?.actionState?.isPending).toBe(true);
+    changed.mockClear();
+    drop('sl', 80);
+    expect(runtime.getPositionLines()[0]).toMatchObject({
+      brackets: { takeProfit: 120, stopLoss: 90 },
+      actionState: { isPending: false },
+    });
+    expect(changed).toHaveBeenCalled();
+  });
 });
