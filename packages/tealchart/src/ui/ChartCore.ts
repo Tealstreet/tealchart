@@ -2520,6 +2520,7 @@ export class ChartCore {
         // axis) so drawings stay pinned to candles as the viewport zooms.
         chartRight: this.options.width,
         bars: pane.type === 'main' ? this.bars : undefined,
+        pricePrecision: pane.type === 'main' ? this.options.renderOptions?.pricePrecision : undefined,
       });
     }
 

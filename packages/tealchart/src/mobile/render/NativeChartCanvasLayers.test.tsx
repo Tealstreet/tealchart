@@ -155,6 +155,9 @@ describe('NativeChartCanvasLayers', () => {
     ]);
 
     const plotChildren = (plotGroup.props.children as ReactElement[]).filter(Boolean);
+    expect(plotChildren.find((child) => child.type === NativeUserDrawingLayer)?.props).toMatchObject({
+      pricePrecision: 0.1,
+    });
     // Both axis layers are split the same way as the main pane's: grid lines
     // under the plots, value labels over them.
     expect(plotChildren[0]?.props).toMatchObject({ showAxisLabels: false, showGridLines: true });

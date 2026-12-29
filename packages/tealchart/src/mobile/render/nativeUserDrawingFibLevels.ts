@@ -75,6 +75,7 @@ export function paintNativeFibLevelDrawing(
   sharedViewport: NativeViewportSharedValues,
   fonts: Readonly<Record<string, SkFont>>,
   font: string,
+  priceDecimals: number,
 ): void {
   'worklet';
   if (!drawing.visible) return;
@@ -83,5 +84,6 @@ export function paintNativeFibLevelDrawing(
     drawing,
     resolveNativeFibLevels(drawing, frame, sharedViewport),
     font,
+    priceDecimals,
   );
 }
