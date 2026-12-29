@@ -156,7 +156,7 @@ import {
 } from './indicators/builtinIndicators';
 import { withBuiltInContextMenuItems } from './interaction/contextMenuItems';
 import { JailbreakIndicatorManager } from './jailbreak/JailbreakIndicatorManager';
-import { DEFAULT_LAYOUT_NAME } from './layoutDefaults';
+import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS } from './layoutDefaults';
 import { applyChartOverridesToRenderOptions } from './overrides';
 import { PaneManager } from './rendering/PaneManager';
 import { DIRTY, RenderScheduler } from './rendering/RenderScheduler';
@@ -195,6 +195,7 @@ import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
+import { withTimeLimit } from './utils/timeLimit';
 import { captureMarketSwitchPlacement, createLayoutPlacement, followLiveEdge } from './viewport/liveEdge';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
@@ -467,6 +468,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The layout save still running. Resolves false when it failed. */
   private _layoutSave: Promise<boolean> | null = null;
+  /** `_layoutEditRevision` when the layout on the chart was deleted: what it still shows was thrown away. */
+  private _deletedLayoutEdit: number | null = null;
   // Throttled crosshair emission (50ms matches the chart session's crosshair throttle)
   private _lastCrossHairEmit = 0;
   private _crossHairEmitThrottleMs = 50;
@@ -2845,18 +2848,28 @@ export class TealchartWidget implements ITealchartWebWidget {
     const { auto_save_delay: delay, save_load_adapter: adapter } = this._options;
     if (!adapter || !delay || delay <= 0 || this._isStartupLayoutOwed()) return false;
     this._settleUserDrawingText();
-    return this._chartStore?.isDirty.get() === true;
+    if (!this._chartStore?.isDirty.get()) return false;
+    return (
+      Boolean(this._chartStore.currentLayout.get().layoutId) || this._deletedLayoutEdit !== this._layoutEditRevision
+    );
   }
 
   /** Autosaves now rather than after the delay. False when the edits could not be saved. */
   private async _autoSaveNow(): Promise<boolean> {
     if (!this._hasEditsToAutoSave()) return true;
-    // An older write must not land on top of this one.
-    while (this._layoutSave) await this._layoutSave;
-    if (this._disposed || !this._hasEditsToAutoSave()) return true;
-    if (this._autoSaveTimer) clearTimeout(this._autoSaveTimer);
-    this._autoSaveTimer = null;
-    return this._saveChartToItsLayout();
+    try {
+      // An older write must not land on top of this one.
+      while (this._layoutSave) await withTimeLimit(this._layoutSave, LAYOUT_ANSWER_LIMIT_MS);
+      if (this._disposed || !this._hasEditsToAutoSave()) return true;
+      if (this._autoSaveTimer) clearTimeout(this._autoSaveTimer);
+      this._autoSaveTimer = null;
+      return await withTimeLimit(this._saveChartToItsLayout(), LAYOUT_ANSWER_LIMIT_MS);
+    } catch {
+      // It may still land. Until then nobody knows what is stored.
+      this._chartStore?.saveStatus.set('error');
+      this._scheduler.markDirty(DIRTY.FULL);
+      return false;
+    }
   }
 
   private _updateSavedLayout(layoutId: string, layoutName: string): Promise<boolean> {
@@ -2876,10 +2889,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   /** A finished save reports on the chart only while it still holds the layout that was saved. */
-  private _trackLayoutSave(
-    layoutName: string,
-    save: (adapter: ISaveLoadAdapter) => Promise<string>,
-  ): Promise<boolean> {
+  private _trackLayoutSave(layoutName: string, save: (adapter: ISaveLoadAdapter) => Promise<string>): Promise<boolean> {
     const adapter = this._options.save_load_adapter;
     if (!this._chartStore || !adapter) return Promise.resolve(false);
     const selection = this._layoutSelectionRevision;
@@ -5485,13 +5495,14 @@ export class TealchartWidget implements ITealchartWebWidget {
     };
     const saveThenRead = async () => {
       // Reads again after an edit made while it was reading: the pick may be the layout on the chart.
-      for (;;) {
+      // A host that keeps updating drawings must not hold the pick back for ever.
+      for (let pass = 1; ; pass += 1) {
         const saved = await this._autoSaveNow();
         if (!isCurrent()) return null;
         if (!saved && !confirm('Your last changes could not be saved. Load the layout and lose them?')) return null;
-        const layout = await read();
+        const layout = await withTimeLimit(read(), LAYOUT_ANSWER_LIMIT_MS);
         if (!isCurrent()) return null;
-        if (!saved || !this._hasEditsToAutoSave()) return layout;
+        if (!saved || pass === 3 || !this._hasEditsToAutoSave()) return layout;
       }
     };
     saveThenRead()
@@ -5507,7 +5518,10 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (this._chartStore) {
           this._chartStore.currentLayout.set({ layoutId: String(layoutId), layoutName });
           this._chartStore.isDirty.set(false);
+          // A failed or unanswered save belongs to the layout just left.
+          if (['error', 'saving'].includes(this._chartStore.saveStatus.get())) this._chartStore.saveStatus.set('idle');
         }
+        this._layoutSave = null;
         this._ui?.setCurrentLayout(layoutId, layoutName);
       })
       .catch((error) => {
@@ -5539,6 +5553,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             const current = this._chartStore.currentLayout.get();
             if (current.layoutId && String(current.layoutId) === String(layoutId)) {
               this._layoutSelectionRevision += 1;
+              this._deletedLayoutEdit = this._layoutEditRevision;
               this._chartStore.currentLayout.set({ layoutId: null, layoutName: null });
               this._ui?.setCurrentLayout(null, null);
             }

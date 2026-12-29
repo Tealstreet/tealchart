@@ -232,6 +232,9 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
     expect(widget.getUserDrawingState().drawings).toMatchObject(kept);
     await vi.waitFor(() => expect(getChartStore(options.chartKey).isDirty.get()).toBe(false));
     widget.remove();
+    const { layoutId, layoutName } = getChartStore(options.chartKey).currentLayout.get();
+    clearChartStoreCache();
+    getChartStore(options.chartKey).currentLayout.set({ layoutId, layoutName });
     const reloaded = mountWidget(options).widget;
     await vi.waitFor(() => expect(reloaded.getUserDrawingState().drawings).toMatchObject(kept));
     reloaded.setSymbol('ETHUSDT');

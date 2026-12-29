@@ -199,10 +199,10 @@ describe('a layout picked before the autosave', () => {
     const chartStore = getChartStore(chartKey);
     const onApplyLayout = vi.fn();
     const hook = renderHook(
-      ({ settings }) =>
+      ({ settings, store }) =>
         useNativeLayoutPersistence({
           autoSaveDelay,
-          chartStore,
+          chartStore: store,
           currentLayoutStorage: persistence.currentLayoutStorage,
           currentLayoutStorageKey: persistence.currentLayoutStorageKey,
           currentSettings: settings,
@@ -210,12 +210,12 @@ describe('a layout picked before the autosave', () => {
           readyToCreateDefaultLayout: false,
           saveLoadAdapter: adapter,
         }),
-      { initialProps: { settings: at('60') } },
+      { initialProps: { settings: at('60'), store: chartStore } },
     );
     await waitFor(() => expect(hook.result.current.initialLayoutLoaded).toBe(true));
     onApplyLayout.mockClear();
     const edit = (interval: string) => {
-      hook.rerender({ settings: at(interval) });
+      hook.rerender({ settings: at(interval), store: chartStore });
       act(() => hook.result.current.markNativeLayoutDirty());
     };
     edit('240');
@@ -228,7 +228,13 @@ describe('a layout picked before the autosave', () => {
       return applied;
     };
     const saved = async (id: string) => (await loadAsTealchart(id, adapter)).data.interval;
-    return { a, adapter, chartStore, current, edit, load, onApplyLayout, pick, saved };
+    /** The host moves the hook to another chart's store, whose settings are on 1D. */
+    const swapStore = () => {
+      const store = getChartStore(`${chartKey}-next`);
+      act(() => hook.rerender({ settings: at('1D'), store }));
+      return store;
+    };
+    return { a, adapter, chartStore, current, edit, hook, load, onApplyLayout, pick, saved, swapStore };
   }
 
   it('saves the edit to the layout being left', async () => {
@@ -306,5 +312,99 @@ describe('a layout picked before the autosave', () => {
     const chart = await setup('native-pick-no-autosave', 0);
     await chart.pick(chart.a);
     expect(await chart.saved(chart.current)).toBe('60');
+  });
+
+  /** Holds the adapter's next call back until released. */
+  function holdBack(adapter: object, method: 'updateChart' | 'getAllCharts') {
+    const target = adapter as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const original = target[method]!;
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const call = vi.spyOn(target, method).mockImplementationOnce(async (...args) => {
+      await gate;
+      return original.apply(adapter, args);
+    });
+    return { call, release: () => release() };
+  }
+
+  it('writes, asks and loads nothing more once the chart moved to another store', async () => {
+    const chart = await setup('native-pick-swap', 0.02);
+    const ask = vi.spyOn(Alert, 'alert');
+    const write = holdBack(chart.adapter, 'updateChart');
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalledTimes(1));
+    chart.edit('15');
+    const picking = chart.load(chart.a);
+    const next = chart.swapStore();
+    write.release();
+    await act(async () => void (await picking));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(write.call).toHaveBeenCalledTimes(1);
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(await chart.saved(chart.a)).toBe('5');
+    expect(ask).not.toHaveBeenCalled();
+    expect(chart.onApplyLayout.mock.calls.every(([, context]) => context?.coldLaunch)).toBe(true);
+    expect(next.isDirty.get()).toBe(false);
+  });
+
+  it('does not save again for a pick that was reading when the chart moved to another store', async () => {
+    const chart = await setup('native-pick-swap-reading');
+    const read = holdBack(chart.adapter, 'getAllCharts');
+    const write = vi.spyOn(chart.adapter, 'updateChart');
+    const picking = chart.load(chart.a);
+    await vi.waitFor(() => expect(read.call).toHaveBeenCalled());
+    chart.edit('15');
+    chart.swapStore();
+    read.release();
+    await act(async () => void (await picking));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(chart.onApplyLayout.mock.calls.every(([, context]) => context?.coldLaunch)).toBe(true);
+  });
+
+  it('does not ask after the chart is gone', async () => {
+    const chart = await setup('native-pick-unmount');
+    const ask = vi.spyOn(Alert, 'alert');
+    let fail = (_error: Error) => undefined as void;
+    vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (fail = reject)),
+    );
+    const picking = chart.load(chart.a);
+    chart.hook.unmount();
+    fail(new Error('offline'));
+    await picking;
+    expect(ask).not.toHaveBeenCalled();
+    expect(chart.onApplyLayout).not.toHaveBeenCalled();
+  });
+
+  it.each(['updateChart', 'getAllCharts'] as const)('gives up on a %s that never answers', async (method) => {
+    const chart = await setup(`native-pick-hung-${method}`);
+    const ask = vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[1]?.onPress?.());
+    vi.spyOn(chart.adapter, method).mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const outcome = chart.load(chart.a).catch((error: Error) => error);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(ask).not.toHaveBeenCalled();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6_000)));
+
+    if (method === 'updateChart') expect(await outcome).toBe(true);
+    else expect(await outcome).toBeInstanceOf(Error);
+    expect(ask).toHaveBeenCalledTimes(method === 'updateChart' ? 1 : 0);
+    const held = method === 'updateChart' ? chart.a : chart.current;
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(held);
+    // Later edits are saved, and later picks load, without waiting for it.
+    chart.edit('15');
+    expect(await chart.pick(held === chart.a ? chart.current : chart.a)).toBe(true);
+    expect(await chart.saved(held)).toBe('15');
+    expect(ask).toHaveBeenCalledTimes(method === 'updateChart' ? 1 : 0);
+  });
+
+  it('does not bring back a deleted layout', async () => {
+    const chart = await setup('native-pick-after-delete');
+    await act(() => chart.hook.result.current.deleteNativeLayout(chart.current));
+    expect(await chart.pick(chart.a)).toBe(true);
+    expect((await chart.adapter.getAllCharts()).map(({ name }) => name)).toEqual(['A']);
+    expect(chart.chartStore.isDirty.get()).toBe(false);
   });
 });

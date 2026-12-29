@@ -1768,7 +1768,69 @@ describe('TealchartWidget', () => {
         expect(chart.store.currentLayout.get().layoutId).toBe(answer ? chart.a : chart.b);
         expect(chart.drawn()).toEqual(answer ? ['a'] : ['b', 'edit']);
         expect(chart.store.isDirty.get()).toBe(!answer);
+        expect(chart.store.saveStatus.get()).toBe(answer ? 'idle' : 'error');
         expect(confirm).toHaveBeenCalledTimes(1);
+        chart.widget.remove();
+      });
+
+      it.each(['write', 'read'])('gives up on a %s that never answers', async (hung) => {
+        const chart = await setup(`pick-hung-${hung}`);
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+        const never = () => new Promise<never>(() => undefined);
+        if (hung === 'write') vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(never);
+        else vi.spyOn(chart.adapter, 'getAllCharts').mockImplementationOnce(never);
+        chart.draw('edit');
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.click(chart.a);
+          await vi.advanceTimersByTimeAsync(5_000);
+          expect(confirm).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(6_000);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(confirm).toHaveBeenCalledTimes(hung === 'write' ? 1 : 0);
+        expect(chart.store.currentLayout.get().layoutId).toBe(hung === 'write' ? chart.a : chart.b);
+        expect(chart.drawn()).toEqual(hung === 'write' ? ['a'] : ['b', 'edit']);
+
+        expect(chart.widget).toMatchObject({ _layoutSelectionPending: false });
+
+        // Later edits are saved, and later picks load, without waiting for it.
+        const other = hung === 'write' ? chart.b : chart.a;
+        const left = hung === 'write' ? chart.a : chart.b;
+        chart.draw('next');
+        await chart.pick(other);
+        expect(await chart.saved(left)).toContain('next');
+        chart.widget.remove();
+      });
+
+      it('loads although the host changes the drawings on every read', async () => {
+        const chart = await setup('pick-busy-host');
+        const { getAllCharts } = chart.adapter;
+        let reads = 0;
+        vi.spyOn(chart.adapter, 'getAllCharts').mockImplementation(async () => {
+          chart.draw(`host-${(reads += 1)}`);
+          return getAllCharts.call(chart.adapter);
+        });
+        chart.draw('edit');
+        await chart.pick(chart.a);
+        expect(reads).toBe(3);
+        expect(chart.drawn()).toEqual(['a']);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit', 'host-1', 'host-2']);
+        chart.widget.remove();
+      });
+
+      it.each([false, true])('does not bring back a deleted layout (edited since: %s)', async (edited) => {
+        const chart = await setup(`pick-after-delete-${edited}`);
+        const access = chart.widget as unknown as { _handleDeleteLayout(id: string): void };
+        chart.draw('edit');
+        access._handleDeleteLayout(chart.b);
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutId).toBeNull());
+        if (edited) chart.draw('new');
+        await chart.pick(chart.a);
+
+        const names = (await chart.adapter.getAllCharts()).map(({ name }) => name);
+        expect(names.sort()).toEqual(edited ? ['A', 'Default'] : ['A']);
         chart.widget.remove();
       });
 

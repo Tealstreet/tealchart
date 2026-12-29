@@ -241,10 +241,14 @@ A pick retires a pending startup restore, survives its bare market gaining a ven
 and hands back to the startup layout if it never applies. A layout with missing or
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
 Where autosave is on, a pick first writes the edits it would replace, on web and native: it waits
-for a running save, saves, then reads the picked layout, and does so again if the chart was edited
-meanwhile. The autosave timer leaves the writing to a pick that is under way. When that save fails, the chart asks
-before it loads anyway, so a layout deleted elsewhere never traps the user. Without autosave a pick
-drops unsaved edits, as before.
+for a running save, saves, then reads the picked layout. If the chart was edited meanwhile it does so
+again: up to three passes on web, two on native, where a live candle counts as an edit. The autosave timer
+leaves the writing to a pick that is under way. Each save and read has `LAYOUT_ANSWER_LIMIT_MS` to answer.
+When the save fails or gives no answer, the chart asks before it loads anyway, so a layout deleted
+elsewhere never traps the user. What a deleted layout left on the chart is not saved again by a pick.
+On native a pick ends when the chart's store or adapter changes, or it unmounts: the settings may be
+another market's by then, so it writes, asks and loads nothing more. Without autosave a pick drops
+unsaved edits, as before.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do
 not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
 An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both
