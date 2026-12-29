@@ -35,6 +35,12 @@ export interface ParsedTradingViewImportPath {
   version: string;
 }
 
+/** Parsing every library takes long, and most charts use none, so each waits for the first script that imports it. */
+function lazily<T>(make: () => T): () => T {
+  let made: { value: T } | undefined;
+  return () => (made ??= { value: make() }).value;
+}
+
 const TRADINGVIEW_TA_DOCS_URL = 'https://www.tradingview.com/script/BICzyhq0-ta/';
 const TRADINGVIEW_ZIGZAG_DOCS_URL = 'https://www.tradingview.com/script/bzIRuGXC-ZigZag/';
 const TRADINGVIEW_COLOR_DOCS_URL = 'https://www.tradingview.com/script/Fa4lStNd-Color/';
@@ -173,9 +179,9 @@ export getDataAtPeriodOffsets(periods, source, timeOffsetLimit = na, timeframeLi
     getDataAtTimes(timestamps, source, timeOffsetLimit, timeframeLimit)
 `;
 
-const TRADINGVIEW_VALUE_AT_TIME_V2_PROGRAM = parse(TRADINGVIEW_VALUE_AT_TIME_V2_SOURCE, {
+const TRADINGVIEW_VALUE_AT_TIME_V2_PROGRAM = lazily(() => parse(TRADINGVIEW_VALUE_AT_TIME_V2_SOURCE, {
   grammarSource: TRADINGVIEW_VALUE_AT_TIME_DOCS_URL,
-});
+}));
 
 const TRADINGVIEW_ZIGZAG_V8_SOURCE = `//@version=6
 library("ZigZag")
@@ -314,9 +320,9 @@ export method update(ZigZag this) =>
     update(this)
 `;
 
-const TRADINGVIEW_ZIGZAG_V8_PROGRAM = parse(TRADINGVIEW_ZIGZAG_V8_SOURCE, {
+const TRADINGVIEW_ZIGZAG_V8_PROGRAM = lazily(() => parse(TRADINGVIEW_ZIGZAG_V8_SOURCE, {
   grammarSource: TRADINGVIEW_ZIGZAG_DOCS_URL,
-});
+}));
 
 const TRADINGVIEW_ZIGZAG_V6_SOURCE = `//@version=6
 library("ZigZag")
@@ -460,28 +466,28 @@ export method update(ZigZag this) =>
     update(this)
 `;
 
-const TRADINGVIEW_ZIGZAG_V6_PROGRAM = parse(TRADINGVIEW_ZIGZAG_V6_SOURCE, {
+const TRADINGVIEW_ZIGZAG_V6_PROGRAM = lazily(() => parse(TRADINGVIEW_ZIGZAG_V6_SOURCE, {
   grammarSource: TRADINGVIEW_ZIGZAG_DOCS_URL,
-});
+}));
 
 const normalizeOfficialLibrarySource = (source: string): string => source.replace(/\u00a0/g, ' ');
 const librarySourceWithoutExampleCode = (source: string): string => source.split(/\/\/#region[^\n]*Example Code/)[0]!;
 
-const TRADINGVIEW_LIBRARY_COT_V5_PROGRAM = parse(normalizeOfficialLibrarySource(TRADINGVIEW_LIBRARY_COT_V5_SOURCE), {
+const TRADINGVIEW_LIBRARY_COT_V5_PROGRAM = lazily(() => parse(normalizeOfficialLibrarySource(TRADINGVIEW_LIBRARY_COT_V5_SOURCE), {
   grammarSource: 'https://www.tradingview.com/script/ysFf2OTq-LibraryCOT/',
-});
+}));
 
-const TRADINGVIEW_RELATIVE_VALUE_V3_PROGRAM = parse(librarySourceWithoutExampleCode(normalizeOfficialLibrarySource(TRADINGVIEW_RELATIVE_VALUE_V3_SOURCE)), {
+const TRADINGVIEW_RELATIVE_VALUE_V3_PROGRAM = lazily(() => parse(librarySourceWithoutExampleCode(normalizeOfficialLibrarySource(TRADINGVIEW_RELATIVE_VALUE_V3_SOURCE)), {
   grammarSource: 'https://www.tradingview.com/script/cZnSLls2-RelativeValue/',
-});
+}));
 
-const TRADINGVIEW_TECHNICAL_RATING_V1_PROGRAM = parse(normalizeOfficialLibrarySource(TRADINGVIEW_TECHNICAL_RATING_V1_SOURCE), {
+const TRADINGVIEW_TECHNICAL_RATING_V1_PROGRAM = lazily(() => parse(normalizeOfficialLibrarySource(TRADINGVIEW_TECHNICAL_RATING_V1_SOURCE), {
   grammarSource: 'https://www.tradingview.com/script/jDWyb5PG-TechnicalRating/',
-});
+}));
 
-const TRADINGVIEW_TA_V10_PROGRAM = parse(normalizeOfficialLibrarySource(TRADINGVIEW_TA_V10_SOURCE), {
+const TRADINGVIEW_TA_V10_PROGRAM = lazily(() => parse(normalizeOfficialLibrarySource(TRADINGVIEW_TA_V10_SOURCE), {
   grammarSource: TRADINGVIEW_TA_DOCS_URL,
-});
+}));
 
 const TRADINGVIEW_TA_V1_SOURCE = `//@version=6
 library("ta")
@@ -816,9 +822,9 @@ export ulcerIndex(source, length) =>
     math.sqrt(math.sum(drawdown * drawdown, len) / len)
 `;
 
-const TRADINGVIEW_TA_V1_PROGRAM = parse(TRADINGVIEW_TA_V1_SOURCE, {
+const TRADINGVIEW_TA_V1_PROGRAM = lazily(() => parse(TRADINGVIEW_TA_V1_SOURCE, {
   grammarSource: TRADINGVIEW_TA_DOCS_URL,
-});
+}));
 
 const TRADINGVIEW_TA_V4_SOURCE = `${TRADINGVIEW_TA_V7_SOURCE}
 
@@ -836,17 +842,17 @@ export trima2(src, length) =>
     trima(src, _safeLen(length))
 `;
 
-const TRADINGVIEW_TA_V7_PROGRAM = parse(TRADINGVIEW_TA_V7_SOURCE, {
+const TRADINGVIEW_TA_V7_PROGRAM = lazily(() => parse(TRADINGVIEW_TA_V7_SOURCE, {
   grammarSource: TRADINGVIEW_TA_DOCS_URL,
-});
+}));
 
-const TRADINGVIEW_TA_V9_PROGRAM = parse(TRADINGVIEW_TA_V9_SOURCE, {
+const TRADINGVIEW_TA_V9_PROGRAM = lazily(() => parse(TRADINGVIEW_TA_V9_SOURCE, {
   grammarSource: TRADINGVIEW_TA_DOCS_URL,
-});
+}));
 
-const TRADINGVIEW_TA_V12_PROGRAM = parse(TRADINGVIEW_TA_V12_SOURCE, {
+const TRADINGVIEW_TA_V12_PROGRAM = lazily(() => parse(TRADINGVIEW_TA_V12_SOURCE, {
   grammarSource: TRADINGVIEW_TA_DOCS_URL,
-});
+}));
 
 const taFunction = (
   name: string,
@@ -1039,14 +1045,17 @@ const TRADINGVIEW_TA_V4_FUNCTIONS = TRADINGVIEW_TA_V7_FUNCTIONS
     taFunction('trima2', ['src', 'length'], 2, 2),
   ]);
 
-const TRADINGVIEW_TA_V4_PROGRAM = parse(TRADINGVIEW_TA_V4_SOURCE, {
-  grammarSource: TRADINGVIEW_TA_DOCS_URL,
-});
-for (const statement of TRADINGVIEW_TA_V4_PROGRAM.body) {
-  if (statement.type === 'FunctionDeclaration') {
-    statement.exported = TRADINGVIEW_TA_V4_FUNCTION_NAMES.has(statement.name.name);
+const TRADINGVIEW_TA_V4_PROGRAM = lazily(() => {
+  const program = parse(TRADINGVIEW_TA_V4_SOURCE, {
+    grammarSource: TRADINGVIEW_TA_DOCS_URL,
+  });
+  for (const statement of program.body) {
+    if (statement.type === 'FunctionDeclaration') {
+      statement.exported = TRADINGVIEW_TA_V4_FUNCTION_NAMES.has(statement.name.name);
+    }
   }
-}
+  return program;
+});
 
 const TRADINGVIEW_TA_V8_ADDITIONS: OfficialTradingViewLibraryFunction[] = [
   taFunction('requestUpAndDownVolume', ['lowerTimeframe'], 1, 1, 'tuple', undefined, 3),
@@ -1108,7 +1117,7 @@ export function getOfficialTradingViewLibrary(path: string): OfficialTradingView
       library: 'LibraryCOT',
       version: '5',
       functions: new Map(),
-      program: TRADINGVIEW_LIBRARY_COT_V5_PROGRAM,
+      program: TRADINGVIEW_LIBRARY_COT_V5_PROGRAM(),
     };
   }
   if (parsed.library === 'RelativeValue' && parsed.version === '3') {
@@ -1117,7 +1126,7 @@ export function getOfficialTradingViewLibrary(path: string): OfficialTradingView
       library: 'RelativeValue',
       version: '3',
       functions: new Map(),
-      program: TRADINGVIEW_RELATIVE_VALUE_V3_PROGRAM,
+      program: TRADINGVIEW_RELATIVE_VALUE_V3_PROGRAM(),
     };
   }
   if (parsed.library === 'TechnicalRating' && parsed.version === '1') {
@@ -1126,7 +1135,7 @@ export function getOfficialTradingViewLibrary(path: string): OfficialTradingView
       library: 'TechnicalRating',
       version: '1',
       functions: new Map(),
-      program: TRADINGVIEW_TECHNICAL_RATING_V1_PROGRAM,
+      program: TRADINGVIEW_TECHNICAL_RATING_V1_PROGRAM(),
     };
   }
   if (parsed.library === 'Color' && parsed.version === '2') {
@@ -1143,7 +1152,7 @@ export function getOfficialTradingViewLibrary(path: string): OfficialTradingView
       library: 'ValueAtTime',
       version: '2',
       functions: new Map(TRADINGVIEW_VALUE_AT_TIME_V2_FUNCTIONS.map((fn) => [fn.name, fn])),
-      program: TRADINGVIEW_VALUE_AT_TIME_V2_PROGRAM,
+      program: TRADINGVIEW_VALUE_AT_TIME_V2_PROGRAM(),
     };
   }
   if (parsed.library === 'ta') {
@@ -1155,16 +1164,16 @@ export function getOfficialTradingViewLibrary(path: string): OfficialTradingView
       version,
       functions: tradingViewTaFunctions(version),
       program: version === '1'
-        ? TRADINGVIEW_TA_V1_PROGRAM
+        ? TRADINGVIEW_TA_V1_PROGRAM()
         : version === '4'
-        ? TRADINGVIEW_TA_V4_PROGRAM
+        ? TRADINGVIEW_TA_V4_PROGRAM()
         : version === '7'
-        ? TRADINGVIEW_TA_V7_PROGRAM
+        ? TRADINGVIEW_TA_V7_PROGRAM()
         : version === '10'
-        ? TRADINGVIEW_TA_V10_PROGRAM
+        ? TRADINGVIEW_TA_V10_PROGRAM()
         : version === '12' || version === '14'
-          ? TRADINGVIEW_TA_V12_PROGRAM
-          : TRADINGVIEW_TA_V9_PROGRAM,
+          ? TRADINGVIEW_TA_V12_PROGRAM()
+          : TRADINGVIEW_TA_V9_PROGRAM(),
     };
   }
   if (parsed.library === 'ZigZag' && (parsed.version === '6' || parsed.version === '7' || parsed.version === '8' || parsed.version === '9')) {
@@ -1173,7 +1182,7 @@ export function getOfficialTradingViewLibrary(path: string): OfficialTradingView
       library: 'ZigZag',
       version: parsed.version,
       functions: new Map(),
-      program: parsed.version === '6' ? TRADINGVIEW_ZIGZAG_V6_PROGRAM : TRADINGVIEW_ZIGZAG_V8_PROGRAM,
+      program: parsed.version === '6' ? TRADINGVIEW_ZIGZAG_V6_PROGRAM() : TRADINGVIEW_ZIGZAG_V8_PROGRAM(),
     };
   }
   return undefined;

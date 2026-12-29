@@ -1857,6 +1857,12 @@ their own return types. Insert index omission is also unpinned: absent requiredn
   names such as a wrapper `cell(...)` must fall through to `table.cell(...)`
   with the receiver prepended so named arguments bind against the builtin
   signature.
+- **Bundled TradingView libraries are parsed on first import.**
+  `officialTradingViewLibraries.ts` wraps each `parse` in `lazily`, because parsing
+  all of them made up most of the package's load time. Keep new ones lazy too, and
+  add their exports to `officialTradingViewLibraries.test.ts`, which is what now
+  catches a source that does not parse. Every script shares the parsed program, so
+  never change it after it is made.
 - Official TradingView import aliases do not hide builtin namespaces. Exported
   library members resolve first, then unresolved members fall back to the
   builtin namespace with the same alias. This priority still applies when the
