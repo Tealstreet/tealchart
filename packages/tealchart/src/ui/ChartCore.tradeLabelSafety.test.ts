@@ -173,6 +173,8 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
   };
 }
 
+type Chart = Awaited<ReturnType<typeof mountChart>>;
+
 const arm = () => {
   core.setUserDrawingState(createUserDrawingState({ activeTool: 'trendLine' }));
   core.paint(DIRTY.FULL);
@@ -377,6 +379,55 @@ describe('a drop off the visible price scale', () => {
       core.dispose();
       api.dispose();
     }
+  });
+
+  // Konva reads the first finger of the list, which after a lift is the one still down.
+  describe.each([
+    ['order label', 'order', (chart: Chart) => chart.text()],
+    ['TP line', 'order', (chart: Chart) => chart.band()],
+    ['TP chip', 'position', (chart: Chart) => chart.button('tp')],
+  ] as const)('%s with two fingers down', (_name, kind, grab) => {
+    const other = { x: 200, y: 400, id: 2 };
+    const ends = [
+      ['off the scale', -40],
+      ['on the scale', 150],
+    ] as const;
+
+    it.each(ends)('sends nothing once a second finger lands, released %s', async (_end, y) => {
+      const chart = await mountChart(kind);
+      const from = grab(chart);
+      const mid = { x: from.x, y: from.y - 30 };
+      const to = { x: from.x, y };
+      chart.touch('touchstart', from);
+      chart.touch('touchmove', mid);
+      expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+      chart.touch('touchstart', other, { id: 2, others: [{ ...mid, id: 1 }] });
+      expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+      chart.touch('touchmove', to, { others: [other] });
+      chart.touch('touchend', to, { others: [other] });
+      chart.touch('touchend', other, { id: 2 });
+      expect(chart.move).not.toHaveBeenCalled();
+      expect(chart.bracketEnd).not.toHaveBeenCalled();
+      expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).toBeNull();
+    });
+
+    it.each(ends)('starts no drag under a resting finger, released %s', async (_end, y) => {
+      const chart = await mountChart(kind);
+      const from = grab(chart);
+      const to = { x: from.x, y };
+      chart.touch('touchstart', other, { id: 2 });
+      chart.touch('touchstart', from, { others: [other] });
+      chart.touch('touchmove', { x: from.x, y: from.y - 30 }, { others: [other] });
+      expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+      chart.touch('touchmove', to, { others: [other] });
+      chart.touch('touchend', to, { others: [other] });
+      chart.touch('touchend', other, { id: 2 });
+      expect(chart.move).not.toHaveBeenCalled();
+      expect(chart.bracketEnd).not.toHaveBeenCalled();
+      // One finger still works afterwards.
+      chart.slide('touch', grab(chart), { x: from.x, y: 150 });
+      expect(chart.move.mock.calls.length + chart.bracketEnd.mock.calls.length).toBe(1);
+    });
   });
 
   it('still moves an order, a TP chip and a TP line dropped on the scale, past the price axis included', async () => {

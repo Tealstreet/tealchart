@@ -178,7 +178,9 @@ Escape balances the host press/release callbacks just as blur does.
 and reverse act when the press is released on the button it began on. Rebuilds wait while a button is
 held, as for a pressed TP/SL band: a new PnL width would slide the ✕ out from under the click. The
 release reads the newest lines, so a line that left, or went pending, does nothing. Sliding off,
-Escape, a second press or finger, a menu, a window blur and `cancelDrag()` all back out. An order, a TP/SL chip or line, or a
+Escape, a second press or finger, a menu, a window blur and `cancelDrag()` all back out. A second press
+or finger ends an order, TP/SL or Scale grabber drag too, and no drag starts under a resting finger, as
+on native: Konva reports the first finger down, which could price the drop. An order, a TP/SL chip or line, or a
 Scale hold dropped above or below the main pane's visible rows (the top bar, the time axis, an
 indicator pane, the page) cancels the drag on web and native: its price would be one the trader never
 saw. Only height counts, so a drop past the price axis at a visible price still commits. The check

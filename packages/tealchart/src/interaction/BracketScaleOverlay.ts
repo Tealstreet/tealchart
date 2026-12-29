@@ -8,6 +8,7 @@ import {
   getOfferedBracketScale,
   resolveBracketScaleGrabbers,
 } from './bracketScale';
+import { isMultiTouch } from './multiTouch';
 
 /** A TP/SL released on Scale: a held line at the first price, waiting for a grabber drag. */
 export interface PendingBracketScale {
@@ -62,6 +63,7 @@ export class BracketScaleOverlay {
     const doc = options.container.ownerDocument;
     doc.addEventListener('keydown', this.handleKeyDown, true);
     doc.addEventListener('pointerdown', this.handleOutsidePress, true);
+    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.handleSecondPress, true);
   }
 
   getPending(): PendingBracketScale | null {
@@ -149,6 +151,7 @@ export class BracketScaleOverlay {
     const doc = this.options.container.ownerDocument;
     doc.removeEventListener('keydown', this.handleKeyDown, true);
     doc.removeEventListener('pointerdown', this.handleOutsidePress, true);
+    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handleSecondPress, true);
     this.pending = null;
     this.clearHits();
     this.group.destroy();
@@ -160,6 +163,11 @@ export class BracketScaleOverlay {
 
   private readonly handleOutsidePress = (event: Event): void => {
     if (this.pending && !event.composedPath().includes(this.options.container)) this.cancel();
+  };
+
+  /** A press during a grabber drag is another finger or button: the drag ends unsent and the line stays held. */
+  private readonly handleSecondPress = (): void => {
+    for (const hit of this.hits.values()) if (hit.isDragging()) hit.stopDrag();
   };
 
   private clearHits(): void {
@@ -179,7 +187,11 @@ export class BracketScaleOverlay {
       fill: 'rgba(0, 0, 0, 0.01)',
     });
     hit.dragDistance(0);
-    hit.on('dragstart', () => {
+    hit.on('dragstart', ({ evt }) => {
+      if (isMultiTouch(evt)) {
+        hit.stopDrag();
+        return;
+      }
       const event = hit.getStage()?.getPointerPosition();
       this.dragStart = event ? { ...event } : null;
       this.options.onCursorChange?.('grabbing');

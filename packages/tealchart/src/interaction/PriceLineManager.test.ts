@@ -1522,6 +1522,22 @@ describe('PriceLineManager cancel button press', () => {
   });
 
   it.each([
+    ['mouse, then a finger', 'mousedown', undefined, 'touchstart', 1, 'mouseup', undefined, 'touchend', 0],
+    ['finger, then a mouse', 'touchstart', 1, 'mousedown', undefined, 'touchend', 0, 'mouseup', undefined],
+  ] as const)('cancels nothing for a %s on the same button', (_name, ...events) => {
+    vi.useFakeTimers();
+    withButton(({ onOrderCancel, send }) => {
+      for (let i = 0; i < events.length; i += 2) {
+        send(events[i] as string, events[i + 1] as number | undefined);
+        // A browser sends each event in its own task, and a release ends the press after its own.
+        vi.advanceTimersByTime(1);
+      }
+      expect(onOrderCancel).not.toHaveBeenCalled();
+    });
+    vi.useRealTimers();
+  });
+
+  it.each([
     ['went pending', order('×', { isPending: true } as PriceLineLabelBounds['actionState'])],
     ['now offers another action there', order('✓')],
   ])('cancels nothing when the line %s during the press', (_name, next) => {

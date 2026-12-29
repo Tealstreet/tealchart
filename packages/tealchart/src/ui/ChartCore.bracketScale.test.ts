@@ -335,6 +335,40 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(onScale).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['lands during', 'rests before'])('a second finger that %s a grabber drag sends nothing and keeps the line', async (when) => {
+    const { probe, hold, grabber, onScale, container } = await mount();
+    hold();
+    const from = grabber(10);
+    const end = { x: from.x, y: from.y - 80 };
+    const target = container.querySelector('.konvajs-content')!;
+    const point = (identifier: number, at: Point) => ({ identifier, clientX: at.x, clientY: at.y, target });
+    const other = point(2, { x: from.x, y: from.y - 40 });
+    // The resting finger drifts too: its height is the one a drop would have been priced at.
+    const drifted = point(2, { x: from.x, y: from.y - 70 });
+    const send = (type: string, changed: ReturnType<typeof point>, touches: ReturnType<typeof point>[]) => {
+      target.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches, changedTouches: [changed] }),
+      );
+      vi.advanceTimersByTime(FRAME);
+    };
+    if (when === 'rests before') send('touchstart', other, [other]);
+    const resting = when === 'rests before' ? [other] : [];
+    send('touchstart', point(1, from), [...resting, point(1, from)]);
+    for (const dy of [20, 80]) {
+      const at = point(1, { x: from.x, y: from.y - dy });
+      send('touchmove', at, [...resting, at]);
+    }
+    if (when === 'lands during') {
+      expect(probe.bracketScale.isDragging()).toBe(true);
+      send('touchstart', other, [point(1, end), other]);
+    }
+    expect(probe.bracketScale.isDragging()).toBe(false);
+    send('touchmove', point(1, end), [drifted, point(1, end)]);
+    send('touchend', point(1, end), [drifted]);
+    expect(onScale).not.toHaveBeenCalled();
+    expect(probe.bracketScale.getPending()).toMatchObject({ drag: null });
+  });
+
   it('a grabber dragged away and back sends nothing and keeps the line', async () => {
     const { probe, hold, grabber, dragTo, fire, onScale } = await mount();
     hold();

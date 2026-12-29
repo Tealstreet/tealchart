@@ -30,6 +30,7 @@ import {
   normalizePartialBracketPercents,
   resolvePartialBracketScaleStep,
 } from './partialBrackets';
+import { isMultiTouch } from './multiTouch';
 import { resolveTradingLineRowHitRect } from './tradingLineHitGeometry';
 
 // ============================================================================
@@ -159,10 +160,6 @@ const TRADE_LINE_BASE_DRAW_TIER: Record<string, number> = { order: 1, position: 
  */
 function isSecondaryMousePress(evt: Event | undefined): boolean {
   return typeof MouseEvent !== 'undefined' && evt instanceof MouseEvent && evt.button !== 0;
-}
-
-function isMultiTouch(evt: Event | undefined): boolean {
-  return evt !== undefined && 'touches' in evt && (evt as TouchEvent).touches.length > 1;
 }
 
 function baseDrawRank(bound: PriceLineLabelBounds): number {
@@ -512,6 +509,7 @@ export class PriceLineManager {
   private endBracketPress: ((options?: { rebuild: boolean }) => void) | null = null;
   /** The cancel, close or reverse button a press is held on. Rebuilds wait, so a tick cannot move it. */
   private pressedButton: Konva.Node | null = null;
+  private pressedByTouch = false;
   private endButtonPress: ((options?: { rebuild: boolean }) => void) | null = null;
   private selectedLineId: string | null = null;
   private hoveredLineIds: Set<string> = new Set();
@@ -531,7 +529,7 @@ export class PriceLineManager {
     this.layer.add(this.group);
 
     // Setup escape key handler
-    this.setupKeyboardHandler();
+    this.setupCancelHandlers();
   }
 
   // ============================================================================
@@ -1005,6 +1003,7 @@ export class PriceLineManager {
       this.countdownTimer = null;
     }
     document.removeEventListener('keydown', this.handleKeyDown, true);
+    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handleSecondPress, true);
     this.endBracketPress?.({ rebuild: false });
     this.endButtonPress?.({ rebuild: false });
     this.overflowMenu?.close();
@@ -1768,9 +1767,10 @@ export class PriceLineManager {
   }
 
   /** Holds the pressed button, and rebuilds, until the press is over, wherever it is released. */
-  private beginButtonPress(button: Konva.Node): void {
+  private beginButtonPress(button: Konva.Node, byTouch: boolean): void {
     this.endButtonPress?.({ rebuild: false });
     this.pressedButton = button;
+    this.pressedByTouch = byTouch;
     // Another press (a second finger, another mouse button) or a menu takes the pointer at once.
     const interruptions = ['mousedown', 'touchstart', 'contextmenu'] as const;
     const releases = ['mouseup', 'touchend', 'touchcancel', 'blur'] as const;
@@ -1812,10 +1812,11 @@ export class PriceLineManager {
       // The press a second finger just ended must not start again under that finger.
       if (isMultiTouch(e.evt)) return;
       this.selectLine(this.getCurrentBound(group, bound).lineId);
-      this.beginButtonPress(hitRect);
+      this.beginButtonPress(hitRect, e.evt?.type === 'touchstart');
     });
     hitRect.on('mouseup touchend', (e) => {
       if (this.pressedButton !== hitRect || isSecondaryMousePress(e.evt)) return;
+      if (this.pressedByTouch !== (e.evt?.type === 'touchend')) return;
       this.pressedButton = null;
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'end')) return;
       // Read from the newest lines: the drawn ones can be older while this press holds a rebuild.
@@ -1892,7 +1893,7 @@ export class PriceLineManager {
     hitRect.on('dragstart', (e) => {
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'start')) return;
       const parent = draggableParent();
-      if (!parent) {
+      if (!parent || isMultiTouch(e.evt)) {
         this.dragCancelled = true;
         hitRect.stopDrag();
         return;
@@ -2268,7 +2269,7 @@ export class PriceLineManager {
       dragRect.on('dragstart', (e) => {
         if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'start')) return;
         const currentBound = this.getCurrentBound(group, bound);
-        if (currentBound.actionState?.isAwaitingCallback) {
+        if (currentBound.actionState?.isAwaitingCallback || isMultiTouch(e.evt)) {
           this.dragCancelled = true;
           dragRect.stopDrag();
           return;
@@ -2540,7 +2541,11 @@ export class PriceLineManager {
           hitRect.on('dragstart', (e) => {
             if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'start')) return;
             const currentBound = this.getCurrentBound(group, bound);
-            if (currentBound.actionState?.isAwaitingCallback || currentBound.bracketsEditable === false) {
+            if (
+              currentBound.actionState?.isAwaitingCallback ||
+              currentBound.bracketsEditable === false ||
+              isMultiTouch(e.evt)
+            ) {
               this.dragCancelled = true;
               hitRect.stopDrag();
               return;
@@ -2868,7 +2873,13 @@ export class PriceLineManager {
     if (e.key === 'Escape') this.cancelDrag();
   };
 
-  private setupKeyboardHandler(): void {
+  /** Capture hears a drag's own press before the drag exists, so any press heard during one is another. */
+  private handleSecondPress = (): void => {
+    if (this.activeDrag) this.cancelDrag();
+  };
+
+  private setupCancelHandlers(): void {
     document.addEventListener('keydown', this.handleKeyDown, true);
+    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.handleSecondPress, true);
   }
 }
