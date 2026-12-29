@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { Skia } from '@shopify/react-native-skia';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { transformNativeWorklet } from '../../test/transformNativeWorklet';
 
@@ -470,6 +470,8 @@ describe('all drawing families in the serialized native painter', () => {
 });
 
 describe('serialized time axis labels', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it('formats seconds and months on the UI runtime', () => {
     const { formatTimeAxisLabel } = loadWorklets(resolve(__dirname, '../../rendering/axisMarkers.ts'));
     const format = onUI(formatTimeAxisLabel) as (time: number, step: number, startsPeriod?: boolean) => string;
@@ -477,5 +479,26 @@ describe('serialized time axis labels', () => {
     expect(format(time, 1_000)).toBe('8:05:07');
     expect(format(time, 60_000)).toBe('8:05');
     expect(format(time, 3_600_000, true)).toBe('24 Jul');
+  });
+
+  it('dates each new local day of an hourly axis on the UI runtime', () => {
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    const format = onUI(loadWorklets(resolve(__dirname, '../../rendering/axisMarkers.ts')).formatTimeAxisLabel) as (
+      time: number,
+      step: number,
+      startsPeriod?: boolean,
+    ) => string;
+    const slot = onUI(loadWorklets(resolve(__dirname, 'nativeGridSlots.ts')).getNativeTimeGridSlot) as (input: {
+      index: number;
+      startTime: number;
+      endTime: number;
+      chartWidth: number;
+    }) => { time: number; step: number; startsPeriod: boolean };
+    const startTime = Date.UTC(2026, 11, 24, 15);
+    const labels = Array.from({ length: 6 }, (_, index) => {
+      const mark = slot({ index, startTime, endTime: startTime + 5 * 3_600_000, chartWidth: 420 });
+      return format(mark.time, mark.step, mark.startsPeriod);
+    });
+    expect(labels).toEqual(['24 Dec', '21:30', '22:30', '23:30', '25 Dec', '1:30']);
   });
 });
