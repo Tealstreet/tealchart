@@ -292,7 +292,7 @@ describe('native trade line layout', () => {
 
     const actionState = { kind: 'orderTpMove', isPending: true, isAwaitingCallback: false, isAwaitingConfirmation: true };
     const [removed] = buildNativeTradeLineGeometries(
-      [createOrderLine({ bracketsEditable: true, callbacks, actionState: { ...actionState, removedBracket: 'tp' } })],
+      [createOrderLine({ bracketsEditable: true, callbacks, actionState: { ...actionState, removedBrackets: ['tp'] } })],
       [],
       options,
     );

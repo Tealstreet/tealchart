@@ -256,7 +256,7 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
     const action = start(objectType, 'TpMove', { takeProfit: 120 });
     await action.answer();
     action.show({ stopLoss: 90 });
-    expect(action.drawn({ stopLoss: 90 }).actionState?.removedBracket).toBe('tp');
+    expect(action.drawn({ stopLoss: 90 }).actionState?.removedBrackets).toEqual(['tp']);
     await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS - 1);
     expect(action.drawn({ stopLoss: 90 }).brackets).toEqual({ takeProfit: 120, stopLoss: 90 });
     await vi.advanceTimersByTimeAsync(1);
@@ -277,7 +277,7 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
     await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS * 2);
     expect(action.pending()).toBe(true);
     await action.answer();
-    expect(action.drawn({ takeProfit: 110 }).actionState?.removedBracket).toBe('sl');
+    expect(action.drawn({ takeProfit: 110 }).actionState?.removedBrackets).toEqual(['sl']);
     await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS);
     expect(action.pending()).toBe(false);
   });
@@ -288,7 +288,7 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
     action.show({ stopLoss: 90 });
     await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS - 1);
     action.show({ takeProfit: 110, stopLoss: 90 });
-    expect(action.drawn({ takeProfit: 110, stopLoss: 90 }).actionState?.removedBracket).toBeUndefined();
+    expect(action.drawn({ takeProfit: 110, stopLoss: 90 }).actionState?.removedBrackets).toBeUndefined();
     await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS * 2);
     expect(action.pending()).toBe(true);
     action.show({ takeProfit: 120, stopLoss: 90 });
@@ -318,5 +318,176 @@ describe('a TP or SL the host removes while an action waits for its echo', () =>
     await sl.answer();
     sl.show({ stopLoss: 80 });
     expect(sl.pending()).toBe(false);
+  });
+});
+
+// Each move starts from the host's own line, which has yet to show the one before it.
+describe('a second change to a line whose first is still waiting for its echo', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  type Shown = { price?: number; takeProfit?: number; stopLoss?: number };
+  const HOST = { price: 100, takeProfit: 110, stopLoss: 90 };
+  const kinds = {
+    order: { line: orderLine, confirm: confirmOemsOrderLineSnapshots, apply: applyOemsOrderActionState },
+    position: { line: positionLine, confirm: confirmOemsPositionLineSnapshots, apply: applyOemsPositionActionState },
+  } as const;
+
+  const setup = (objectType: 'order' | 'position') => {
+    const settled: string[] = [];
+    const manager = new OemsActionManager<OemsTradingLineState>({
+      priceTolerance: () => 0.1,
+      onSettle: ({ action, status }) => settled.push(`${action.kind} ${status}`),
+    });
+    const { line, confirm, apply } = kinds[objectType];
+    let shown: Shown = HOST;
+    const hostLine = () => {
+      const { price, ...brackets } = shown;
+      return line({ price, brackets } as never);
+    };
+    const show = (next: Shown) => {
+      shown = next;
+      confirm(manager, [hostLine()] as never);
+    };
+    const start = (kind: 'Move' | 'TpMove' | 'SlMove' | 'Cancel' | 'Click', change: Shown, result?: Promise<unknown>) =>
+      manager.startAction({
+        objectType,
+        objectId: `${objectType}-1`,
+        kind: kind === 'Click' ? 'tpClick' : (`${objectType}${kind}` as 'orderMove'),
+        originalState: { ...shown, visible: true },
+        optimisticState: { ...shown, visible: true, ...change },
+        confirmsRemoved: kind === 'Cancel',
+        callback: () => (result ?? Promise.resolve()) as Promise<void>,
+      });
+    const answered = async (...args: Parameters<typeof start>) => {
+      expect(start(...args).accepted).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    const drawn = () => {
+      const { price, brackets, actionState } = apply(hostLine() as never, manager);
+      return { price, ...brackets, pending: actionState?.isPending ?? false };
+    };
+    return { manager, settled, show, start, answered, drawn };
+  };
+
+  it.each(['order', 'position'] as const)('keeps the moved TP of an %s when its SL moves next', async (objectType) => {
+    const f = setup(objectType);
+    await f.answered('TpMove', { takeProfit: 120 });
+    f.start('SlMove', { stopLoss: 80 });
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 80, pending: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    f.show({ ...HOST, takeProfit: 120 });
+    expect(f.settled).toEqual([`${objectType}TpMove confirmed`]);
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 80, pending: true });
+
+    f.show({ ...HOST, takeProfit: 120, stopLoss: 80 });
+    expect(f.settled).toEqual([`${objectType}TpMove confirmed`, `${objectType}SlMove confirmed`]);
+    expect(f.drawn().pending).toBe(false);
+  });
+
+  it('confirms the SL on its own price, and still waits for the TP', async () => {
+    const f = setup('position');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('SlMove', { stopLoss: 80 });
+    f.show({ ...HOST, stopLoss: 80 });
+    expect(f.settled).toEqual(['positionSlMove confirmed']);
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 80, pending: true });
+    f.show({ ...HOST, takeProfit: 120, stopLoss: 80 });
+    expect(f.settled).toEqual(['positionSlMove confirmed', 'positionTpMove confirmed']);
+  });
+
+  it('puts back only the SL when its move fails', async () => {
+    const f = setup('position');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('SlMove', { stopLoss: 80 }, Promise.reject(new Error('refused')));
+    expect(f.settled).toEqual(['positionSlMove failed']);
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 90, pending: true });
+  });
+
+  it('gives each move its own deadline', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await f.answered('SlMove', { stopLoss: 80 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(f.settled).toEqual(['orderTpMove timedOut']);
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 110, stopLoss: 80, pending: true });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.settled).toEqual(['orderTpMove timedOut', 'orderSlMove timedOut']);
+    expect(f.drawn()).toEqual({ ...HOST, pending: false });
+  });
+
+  it('replaces the earlier wait for the same price, across a move of another', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('Move', { price: 105 });
+    await f.answered('TpMove', { takeProfit: 125 });
+    expect(f.settled).toEqual(['orderTpMove superseded']);
+    expect(f.drawn()).toEqual({ price: 105, takeProfit: 125, stopLoss: 90, pending: true });
+    f.show({ ...HOST, takeProfit: 120 });
+    expect(f.drawn()).toMatchObject({ price: 105, takeProfit: 125 });
+    f.show({ price: 105, takeProfit: 125, stopLoss: 90 });
+    expect(f.manager.getActions()).toEqual([]);
+  });
+
+  it('refuses another move while one has no answer', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    f.start('SlMove', { stopLoss: 80 }, new Promise(() => {}));
+    expect(f.start('TpMove', { takeProfit: 125 })).toMatchObject({ accepted: false, reason: 'conflicting-action' });
+    expect(f.drawn()).toMatchObject({ takeProfit: 120, stopLoss: 80 });
+  });
+
+  it('keeps the moved TP while a cancel waits, and lets the line go with both', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('Cancel', {});
+    expect(f.drawn()).toMatchObject({ takeProfit: 120, pending: true });
+    confirmOemsOrderLineSnapshots(f.manager, []);
+    expect(f.settled).toEqual(['orderTpMove abandoned', 'orderCancel confirmed']);
+    expect(f.manager.getActions()).toEqual([]);
+  });
+
+  it('draws, and does not wait for, what the host changes in a price the move left alone', async () => {
+    const f = setup('order');
+    await f.answered('SlMove', { stopLoss: 80 });
+    f.show({ ...HOST, takeProfit: 115 });
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 115, stopLoss: 80, pending: true });
+    f.show({ ...HOST, takeProfit: 115, stopLoss: 80 });
+    expect(f.settled).toEqual(['orderSlMove confirmed']);
+  });
+
+  it('lets a click go once it is answered, though the TP has moved since', async () => {
+    const f = setup('order');
+    let answer = (): void => {};
+    await f.answered('TpMove', { takeProfit: 120 });
+    f.start('Click', {}, new Promise<void>((resolve) => (answer = resolve)));
+    f.show({ ...HOST, takeProfit: 120 });
+    expect(f.settled).toEqual(['orderTpMove confirmed']);
+    expect(f.start('SlMove', { stopLoss: 80 }).accepted).toBe(false);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    f.show({ ...HOST, takeProfit: 120 });
+    expect(f.drawn().pending).toBe(false);
+  });
+
+  it('gives up each removed TP or SL on its own', async () => {
+    const f = setup('position');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('SlMove', { stopLoss: 80 });
+    f.show({ price: 100, stopLoss: 90 });
+    await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS);
+    expect(f.settled).toEqual(['positionTpMove abandoned']);
+    expect(f.drawn()).toEqual({ price: 100, stopLoss: 80, pending: true });
+  });
+
+  it('names every removed TP and SL, so neither can be dragged', async () => {
+    const f = setup('position');
+    await f.answered('TpMove', { takeProfit: 120 });
+    await f.answered('SlMove', { stopLoss: 80 });
+    f.show({ price: 100 });
+    const line = applyOemsPositionActionState(positionLine({ price: 100, brackets: {} }), f.manager);
+    expect(line.actionState?.removedBrackets).toEqual(['tp', 'sl']);
   });
 });

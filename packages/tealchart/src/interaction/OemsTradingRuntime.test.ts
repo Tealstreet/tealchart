@@ -102,4 +102,38 @@ describe('shared OEMS trading runtime', () => {
     await Promise.resolve();
     expect(runtime.oemsActions.getActions()).toHaveLength(0);
   });
+
+  it('keeps a moved TP drawn while the SL moves next, and lets each echo confirm its own', async () => {
+    const { api, runtime, sync } = setup();
+    const adapter = await api.createPositionLine();
+    adapter
+      .setPrice(100)
+      .setBrackets({ takeProfit: 110, stopLoss: 90 })
+      .onTPMoveEnd(() => Promise.resolve())
+      .onSLMoveEnd(() => Promise.resolve());
+    sync();
+    const drop = async (side: 'tp' | 'sl', price: number) => {
+      const line = runtime.getPositionLines()[0]!;
+      runtime.handleBracketMoveEnd(
+        side,
+        { lineId: line.id, type: 'position', price: line.price, callbacks: line.callbacks } as Parameters<
+          OemsTradingRuntime['handleBracketMoveEnd']
+        >[1],
+        price,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    await drop('tp', 120);
+    await drop('sl', 80);
+    expect(runtime.getPositionLines()[0]?.brackets).toMatchObject({ takeProfit: 120, stopLoss: 80 });
+
+    adapter.setBrackets({ takeProfit: 120, stopLoss: 90 });
+    sync();
+    expect(runtime.getPositionLines()[0]?.brackets).toMatchObject({ takeProfit: 120, stopLoss: 80 });
+    adapter.setBrackets({ takeProfit: 120, stopLoss: 80 });
+    sync();
+    expect(runtime.oemsActions.getActions()).toHaveLength(0);
+    expect(runtime.getPositionLines()[0]?.actionState).toBeUndefined();
+  });
 });

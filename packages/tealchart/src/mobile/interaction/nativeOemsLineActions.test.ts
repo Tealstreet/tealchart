@@ -10,6 +10,7 @@ import {
   startNativeOrderMoveAction,
   startNativeTradeLineAction,
 } from './nativeOemsLineActions';
+import { applyNativePositionActionState, confirmNativePositionLineSnapshots } from './nativeOemsLineState';
 
 function pendingCallback(): Promise<void> {
   return new Promise(() => {});
@@ -355,5 +356,33 @@ describe('native OEMS line action failures', () => {
     expect(onActionFailed).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ objectType: 'position', kind: 'positionTpMove', reason: 'threw', error }),
     );
+  });
+
+  it('keeps a moved TP drawn while the SL moves next', async () => {
+    const manager = createManager();
+    const callbacks = { onTPMoveEnd: () => Promise.resolve(), onSLMoveEnd: () => Promise.resolve() };
+    const host = positionLine({ callbacks });
+    const drop = async (bracketType: 'tp' | 'sl', price: number) => {
+      startNativeBracketMoveAction({
+        manager,
+        orderLines: [],
+        positionLines: [host],
+        objectType: 'position',
+        objectId: 'position-1',
+        bracketType,
+        price,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    await drop('tp', 130);
+    await drop('sl', 80);
+    expect(applyNativePositionActionState(host, manager).brackets).toEqual({ takeProfit: 130, stopLoss: 80 });
+
+    const echoed = positionLine({ callbacks, brackets: { takeProfit: 130, stopLoss: 90 } });
+    confirmNativePositionLineSnapshots(manager, [echoed]);
+    expect(manager.getActions().map(({ kind }) => kind)).toEqual(['positionSlMove']);
+    expect(applyNativePositionActionState(echoed, manager).brackets).toEqual({ takeProfit: 130, stopLoss: 80 });
+    manager.dispose();
   });
 });
