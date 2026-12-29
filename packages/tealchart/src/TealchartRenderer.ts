@@ -26,7 +26,8 @@ import {
 import { isTealchartPlotDebugEnabled, summarizePlotsForDebug } from './debug/plotDebug';
 import { orderTealScriptPlots } from './rendering/tealScriptPlotOrder';
 import { drawCaret, drawFillCount, drawFillMarker, hitFillMarkers } from './fills/fillMarkerPaint';
-import { fitFillMarkers } from './fills/fillMarkerSizing';
+import { findFillBar, placeFillMarker } from './fills/fillMarkerPlacement';
+import { fitFillMarkers, getFillArrowCenterY } from './fills/fillMarkerSizing';
 import { getFillTooltip } from './fills/fillMarkerTooltip';
 import { computeCandleCoordinates } from './jailbreak/computeCandleCoordinates';
 import { computeTradingLineLabelMinX, WEB_CHART_CHROME_METRICS } from './layout/chartGeometry';
@@ -4244,7 +4245,7 @@ export class TealchartRenderer {
 
       this.placedFillMarkers = [];
       if (executionLines && executionLines.length > 0) {
-        this.drawExecutionMarkersInPane(executionLines, viewport, pane);
+        this.drawExecutionMarkersInPane(executionLines, bars, viewport, pane, !hideCandles);
       }
 
       if (drawings && drawings.length > 0) {
@@ -4412,8 +4413,10 @@ export class TealchartRenderer {
    */
   private drawExecutionMarkersInPane(
     executionLines: ExecutionLineRenderData[],
+    bars: Bar[],
     viewport: Viewport,
     pane: ComputedPane,
+    showsCandles: boolean,
   ): void {
     const { ctx, options, margins } = this;
     // Match candle rendering X-space, which extends under the price axis.
@@ -4424,7 +4427,7 @@ export class TealchartRenderer {
       return;
     }
 
-    this.drawFillMarkersInPane(executionLines, viewport, pane, chartWidth);
+    this.drawFillMarkersInPane(executionLines, bars, viewport, pane, chartWidth, showsCandles);
 
     for (const execution of executionLines) {
       if (isFillMarker(execution)) continue;
@@ -4489,36 +4492,63 @@ export class TealchartRenderer {
   /** Fill arrows are sized against each other on every paint, so any zoom, resize or price scale is covered. */
   private drawFillMarkersInPane(
     executionLines: ExecutionLineRenderData[],
+    bars: Bar[],
     viewport: Viewport,
     pane: ComputedPane,
     chartWidth: number,
+    showsCandles: boolean,
   ): void {
-    const placed = executionLines.flatMap((line) => {
+    const barIntervalMs = this.barIntervalMs(bars, viewport.endTime - viewport.startTime);
+    const markers = executionLines.flatMap((line) => {
       if (!isFillMarker(line)) return [];
       const timeMs = line.time < 1_000_000_000_000 ? line.time * 1000 : line.time;
-      const x = this.timeToX(timeMs, viewport, chartWidth);
-      const y = this.valueToY(line.price, pane);
-      return Number.isFinite(x) && Number.isFinite(y) ? [{ line, timeMs, x, y }] : [];
+      return [{ line, timeMs, bar: showsCandles && line.fill?.outsideCandle ? findFillBar(bars, timeMs, barIntervalMs) : undefined }];
+    });
+    const sidesByBar = new Map<Bar, Set<string>>();
+    for (const { line, bar } of markers)
+      if (bar) sidesByBar.set(bar, (sidesByBar.get(bar) ?? new Set()).add(line.direction));
+    const candleWidth = this.candleBodyWidth(bars, viewport);
+
+    const placed = markers.flatMap(({ line, timeMs, bar }) => {
+      const maxSize = line.arrowHeight || 20;
+      const position = placeFillMarker(
+        line.direction,
+        this.timeToX(timeMs, viewport, chartWidth),
+        this.valueToY(line.price, pane),
+        bar && {
+          candle: {
+            center: this.barCentreX(bar.time, viewport),
+            width: candleWidth,
+            high: this.valueToY(bar.high, pane),
+            low: this.valueToY(bar.low, pane),
+          },
+          sharesCandle: sidesByBar.get(bar)!.size > 1,
+          maxSize,
+          pane,
+        },
+      );
+      return Number.isFinite(position.x) && Number.isFinite(position.tipY)
+        ? [{ ...position, line, maxSize, shownAt: position.dash && bar ? bar.time : timeMs }]
+        : [];
     });
     if (placed.length === 0) return;
     const fits = fitFillMarkers(
-      placed.map(({ line, x, y }) => ({
+      placed.map(({ line, maxSize, x, tipY }) => ({
         side: line.direction,
         orderCount: line.fill?.orderCount ?? 1,
-        maxSize: line.arrowHeight || 20,
+        maxSize,
         x,
-        y,
+        y: tipY,
       })),
     );
-    this.placedFillMarkers = placed.flatMap(({ line, timeMs, x, y }, index) =>
-      timeMs >= viewport.startTime &&
-      timeMs <= viewport.endTime &&
-      line.price >= pane.yMin &&
-      line.price <= pane.yMax
-        ? [{ line, fit: fits[index], x, y }]
-        : [],
-    );
-    for (const marker of this.placedFillMarkers) drawFillMarker(this.ctx, marker);
+    this.placedFillMarkers = placed.flatMap(({ line, shownAt, x, tipY, dash }, index) => {
+      if (shownAt < viewport.startTime || shownAt > viewport.endTime) return [];
+      const isPriceInView = line.price >= pane.yMin && line.price <= pane.yMax;
+      if (!isPriceInView && !(dash && tipY >= pane.top && tipY <= pane.bottom)) return [];
+      const fit = fits[index];
+      return [{ line, fit, x, y: fit.isDot ? tipY : getFillArrowCenterY(tipY, line.direction, fit.size), dash }];
+    });
+    for (const marker of this.placedFillMarkers) drawFillMarker(this.ctx, marker, this.options.backgroundColor);
     for (const marker of this.placedFillMarkers) drawFillCount(this.ctx, marker, this.options.backgroundColor);
   }
 
