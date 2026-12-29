@@ -15,6 +15,8 @@ let nextErrorId = 0;
 export interface TextInputRequest {
   title: string;
   defaultValue?: string;
+  /** Select the default text, so typing replaces it as in a native prompt. */
+  selectDefaultValue?: boolean;
   placeholder?: string;
   submitLabel?: string;
   /** Returns an error to show and keep the dialog open, or null to accept the text. */
@@ -89,7 +91,9 @@ export class TextInputDialog extends Modal {
     return new Promise((resolve) => {
       this.resolveRequest = resolve;
       this.open();
-      this.contentEl.querySelector('input')?.focus();
+      const input = this.contentEl.querySelector('input');
+      input?.focus();
+      if (request.selectDefaultValue) input?.select();
     });
   }
 
