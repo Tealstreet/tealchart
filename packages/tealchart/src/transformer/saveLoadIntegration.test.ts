@@ -543,6 +543,29 @@ describe('writes to one saved layout', () => {
       expect(store.names.get('a')).toBe('third');
     });
 
+    it('are not replaced by an older one when a rename is made during a delete', async () => {
+      const store = await setupLate();
+      void store.update('a', 'second');
+      await store.settle();
+      void store.update('a', 'third');
+      let refuse = () => undefined as void;
+      store.adapter.removeChart = () => new Promise((_, reject) => (refuse = () => reject(new Error('offline'))));
+      // The repeat of the second waits behind the third, which is on its way when the delete begins.
+      await store.waiting[0]!.answer();
+      await store.waiting[1]!.answer();
+      const deleting = deleteLayout('a', store.adapter).catch((error: Error) => error.message);
+      await store.waiting[2]!.answer();
+      const renamed = renameTealchartLayout('a', 'renamed', store.adapter);
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'third', 'renamed']);
+      await store.waiting[3]!.answer();
+      expect(await renamed).toBe('a');
+      refuse();
+      expect(await deleting).toBe('offline');
+      await store.settle();
+      expect(store.sent()).toEqual(['first', 'second', 'third', 'renamed']);
+    });
+
     it('leave a rename its own answer when an update goes past it', async () => {
       const store = await setup();
       const rename = renameTealchartLayout('a', 'renamed', store.adapter);

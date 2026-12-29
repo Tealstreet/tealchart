@@ -98,8 +98,10 @@ export function renameInLayoutWriteOrder(
 ): Promise<string> {
   const writes = openWrites(adapter, layoutId);
   return sendInOrder(writes, true, () => {
-    const mayBeCovered = writes.unanswered.size > 0 || writes.repeat || writes.heldRepeat;
-    const update = mayBeCovered ? (writes.newest ?? writes.heldRepeat)?.update : undefined;
+    // One that a delete holds counts only while nothing newer was sent, or it would replace that.
+    const held = writes.heldRepeat?.place === writes.lastSent ? writes.heldRepeat : null;
+    const mayBeCovered = writes.unanswered.size > 0 || writes.repeat || held;
+    const update = mayBeCovered ? (writes.newest ?? held)?.update : undefined;
     if (!update) return { write: rename };
     return { update, write: () => update.write().then(rename) };
   });
