@@ -137,7 +137,7 @@ describe('shared OEMS trading runtime', () => {
     expect(runtime.getPositionLines()[0]?.actionState).toBeUndefined();
   });
 
-  it.each([
+  it.each<[string, () => boolean | undefined]>([
     ['refuses', () => false],
     [
       'throws on',
@@ -146,14 +146,14 @@ describe('shared OEMS trading runtime', () => {
       },
     ],
     ['finishes', () => undefined],
-  ] as const)('frees the line at once when the host %s the next move without a promise', async (_name, onSl) => {
+  ])('frees the line at once when the host %s the next move without a promise', async (_name, onSl) => {
     const { api, runtime, sync, changed } = setup();
     const adapter = await api.createPositionLine();
     adapter
       .setPrice(100)
       .setBrackets({ takeProfit: 110, stopLoss: 90 })
       .onTPMoveEnd(() => Promise.resolve())
-      .onSLMoveEnd(onSl as () => void);
+      .onSLMoveEnd(onSl);
     sync();
     const drop = (side: 'tp' | 'sl', price: number) => {
       const line = runtime.getPositionLines()[0]!;
