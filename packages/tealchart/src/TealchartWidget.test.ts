@@ -2119,6 +2119,27 @@ describe('TealchartWidget', () => {
         expect(chart.store.isDirty.get()).toBe(end === 'fails');
       });
 
+      it('leaves a save that lands after its chart was replaced as it is', async () => {
+        const chartKey = 'replaced-mid-save';
+        const chart = await setup(chartKey, 0.001);
+        const held = holdWrite(chart.adapter);
+        chart.draw('edit');
+        await vi.waitFor(() => expect(held.write).toHaveBeenCalled());
+        chart.widget.remove();
+
+        const datafeed = createMockDatafeed();
+        const options = { chartKey, symbol: bybitSymbol, save_load_adapter: chart.adapter, auto_save_delay: 0.001 };
+        const next = createWidget(datafeed, options);
+        completeInit(datafeed);
+        await vi.waitFor(() => expect(next).toMatchObject({ _initialLayoutLoaded: true }));
+        expect(chart.store.isDirty.get()).toBe(false);
+        held.finish();
+        await settle(50);
+        expect(held.write).toHaveBeenCalledTimes(1);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        next.remove();
+      });
+
       it('autosaves into a late save as although the first layout never answers', async () => {
         const chart = await setup('late-save-as-first-layout', 0.001);
         chart.store.currentLayout.set({ layoutId: null, layoutName: null });

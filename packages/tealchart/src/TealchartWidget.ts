@@ -5454,7 +5454,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     });
     this._replaceRuntimeIndicators(settings.indicators || []);
     this._replaceMarketDrawings(savedDrawingState ?? createUserDrawingState(), { notifyCommand: true });
-    if (early.length > 0 || (coldStart && this._chartStore?.isDirty.get())) this._markDirty();
+    // The mark can come from the chart this one replaced, whose edits this read has just replaced too.
+    const ownEdits = this._layoutEditRevision > 0 && this._chartStore?.isDirty.get();
+    if (early.length > 0 || (coldStart && ownEdits)) this._markDirty();
+    else if (coldStart) this._chartStore?.isDirty.set(false);
 
     // Both ways: the chart may be on the other setting from before this layout.
     if (settings.autoScale) this._viewportController.enableAutoScale('main');
