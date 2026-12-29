@@ -598,6 +598,26 @@ describe('a layout picked before the autosave', () => {
     expect(next.currentLayout.get().layoutName).toBe(end === 'lands' ? 'Copy' : DEFAULT_LAYOUT_NAME);
   });
 
+  it('writes an edit made during a save as to the new layout before the startup layout has loaded', async () => {
+    const chart = await setup('native-start-edit-during-save-as', 0.02);
+    const read = holdBack(chart.adapter, 'getAllCharts');
+    const next = chart.swapStore();
+    const create = holdBack(chart.adapter, 'saveChart');
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
+    chart.hook.rerender({ settings: at('15'), store: next });
+    act(() => chart.hook.result.current.markNativeLayoutDirty());
+    create.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    read.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+
+    const { layoutId, layoutName } = next.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('15');
+    expect(next.isDirty.get()).toBe(false);
+    expect(chart.onApplyLayout).not.toHaveBeenCalled();
+  });
+
   it('applies what was written to a picked layout while another was being applied', async () => {
     const chart = await setup('native-pick-written-during-apply', 0);
     applySlowly(chart);

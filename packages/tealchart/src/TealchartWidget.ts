@@ -979,13 +979,14 @@ export class TealchartWidget implements ITealchartWebWidget {
           // A Save As takes the chart when it lands. When it fails, this layout may have been written since.
           for (let saveAs = this._pendingSaveAs(); saveAs && isCurrent(); saveAs = this._pendingSaveAs())
             await withTimeLimit(Promise.resolve(saveAs.answered), saveAs.timeLeft).catch(() => undefined);
+          if (!isCurrent()) return null;
           const result = await readAfterLayoutWrites(adapter, layoutId, () => loadAsTealchart(layoutId, adapter));
           if (!isCurrent() || !this._pendingSaveAs()) return result;
         }
       };
       read()
         .then((result) => {
-          if (!isCurrent()) return;
+          if (!result || !isCurrent()) return;
           // Letting go of an unreadable layout makes the next save a new one, never a write over it.
           if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
           this._initialLayoutLoaded = true;

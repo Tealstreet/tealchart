@@ -457,8 +457,10 @@ export function useNativeLayoutPersistence({
   }, [autoSaveDelay, awaitsLayoutWrite, chartStore, clearSaveTimer, saveNativeLayout, setNativeSaveStatus]);
 
   const markNativeLayoutDirty = useCallback(() => {
-    if (!saveLoadAdapter || applyingLayoutRef.current || !initialLayoutLoadedRef.current) return;
+    if (!saveLoadAdapter || applyingLayoutRef.current) return;
+    // Counted before the startup layout has loaded too, as a Save As that takes its place may not hold it.
     dirtyRevisionRef.current += 1;
+    if (!initialLayoutLoadedRef.current) return;
     chartStore.isDirty.set(true);
     scheduleAutoSave();
   }, [chartStore, saveLoadAdapter, scheduleAutoSave]);
