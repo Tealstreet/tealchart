@@ -335,7 +335,7 @@ describe('scaled exit from a TP/SL drag', () => {
     expect(onScale).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['lands during', 'rests before'])('a second finger that %s a grabber drag sends nothing and keeps the line', async (when) => {
+  it.each(['lands during', 'lands on the press of', 'rests before'])('a second finger that %s a grabber drag sends nothing and keeps the line', async (when) => {
     const { probe, hold, grabber, onScale, container } = await mount();
     hold();
     const from = grabber(10);
@@ -354,6 +354,10 @@ describe('scaled exit from a TP/SL drag', () => {
     if (when === 'rests before') send('touchstart', other, [other]);
     const resting = when === 'rests before' ? [other] : [];
     send('touchstart', point(1, from), [...resting, point(1, from)]);
+    if (when === 'lands on the press of') {
+      send('touchstart', other, [point(1, from), other]);
+      resting.push(other);
+    }
     for (const dy of [20, 80]) {
       const at = point(1, { x: from.x, y: from.y - dy });
       send('touchmove', at, [...resting, at]);

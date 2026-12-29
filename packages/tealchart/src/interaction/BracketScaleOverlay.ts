@@ -165,9 +165,12 @@ export class BracketScaleOverlay {
     if (this.pending && !event.composedPath().includes(this.options.container)) this.cancel();
   };
 
-  /** A press during a grabber drag is another finger or button: the drag ends unsent and the line stays held. */
+  /**
+   * Capture hears a press before Konva arms its drag, so a grabber armed or dragging here is another
+   * press's: it ends unsent and the line stays held.
+   */
   private readonly handleSecondPress = (): void => {
-    for (const hit of this.hits.values()) if (hit.isDragging()) hit.stopDrag();
+    for (const hit of [...this.hits.values()]) hit.stopDrag();
   };
 
   private clearHits(): void {

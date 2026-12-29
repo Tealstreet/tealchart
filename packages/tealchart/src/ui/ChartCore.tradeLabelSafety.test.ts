@@ -411,6 +411,23 @@ describe('a drop off the visible price scale', () => {
       expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).toBeNull();
     });
 
+    it.each(ends)('sends nothing when the second finger lands before the first moves, released %s', async (_end, y) => {
+      const chart = await mountChart(kind);
+      const from = grab(chart);
+      const to = { x: from.x, y };
+      chart.touch('touchstart', from);
+      chart.touch('touchstart', other, { id: 2, others: [{ ...from, id: 1 }] });
+      chart.touch('touchmove', { x: from.x, y: from.y - 30 }, { others: [other] });
+      expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+      chart.touch('touchmove', to, { others: [other] });
+      chart.touch('touchend', to, { others: [other] });
+      chart.touch('touchend', other, { id: 2 });
+      expect(chart.move).not.toHaveBeenCalled();
+      expect(chart.bracketEnd).not.toHaveBeenCalled();
+      chart.slide('touch', grab(chart), { x: from.x, y: 150 });
+      expect(chart.move.mock.calls.length + chart.bracketEnd.mock.calls.length).toBe(1);
+    });
+
     it.each(ends)('starts no drag under a resting finger, released %s', async (_end, y) => {
       const chart = await mountChart(kind);
       const from = grab(chart);

@@ -510,6 +510,7 @@ export class PriceLineManager {
   /** The cancel, close or reverse button a press is held on. Rebuilds wait, so a tick cannot move it. */
   private pressedButton: Konva.Node | null = null;
   private pressedByTouch = false;
+  private pressCount = 0;
   private endButtonPress: ((options?: { rebuild: boolean }) => void) | null = null;
   private selectedLineId: string | null = null;
   private hoveredLineIds: Set<string> = new Set();
@@ -1003,7 +1004,7 @@ export class PriceLineManager {
       this.countdownTimer = null;
     }
     document.removeEventListener('keydown', this.handleKeyDown, true);
-    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handleSecondPress, true);
+    for (const type of ['mousedown', 'touchstart']) window.removeEventListener(type, this.handlePress, true);
     this.endBracketPress?.({ rebuild: false });
     this.endButtonPress?.({ rebuild: false });
     this.overflowMenu?.close();
@@ -1885,6 +1886,7 @@ export class PriceLineManager {
       this.getStagePointerPosition(hitRect)?.y ?? hitRect.getAbsolutePosition().y + BRACKET_LINE_HIT_HEIGHT / 2;
     // Konva starts the drag 3 px in, so the drag measures from the press, not from where it started.
     let pressPointer: { x: number; y: number } | null = null;
+    this.bindDragPress(hitRect);
     hitRect.on('mousedown touchstart', () => {
       pressPointer = this.getStagePointerPosition(hitRect);
       this.beginBracketPress();
@@ -1893,7 +1895,7 @@ export class PriceLineManager {
     hitRect.on('dragstart', (e) => {
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'start')) return;
       const parent = draggableParent();
-      if (!parent || isMultiTouch(e.evt)) {
+      if (!parent || !this.isLonePress(hitRect)) {
         this.dragCancelled = true;
         hitRect.stopDrag();
         return;
@@ -2255,6 +2257,7 @@ export class PriceLineManager {
       // pending window meant a confirmation that never matched - a host that
       // retires the adapter on an amend, a venue that echoes a different shape -
       // left the line un-draggable until the action timed out.
+      this.bindDragPress(dragRect);
       dragRect.on('mousedown touchstart', (e) => {
         if (isSecondaryMousePress(e.evt)) return;
         if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'down')) return;
@@ -2269,7 +2272,7 @@ export class PriceLineManager {
       dragRect.on('dragstart', (e) => {
         if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, dragRect, 'start')) return;
         const currentBound = this.getCurrentBound(group, bound);
-        if (currentBound.actionState?.isAwaitingCallback || isMultiTouch(e.evt)) {
+        if (currentBound.actionState?.isAwaitingCallback || !this.isLonePress(dragRect)) {
           this.dragCancelled = true;
           dragRect.stopDrag();
           return;
@@ -2526,6 +2529,7 @@ export class PriceLineManager {
           const originalY = lineY - labelHeight / 2;
           const startCenterX = originalX + buttonWidth / 2;
 
+          this.bindDragPress(hitRect);
           hitRect.on('mousedown touchstart', (e) => {
             if (isSecondaryMousePress(e.evt)) return;
             if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
@@ -2544,7 +2548,7 @@ export class PriceLineManager {
             if (
               currentBound.actionState?.isAwaitingCallback ||
               currentBound.bracketsEditable === false ||
-              isMultiTouch(e.evt)
+              !this.isLonePress(hitRect)
             ) {
               this.dragCancelled = true;
               hitRect.stopDrag();
@@ -2873,13 +2877,26 @@ export class PriceLineManager {
     if (e.key === 'Escape') this.cancelDrag();
   };
 
-  /** Capture hears a drag's own press before the drag exists, so any press heard during one is another. */
-  private handleSecondPress = (): void => {
+  /** Capture hears a drag's own press before the drag exists, so a press heard during one is another. */
+  private handlePress = (): void => {
+    this.pressCount += 1;
     if (this.activeDrag) this.cancelDrag();
   };
 
+  /** Konva arms a drag on press and may start it moves later, with the press's own old event. */
+  private bindDragPress(node: Konva.Node): void {
+    node.on('mousedown touchstart', (e) => {
+      node.setAttr('tealchartPress', isMultiTouch(e.evt) ? -1 : this.pressCount);
+    });
+  }
+
+  /** False once another press has joined the one that armed this node's drag. A drag started in code has no press. */
+  private isLonePress(node: Konva.Node): boolean {
+    return (node.getAttr('tealchartPress') ?? this.pressCount) === this.pressCount;
+  }
+
   private setupCancelHandlers(): void {
     document.addEventListener('keydown', this.handleKeyDown, true);
-    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.handleSecondPress, true);
+    for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.handlePress, true);
   }
 }
