@@ -46,6 +46,45 @@ function makePlot(scriptId: string, values: (number | null)[]): PlotOutput {
 // handleViewportChange
 // ---------------------------------------------------------------------------
 
+describe('ViewportController.setMainPaneCover', () => {
+  const HOUR = 3_600_000;
+  const cover = { paneHeight: 150, coveredTop: 32 };
+  const bars = makeBars(20);
+  const highest = Math.max(...bars.map((bar) => bar.high));
+  const window: Viewport = { startTime: bars[0].time, endTime: bars[19].time, priceMin: 0, priceMax: 1 };
+  const headroomPx = (viewport: Viewport) =>
+    ((viewport.priceMax - highest) / (viewport.priceMax - viewport.priceMin)) * cover.paneHeight;
+
+  it('fits every auto-scaled view below the cover', () => {
+    const controller = new ViewportController();
+    expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeLessThan(32);
+
+    controller.setMainPaneCover(cover);
+
+    expect(headroomPx(controller.handleViewportChange(window, bars, HOUR))).toBeCloseTo(32, 6);
+    expect(headroomPx(controller.handleBarsLoaded(bars, HOUR))).toBeCloseTo(32, 6);
+    expect(headroomPx(controller.handleReset(bars, HOUR))).toBeCloseTo(32, 6);
+  });
+
+  it('leaves a price scale the user set by hand alone', () => {
+    const controller = new ViewportController();
+    controller.setMainPaneCover(cover);
+    controller.disableAutoScale('main');
+
+    expect(controller.handleViewportChange(window, bars, HOUR)).toEqual(window);
+  });
+
+  it('reports a change, so the host fits again when the chart is resized', () => {
+    const controller = new ViewportController();
+
+    expect(controller.setMainPaneCover(cover)).toBe(true);
+    expect(controller.setMainPaneCover({ ...cover })).toBe(false);
+    expect(controller.setMainPaneCover({ ...cover, paneHeight: 600 })).toBe(true);
+    expect(controller.setMainPaneCover(null)).toBe(true);
+    expect(controller.setMainPaneCover(null)).toBe(false);
+  });
+});
+
 describe('ViewportController.handleViewportChange', () => {
   it('applies auto-scale and captures viewScale', () => {
     const controller = new ViewportController();

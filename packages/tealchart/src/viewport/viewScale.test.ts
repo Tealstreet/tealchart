@@ -481,6 +481,47 @@ describe('edge cases', () => {
 // ---------------------------------------------------------------------------
 
 describe('applyAutoScale', () => {
+  // The highest wick's distance from the pane's top edge, in pixels.
+  const headroomPx = (viewport: Viewport, highest: number, paneHeight: number) =>
+    ((viewport.priceMax - highest) / (viewport.priceMax - viewport.priceMin)) * paneHeight;
+
+  it.each([80, 118, 150, 383])('keeps the highest wick below a covering bar on a %i px pane', (paneHeight) => {
+    const bars = makeBars(10);
+    const viewport: Viewport = { startTime: bars[0].time, endTime: bars[9].time, priceMin: 0, priceMax: 1 };
+    const { highest, lowest } = getVisibleBarsBoundingBox(bars, viewport.startTime, viewport.endTime)!;
+    expect(headroomPx(applyAutoScale(viewport, bars), highest, paneHeight)).toBeLessThan(32);
+
+    const result = applyAutoScale(viewport, bars, 0.1, { paneHeight, coveredTop: 32 });
+
+    expect(headroomPx(result, highest, paneHeight)).toBeCloseTo(32, 6);
+    expect(result.priceMin).toBe(applyAutoScale(viewport, bars).priceMin);
+    expect(result.priceMin).toBeLessThan(lowest);
+  });
+
+  it('leaves the scale alone when the padding already clears the bar', () => {
+    const bars = makeBars(10);
+    const viewport: Viewport = { startTime: bars[0].time, endTime: bars[9].time, priceMin: 0, priceMax: 1 };
+
+    expect(applyAutoScale(viewport, bars, 0.1, { paneHeight: 600, coveredTop: 32 })).toEqual(
+      applyAutoScale(viewport, bars),
+    );
+  });
+
+  it('gives the bar at most half of a tiny pane, and ignores a pane it cannot measure', () => {
+    const bars = makeBars(10);
+    const viewport: Viewport = { startTime: bars[0].time, endTime: bars[9].time, priceMin: 0, priceMax: 1 };
+    const { highest } = getVisibleBarsBoundingBox(bars, viewport.startTime, viewport.endTime)!;
+
+    expect(
+      headroomPx(applyAutoScale(viewport, bars, 0.1, { paneHeight: 40, coveredTop: 32 }), highest, 40),
+    ).toBeCloseTo(20, 6);
+    for (const paneHeight of [0, -5, Number.NaN]) {
+      expect(applyAutoScale(viewport, bars, 0.1, { paneHeight, coveredTop: 32 })).toEqual(
+        applyAutoScale(viewport, bars),
+      );
+    }
+  });
+
   it('fits price axis to visible bars with default 10% padding', () => {
     const bars = makeBars(10, { startTime: 1_000_000, interval: 60_000, basePrice: 100, spread: 20 });
     const viewport: Viewport = {
