@@ -4,6 +4,7 @@ import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString, 
 import { createCanvas } from '@napi-rs/canvas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DIRTY } from './rendering/RenderScheduler';
 import { clearChartStoreCache } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 
@@ -67,6 +68,7 @@ interface Core {
   chartContainer: HTMLElement;
   options: { onTradeLineDragEnd?: () => void };
   getViewport(): Viewport;
+  getMainPaneCover(): { paneHeight: number } | null;
   getUnifiedLayout(): unknown;
   getRenderer(): { publicPriceToYWithLayout(price: number, viewport: Viewport, layout: unknown): number };
   isTradeLineDragging(): boolean;
@@ -127,7 +129,21 @@ async function openChart(showTopBar = true) {
     canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
     vi.advanceTimersByTime(20);
   };
-  return { widget, core, highestWickY, resize, mouse };
+  const internals = widget as unknown as {
+    _paneManager: {
+      addIndicator(options: { indicatorId: string; overlay: boolean }): void;
+      toggleMaximizePane(id: string): void;
+    };
+    _scheduler: { markDirty(flags: number): void };
+  };
+  const changePanes = (change: (panes: typeof internals._paneManager) => void) => {
+    change(internals._paneManager);
+    internals._scheduler.markDirty(DIRTY.LAYOUT);
+    vi.advanceTimersByTime(100);
+  };
+  const addPane = () => changePanes((panes) => panes.addIndicator({ indicatorId: 'macd', overlay: false }));
+  const mainPaneHeight = () => core.getMainPaneCover()!.paneHeight;
+  return { widget, core, highestWickY, resize, mouse, changePanes, addPane, mainPaneHeight };
 }
 
 describe('auto scale under the web top bar', () => {
@@ -168,6 +184,48 @@ describe('auto scale under the web top bar', () => {
 
     resize(600, 390);
     expect(core.getViewport().priceMax).toBeCloseTo(tall.priceMax, 6);
+    widget.remove();
+  });
+
+  it('fits again when an indicator pane is added, maximised and restored', async () => {
+    size = { width: 844, height: 400 };
+    const { widget, highestWickY, changePanes, addPane, mainPaneHeight } = await openChart();
+    const alone = mainPaneHeight();
+
+    addPane();
+    expect(mainPaneHeight()).toBeLessThan(alone);
+    expect(highestWickY()).toBeGreaterThanOrEqual(TOP_BAR - 0.01);
+
+    changePanes((panes) => panes.toggleMaximizePane('main'));
+    changePanes((panes) => panes.toggleMaximizePane('main'));
+    expect(mainPaneHeight()).toBeLessThan(alone);
+    expect(highestWickY()).toBeGreaterThanOrEqual(TOP_BAR - 0.01);
+    widget.remove();
+  });
+
+  it.each([
+    ['release', (y: number) => window.dispatchEvent(new MouseEvent('mouseup', { clientX: 300, clientY: y }))],
+    ['Escape', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    ['a window blur', () => window.dispatchEvent(new Event('blur'))],
+  ])('fits while a pane divider is dragged, and stays fitted after %s', async (_name, end) => {
+    size = { width: 844, height: 300 };
+    const { widget, core, highestWickY, mouse, addPane, mainPaneHeight } = await openChart();
+    addPane();
+    const divider = mainPaneHeight();
+    const before = core.getViewport();
+
+    mouse('mousedown', 300, divider);
+    mouse('mousemove', 300, divider - 40);
+    mouse('mousemove', 300, divider - 80);
+    vi.advanceTimersByTime(100);
+    expect(mainPaneHeight()).toBeLessThan(divider - 40);
+    expect(highestWickY()).toBeGreaterThanOrEqual(TOP_BAR - 0.01);
+
+    end(divider - 80);
+    vi.advanceTimersByTime(100);
+    expect(highestWickY()).toBeGreaterThanOrEqual(TOP_BAR - 0.01);
+    expect(core.getViewport().startTime).toBe(before.startTime);
+    expect(core.getViewport().endTime).toBe(before.endTime);
     widget.remove();
   });
 

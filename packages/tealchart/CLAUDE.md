@@ -1302,6 +1302,9 @@ repair or a backfill that runs past the live bar), `followLiveEdge` shifts it by
 exactly that advance: the zoom stays and the newest candle keeps its x. Prepends,
 ticks to the bar in progress and views scrolled into history leave the window
 alone. In auto scale mode the axis refits on EVERY bars change, ticks included.
+On web it also refits when the chart or its panes change height, a held divider included, and
+every fit keeps the highest candle below the top bar (`ChartCore.getMainPaneCover`): the main pane
+is painted behind it. The bar may take at most half the pane, so under 64 px part of it still hides.
 A hand-placed view follows only in auto scale mode; a native auto-owned view is
 the chart's own placement and always follows.
 

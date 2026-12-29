@@ -471,9 +471,13 @@ export class EventManager {
     return this.state.isDragging && this.priceAxisTagDrag !== 'pending' && this.state.dragMode !== 'heldPress';
   }
 
-  /** A drag or pinch is moving the chart, so the widget must not write the viewport under it. */
+  /**
+   * A drag or pinch is moving the chart, so the widget must not write the viewport under it.
+   * A pane divider drag only resizes panes: auto scale keeps fitting the new height under it.
+   */
   isViewportGestureActive(): boolean {
-    return (this.state.isDragging && this.state.dragMode !== 'heldPress') || this.pinchStartViewport !== null;
+    const { isDragging, dragMode } = this.state;
+    return (isDragging && dragMode !== 'heldPress' && dragMode !== 'paneDivider') || this.pinchStartViewport !== null;
   }
 
   /**
