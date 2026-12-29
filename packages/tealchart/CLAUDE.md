@@ -290,7 +290,7 @@ the newer write. A rename ends with that of a newer rename only, and one that go
 the newest update first, as it may have read older content. The late write can still land on top, so once it is
 answered, also with an error, the newest write is sent again. The chart tracks that repeat like a save (`onRepeat`):
 while the layout is on the chart, its edits are unsaved until it is answered, and only that answer counts for the
-save it repeats. The costs: a repeat can replace what another tab or device stored meanwhile, a write that lands
+save it repeats, also when that save is answered while its repeat still waits. The costs: a repeat can replace what another tab or device stored meanwhile, a write that lands
 without ever being answered cannot be noticed, a repeat that fails once the layout has left the chart is only
 logged, and in a store without `updateChart` a rename can still read older content when several writes hang at once.
 A delete holds the repeats back and sends them if the layout stays. Autosave holds off for a write to the layout on

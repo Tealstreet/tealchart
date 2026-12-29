@@ -362,6 +362,66 @@ describe('writes to one saved layout', () => {
       expect(await second).toEqual(error ?? 'a');
     });
 
+    it.each([undefined, new Error('offline')])('end as the repeat that waits behind them does (%s)', async (error) => {
+      const store = await setupLate();
+      const second = store.update('a', 'second');
+      const done = vi.fn();
+      void second.then(done);
+      await store.settle();
+      await store.waiting[0]!.answer();
+      // In time, but the first may have landed on top of it, or failed to: only the repeat can tell.
+      await store.waiting[1]!.answer(error ? undefined : new Error('timed out'));
+      expect(store.sent()).toEqual(['first', 'second', 'second']);
+      expect(done).not.toHaveBeenCalled();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await store.waiting[2]!.answer(error);
+      warn.mockRestore();
+      expect(await second).toEqual(error ?? 'a');
+    });
+
+    it.each([undefined, new Error('offline')])(
+      'end as a newer one sent instead of their repeat (%s)',
+      async (error) => {
+        const store = await setupLate();
+        const second = store.update('a', 'second');
+        await store.settle();
+        const third = store.update('a', 'third');
+        await store.waiting[0]!.answer();
+        await store.waiting[1]!.answer();
+        expect(store.sent()).toEqual(['first', 'second', 'third']);
+        await store.waiting[2]!.answer(error);
+        expect(await second).toEqual(error ?? 'a');
+        expect(await third).toEqual(error ?? 'a');
+        expect(store.sent()).toEqual(['first', 'second', 'third']);
+      },
+    );
+
+    it('keep the answer of a rename when an update is sent instead of its repeat', async () => {
+      const store = await setupLate();
+      const renamed = renameTealchartLayout('a', 'renamed', store.adapter);
+      await store.settle();
+      const third = store.update('a', 'third');
+      await store.waiting[0]!.answer();
+      // The rename sends the newest update first.
+      await store.waiting[1]!.answer();
+      await store.waiting[2]!.answer();
+      expect(await renamed).toBe('a');
+      await store.waiting[3]!.answer(new Error('offline'));
+      expect(await third).toBeInstanceOf(Error);
+      expect(store.sent()).toEqual(['first', 'first', 'renamed', 'third']);
+    });
+
+    it('keep their own answer when a delete drops the repeat that waits behind them', async () => {
+      const store = await setupLate();
+      const second = store.update('a', 'second');
+      await store.settle();
+      await store.waiting[0]!.answer();
+      await deleteLayout('a', store.adapter);
+      await store.waiting[1]!.answer();
+      expect(await second).toBe('a');
+      expect(store.sent()).toEqual(['first', 'second']);
+    });
+
     it('do not hold a failed write against the rename behind it', async () => {
       const store = await setup();
       vi.spyOn(store.adapter, 'saveChart').mockImplementationOnce(() => {
@@ -439,11 +499,11 @@ describe('writes to one saved layout', () => {
       await store.held[1]!();
       await store.held[0]!();
       await store.held[2]!();
-      expect(await Promise.all([edit, rename])).toEqual(['a', 'a']);
       expect(await store.result()).toEqual(['New', '15']);
       // The rename is stored again over the late save, with the edits.
       await store.held[3]!();
       await store.held[4]!();
+      expect(await Promise.all([edit, rename])).toEqual(['a', 'a']);
       expect(await store.result()).toEqual(['New', '15']);
       expect(store.held).toHaveLength(5);
     });
@@ -454,7 +514,7 @@ describe('writes to one saved layout', () => {
       const second = store.update('15');
       await vi.advanceTimersByTimeAsync(LIMIT + 100);
       await store.held[1]!();
-      const failing = renameTealchartLayout('a', 'A', store.adapter).catch((error: Error) => error.message);
+      const older = renameTealchartLayout('a', 'A', store.adapter);
       const rename = renameTealchartLayout('a', 'B', store.adapter);
       await vi.advanceTimersByTimeAsync(1);
       // The first rename has sent the edits once more when the late one lands, and then fails.
@@ -462,7 +522,8 @@ describe('writes to one saved layout', () => {
       await store.held[0]!();
       await store.held[3]!(new Error('offline'));
       for (let next = 4; next < store.held.length; next += 1) await store.held[next]!();
-      expect(await Promise.all([second, failing, rename])).toEqual(['a', 'offline', 'a']);
+      // The newer rename was sent instead of repeating the older one, which ends as that does.
+      expect(await Promise.all([second, older, rename])).toEqual(['a', 'a', 'a']);
       expect(await store.result()).toEqual(['B', '15']);
     });
 

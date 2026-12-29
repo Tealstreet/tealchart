@@ -35,8 +35,11 @@ interface LayoutWrites {
   newest: LayoutWrite | null;
   /** The write that already waits for its turn to be sent again. */
   repeat: LayoutWrite | null;
+  /** Ends when the turn of that `repeat` comes, whether it is then sent or not. */
+  repeatTurn: Promise<void>;
   /** The write a delete kept from being sent again, in case the layout stays. */
   heldRepeat: LayoutWrite | null;
+  /** Includes a write that was answered while its own repeat waits, as only that tells whether it is stored. */
   unanswered: Set<UnansweredWrite>;
 }
 
@@ -67,6 +70,7 @@ function openWrites(adapter: ISaveLoadAdapter, layoutId: string | number): Layou
     open: 0,
     newest: null,
     repeat: null,
+    repeatTurn: Promise.resolve(),
     heldRepeat: null,
     unanswered: new Set(),
   };
@@ -150,13 +154,15 @@ function takeTurn(writes: LayoutWrites, own: UnansweredWrite, send: () => Promis
   writes.revision += 1;
   writes.open += 1;
 
+  const settled = () => void writes.unanswered.delete(own);
   const end = () => {
-    writes.unanswered.delete(own);
+    const decided = writes.repeat?.place === own.place ? writes.repeatTurn.then(settled) : settled();
     endTurn();
     writes.revision += 1;
     if (writes.newest && writes.newest.place > own.place) sendNewestAgain(writes);
     writes.open -= 1;
     if (writes.open === 0) writes.newest = null;
+    return decided;
   };
   const run = async (): Promise<string> => {
     if (previous) await previous;
@@ -168,8 +174,9 @@ function takeTurn(writes: LayoutWrites, own: UnansweredWrite, send: () => Promis
     const answer = send();
     writes.unanswered.add(own);
     // Before the next write is let go, which must not find this one unanswered.
-    answer.then(end, end);
+    const decided = answer.then(end, end);
     withTimeLimit(answer, LAYOUT_ANSWER_LIMIT_MS).then(endTurn, endTurn);
+    await decided;
     return answer;
   };
   const running = run();
@@ -186,6 +193,7 @@ function sendNewestAgain(writes: LayoutWrites): void {
     return;
   }
   writes.repeat = newest;
+  writes.repeatTurn = writes.turn ?? Promise.resolve();
   const { follow, outcome, settle } = trackOutcome(newest.isRename);
   const own = { place: newest.place, follow };
   const answer = takeTurn(writes, own, async () => {

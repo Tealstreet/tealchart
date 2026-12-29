@@ -776,6 +776,27 @@ describe('a layout picked before the autosave', () => {
     expect(await chart.saved(chart.current)).toBe('15');
   });
 
+  it.each(['fails', 'hangs'])('keeps a save unsaved when the repeat already queued behind it %s', async (end) => {
+    const chart = await setup(`native-queued-repeat-${end}`, 0.05);
+    const late = holdWrite(chart.adapter);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    let answerNewer = (_id: string) => undefined as void;
+    late.write.mockImplementationOnce(() => new Promise((resolve) => (answerNewer = resolve)));
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(11_000)));
+    expect(late.write).toHaveBeenCalledTimes(2);
+    if (end === 'fails') late.write.mockRejectedValueOnce(new Error('offline'));
+    else late.write.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    late.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    answerNewer(chart.current);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(late.write).toHaveBeenCalledTimes(3);
+    expect(chart.chartStore.isDirty.get()).toBe(true);
+    expect(chart.chartStore.saveStatus.get()).toBe(end === 'fails' ? 'error' : 'saving');
+  });
+
   it.each(['save', 'rename'])('does not call a slow %s failed when an autosave went past it', async (action) => {
     const chart = await setup(`native-slow-${action}`, 0.05);
     const held = holdWrite(chart.adapter);
