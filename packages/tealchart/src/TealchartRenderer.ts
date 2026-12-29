@@ -4245,7 +4245,7 @@ export class TealchartRenderer {
 
       this.placedFillMarkers = [];
       if (executionLines && executionLines.length > 0) {
-        this.drawExecutionMarkersInPane(executionLines, bars, viewport, pane, !hideCandles);
+        this.drawExecutionMarkersInPane(executionLines, viewport, pane, hideCandles ? [] : bars);
       }
 
       if (drawings && drawings.length > 0) {
@@ -4413,10 +4413,9 @@ export class TealchartRenderer {
    */
   private drawExecutionMarkersInPane(
     executionLines: ExecutionLineRenderData[],
-    bars: Bar[],
     viewport: Viewport,
     pane: ComputedPane,
-    showsCandles: boolean,
+    candles: Bar[] = [],
   ): void {
     const { ctx, options, margins } = this;
     // Match candle rendering X-space, which extends under the price axis.
@@ -4427,7 +4426,7 @@ export class TealchartRenderer {
       return;
     }
 
-    this.drawFillMarkersInPane(executionLines, bars, viewport, pane, chartWidth, showsCandles);
+    this.drawFillMarkersInPane(executionLines, viewport, pane, chartWidth, candles);
 
     for (const execution of executionLines) {
       if (isFillMarker(execution)) continue;
@@ -4492,22 +4491,22 @@ export class TealchartRenderer {
   /** Fill arrows are sized against each other on every paint, so any zoom, resize or price scale is covered. */
   private drawFillMarkersInPane(
     executionLines: ExecutionLineRenderData[],
-    bars: Bar[],
     viewport: Viewport,
     pane: ComputedPane,
     chartWidth: number,
-    showsCandles: boolean,
+    candles: Bar[],
   ): void {
-    const barIntervalMs = this.barIntervalMs(bars, viewport.endTime - viewport.startTime);
+    const barIntervalMs = this.barIntervalMs(candles, viewport.endTime - viewport.startTime);
     const markers = executionLines.flatMap((line) => {
       if (!isFillMarker(line)) return [];
       const timeMs = line.time < 1_000_000_000_000 ? line.time * 1000 : line.time;
-      return [{ line, timeMs, bar: showsCandles && line.fill?.outsideCandle ? findFillBar(bars, timeMs, barIntervalMs) : undefined }];
+      const bar = line.fill?.outsideCandle && findFillBar(candles, timeMs, barIntervalMs);
+      return [{ line, timeMs, bar }];
     });
     const sidesByBar = new Map<Bar, Set<string>>();
     for (const { line, bar } of markers)
       if (bar) sidesByBar.set(bar, (sidesByBar.get(bar) ?? new Set()).add(line.direction));
-    const candleWidth = this.candleBodyWidth(bars, viewport);
+    const candleWidth = this.candleBodyWidth(candles, viewport);
 
     const placed = markers.flatMap(({ line, timeMs, bar }) => {
       const maxSize = line.arrowHeight || 20;
