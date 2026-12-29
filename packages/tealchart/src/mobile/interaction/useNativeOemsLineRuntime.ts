@@ -730,8 +730,23 @@ export function useNativeOemsLineRuntime({
    * Settling is the deterministic signal: it fires for a confirm, a `false`, a
    * rejection and a timeout alike. The live-gesture guard stays, because nothing
    * may retire a drag the finger is still in.
+   *
+   * A TP/SL preview goes the same way, once nothing is pending on its line: an
+   * overtaken move that settles says nothing about the one just dropped.
    */
   onOemsActionSettledRef.current = (settlement) => {
+    const bracketHandoff = bracketHandoffRef.current;
+    if (
+      bracketHandoff &&
+      settlement.status !== 'superseded' &&
+      !bracketDragInteractionState.active.value &&
+      settlement.action.objectType === bracketHandoff.objectType &&
+      settlement.action.objectId === bracketHandoff.objectId &&
+      !oemsActions.getAction(bracketHandoff.objectType, bracketHandoff.objectId)
+    ) {
+      bracketHandoffRef.current = null;
+      releaseNativeBracketDragAfterCommit(bracketHandoff);
+    }
     if (!orderHandoffRef.current) return;
     const release = shouldReleaseNativeOrderDragOnSettle({
       dragActive: orderDragState.active.value,

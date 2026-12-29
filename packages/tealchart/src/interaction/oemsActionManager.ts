@@ -43,6 +43,8 @@ export interface OemsAction<TState extends OemsActionState = OemsActionState> {
   settleOnCallback: boolean;
   /** The host's line no longer has the TP or SL this action moved. */
   bracketRemoved: boolean;
+  /** A later action took the line. This one only waits for its echo: the line is not pending on it. */
+  overtaken: boolean;
 }
 
 export interface OemsActionStartArgs<TState extends OemsActionState = OemsActionState> {
@@ -212,7 +214,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   private readonly onSettle?: (settlement: OemsActionSettlement<TState>) => void;
   private readonly onActionFailed?: (failure: OemsActionFailure) => void;
   private readonly stateEquals: (expected: TState, actual: TState) => boolean;
-  /** Oldest first. All but the newest have been answered, and wait for an echo of their own. */
+  /** Oldest first. All but the last started are `overtaken`. */
   private readonly actionsByObject = new Map<string, OemsAction<TState>[]>();
   private nextSequence = 0;
 
@@ -252,6 +254,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     for (const action of [...existing]) {
       const isReplaced = action.changes.size === 0 || [...action.changes].some((key) => changes.has(key));
       if (isReplaced) this.settleAction(action, 'superseded');
+      else action.overtaken = true;
     }
 
     let callbackResult: Awaitable<OemsActionResult>;
@@ -319,13 +322,12 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     };
   }
 
-  /** The object's newest action, the only one that can still be waiting for its callback. */
+  /** The action the object is pending on: the last one started, until it settles. */
   getAction(objectType: OemsActionObjectType, objectId: string): OemsAction<TState> | null {
-    const actions = this.getObjectActions(objectType, objectId);
-    return actions[actions.length - 1] ?? null;
+    return this.getObjectActions(objectType, objectId).find((action) => !action.overtaken) ?? null;
   }
 
-  /** The object's actions, oldest first. No two change the same field. */
+  /** That action, after any it has overtaken. No two change the same field. */
   getObjectActions(objectType: OemsActionObjectType, objectId: string): readonly OemsAction<TState>[] {
     // Asked once per line per snapshot; with no actions, skip building the key.
     if (this.actionsByObject.size === 0) return NO_ACTIONS;
@@ -361,7 +363,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   confirmState(objectType: OemsActionObjectType, objectId: string, confirmedState: TState): boolean {
     return this.settleMatching(objectType, objectId, 'confirmed', (action) => {
       if (action.confirmsRemoved) return false;
-      // A click or a scaled exit changes nothing to wait for, but holds the line until its callback answers.
+      // A click or a scaled exit changes nothing, so once answered it has no echo to wait for.
       if (action.changes.size === 0) {
         return action.phase === 'awaitingConfirmation' || this.stateEquals(action.optimisticState, confirmedState);
       }
@@ -447,6 +449,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       confirmsRemoved: Boolean(args.confirmsRemoved),
       settleOnCallback: Boolean(args.settleOnCallback),
       bracketRemoved: false,
+      overtaken: false,
     };
     actionRef.current = action;
     return action;

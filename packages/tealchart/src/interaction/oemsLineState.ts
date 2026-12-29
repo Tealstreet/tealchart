@@ -115,6 +115,17 @@ function confirmOemsLineState(
   manager.confirmState(objectType, objectId, hostState);
 }
 
+/** Shared, so a line whose removed TP or SL has not changed compares equal to its last render. */
+const REMOVED_BRACKETS = { tp: ['tp'], sl: ['sl'], both: ['tp', 'sl'] } as const;
+
+function getRemovedBrackets(
+  actions: readonly OemsAction<OemsTradingLineState>[],
+  hostState: OemsTradingLineState,
+): readonly BracketSide[] | undefined {
+  const [first, second] = actions.flatMap((action) => getRemovedBracket(action, hostState) ?? []);
+  return second ? REMOVED_BRACKETS.both : first && REMOVED_BRACKETS[first];
+}
+
 /** What the chart draws of a line with actions in flight: the host's own line under what they change. */
 function getOptimisticLine(
   manager: OemsActionManager<OemsTradingLineState>,
@@ -122,19 +133,18 @@ function getOptimisticLine(
   objectId: string,
   hostState: OemsTradingLineState,
 ): { state: OemsTradingLineState; actionState: OemsLineActionState } | null {
+  const actions = manager.getObjectActions(objectType, objectId);
+  if (actions.length === 0) return null;
   const status = manager.getObjectStatus(objectType, objectId, hostState);
-  if (!status.action) return null;
-  const removedBrackets = manager
-    .getObjectActions(objectType, objectId)
-    .flatMap((action) => getRemovedBracket(action, hostState) ?? []);
+  const removedBrackets = getRemovedBrackets(actions, hostState);
   return {
     state: status.state,
     actionState: {
-      kind: status.action.kind,
+      kind: actions[actions.length - 1].kind,
       isPending: status.isPending,
       isAwaitingCallback: status.isAwaitingCallback,
       isAwaitingConfirmation: status.isAwaitingConfirmation,
-      ...(removedBrackets.length > 0 && { removedBrackets }),
+      ...(removedBrackets && { removedBrackets }),
     },
   };
 }

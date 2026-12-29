@@ -217,7 +217,7 @@ Line updates are taken in during a web drag or pan, since a host sends each chan
 them. Until then `PriceLineManager.followHeldRebuild` moves only what nobody can hold: the last-price tag
 follows the market, countdown and all, and the other axis tags make room for it. A tag that the new price
 folds into `+N` stays where it is, so it can touch it until the drag ends. The held line's own tag, the one a
-TP/SL preview paints included, steps to its line's side of the last-price tag (`placeHeldAxisTag`). It does not
+TP/SL preview paints included, steps to its line's side of the last-price tag, or to the other at the edge of the scale (`placeHeldAxisTag`). It does not
 step off other tags: a tag under the pointer that jumped past every neighbour would be hard to read.
 The drag ends and nothing is sent when an update removes the held line's own order or position, or changes
 what the release would mean (`ChartCore.getDragTerms`): the dragged bracket line, whether the line or its
@@ -1871,7 +1871,8 @@ a host that clears and rebuilds its lines in one pass cannot cancel it.
 **Changes to different prices wait side by side.** Moving the TP and then the SL leaves two actions on the line,
 each with its own echo and deadline. An action draws, and waits for, only its own `changes`; everything else is
 the host's. When the second dropped the first, the TP jumped back to the price the host still showed, and the
-second then waited out its 30 s for that old price to return.
+second then waited out its 30 s for that old price to return. The first is then `overtaken`: still drawn, but the
+line is `isPending` on the last action started only, so a lost echo cannot keep ✕ and the menus off for longer.
 
 **A TP or SL can leave while its line stays.** The host's own line decides, on web and native
 (`oemsLineState.getRemovedBracket`). One that no waiting action moved is no longer drawn. A moved one stays

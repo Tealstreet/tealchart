@@ -3318,8 +3318,13 @@ export class ChartCore {
       priceToY: (price) => this.renderer.publicPriceToYWithLayout(price, this.viewport!, this.getUnifiedLayout()),
       drawPriceAxisLabel: (context, price, y, color) => {
         const last = this.labelBoundsCache.find((bound) => bound.fixed && !bound.axisTagHidden);
+        // Where the label is painted, off the scale included.
+        const centerY = Math.max(
+          this.margins.top + BRACKET_PREVIEW_LABEL_HEIGHT / 2,
+          Math.min(this.options.height - this.margins.bottom - BRACKET_PREVIEW_LABEL_HEIGHT / 2, y),
+        );
         const tagY = placeHeldAxisTag(
-          { lineY: y, centerY: y, height: BRACKET_PREVIEW_LABEL_HEIGHT },
+          { lineY: y, centerY, height: BRACKET_PREVIEW_LABEL_HEIGHT },
           last ? { lineY: last.originalY, centerY: last.adjustedY, height: last.height } : null,
           this.getPriceScaleBounds(),
         );

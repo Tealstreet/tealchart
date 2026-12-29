@@ -95,11 +95,8 @@ export class OemsTradingRuntime {
   }
 
   handleOrderMove(orderId: string, newPrice: number): void {
-    // Raw, never the action-applied array: an action's optimistic state must
-    // describe what the venue is expected to report back. Reading a line that
-    // already carries an unsettled action folds that action's guess into the
-    // new one, and `confirmState` compares every field it was given - so the
-    // replacement could never confirm either.
+    // Raw, never the action-applied array: what an action changes, and whether the host has since
+    // removed what it moved, are read against the price the host showed, not an earlier guess.
     const order = this.rawOrderLines.find((line) => this.getOrderObjectId(line) === orderId);
     const originalState = order ? this.getOrderLineState(order) : { price: newPrice, visible: true };
     const result = this.oemsActions.startAction({

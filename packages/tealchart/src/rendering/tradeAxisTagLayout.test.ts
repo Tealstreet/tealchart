@@ -215,7 +215,7 @@ describe('placeHeldAxisTag', () => {
   });
 
   it.each([
-    ['top', { top: 60, bottom: 400 }, 99, 124],
+    ['top', { top: 70, bottom: 400 }, 99, 124],
     ['bottom', { top: 0, bottom: 130 }, 101, 76],
   ])('takes the other side at the %s of the scale', (_edge, edge, lineY, expected) => {
     expect(placeHeldAxisTag(held(lineY), LAST, edge)).toBe(expected);

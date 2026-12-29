@@ -392,7 +392,8 @@ describe('a second change to a line whose first is still waiting for its echo', 
     await f.answered('SlMove', { stopLoss: 80 });
     f.show({ ...HOST, stopLoss: 80 });
     expect(f.settled).toEqual(['positionSlMove confirmed']);
-    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 80, pending: true });
+    // Drawn where the trader put it, but the line's own buttons don't wait for it.
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 80, pending: false });
     f.show({ ...HOST, takeProfit: 120, stopLoss: 80 });
     expect(f.settled).toEqual(['positionSlMove confirmed', 'positionTpMove confirmed']);
   });
@@ -402,7 +403,7 @@ describe('a second change to a line whose first is still waiting for its echo', 
     await f.answered('TpMove', { takeProfit: 120 });
     await f.answered('SlMove', { stopLoss: 80 }, Promise.reject(new Error('refused')));
     expect(f.settled).toEqual(['positionSlMove failed']);
-    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 90, pending: true });
+    expect(f.drawn()).toEqual({ price: 100, takeProfit: 120, stopLoss: 90, pending: false });
   });
 
   it('gives each move its own deadline', async () => {
@@ -489,5 +490,8 @@ describe('a second change to a line whose first is still waiting for its echo', 
     f.show({ price: 100 });
     const line = applyOemsPositionActionState(positionLine({ price: 100, brackets: {} }), f.manager);
     expect(line.actionState?.removedBrackets).toEqual(['tp', 'sl']);
+    // Native reuses a line whose fields are identical to its last render's.
+    const again = applyOemsPositionActionState(positionLine({ price: 100, brackets: {} }), f.manager);
+    expect(again.actionState?.removedBrackets).toBe(line.actionState?.removedBrackets);
   });
 });
