@@ -7,6 +7,35 @@ export function isTradeAxisTag(bound: PriceLineLabelBounds): boolean {
   return !!bound.bracketOf || ['order', 'position', 'liquidation', 'alert'].includes(bound.type ?? '');
 }
 
+const TRADE_AXIS_TAG_GAP = 2;
+
+interface AxisTagPlace {
+  /** The price's own row, which decides the side the tag goes to. */
+  lineY: number;
+  centerY: number;
+  height: number;
+}
+
+/**
+ * The centre of a held line's tag. The layout knows only the price the line left, so the tag steps aside
+ * here: next to the last-price tag, on its own line's side unless only the other one fits the scale.
+ */
+export function placeHeldAxisTag(
+  held: AxisTagPlace,
+  lastPrice: AxisTagPlace | null,
+  scale: { top: number; bottom: number } | null,
+): number {
+  if (!lastPrice) return held.centerY;
+  const reach = (held.height + lastPrice.height) / 2 + TRADE_AXIS_TAG_GAP;
+  if (Math.abs(held.centerY - lastPrice.centerY) >= reach) return held.centerY;
+  const above = lastPrice.centerY - reach;
+  const below = lastPrice.centerY + reach;
+  const fitsAbove = !scale || above - held.height / 2 >= scale.top;
+  const fitsBelow = !scale || below + held.height / 2 <= scale.bottom;
+  if (held.lineY < lastPrice.lineY) return fitsAbove || !fitsBelow ? above : below;
+  return fitsBelow || !fitsAbove ? below : above;
+}
+
 /** Shares native's bounded packing; only axis geometry changes, never chart-label geometry. */
 export function layoutTradeAxisTags(
   bounds: PriceLineLabelBounds[],
@@ -28,10 +57,16 @@ export function layoutTradeAxisTags(
       role: isTradeAxisTag(bound) ? 'trade' : undefined,
       ownerTagId: bound.bracketOf?.lineId,
     }));
-  const resolved = resolveNativePriceAxisTagStackKeepingTradeTags([...sources, ...readouts], minY, maxY, 2, {
-    minY: sourceMinY,
+  const resolved = resolveNativePriceAxisTagStackKeepingTradeTags(
+    [...sources, ...readouts],
+    minY,
     maxY,
-  });
+    TRADE_AXIS_TAG_GAP,
+    {
+      minY: sourceMinY,
+      maxY,
+    },
+  );
   const scopedOverflowIds = new Map(
     resolved
       .filter((tag) => tag.overflowCount !== undefined)

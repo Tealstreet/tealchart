@@ -305,4 +305,93 @@ describe('the last-price tag while a trade line is held', () => {
     mouse('mouseup', from.x, from.y - 40);
     widget.remove();
   });
+
+  describe('keeps the tag of the held line beside it', () => {
+    type Tag = { top: number; bottom: number };
+    const tagOf = (node: Konva.Node): Tag => {
+      const box = node.getClientRect({ skipStroke: true });
+      return { top: box.y, bottom: box.y + box.height };
+    };
+    const lastPrice = ({ core }: Chart) => {
+      const group = core.priceLineManager.cachedLineGroups.get('last-trade')!;
+      return tagOf((group.getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect);
+    };
+    const holdOrder = async (chart: Chart, price: number) => {
+      await placeOrder(chart, price);
+      const refs = findGroup(chart, (bound) => bound.type === 'order').getAttr('contentRefs') as {
+        segmentRects: Konva.Rect[];
+        priceAxisRect: Konva.Rect;
+      };
+      return {
+        from: centre(refs.segmentRects[0]),
+        tag: () => tagOf(refs.priceAxisRect),
+        lineY: () => centre(refs.segmentRects[0]).y,
+      };
+    };
+    /** The preview paints a TP's tag on the overlay canvas. */
+    const holdTakeProfit = async (chart: Chart) => {
+      const from = await placeTakeProfit(chart);
+      const { crosshairCtx } = chart.core as unknown as { crosshairCtx: CanvasRenderingContext2D };
+      const paint = vi.spyOn(crosshairCtx, 'roundRect');
+      return {
+        from,
+        tag: (): Tag => {
+          const [, y, , height] = paint.mock.lastCall!;
+          return { top: y, bottom: y + height };
+        },
+        lineY: null,
+      };
+    };
+    const holds = {
+      'an order': (chart: Chart) => holdOrder(chart, 106),
+      'a take profit': holdTakeProfit,
+    };
+
+    it.each(Object.entries(holds))('when %s is dragged across the last price', async (_name, hold) => {
+      const chart = await openChart();
+      const { from, tag, lineY } = await hold(chart);
+      const market = (lastPrice(chart).top + lastPrice(chart).bottom) / 2;
+      chart.mouse('mousedown', from.x, from.y);
+      chart.mouse('mousemove', from.x, from.y + 4);
+      for (const offset of [-30, -14, -5, -1, 1, 5, 14, 30]) {
+        chart.mouse('mousemove', from.x, market + offset);
+        if (lineY) expect(lineY()).toBeCloseTo(market + offset, 0);
+        if (offset < 0) expect(tag().bottom, `${offset}`).toBeLessThanOrEqual(lastPrice(chart).top);
+        else expect(tag().top, `${offset}`).toBeGreaterThanOrEqual(lastPrice(chart).bottom);
+        // Clear of it, the tag is on its line.
+        if (Math.abs(offset) === 30) expect((tag().top + tag().bottom) / 2).toBeCloseTo(market + offset, 0);
+      }
+      chart.widget.remove();
+    });
+
+    it.each(Object.entries(holds))('when the last price reaches %s held still', async (_name, hold) => {
+      const chart = await openChart();
+      const { from, tag } = await hold(chart);
+      chart.mouse('mousedown', from.x, from.y);
+      chart.mouse('mousemove', from.x, from.y - 4);
+      chart.mouse('mousemove', from.x, from.y);
+      const alone = tag();
+      chart.tick({ ...chart.bars.at(-1)!, close: 105.9 });
+      expect(tag().bottom).toBeLessThanOrEqual(lastPrice(chart).top);
+      chart.tick({ ...chart.bars.at(-1)!, close: 106.1 });
+      expect(tag().top).toBeGreaterThanOrEqual(lastPrice(chart).bottom);
+      chart.tick({ ...chart.bars.at(-1)!, close: 95 });
+      expect(tag().top).toBeCloseTo(alone.top, 0);
+      chart.widget.remove();
+    });
+
+    it('and puts it back when the drag is cancelled', async () => {
+      const chart = await openChart();
+      const { from, tag } = await holdOrder(chart, 106);
+      const before = tag();
+      const market = (lastPrice(chart).top + lastPrice(chart).bottom) / 2;
+      chart.mouse('mousedown', from.x, from.y);
+      chart.mouse('mousemove', from.x, from.y + 4);
+      chart.mouse('mousemove', from.x, market - 2);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(chart.core.isTradeLineDragging()).toBe(false);
+      expect(tag()).toEqual(before);
+      chart.widget.remove();
+    });
+  });
 });

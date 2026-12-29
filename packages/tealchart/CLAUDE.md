@@ -216,7 +216,9 @@ when the axis moves. The live-edge follow and its auto-scale refit wait while a 
 Line updates are taken in during a web drag or pan, since a host sends each change once. A drag's end draws
 them. Until then `PriceLineManager.followHeldRebuild` moves only what nobody can hold: the last-price tag
 follows the market, countdown and all, and the other axis tags make room for it. A tag that the new price
-folds into `+N`, and the held line's own, stay where they are, so they can touch it until the drag ends.
+folds into `+N` stays where it is, so it can touch it until the drag ends. The held line's own tag, the one a
+TP/SL preview paints included, steps to its line's side of the last-price tag (`placeHeldAxisTag`). It does not
+step off other tags: a tag under the pointer that jumped past every neighbour would be hard to read.
 The drag ends and nothing is sent when an update removes the held line's own order or position, or changes
 what the release would mean (`ChartCore.getDragTerms`): the dragged bracket line, whether the line or its
 brackets may be edited, the position's side, or its partial sizes. A new size, PnL or price does not.
@@ -1860,20 +1862,25 @@ order line and never as a bracket on the parent.
 
 An action owns its object **only while its callback is in the air**. Once the
 venue has answered, the action is merely waiting for a snapshot to echo the new
-state, and that wait must never cost the user their next gesture: a second drag
-supersedes it (`superseded`), and an object that has left the snapshot by then
-is dropped (`abandoned`) rather than held to the timeout. Both are restricted to
+state, and that wait must never cost the user their next gesture: a second change
+to the same price supersedes it (`superseded`), and an object that has left the snapshot
+by then is dropped (`abandoned`) rather than held to the timeout. Both are restricted to
 `awaitingConfirmation` — a callback still in flight owns its object outright, so
 a host that clears and rebuilds its lines in one pass cannot cancel it.
 
+**Changes to different prices wait side by side.** Moving the TP and then the SL leaves two actions on the line,
+each with its own echo and deadline. An action draws, and waits for, only its own `changes`; everything else is
+the host's. When the second dropped the first, the TP jumped back to the price the host still showed, and the
+second then waited out its 30 s for that old price to return.
+
 **A TP or SL can leave while its line stays.** The host's own line decides, on web and native
-(`oemsLineState.getRemovedBrackets`). One the waiting action only carried along is no longer drawn, and
-is not waited for. The one it moved stays drawn at most `OEMS_REMOVED_BRACKET_WAIT_MS`, counted from the
-venue's answer or the removal, whichever is later, because an amend can be a cancel and a place; back in
-time, it waits on as before. Until then `actionState.removedBracket` names it and its line can't be dragged.
-Its chip still can, as a chip also places a first TP or SL. A native TP/SL drag whose TP or SL the host
-removes under the finger sends nothing, nor does one of a line whose TP or SL had already left the host's
-data when the drag began; web ends the drag of a line, not of a chip, there.
+(`oemsLineState.getRemovedBracket`). One that no waiting action moved is no longer drawn. A moved one stays
+drawn at most `OEMS_REMOVED_BRACKET_WAIT_MS`, counted from the venue's answer or the removal, whichever is
+later, because an amend can be a cancel and a place; back in time, it waits on as before. Until then
+`actionState.removedBrackets` names it and its line can't be dragged. Its chip still can, as a chip also
+places a first TP or SL. A native TP/SL drag whose TP or SL the host removes under the finger sends nothing,
+nor does one of a line whose TP or SL had already left the host's data when the drag began; web ends the drag
+of a line, not of a chip, there.
 
 **A `confirmsRemoved` action keeps its object either way** — cancel, close and
 reverse. It is confirmed by the line leaving the feed, so there is no echo to
@@ -1895,10 +1902,9 @@ gate is dead code and `startAction` is the only guard that actually holds — an
 `shouldClear*DragForSnapshot`'s `isPending` as one of these: there it means the
 optimistic state now owns the line, which is when the preview may retire.
 
-**Start actions from the raw lines**, never the action-applied ones. Built from
-a line that already carries an unsettled action, a new action inherits that
-action's guess as a field it must also see echoed — and `confirmState` compares
-every field it was given, so the replacement could never confirm either.
+**Start actions from the raw lines**, never the action-applied ones. What an action
+changes is read against its original state, and so is whether the host has since
+removed the TP or SL it moved: both need what the host showed, not an earlier guess.
 
 **The adapter module is shared.** `interaction/oemsLineState.ts` is used by both
 `ChartCore` and the native runtime. It was duplicated once, drifted, and the
