@@ -1763,17 +1763,18 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       closeActivePopover();
     };
     const closePopoverOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        closeActivePopover();
-      }
+      if (event.key !== 'Escape' || !this.selectedActionPopoverGroupId) return;
+      event.preventDefault();
+      closeActivePopover();
     };
     document.addEventListener('mousedown', closePopoverOnOutsidePointer);
     document.addEventListener('touchstart', closePopoverOnOutsidePointer);
-    document.addEventListener('keydown', closePopoverOnEscape);
+    // Marks the key as used, for a host's own popups. On window, so a dialog on top reads it first.
+    window.addEventListener('keydown', closePopoverOnEscape);
     this.selectedActionSurfaceCleanup.push(
       () => document.removeEventListener('mousedown', closePopoverOnOutsidePointer),
       () => document.removeEventListener('touchstart', closePopoverOnOutsidePointer),
-      () => document.removeEventListener('keydown', closePopoverOnEscape),
+      () => window.removeEventListener('keydown', closePopoverOnEscape),
     );
   }
 
@@ -2152,18 +2153,19 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       closeActiveFlyout();
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        this.pinnedDrawingToolCategoryId = null;
-        closeActiveFlyout();
-      }
+      if (event.key !== 'Escape' || !activeFlyout) return;
+      event.preventDefault();
+      this.pinnedDrawingToolCategoryId = null;
+      closeActiveFlyout();
     };
     document.addEventListener('mousedown', closeOnOutsidePointer);
     document.addEventListener('touchstart', closeOnOutsidePointer);
-    document.addEventListener('keydown', closeOnEscape);
+    // On window for the same reason as the selected drawing's popover.
+    window.addEventListener('keydown', closeOnEscape);
     this.drawingToolRailCleanup.push(
       () => document.removeEventListener('mousedown', closeOnOutsidePointer),
       () => document.removeEventListener('touchstart', closeOnOutsidePointer),
-      () => document.removeEventListener('keydown', closeOnEscape),
+      () => window.removeEventListener('keydown', closeOnEscape),
     );
 
     if (this.pinnedDrawingToolCategoryId) {
