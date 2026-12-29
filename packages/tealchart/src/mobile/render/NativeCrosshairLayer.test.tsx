@@ -2,7 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import type { RenderOptions } from '../../types';
 
 import { matchFont, RoundedRect } from '@shopify/react-native-skia';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createBarSlotGrid } from '../../interaction/crosshairSnap';
 import {
@@ -13,6 +13,7 @@ import {
 import { createNativePriceAxisLane } from '../utils/nativePriceAxisLane';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
 import { NativeCrosshairLayerImpl } from './NativeCrosshairLayer';
+import { NativeAnimatedSkiaText } from './nativeSkiaText';
 
 function shared<T>(value: T) {
   return { value };
@@ -60,7 +61,7 @@ const sharedViewport = {
   priceMax: shared(64000),
 };
 
-function renderCrosshair(hasContextMenu = false) {
+function renderCrosshair(hasContextMenu = false, viewport = sharedViewport, interval = '1') {
   return NativeCrosshairLayerImpl({
     axisFont: matchFont({ fontSize: 11 }),
     crosshair: {
@@ -72,10 +73,10 @@ function renderCrosshair(hasContextMenu = false) {
     },
     frame,
     hasContextMenu,
-    barSlotGrid: createBarSlotGrid('1'),
+    barSlotGrid: createBarSlotGrid(interval),
     options: { crosshairColor: '#888888', backgroundColor: '#131722' } as RenderOptions,
     pricePrecision: 0.1,
-    sharedViewport,
+    sharedViewport: viewport,
   });
 }
 
@@ -111,5 +112,27 @@ describe('NativeCrosshairLayer price axis tag', () => {
     const long = resolveNativeCrosshairContextMenuButtonLayout(frame, 180, 0.1, '1,234.5');
 
     expect(long.centerX).toBe(short.centerX);
+  });
+});
+
+describe('NativeCrosshairLayer time tag', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('reads the open time of every hourly candle in a half-hour time zone', () => {
+    vi.stubEnv('TZ', 'Asia/Kolkata');
+    const hour = 3_600_000;
+    const start = Date.parse('2026-12-24');
+    const texts = Array.from({ length: 48 }, (_, index) => {
+      const viewport = {
+        ...sharedViewport,
+        startTime: shared(start + index * hour + 0.37),
+        endTime: shared(start + (index + 97) * hour),
+      };
+      const labels = collectElementsByType(renderCrosshair(false, viewport, '60'), NativeAnimatedSkiaText);
+      return valueOf<string>(labels.at(-1)!.props.text);
+    });
+
+    expect(texts.filter((text) => !/^\d{1,2}:30$/.test(text))).toEqual([]);
+    expect(new Set(texts).size).toBe(24);
   });
 });
