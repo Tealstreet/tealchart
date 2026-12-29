@@ -995,11 +995,10 @@ export class ChartCore {
   /**
    * Set order lines
    * Reference equality check - skip if same array (like React refs)
-   * Taken during a drag too: the host sends each change once, and a release acts on the newest lines.
+   * Taken during a drag too: the host sends each change once.
    */
   setOrderLines(lines: OrderLineRenderData[]): void {
-    this.tradingRuntime.setOrderLines(lines);
-    this.dropDragOfGoneLine();
+    this.updateLinesUnderDrag(() => this.tradingRuntime.setOrderLines(lines));
     // An order that filled or went pending under its open menu takes the menu with it.
     const menuLineId = this.orderLineContextMenu?.lineId;
     if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
@@ -1011,19 +1010,38 @@ export class ChartCore {
    * Reference equality check - skip if same array
    */
   setPositionLines(lines: PositionLineRenderData[]): void {
-    this.tradingRuntime.setPositionLines(lines);
-    this.dropDragOfGoneLine();
+    this.updateLinesUnderDrag(() => this.tradingRuntime.setPositionLines(lines));
     this.bracketScale?.sync();
     const menuLineId = this.orderLineContextMenu?.lineId;
     if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
-  /** A drag whose order or position filled, closed or was cancelled has nothing left to move. */
-  private dropDragOfGoneLine(): void {
+  /** Ends a drag, unsent, when an update takes away its line or changes what its release would mean. */
+  private updateLinesUnderDrag(update: () => void): void {
+    const before = this.getDragTerms();
+    update();
+    if (before !== null && this.getDragTerms() !== before) this.priceLineManager?.cancelDrag();
+  }
+
+  /** What the drag in progress was allowed to do, as one comparable value; null with no drag or no such line. */
+  private getDragTerms(): string | null {
     const id = this.priceLineManager?.getDragOwnerId();
-    if (!id || this.orderLines.some((line) => this.getOrderObjectId(line) === id)) return;
-    if (!this.positionLines.some((line) => this.getPositionObjectId(line) === id)) this.priceLineManager?.cancelDrag();
+    if (!id) return null;
+    const order = this.orderLines.find((line) => this.getOrderObjectId(line) === id);
+    if (this.priceLineManager?.getDragType() === 'order') return order ? `${order.editable}` : null;
+    const position = order ? undefined : this.positionLines.find((line) => this.getPositionObjectId(line) === id);
+    const line = order ?? position;
+    if (!line) return null;
+    const dragLineId = this.priceLineManager?.getDragLineId();
+    return JSON.stringify([
+      order?.bracketsEditable,
+      position?.positionData?.isLong,
+      line.partialEnabled,
+      line.partialPercents,
+      // A chip may be placing its first TP or SL, so only a drag of the line itself needs the line.
+      dragLineId === id || tradingLineToBracketLines(line, String, '').some((bracket) => bracket.id === dragLineId),
+    ]);
   }
 
   private getOrderObjectId(line: OrderLineRenderData): string {

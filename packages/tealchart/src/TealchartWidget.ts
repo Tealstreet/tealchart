@@ -2096,7 +2096,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       onOrderMoving: (orderId, newPrice) => this._chartApi.triggerOrderMoving(orderId, newPrice),
       onOrderMoveEnd: (orderId, committed) => this._chartApi.triggerOrderMoveEnd(orderId, committed),
       onTradeLineDragEnd: () => {
-        if (!this._disposed) this._followLiveEdge();
+        if (this._disposed) return;
+        this._followLiveEdge();
+        this._scheduler.markDirty(DIRTY.VIEWPORT);
       },
       onOrderCancel: (orderId) => this._chartApi.triggerOrderCancel(orderId),
       onPositionClose: (positionId) => this._chartApi.triggerPositionClose(positionId),

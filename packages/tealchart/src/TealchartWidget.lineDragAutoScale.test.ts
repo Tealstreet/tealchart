@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import type Konva from 'konva';
-import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from './types';
+import type {
+  DatafeedBar,
+  FullPositionLineAdapter,
+  IBasicDataFeed,
+  LibrarySymbolInfo,
+  ResolutionString,
+} from './types';
 
 import { createCanvas } from '@napi-rs/canvas';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -45,7 +51,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('sends the drawn price when live ticks arrive under a held order, then refits the axis', async () => {
+async function openChart() {
   const container = document.createElement('div');
   document.body.append(container);
   const start = Date.UTC(2026, 0, 1);
@@ -78,6 +84,29 @@ it('sends the drawn price when live ticks arrive under a held order, then refits
     disable_default_layout_persistence: true,
   });
   await vi.advanceTimersByTimeAsync(100);
+  const core = (widget as unknown as { _ui: { chartCore: unknown } })._ui.chartCore as {
+    chartContainer: HTMLElement;
+    getViewport(): { priceMax: number };
+    priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
+    bracketScale: { hits: Map<number, Konva.Rect>; isDragging(): boolean; start(...args: unknown[]): void };
+    positionLines: { id: string }[];
+    renderMainCanvas(): void;
+  };
+  const canvas = core.chartContainer.querySelector('.konvajs-content')!;
+  const mouse = (type: string, x: number, y: number) => {
+    canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+    vi.advanceTimersByTime(20);
+  };
+  /** A live tick whose new high no longer fits the axis. */
+  const highTick = () => {
+    tick({ ...bars.at(-1)!, high: 160, close: 150 });
+    vi.advanceTimersByTime(100);
+  };
+  return { widget, core, mouse, highTick };
+}
+
+it('sends the drawn price when live ticks arrive under a held order, then refits the axis', async () => {
+  const { widget, core, mouse, highTick } = await openChart();
   const move = vi.fn();
   const moving = vi.fn();
   const order = await widget.activeChart().createOrderLine();
@@ -85,39 +114,53 @@ it('sends the drawn price when live ticks arrive under a held order, then refits
   order.setPrice(100).setText('Limit').setQuantity('1');
   await vi.advanceTimersByTimeAsync(400);
 
-  const core = (widget as unknown as { _ui: { chartCore: unknown } })._ui.chartCore as {
-    chartContainer: HTMLElement;
-    getViewport(): { priceMax: number };
-    priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
-  };
   const group = [...core.priceLineManager.cachedLineGroups.values()].find(
     (candidate) => candidate.getAttr('boundData').type === 'order',
   )!;
   const [segment] = (group.getAttr('contentRefs') as { segmentRects: Konva.Rect[] }).segmentRects;
   const box = segment.getClientRect({ skipStroke: true });
   const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const canvas = core.chartContainer.querySelector('.konvajs-content')!;
-  const mouse = (type: string, y: number) => {
-    canvas.dispatchEvent(
-      new MouseEvent(type, { bubbles: true, cancelable: true, clientX: from.x, clientY: y, button: 0 }),
-    );
-    vi.advanceTimersByTime(20);
-  };
-
-  mouse('mousedown', from.y);
-  mouse('mousemove', from.y - 20);
-  mouse('mousemove', from.y - 40);
+  mouse('mousedown', from.x, from.y);
+  mouse('mousemove', from.x, from.y - 20);
+  mouse('mousemove', from.x, from.y - 40);
   const drawn = moving.mock.lastCall![0] as number | undefined;
   const axis = core.getViewport();
-  const last = bars.at(-1)!;
-  tick({ ...last, high: 160, close: 150 });
-  vi.advanceTimersByTime(100);
+  highTick();
   expect(core.getViewport()).toEqual(axis);
-  mouse('mousemove', from.y - 40);
-  mouse('mouseup', from.y - 40);
+  mouse('mousemove', from.x, from.y - 40);
+  mouse('mouseup', from.x, from.y - 40);
   expect(drawn).toBeGreaterThan(101);
   expect(move.mock.calls.map(([price]) => price)).toEqual([drawn]);
   vi.advanceTimersByTime(100);
   expect(core.getViewport().priceMax).toBeGreaterThan(axis.priceMax + 20);
+  widget.remove();
+});
+
+it('repaints the refitted axis when a Scale drag ends unsent', async () => {
+  const { widget, core, mouse, highTick } = await openChart();
+  const position = (await widget.activeChart().createPositionLine()) as unknown as FullPositionLineAdapter;
+  position.setPrice(100).setText('Long').setQuantity('1');
+  position.setPositionData({ entryPrice: 100, notional: 100, isLong: true }).setBrackets({}).setPartialEnabled(true);
+  position.setBracketScale!({ size: 1, lotSize: 0.01, tickSize: 0.01, minSize: 0.01 });
+  position.onBracketScale!(() => true);
+  await vi.advanceTimersByTimeAsync(400);
+  core.bracketScale.start('tp', core.positionLines[0]!.id, 105, 400);
+  vi.advanceTimersByTime(100);
+
+  const hit = core.bracketScale.hits.get(2)!;
+  const from = { x: hit.x() + hit.width() / 2, y: hit.y() + hit.height() / 2 };
+  mouse('mousedown', from.x, from.y);
+  mouse('mousemove', from.x, from.y - 1);
+  mouse('mousemove', from.x, from.y - 30);
+  expect(core.bracketScale.isDragging()).toBe(true);
+  const axis = core.getViewport();
+  highTick();
+  expect(core.getViewport()).toEqual(axis);
+  mouse('mousemove', from.x, from.y);
+  const paint = vi.spyOn(core, 'renderMainCanvas');
+  mouse('mouseup', from.x, from.y);
+  vi.advanceTimersByTime(100);
+  expect(core.getViewport().priceMax).toBeGreaterThan(axis.priceMax + 20);
+  expect(paint).toHaveBeenCalled();
   widget.remove();
 });

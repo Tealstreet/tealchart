@@ -825,6 +825,16 @@ describe('a price axis that moves under a held line', () => {
     });
   });
 
+  it('keeps a held order on its price in a frame that only changes the panes', async () => {
+    const chart = await mountChart();
+    const from = chart.text();
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: chart.priceToY(80) });
+    moves[1][1]();
+    core.paint(DIRTY.LAYOUT);
+    expect(chart.main().getAttr('lineY')).toBeCloseTo(chart.priceToY(drawnPrice(chart)), 2);
+  });
+
   it('sends nothing for an order only pressed while the axis moves', async () => {
     const chart = await mountChart();
     const from = chart.text();
@@ -893,6 +903,49 @@ describe('line updates that arrive during a drag', () => {
     expect(chart.bracketEnd).not.toHaveBeenCalled();
     expect(chart.moveEnd.mock.calls).toEqual(name === 'an order' ? [[expect.any(String), false]] : []);
     expect(chart.probe.priceLineManager.cachedLineGroups.size).toBe(0);
+  });
+
+  type Line = {
+    setEditable(on: boolean): void;
+    setBrackets(brackets: object): void;
+    setBracketsEditable(on: boolean): void;
+    setPartialEnabled(on: boolean): void;
+    setPositionData(data: object): void;
+  };
+  it.each([
+    ['an order made read-only', 0, (line: Line) => line.setEditable(false)],
+    ['a TP that was removed', 1, (line: Line) => line.setBrackets({ stopLoss: 40 })],
+    ['a TP line made read-only', 1, (line: Line) => line.setBracketsEditable(false)],
+    ['a TP chip whose position flipped', 2, (line: Line) => line.setPositionData({ entryPrice: 60, notional: 60, isLong: false })],
+    ['a TP chip whose partial sizes changed', 2, (line: Line) => line.setPartialEnabled(true)],
+  ] as const)('ends the drag of %s unsent', async (_name, handle, change) => {
+    const [, kind, grab] = HANDLES[handle];
+    const chart = await mountChart(kind);
+    const from = grab(chart);
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: from.y - 10 });
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+    change(chart.line as unknown as Line);
+    chart.redraw();
+    expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+    chart.mouse('mouseup', { x: from.x, y: 150 });
+    expect(chart.move).not.toHaveBeenCalled();
+    expect(chart.bracketEnd).not.toHaveBeenCalled();
+  });
+
+  it.each(HANDLES)('goes on with the drag of %s when its size, PnL or price changes', async (_name, kind, grab) => {
+    const chart = await mountChart(kind);
+    const from = grab(chart);
+    chart.mouse('mousedown', from);
+    chart.mouse('mousemove', { x: from.x, y: from.y - 10 });
+    chart.mouse('mousemove', { x: from.x, y: 150 });
+    const line = chart.line as unknown as { setPrice(price: number): void; setQuantity(size: string): void };
+    line.setQuantity('120');
+    line.setPrice(55);
+    chart.redraw();
+    chart.mouse('mouseup', { x: from.x, y: 150 });
+    expect(chart.move.mock.calls.length + chart.bracketEnd.mock.calls.length).toBe(1);
   });
 
   it('goes on with a drag while another line comes and goes', async () => {

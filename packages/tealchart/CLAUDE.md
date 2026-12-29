@@ -60,9 +60,9 @@ layer, never on the page, and `followChartCorner` keeps the hosted ones over the
 chart. The properties surface's `text` is what a control shows and its `label` is the
 tooltip; do not show a raw value or a single letter.
 
-The web tool-rail flyout and the selected drawing's popover close on Escape through a `window` listener,
-and call `preventDefault()` only when they closed something. A host popup can then tell that the key was
-used, and a chart dialog on top, which listens on the document, still reads the key first.
+The web tool-rail flyout and the selected drawing's popover call `preventDefault()` on the Escape that
+closes them, so a host popup can tell that the key was used. Not under an open chart `Modal`: it ignores
+a key already used, so it would stay open.
 
 On web, placing a text drawing that starts empty opens its text editor
 (`TealchartWidget._handleUserDrawingInput`). Until that first edit ends, everything done
@@ -211,7 +211,9 @@ when the axis moves. The live-edge follow and its auto-scale refit wait while a 
 (`isTradeLineDragging`) and catch up on `onTradeLineDragEnd`. Native draws and commits one shared
 `activePrice`, so it never read the pointer again.
 Line updates are taken in during a web drag or pan, since a host sends each change once. A drag's end draws
-them. If the held line's own order or position leaves the snapshot, the drag ends and nothing is sent.
+them. The drag ends and nothing is sent when an update removes the held line's own order or position, or
+changes what the release would mean (`ChartCore.getDragTerms`): the dragged bracket line, whether the line
+or its brackets may be edited, the position's side, or its partial sizes. A new size, PnL or price does not.
 
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
 Web `PriceLineManager` reports every order drag end, including in-place,
