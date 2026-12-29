@@ -257,6 +257,8 @@ shares the adapter object, because a write that timed out can still land. Only t
 other layouts and deletes do not, and a delete drops the writes still waiting. One already sent can bring the
 layout back in a store without `updateChart`. Autosave holds off only while a write to the layout on the chart,
 or the creation of its first one, is unanswered; if that never ends, it is not autosaved until the page reloads.
+A Save As holds it off too, for `LAYOUT_ANSWER_LIMIT_MS` at most. A finished update counts only while its
+layout is still on the chart, and edits newer than a new layout leave the chart dirty, to be saved into it.
 A save that ends after its chart was removed or unmounted leaves the store to the chart that took over; with
 none, web still records a layout created meanwhile.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do

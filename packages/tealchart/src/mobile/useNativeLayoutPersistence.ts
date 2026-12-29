@@ -172,9 +172,11 @@ export async function saveNativeCurrentLayoutState(
   }
 }
 
+/** False too when nothing differs: the chart is dirty, so the edit has not rendered yet. */
 function onlyViewportDiffers(saved: ChartSettings | null, current: ChartSettings): boolean {
+  if (!saved || JSON.stringify(saved.viewport) === JSON.stringify(current.viewport)) return false;
   const content = (settings: ChartSettings) => JSON.stringify({ ...settings, viewport: undefined });
-  return saved !== null && content(saved) === content(current);
+  return content(saved) === content(current);
 }
 
 /** Closing the question keeps the edits. */
@@ -222,10 +224,10 @@ export function useNativeLayoutPersistence({
   const defaultLayoutEnsuredRef = useRef(false);
   const runningSaveRef = useRef<Promise<unknown> | null>(null);
   const savedSettingsRef = useRef<ChartSettings | null>(null);
-  // The selection for which the chart's first layout is being created.
-  const firstLayoutSelectionRef = useRef<number | null>(null);
-  // A rename still running, so that a save queued behind it does not put the old name back.
-  const renameRef = useRef<{ layoutId: string; name: string } | null>(null);
+  // The new layout being created for this selection. `first` when autosave makes it, not a Save As.
+  const creationRef = useRef<{ selection: number; first: boolean; startedAt: number } | null>(null);
+  // Names still being written, by layout, so that a save queued behind one does not put the old name back.
+  const renamesRef = useRef(new Map<string, string>());
 
   useEffect(() => {
     latestSettingsRef.current = currentSettings;
@@ -282,9 +284,16 @@ export function useNativeLayoutPersistence({
     [chartStore, currentLayoutStorage, currentLayoutStorageKey],
   );
 
-  /** A finished save reports on the chart only while it still holds the layout that was saved. */
+  /**
+   * A finished save reports on the chart only while it still holds the layout that was saved: `savedOver`,
+   * null for none. Undefined is a Save As, which takes the chart from whatever layout it holds.
+   */
   const trackNativeLayoutSave = useCallback(
-    async (layoutName: string, save: (settings: ChartSettings) => Promise<string>): Promise<void> => {
+    async (
+      layoutName: string,
+      savedOver: string | null | undefined,
+      save: (settings: ChartSettings) => Promise<string>,
+    ): Promise<void> => {
       const session = sessionRef.current;
       const selection = selectionRevisionRef.current;
       const edit = dirtyRevisionRef.current;
@@ -295,7 +304,9 @@ export function useNativeLayoutPersistence({
       // Once the chart has let go of its store, that store may belong to another chart.
       const isCurrent = () => {
         if (session !== sessionRef.current) return false;
-        if (selection === selectionRevisionRef.current) return true;
+        const { layoutId } = chartStore.currentLayout.get();
+        const sameLayout = savedOver === undefined || savedOver === (layoutId == null ? null : String(layoutId));
+        if (sameLayout && selection === selectionRevisionRef.current) return true;
         if (runningSaveRef.current === running && chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
         return false;
       };
@@ -303,7 +314,8 @@ export function useNativeLayoutPersistence({
         const layoutId = await running;
         if (!isCurrent()) return;
         setCurrentLayout({ layoutId, layoutName });
-        if (edit === dirtyRevisionRef.current) chartStore.isDirty.set(false);
+        // Edits made since are not in this layout, even when a save has put them in the one before it.
+        chartStore.isDirty.set(edit !== dirtyRevisionRef.current);
         showSaveSuccess();
       } catch (error) {
         if (isCurrent()) setNativeSaveStatus('error');
@@ -315,6 +327,21 @@ export function useNativeLayoutPersistence({
     [chartStore, setCurrentLayout, setNativeSaveStatus, showSaveSuccess],
   );
 
+  const createNativeLayout = useCallback(
+    async (layoutName: string, adapter: ISaveLoadAdapter, first: boolean): Promise<void> => {
+      const creation = { selection: selectionRevisionRef.current, first, startedAt: Date.now() };
+      creationRef.current = creation;
+      try {
+        await trackNativeLayoutSave(layoutName, first ? null : undefined, (settings) =>
+          saveTealchartLayout(settings, layoutName, adapter),
+        );
+      } finally {
+        if (creationRef.current === creation) creationRef.current = null;
+      }
+    },
+    [trackNativeLayoutSave],
+  );
+
   const saveCurrentNativeLayout = useCallback(
     async (adapter: ISaveLoadAdapter): Promise<void> => {
       if (applyingLayoutRef.current || !initialLayoutLoadedRef.current) {
@@ -323,22 +350,15 @@ export function useNativeLayoutPersistence({
       }
       const { layoutId, layoutName } = chartStore.currentLayout.get();
       if (layoutId && layoutName) {
-        const name = renameRef.current?.layoutId === String(layoutId) ? renameRef.current.name : layoutName;
-        await trackNativeLayoutSave(name, (settings) =>
+        const name = renamesRef.current.get(String(layoutId)) ?? layoutName;
+        await trackNativeLayoutSave(name, String(layoutId), (settings) =>
           updateTealchartLayout(String(layoutId), settings, name, adapter),
         );
         return;
       }
-      const name = layoutName ?? DEFAULT_LAYOUT_NAME;
-      const selection = selectionRevisionRef.current;
-      firstLayoutSelectionRef.current = selection;
-      try {
-        await trackNativeLayoutSave(name, (settings) => saveTealchartLayout(settings, name, adapter));
-      } finally {
-        if (firstLayoutSelectionRef.current === selection) firstLayoutSelectionRef.current = null;
-      }
+      await createNativeLayout(layoutName ?? DEFAULT_LAYOUT_NAME, adapter, true);
     },
-    [chartStore, setNativeSaveStatus, trackNativeLayoutSave],
+    [chartStore, createNativeLayout, setNativeSaveStatus, trackNativeLayoutSave],
   );
 
   const saveNativeLayout = useCallback(async () => {
@@ -350,16 +370,21 @@ export function useNativeLayoutPersistence({
     await saveCurrentNativeLayout(saveLoadAdapter).catch(() => undefined);
   }, [chartStore, saveCurrentNativeLayout, saveLoadAdapter]);
 
+  /** True while a running write decides what the next autosave should hold, or where it goes. */
+  const awaitsLayoutWrite = useCallback(() => {
+    if (saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, chartStore.currentLayout.get().layoutId)) return true;
+    const creation = creationRef.current;
+    if (creation?.selection !== selectionRevisionRef.current) return false;
+    // A Save As that never ends must not stop autosave. A second first layout would be a duplicate.
+    return creation.first || Date.now() - creation.startedAt < LAYOUT_ANSWER_LIMIT_MS;
+  }, [chartStore, saveLoadAdapter]);
+
   const scheduleAutoSave = useCallback(() => {
     if (!autoSaveDelay || autoSaveDelay <= 0) return;
     clearSaveTimer();
     const save = () => {
-      const { layoutId } = chartStore.currentLayout.get();
-      const writing = layoutId
-        ? saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, layoutId)
-        : firstLayoutSelectionRef.current === selectionRevisionRef.current;
-      // Waits for the write still running to this layout, then saves everything edited since in one go.
-      if (writing && !pickPendingRef.current && chartStore.isDirty.get()) {
+      // Waits for the write still running, then saves everything edited since in one go.
+      if (!pickPendingRef.current && chartStore.isDirty.get() && awaitsLayoutWrite()) {
         if (chartStore.saveStatus.get() === 'idle') setNativeSaveStatus('saving');
         saveTimerRef.current = setTimeout(save, autoSaveDelay * 1000);
         return;
@@ -367,7 +392,7 @@ export function useNativeLayoutPersistence({
       void saveNativeLayout();
     };
     saveTimerRef.current = setTimeout(save, autoSaveDelay * 1000);
-  }, [autoSaveDelay, chartStore, clearSaveTimer, saveLoadAdapter, saveNativeLayout, setNativeSaveStatus]);
+  }, [autoSaveDelay, awaitsLayoutWrite, chartStore, clearSaveTimer, saveNativeLayout, setNativeSaveStatus]);
 
   const markNativeLayoutDirty = useCallback(() => {
     if (!saveLoadAdapter || applyingLayoutRef.current || !initialLayoutLoadedRef.current) return;
@@ -512,21 +537,7 @@ export function useNativeLayoutPersistence({
     await saveCurrentNativeLayout(saveLoadAdapter);
   }, [clearSaveTimer, saveCurrentNativeLayout, saveLoadAdapter]);
 
-  const saveNativeLayoutAs = useCallback(
-    async (layoutName: string): Promise<void> => {
-      if (!saveLoadAdapter) return;
-      const normalizedName = layoutName.trim();
-      if (!normalizedName) return;
-      clearSaveTimer();
-      selectionRevisionRef.current += 1;
-      await trackNativeLayoutSave(normalizedName, (settings) =>
-        saveTealchartLayout(settings, normalizedName, saveLoadAdapter),
-      );
-    },
-    [clearSaveTimer, saveLoadAdapter, trackNativeLayoutSave],
-  );
-
-  /** Renaming or deleting a layout stops the timer, which may hold edits of the layout on the chart. */
+  /** Restarts the timer for edits that a write of another kind left unsaved. */
   const resumeAutoSave = useCallback(
     (session: number) => {
       if (session === sessionRef.current && !pickPendingRef.current && chartStore.isDirty.get()) scheduleAutoSave();
@@ -534,27 +545,45 @@ export function useNativeLayoutPersistence({
     [chartStore, scheduleAutoSave],
   );
 
+  const saveNativeLayoutAs = useCallback(
+    async (layoutName: string): Promise<void> => {
+      if (!saveLoadAdapter) return;
+      const normalizedName = layoutName.trim();
+      if (!normalizedName) return;
+      const session = sessionRef.current;
+      selectionRevisionRef.current += 1;
+      try {
+        await createNativeLayout(normalizedName, saveLoadAdapter, false);
+      } finally {
+        resumeAutoSave(session);
+      }
+    },
+    [createNativeLayout, resumeAutoSave, saveLoadAdapter],
+  );
+
   const renameNativeLayout = useCallback(
     async (layoutId: string | number, nextName: string): Promise<void> => {
       if (!saveLoadAdapter) return;
       const normalizedName = nextName.trim();
       if (!normalizedName) return;
-      clearSaveTimer();
-
       const currentLayout = chartStore.currentLayout.get();
       const isCurrent = currentLayout.layoutId != null && String(currentLayout.layoutId) === String(layoutId);
-      if (isCurrent) selectionRevisionRef.current += 1;
+      // The timer holds edits of the layout on the chart, which only a rename of that one writes.
+      if (isCurrent) {
+        clearSaveTimer();
+        selectionRevisionRef.current += 1;
+      }
       const selection = selectionRevisionRef.current;
       const session = sessionRef.current;
-      const rename = { layoutId: String(layoutId), name: normalizedName };
-      renameRef.current = rename;
+      const renames = renamesRef.current;
+      renames.set(String(layoutId), normalizedName);
       try {
         if (isCurrent && initialLayoutLoadedRef.current && !applyingLayoutRef.current)
           await updateTealchartLayout(String(layoutId), latestSettingsRef.current, normalizedName, saveLoadAdapter);
         else await renameTealchartLayout(String(layoutId), normalizedName, saveLoadAdapter);
       } finally {
-        if (renameRef.current === rename) renameRef.current = null;
-        resumeAutoSave(session);
+        if (renames.get(String(layoutId)) === normalizedName) renames.delete(String(layoutId));
+        if (isCurrent) resumeAutoSave(session);
       }
       if (isCurrent && selection === selectionRevisionRef.current) {
         setCurrentLayout({ layoutId: currentLayout.layoutId, layoutName: normalizedName });
@@ -566,12 +595,13 @@ export function useNativeLayoutPersistence({
   const deleteNativeLayout = useCallback(
     async (layoutId: string | number): Promise<void> => {
       if (!saveLoadAdapter) return;
-      clearSaveTimer();
+      const wasCurrent = String(chartStore.currentLayout.get().layoutId) === String(layoutId);
+      if (wasCurrent) clearSaveTimer();
       const session = sessionRef.current;
       try {
         await deleteLayout(layoutId, saveLoadAdapter);
       } finally {
-        resumeAutoSave(session);
+        if (wasCurrent) resumeAutoSave(session);
       }
       const currentLayout = chartStore.currentLayout.get();
       if (currentLayout.layoutId && String(currentLayout.layoutId) === String(layoutId)) {

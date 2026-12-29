@@ -519,13 +519,127 @@ describe('a layout picked before the autosave', () => {
 
   const never = () => new Promise<never>(() => undefined);
 
-  it('autosaves the layout on the chart while a save as has no answer', async () => {
+  /** Holds the next call back until it is told how to end. */
+  function hold(adapter: ISaveLoadAdapter, method: 'saveChart' | 'updateChart') {
+    const original = adapter[method] as (...args: unknown[]) => Promise<unknown>;
+    let finish = (_error?: Error) => undefined as void;
+    const gate = new Promise<void>((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve());
+    });
+    const call = vi.spyOn(adapter as Required<ISaveLoadAdapter>, method).mockImplementationOnce((async (
+      ...args: unknown[]
+    ) => {
+      await gate;
+      return original.apply(adapter, args);
+    }) as never);
+    return { call, finish: (error?: Error) => finish(error) };
+  }
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it('autosaves the layout on the chart when a save as never answers', async () => {
     const chart = await setup('native-autosave-beside-save-as', 0.02);
     vi.spyOn(chart.adapter, 'saveChart').mockImplementationOnce(never);
     act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
+    await advance(100);
+    expect(await chart.saved(chart.current)).toBe('60');
+    await advance(11_000);
+    expect(await chart.saved(chart.current)).toBe('240');
+  });
+
+  it('writes an edit made during a save as to the new layout alone', async () => {
+    const chart = await setup('native-edit-during-save-as', 0.02);
+    const held = hold(chart.adapter, 'saveChart');
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
     chart.edit('15');
-    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
-    expect(await chart.saved(chart.current)).toBe('15');
+    await advance(100);
+    held.finish();
+    await advance(200);
+    const { layoutId, layoutName } = chart.chartStore.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('15');
+    expect(await chart.saved(chart.current)).toBe('60');
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+  });
+
+  it.each(['save as first', 'save first', 'save fails last'])(
+    'stays on the new layout after a save made during a save as (%s)',
+    async (order) => {
+      const chart = await setup(`native-save-during-save-as-${order}`, 0.02);
+      const created = hold(chart.adapter, 'saveChart');
+      const updated = hold(chart.adapter, 'updateChart');
+      act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
+      chart.edit('15');
+      act(() => void chart.hook.result.current.saveNativeLayoutNow().catch(() => undefined));
+      if (order === 'save first') updated.finish();
+      await advance(5);
+      created.finish();
+      await advance(5);
+      if (order !== 'save first') updated.finish(order === 'save fails last' ? new Error('offline') : undefined);
+      await advance(200);
+      const { layoutId, layoutName } = chart.chartStore.currentLayout.get();
+      expect(layoutName).toBe('Copy');
+      expect(await chart.saved(String(layoutId))).toBe('15');
+      expect(chart.chartStore.isDirty.get()).toBe(false);
+      expect(chart.chartStore.saveStatus.get()).not.toBe('error');
+    },
+  );
+
+  it('creates no second layout while a save as makes the first one', async () => {
+    const chart = await setup('native-first-layout-save-as', 0.02);
+    chart.chartStore.currentLayout.set({ layoutId: null, layoutName: null });
+    const held = hold(chart.adapter, 'saveChart');
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
+    chart.edit('15');
+    await advance(100);
+    held.finish();
+    await advance(200);
+    expect(held.call).toHaveBeenCalledTimes(1);
+    const { layoutId, layoutName } = chart.chartStore.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('15');
+  });
+
+  it('autosaves a waiting edit after a save as failed', async () => {
+    const chart = await setup('native-save-as-failed', 0.02);
+    const held = hold(chart.adapter, 'saveChart');
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy').catch(() => undefined));
+    held.finish(new Error('offline'));
+    await advance(200);
+    expect(await chart.saved(chart.current)).toBe('240');
+  });
+
+  it.each(['rename', 'delete'])('autosaves while a %s of another layout has no answer', async (action) => {
+    const chart = await setup(`native-autosave-beside-${action}`, 0.02);
+    vi.spyOn(chart.adapter, action === 'rename' ? 'updateChart' : 'removeChart').mockImplementationOnce(never);
+    const { deleteNativeLayout, renameNativeLayout } = chart.hook.result.current;
+    act(() => void (action === 'rename' ? renameNativeLayout(chart.a, 'Other') : deleteNativeLayout(chart.a)));
+    await advance(200);
+    expect(await chart.saved(chart.current)).toBe('240');
+  });
+
+  it('keeps a new name when another layout is renamed before the answer', async () => {
+    const chart = await setup('native-overlapping-renames');
+    const held = hold(chart.adapter, 'updateChart');
+    const { renameNativeLayout, saveNativeLayoutNow } = chart.hook.result.current;
+    act(() => void renameNativeLayout(chart.current, 'Renamed'));
+    act(() => void renameNativeLayout(chart.a, 'Other'));
+    act(() => void saveNativeLayoutNow());
+    held.finish();
+    await advance(50);
+    const names = (await chart.adapter.getAllCharts()).map(({ name }) => name).sort();
+    expect(names).toEqual(['Other', 'Renamed']);
+  });
+
+  it('asks about an edit of the last read that has not rendered yet', async () => {
+    const chart = await setup('native-pick-unrendered-edit');
+    const ask = vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[0]?.onPress?.());
+    const { getAllCharts } = chart.adapter;
+    vi.spyOn(chart.adapter, 'getAllCharts').mockImplementation(async () => {
+      chart.hook.result.current.markNativeLayoutDirty();
+      return getAllCharts.call(chart.adapter);
+    });
+    expect(await chart.load(chart.a)).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 
   it('saves a new layout after one was deleted whose save has no answer', async () => {
