@@ -122,8 +122,9 @@ function getRemovedBrackets(
   actions: readonly OemsAction<OemsTradingLineState>[],
   hostState: OemsTradingLineState,
 ): readonly BracketSide[] | undefined {
-  const [first, second] = actions.flatMap((action) => getRemovedBracket(action, hostState) ?? []);
-  return second ? REMOVED_BRACKETS.both : first && REMOVED_BRACKETS[first];
+  const removed = new Set(actions.map((action) => getRemovedBracket(action, hostState)));
+  if (removed.has('tp') && removed.has('sl')) return REMOVED_BRACKETS.both;
+  return removed.has('tp') ? REMOVED_BRACKETS.tp : removed.has('sl') ? REMOVED_BRACKETS.sl : undefined;
 }
 
 /** What the chart draws of a line with actions in flight: the host's own line under what they change. */

@@ -279,6 +279,38 @@ describe('native bracket move hook admission', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ['another price', 125],
+    ['the price the host still shows', 110],
+  ])('goes back to the first TP move when the second, to %s, is refused', async (_name, second) => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => callback(0));
+    const f = fixture();
+    let refuse = (): void => {};
+    const answers = [Promise.resolve(), new Promise((resolve) => (refuse = () => resolve(false)))];
+    const callbacks = { onMove: vi.fn(), onTPMoveEnd: () => answers.shift() };
+    source.orders = [{ ...source.orders[0], callbacks } as OrderLineRenderData];
+    f.rerender(f.input);
+    const drop = async (price: number, sequence: number) => {
+      const gesture = f.touch(sequence);
+      act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', gesture));
+      f.lift();
+      await act(async () => f.result.current.commitBracketMove('order', 'order-1', 'tp', price, undefined, gesture));
+      // The host sends its line again, still at the old price.
+      source.orders = [{ ...source.orders[0] } as OrderLineRenderData];
+      f.rerender(f.input);
+      act(() => f.result.current.syncNativeOemsDragStateForSnapshot());
+    };
+    const drawn = () => f.result.current.lineSnapshot.orderLines[0];
+    await drop(120, 1);
+    await drop(second, 2);
+    expect(drawn()).toMatchObject({ brackets: { takeProfit: second }, actionState: { isAwaitingCallback: true } });
+    await act(async () => refuse());
+    f.rerender(f.input);
+    expect(drawn()).toMatchObject({ brackets: { takeProfit: 120 }, actionState: { isPending: false } });
+    expect(f.state.activeObjectId.value).toBe('');
+    vi.unstubAllGlobals();
+  });
+
   it('keeps the preview of a first SL the host accepts at once, until its line has it', async () => {
     const f = fixture();
     const callbacks = { onMove: vi.fn(), onTPMoveEnd: vi.fn(), onSLMoveEnd: () => Promise.resolve() };

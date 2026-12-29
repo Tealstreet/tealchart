@@ -3,7 +3,7 @@ import type { OemsTradingLineState } from './oemsLineState';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OEMS_REMOVED_BRACKET_WAIT_MS, OemsActionManager } from './oemsActionManager';
+import { OEMS_REMOVED_BRACKET_WAIT_MS, OEMS_STALE_ECHO_WAIT_MS, OemsActionManager } from './oemsActionManager';
 import {
   applyOemsBracketActionState,
   applyOemsOrderActionState,
@@ -430,6 +430,142 @@ describe('a second change to a line whose first is still waiting for its echo', 
     expect(f.drawn()).toMatchObject({ price: 105, takeProfit: 125 });
     f.show({ price: 105, takeProfit: 125, stopLoss: 90 });
     expect(f.manager.getActions()).toEqual([]);
+  });
+
+  // The host has yet to show the first move, so its own price is older than both.
+  const MOVES = [
+    ['order', 'Move', 'price', 105, 107],
+    ['order', 'TpMove', 'takeProfit', 120, 125],
+    ['position', 'SlMove', 'stopLoss', 80, 85],
+  ] as const;
+
+  it.each(MOVES)(
+    'goes back to the first %s%s when the second is refused',
+    async (objectType, kind, field, first, second) => {
+      const f = setup(objectType);
+      await f.answered(kind, { [field]: first });
+      f.start(kind, { [field]: second }, Promise.resolve(false));
+      expect(f.drawn()).toEqual({ ...HOST, [field]: second, pending: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.drawn()).toEqual({ ...HOST, [field]: first, pending: false });
+      expect(f.settled).toEqual([`${objectType}${kind} failed`]);
+      f.show({ ...HOST, [field]: first });
+      expect(f.settled).toEqual([`${objectType}${kind} failed`, `${objectType}${kind} confirmed`]);
+      expect(f.manager.getActions()).toEqual([]);
+    },
+  );
+
+  it('goes back to the first when the host refuses the second at once', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    const refuse = (callback: () => false) =>
+      f.manager.startAction({
+        objectType: 'order',
+        objectId: 'order-1',
+        kind: 'orderTpMove',
+        originalState: { ...HOST, visible: true },
+        optimisticState: { ...HOST, visible: true, takeProfit: 125 },
+        callback,
+      });
+    expect(refuse(() => false).accepted).toBe(false);
+    expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: false });
+    refuse(() => {
+      throw new Error('refused');
+    });
+    expect(f.drawn()).toMatchObject({ takeProfit: 120 });
+    expect(f.settled).toEqual([]);
+  });
+
+  it('gives up the first only once the second is accepted', async () => {
+    const f = setup('order');
+    let answer = (): void => {};
+    await f.answered('TpMove', { takeProfit: 120 });
+    f.start('TpMove', { takeProfit: 125 }, new Promise<void>((resolve) => (answer = resolve)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.settled).toEqual([]);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.settled).toEqual(['orderTpMove superseded']);
+    expect(f.drawn()).toMatchObject({ takeProfit: 125, pending: true });
+  });
+
+  it('names a removed TP once, though two of its moves wait', async () => {
+    const f = setup('order');
+    await f.answered('TpMove', { takeProfit: 120 });
+    f.start('TpMove', { takeProfit: 125 }, new Promise(() => {}));
+    const { stopLoss, price } = HOST;
+    f.show({ price, stopLoss });
+    const line = orderLine({ price, brackets: { stopLoss } } as never);
+    expect(applyOemsOrderActionState(line, f.manager).actionState?.removedBrackets).toEqual(['tp']);
+  });
+
+  describe('dragged back to the price the host still shows', () => {
+    const dragBack = async () => {
+      const f = setup('order');
+      let answer = (_result?: false): void => {};
+      await f.answered('TpMove', { takeProfit: 120 });
+      f.start('TpMove', { takeProfit: 110 }, new Promise((resolve) => (answer = resolve)));
+      const reply = async (result?: false) => {
+        answer(result);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      return { ...f, reply };
+    };
+
+    it('does not take that old price for the answer', async () => {
+      const f = await dragBack();
+      f.show(HOST);
+      expect(f.drawn()).toEqual({ ...HOST, pending: true });
+      expect(f.start('SlMove', { stopLoss: 80 }).accepted).toBe(false);
+      await f.reply();
+      f.show(HOST);
+      // The first move's echo: the line stays where it was dropped.
+      f.show({ ...HOST, takeProfit: 120 });
+      expect(f.drawn()).toEqual({ ...HOST, pending: true });
+      f.show(HOST);
+      expect(f.settled).toEqual(['orderTpMove superseded', 'orderTpMove confirmed']);
+      expect(f.drawn()).toEqual({ ...HOST, pending: false });
+    });
+
+    it('goes back to the first when it is refused', async () => {
+      const f = await dragBack();
+      f.show(HOST);
+      await f.reply(false);
+      expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: false });
+    });
+
+    it('is confirmed in either order of its answer and the echoes', async () => {
+      const f = await dragBack();
+      f.show({ ...HOST, takeProfit: 120 });
+      expect(f.settled).toEqual(['orderTpMove confirmed']);
+      f.show(HOST);
+      expect(f.settled).toEqual(['orderTpMove confirmed', 'orderTpMove confirmed']);
+      await f.reply();
+      expect(f.manager.getActions()).toEqual([]);
+    });
+
+    it('waits only a moment for a host that never shows the first', async () => {
+      const f = await dragBack();
+      await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS * 2);
+      expect(f.drawn().pending).toBe(true);
+      await f.reply();
+      f.show(HOST);
+      await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS - 1);
+      expect(f.drawn().pending).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.settled).toEqual(['orderTpMove superseded', 'orderTpMove confirmed']);
+      expect(f.drawn()).toEqual({ ...HOST, pending: false });
+    });
+
+    it('has its whole deadline again once the first has shown', async () => {
+      const f = await dragBack();
+      await f.reply();
+      f.show({ ...HOST, takeProfit: 120 });
+      await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS * 2);
+      expect(f.drawn()).toEqual({ ...HOST, pending: true });
+      f.show(HOST);
+      expect(f.drawn().pending).toBe(false);
+    });
   });
 
   it('refuses another move while one has no answer', async () => {

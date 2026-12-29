@@ -137,6 +137,27 @@ describe('shared OEMS trading runtime', () => {
     expect(runtime.getPositionLines()[0]?.actionState).toBeUndefined();
   });
 
+  it('goes back to the first move of an order when the second is refused, and confirms it there', async () => {
+    const { api, runtime, sync } = setup();
+    const answers = [Promise.resolve(), Promise.resolve(false)];
+    const adapter = await api.createOrderLine();
+    adapter.setPrice(100).onMove(() => answers.shift() as Promise<void>);
+    sync();
+    const id = runtime.getOrderLines()[0]!.id;
+    const drop = async (price: number) => {
+      runtime.handleOrderMove(id, price);
+      expect(runtime.getOrderLines()[0]?.price).toBe(price);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    await drop(105);
+    await drop(107);
+    expect(runtime.getOrderLines()[0]).toMatchObject({ price: 105, actionState: { isPending: false } });
+    adapter.setPrice(105);
+    sync();
+    expect(runtime.oemsActions.getActions()).toHaveLength(0);
+  });
+
   it.each<[string, () => boolean | undefined]>([
     ['refuses', () => false],
     [
