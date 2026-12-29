@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LAYOUT_NAME } from '../layoutDefaults';
 import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
-import { loadAsTealchart, saveTealchartLayout } from '../transformer/saveLoadIntegration';
+import { loadAsTealchart, saveTealchartLayout, updateTealchartLayout } from '../transformer/saveLoadIntegration';
 import {
   loadNativeCurrentLayoutState,
   resolveNativeDefaultLayoutPersistence,
@@ -318,7 +318,7 @@ describe('a layout picked before the autosave', () => {
   });
 
   /** Holds the adapter's next call back until released. */
-  function holdBack(adapter: object, method: 'updateChart' | 'getAllCharts') {
+  function holdBack(adapter: object, method: 'updateChart' | 'getAllCharts' | 'saveChart') {
     const target = adapter as Record<string, (...args: unknown[]) => Promise<unknown>>;
     const original = target[method]!;
     let release = () => undefined as void;
@@ -567,6 +567,68 @@ describe('a layout picked before the autosave', () => {
       expect(await chart.saved(String(layoutId))).toBe('1D');
       chart.hook.unmount();
     }
+  });
+
+  it.each(['lands', 'fails', 'never answers'])('opens the startup layout only without a save as (%s)', async (end) => {
+    const chart = await setup(`native-start-during-save-as-${end}`, 0);
+    const next = chart.swapStore();
+    const { getChartContent } = chart.adapter;
+    const read = vi.spyOn(chart.adapter, 'getChartContent').mockImplementation(async (id) => {
+      const content = await getChartContent.call(chart.adapter, id);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return content;
+    });
+    const create = holdBack(chart.adapter, 'saveChart');
+    if (end === 'fails') {
+      create.call.mockReset().mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        throw new Error('offline');
+      });
+    }
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy').catch(() => undefined));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(150)));
+    expect(chart.onApplyLayout).not.toHaveBeenCalled();
+    if (end === 'lands') create.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(end === 'never answers' ? 10_500 : 500)));
+    read.mockRestore();
+
+    expect(chart.hook.result.current.initialLayoutLoaded).toBe(true);
+    const applied = chart.onApplyLayout.mock.calls.map(([settings]) => settings.interval);
+    expect(applied).toEqual(end === 'lands' ? [] : ['60']);
+    expect(next.currentLayout.get().layoutName).toBe(end === 'lands' ? 'Copy' : DEFAULT_LAYOUT_NAME);
+  });
+
+  it('applies what was written to a picked layout while another was being applied', async () => {
+    const chart = await setup('native-pick-written-during-apply', 0);
+    applySlowly(chart);
+    const first = chart.load(chart.current);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    const second = chart.load(chart.a);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+    await updateTealchartLayout(chart.a, at('15'), 'Renamed', chart.adapter);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+    await act(async () => void (await Promise.all([first, second])));
+
+    expect(chart.onApplyLayout.mock.calls.map(([settings]) => settings.interval)).toEqual(['60', '15']);
+    expect(chart.chartStore.currentLayout.get()).toEqual({ layoutId: chart.a, layoutName: 'Renamed' });
+  });
+
+  it('applies what was written to the startup layout while a failing pick was being applied', async () => {
+    const chart = await setup('native-start-written-during-apply', 0);
+    applySlowly(chart, '5');
+    const read = holdBack(chart.adapter, 'getAllCharts');
+    const next = chart.swapStore();
+    next.currentLayout.set({ layoutId: chart.current, layoutName: DEFAULT_LAYOUT_NAME });
+    await vi.waitFor(() => expect(read.call).toHaveBeenCalled());
+    const picking = chart.hook.result.current.loadNativeLayout(chart.a).catch((error: Error) => error);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    read.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+    await updateTealchartLayout(chart.current, at('15'), DEFAULT_LAYOUT_NAME, chart.adapter);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+
+    expect(await picking).toBeInstanceOf(Error);
+    expect(chart.onApplyLayout.mock.calls.map(([settings]) => settings.interval)).toEqual(['5', '15']);
   });
 
   it('does not save again for a pick that was reading when the chart moved to another store', async () => {

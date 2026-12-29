@@ -2084,7 +2084,7 @@ describe('TealchartWidget', () => {
         return { create, finish: (error?: Error) => finish(error) };
       }
       const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
-      const saveAs = (chart: Awaited<ReturnType<typeof setup>>, name = 'Copy') =>
+      const saveAs = (chart: Pick<Awaited<ReturnType<typeof setup>>, 'widget'>, name = 'Copy') =>
         (chart.widget as unknown as { _handleSaveAsLayout(name: string): void })._handleSaveAsLayout(name);
 
       it('autosaves the layout on the chart when a save as never answers', async () => {
@@ -2223,6 +2223,34 @@ describe('TealchartWidget', () => {
           expect(next.getUserDrawingState().drawings.map(({ id }) => id)).toEqual(drawn);
           expect(chart.store.isDirty.get()).toBe(false);
           expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+          next.remove();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it.each(['lands', 'fails', 'never answers'])('opens the startup layout only without a save as (%s)', async (end) => {
+        const chartKey = `start-during-save-as-${end}`;
+        const chart = await setup(chartKey, 0);
+        chart.widget.remove();
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const datafeed = createMockDatafeed();
+          const next = createWidget(datafeed, { chartKey, symbol: bybitSymbol, save_load_adapter: chart.adapter });
+          next.setUserDrawingState(createUserDrawingState({ drawings: [line('new')] }));
+          const held = holdCreate(chart.adapter);
+          completeInit(datafeed);
+          saveAs({ widget: next });
+          await vi.waitFor(() => expect(held.create).toHaveBeenCalled());
+          await vi.advanceTimersByTimeAsync(100);
+          expect(next).toMatchObject({ _initialLayoutLoaded: false });
+          if (end === 'never answers') await vi.advanceTimersByTimeAsync(10_500);
+          else held.finish(end === 'fails' ? new Error('offline') : undefined);
+          await vi.waitFor(() => expect(next).toMatchObject({ _initialLayoutLoaded: true }));
+
+          expect(chart.store.currentLayout.get().layoutName).toBe(end === 'lands' ? 'Copy' : 'B');
+          const drawn = next.getUserDrawingState().drawings.map(({ id }) => id);
+          expect(drawn.includes('b')).toBe(end !== 'lands');
           next.remove();
         } finally {
           vi.useRealTimers();
