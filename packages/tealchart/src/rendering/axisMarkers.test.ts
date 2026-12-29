@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
-
 import type { Viewport } from '../types';
 
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { getNativeTimeGridSlot, getNativeTimeGridSlotCount } from '../mobile/render/nativeGridSlots';
 import { formatTimeAxisLabel, generatePriceMarkers, generateTimeMarkers } from './axisMarkers';
 
 describe('axis marker generation', () => {
@@ -134,5 +135,51 @@ describe('axis marker generation', () => {
     const start = new Date(2026, 6, 24, 8, 5, 0).getTime();
     expect(formatTimeAxisLabel(start, 5_000)).toBe('8:05:00');
     expect(formatTimeAxisLabel(start + 5_000, 5_000)).toBe('8:05:05');
+  });
+});
+
+describe('hourly time axis in local time', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const CHART_WIDTH = 1_000;
+
+  function webLabels(startTime: number, endTime: number): string[] {
+    return generateTimeMarkers({ startTime, endTime, priceMin: 0, priceMax: 1 }, CHART_WIDTH).map((marker) =>
+      formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod),
+    );
+  }
+
+  function nativeLabels(startTime: number, endTime: number): string[] {
+    return Array.from({ length: getNativeTimeGridSlotCount(CHART_WIDTH) }, (_, index) =>
+      getNativeTimeGridSlot({ index, startTime, endTime, chartWidth: CHART_WIDTH }),
+    )
+      .filter((slot) => slot.visible)
+      .map((slot) => formatTimeAxisLabel(slot.time, slot.step, slot.startsPeriod));
+  }
+
+  // Marks sit 8 hours apart in UTC, so each zone reads its own hours and its own midnight.
+  it.each([
+    ['UTC', '2026-12-24', '2026-12-27', '24 Dec|8:00|16:00|25 Dec|8:00|16:00|26 Dec|8:00|16:00|27 Dec'],
+    ['Asia/Kolkata', '2026-12-24', '2026-12-27', '24 Dec|13:30|21:30|25 Dec|13:30|21:30|26 Dec|13:30|21:30|27 Dec'],
+    ['America/St_Johns', '2026-12-24', '2026-12-27', '23 Dec|24 Dec|12:30|20:30|25 Dec|12:30|20:30|26 Dec|12:30|20:30'],
+    // Clocks go back on 1 Nov, and forward on 8 Mar.
+    ['America/New_York', '2026-10-31', '2026-11-03', '30 Oct|31 Oct|12:00|20:00|1 Nov|11:00|19:00|2 Nov|11:00|19:00'],
+    ['America/St_Johns', '2026-03-07', '2026-03-10', '6 Mar|7 Mar|12:30|20:30|8 Mar|13:30|21:30|9 Mar|13:30|21:30'],
+    // This zone's clocks change by half an hour, which moves its hourly bars off the hour.
+    ['Australia/Lord_Howe', '2026-10-02', '2026-10-05', '2 Oct|18:30|3 Oct|10:30|18:30|4 Oct|11:00|19:00|5 Oct|11:00'],
+  ])('reads local times and names each new day in %s from %s', (timeZone, from, to, labels) => {
+    vi.stubEnv('TZ', timeZone);
+    expect(webLabels(Date.parse(from), Date.parse(to))).toEqual(labels.split('|'));
+    expect(nativeLabels(Date.parse(from), Date.parse(to))).toEqual(labels.split('|'));
+  });
+
+  it('keeps naming only the month on a daily axis', () => {
+    vi.stubEnv('TZ', 'UTC');
+    const labels = ["Dec '26", '30', '31', "Jan '27", '2', '3'];
+    const markers = generateTimeMarkers(
+      { startTime: Date.parse('2026-12-29'), endTime: Date.parse('2027-01-03'), priceMin: 0, priceMax: 1 },
+      400,
+    );
+    expect(markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod))).toEqual(labels);
   });
 });

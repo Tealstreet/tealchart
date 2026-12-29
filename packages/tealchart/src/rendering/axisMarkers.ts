@@ -1,9 +1,27 @@
 import type { Viewport } from '../types';
 
+const DAY_MS = 86_400_000;
+
 export interface TimeAxisMarker {
   time: number;
-  showMonthLabel: boolean;
+  /** Named by its day on an hourly axis and by its month on a daily one; see `startsTimeAxisPeriod`. */
+  startsPeriod: boolean;
   step: number;
+}
+
+/**
+ * Whether the mark at `time` is the first in its local day, on marks under a day apart, or
+ * in its local month on wider ones. Web and native both name the period on that mark.
+ */
+export function startsTimeAxisPeriod(time: number, step: number): boolean {
+  'worklet';
+  const date = new Date(time);
+  const previous = new Date(time - step);
+  return (
+    date.getMonth() !== previous.getMonth() ||
+    date.getFullYear() !== previous.getFullYear() ||
+    (step < DAY_MS && date.getDate() !== previous.getDate())
+  );
 }
 
 /**
@@ -103,32 +121,25 @@ export function generateTimeMarkers(viewport: Viewport, chartWidth: number): Tim
 
   const startTime = Math.ceil(viewport.startTime / bestInterval) * bestInterval;
   const markers: TimeAxisMarker[] = [];
-  let lastMonth = -1;
-  let lastYear = -1;
 
   for (let time = startTime; time <= viewport.endTime; time += bestInterval) {
-    const date = new Date(time);
-    const month = date.getMonth();
-    const year = date.getFullYear();
-    const showMonthLabel = month !== lastMonth || year !== lastYear;
-    markers.push({ time, showMonthLabel, step: bestInterval });
-    lastMonth = month;
-    lastYear = year;
+    const startsPeriod = time === startTime || startsTimeAxisPeriod(time, bestInterval);
+    markers.push({ time, startsPeriod, step: bestInterval });
   }
 
   return markers;
 }
 
-export function formatTimeAxisLabel(time: number, step: number, showMonthLabel = false): string {
+export function formatTimeAxisLabel(time: number, step: number, startsPeriod = false): string {
   'worklet';
   const date = new Date(time);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const yearShort = date.getFullYear().toString().slice(-2);
+  const clock = `${date.getHours()}:${date.getMinutes().toString().padStart(2, '0')}`;
 
   if (step >= 31_536_000_000) return date.getFullYear().toString();
   if (step >= 2_592_000_000) return `${months[date.getMonth()]} '${yearShort}`;
-  if (step >= 86_400_000) return showMonthLabel ? `${months[date.getMonth()]} '${yearShort}` : date.getDate().toString();
-  if (step >= 3_600_000) return showMonthLabel ? `${date.getDate()} ${months[date.getMonth()]}` : `${date.getHours()}:00`;
-  const minutes = `${date.getHours()}:${date.getMinutes().toString().padStart(2, '0')}`;
-  return step < 60_000 ? `${minutes}:${date.getSeconds().toString().padStart(2, '0')}` : minutes;
+  if (step >= DAY_MS) return startsPeriod ? `${months[date.getMonth()]} '${yearShort}` : date.getDate().toString();
+  if (step >= 3_600_000) return startsPeriod ? `${date.getDate()} ${months[date.getMonth()]}` : clock;
+  return step < 60_000 ? `${clock}:${date.getSeconds().toString().padStart(2, '0')}` : clock;
 }
