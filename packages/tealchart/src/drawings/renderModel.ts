@@ -164,9 +164,14 @@ export function resolveUserDrawingRenderEntriesFromSlices({
     placementMode === 'click'
   ) {
     const terminalAnchor = draftAnchors[draftAnchors.length - 1]!;
+    // A position's unplaced level waits on the entry: a copy of the placed one would read as an invalid stop.
+    const unplacedAnchor =
+      draft.tool === 'longPosition' || draft.tool === 'shortPosition'
+        ? { ...terminalAnchor, price: draftAnchors[0]!.price }
+        : terminalAnchor;
     draftAnchors = [
       ...draftAnchors,
-      ...Array.from({ length: requiredAnchorCount - draftAnchors.length }, () => terminalAnchor),
+      ...Array.from({ length: requiredAnchorCount - draftAnchors.length }, () => unplacedAnchor),
     ];
   }
 

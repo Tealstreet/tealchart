@@ -24,22 +24,20 @@ function formatSigned(value: number): string {
   return `${prefix}${value.toFixed(2)}`;
 }
 
-function positionGain(kind: 'longPosition' | 'shortPosition', entry: UserDrawingAnchor, level: UserDrawingAnchor): number {
-  return kind === 'longPosition' ? level.price - entry.price : entry.price - level.price;
+function positionGain(kind: 'longPosition' | 'shortPosition', from: UserDrawingAnchor, to: UserDrawingAnchor): number {
+  return kind === 'longPosition' ? to.price - from.price : from.price - to.price;
 }
 
 /**
- * The target is the level on the profit side of the entry and the stop the one on the loss side,
- * whichever was clicked first. Two levels on one side keep their click order: target, then stop.
+ * The target is the more profitable level and the stop the other, whichever was clicked first.
+ * So with both on one side of the entry, the level marked invalid does not depend on click order either.
  */
 export function orderUserDrawingPositionLevels(
   kind: 'longPosition' | 'shortPosition',
-  entry: UserDrawingAnchor,
   first: UserDrawingAnchor,
   second: UserDrawingAnchor,
 ): { target: UserDrawingAnchor; stop: UserDrawingAnchor } {
-  const reversed = positionGain(kind, entry, first) <= 0 && positionGain(kind, entry, second) >= 0;
-  return reversed ? { target: second, stop: first } : { target: first, stop: second };
+  return positionGain(kind, first, second) > 0 ? { target: second, stop: first } : { target: first, stop: second };
 }
 
 export function resolveUserDrawingRiskRewardMetrics(
@@ -49,9 +47,9 @@ export function resolveUserDrawingRiskRewardMetrics(
   secondLevel: UserDrawingAnchor,
   options: UserDrawingRiskRewardMetricOptions = {},
 ): UserDrawingRiskRewardMetrics {
-  const { target, stop } = orderUserDrawingPositionLevels(kind, entry, firstLevel, secondLevel);
+  const { target, stop } = orderUserDrawingPositionLevels(kind, firstLevel, secondLevel);
   const reward = positionGain(kind, entry, target);
-  const risk = -positionGain(kind, entry, stop);
+  const risk = positionGain(kind, stop, entry);
   const targetMisplaced = reward < 0;
   const stopMisplaced = risk < 0;
   const rewardPercent = entry.price === 0 ? 0 : (reward / entry.price) * 100;

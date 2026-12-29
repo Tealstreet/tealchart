@@ -108,6 +108,7 @@ import {
   screenPointToAnchor,
   timeToDrawingX,
 } from './coordinates';
+import { resolveUserDrawingRiskRewardMetrics } from './riskReward';
 
 const style: UserDrawingStyle = {
   lineColor: '#fff',
@@ -507,9 +508,13 @@ describe('user drawing coordinates', () => {
     { name: 'short, both above', kind: 'shortPosition' as const, target: 105, stop: 110, reward: 'Invalid target -5.00 (-5.00%)', risk: 'Risk -10.00 (-10.00%)', misplaced: [true, false] },
     { name: 'short, both below', kind: 'shortPosition' as const, target: 90, stop: 95, reward: 'Reward +10.00 (+10.00%)', risk: 'Invalid stop +5.00 (+5.00%)', misplaced: [false, true] },
   ])('marks a level on the wrong side of the entry as invalid: $name', ({ kind, target, stop, reward, risk, misplaced }) => {
-    for (const statsMode of ['full', 'compact'] as const) {
+    const cases = (['full', 'compact'] as const).flatMap((statsMode) => [
+      { statsMode, first: target, second: stop },
+      { statsMode, first: stop, second: target },
+    ]);
+    for (const { statsMode, first, second } of cases) {
       const position = resolveRiskRewardPositionFromAnchors(
-        kind, { time: 1_000, price: 100 }, { time: 3_000, price: target }, { time: 3_000, price: stop }, space, { statsMode },
+        kind, { time: 1_000, price: 100 }, { time: 3_000, price: first }, { time: 3_000, price: second }, space, { statsMode },
       );
       const compact = (label: string) => (statsMode === 'compact' ? label.replace(/^(Reward|Risk) /, '') : label);
       expect(position.rewardLabel).toBe(compact(reward));
@@ -530,6 +535,8 @@ describe('user drawing coordinates', () => {
     expect(labels(100, 110)).toEqual(['Reward +10.00 (+10.00%)', 'Risk 0.00 (0.00%)', 'R:R --']);
     expect(labels(95, 100)).toEqual(['Reward 0.00 (0.00%)', 'Risk -5.00 (-5.00%)', 'R:R 0.00']);
     expect(labels(100, 100)).toEqual(['Reward 0.00 (0.00%)', 'Risk 0.00 (0.00%)', 'R:R --']);
+    const level = { time: 3_000, price: 100 };
+    expect(resolveUserDrawingRiskRewardMetrics('longPosition', entry, { time: 3_000, price: 110 }, level).risk).toBe(0);
   });
 
   it('resolves bars pattern candles from source bars at a placement anchor', () => {

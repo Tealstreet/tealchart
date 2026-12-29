@@ -1,5 +1,5 @@
 import type { DrawingCoordinateSpace } from './coordinates';
-import type { UserDrawing, UserDrawingState, UserDrawingStyle } from './types';
+import type { LongPositionDrawing, UserDrawing, UserDrawingAnchor, UserDrawingState, UserDrawingStyle } from './types';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -327,8 +327,6 @@ describe('user drawing render model', () => {
       'trendBasedFibTime',
       'projection',
       'sector',
-      'longPosition',
-      'shortPosition',
     ] as const;
 
     for (const tool of dragSeedTools) {
@@ -362,6 +360,29 @@ describe('user drawing render model', () => {
       });
     }
   });
+
+  it.each(['longPosition', 'shortPosition'] as const)(
+    'holds the unplaced level of a %s draft on the entry, so no level reads as invalid',
+    (tool) => {
+      const entry = { time: 10, price: 90 };
+      const draft = { tool, paneId: 'main', style, startedAt: 2 };
+      const state: UserDrawingState = {
+        version: 1, activeTool: tool, selection: null, drawings: [], draft: { ...draft, anchors: [entry] }, textEdit: null,
+      };
+      const points = (anchors: UserDrawingAnchor[], draftPreviewAnchor?: UserDrawingAnchor) => {
+        const drawing = resolveUserDrawingRenderEntries({ ...state, draft: { ...draft, anchors } }, { draftPreviewAnchor })[0]!
+          .drawing;
+        return (drawing as LongPositionDrawing).points;
+      };
+      const level = { time: 40, price: 60 };
+      const held = { time: 40, price: 90 };
+
+      expect(points([entry], level)).toEqual([entry, level, held]);
+      expect(points([entry, level])).toEqual([entry, level, held]);
+      // The last level follows the pointer.
+      expect(points([entry, level], { time: 50, price: 99 })).toEqual([entry, level, { time: 50, price: 99 }]);
+    },
+  );
 
   it('keeps drag-seeded bars pattern drafts renderable after drag release', () => {
     const bars = [

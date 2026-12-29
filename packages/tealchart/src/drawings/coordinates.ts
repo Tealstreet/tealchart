@@ -1483,12 +1483,7 @@ export function resolveRiskRewardPositionFromAnchors(
   space: DrawingCoordinateSpace,
   options: { statsMode?: UserDrawingRiskRewardStatsMode } = {},
 ): DrawingScreenRiskRewardPosition {
-  const { target: targetAnchor, stop: stopAnchor } = orderUserDrawingPositionLevels(
-    kind,
-    entryAnchor,
-    firstLevel,
-    secondLevel,
-  );
+  const { target: targetAnchor, stop: stopAnchor } = orderUserDrawingPositionLevels(kind, firstLevel, secondLevel);
   const entry = anchorToScreenPoint(entryAnchor, space);
   const target = anchorToScreenPoint(targetAnchor, space);
   const stop = anchorToScreenPoint(stopAnchor, space);
