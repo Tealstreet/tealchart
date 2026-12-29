@@ -379,7 +379,10 @@ describe('user drawing render model', () => {
 
       expect(points([entry], level)).toEqual([entry, level, held]);
       expect(points([entry, level])).toEqual([entry, level, held]);
-      // The last level follows the pointer.
+      // The pointer is still on the side of the placed level: at the click, or on its way across the entry.
+      expect(points([entry, level], { ...level })).toEqual([entry, level, held]);
+      expect(points([entry, level], { time: 45, price: 80 })).toEqual([entry, level, { time: 45, price: 90 }]);
+      // Past the entry it follows the pointer.
       expect(points([entry, level], { time: 50, price: 99 })).toEqual([entry, level, { time: 50, price: 99 }]);
     },
   );

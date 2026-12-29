@@ -155,8 +155,15 @@ export function resolveUserDrawingRenderEntriesFromSlices({
   const requiredAnchorCount = getRequiredAnchorCount(draft.tool);
   const placementMode = getUserDrawingPlacementMode(draft.tool);
   let draftAnchors = draft.anchors;
-  if (draft.anchors.length < requiredAnchorCount && options.draftPreviewAnchor) {
-    draftAnchors = [...draft.anchors, options.draftPreviewAnchor];
+  const isPosition = draft.tool === 'longPosition' || draft.tool === 'shortPosition';
+  const previewAnchor = options.draftPreviewAnchor;
+  if (draft.anchors.length < requiredAnchorCount && previewAnchor) {
+    const [entry, level] = draft.anchors;
+    // A position's last level waits on the entry until the pointer crosses it: on the placed level's side,
+    // where the pointer is right after that click, it would read as invalid.
+    const waits =
+      isPosition && entry && level && (level.price - entry.price) * (previewAnchor.price - entry.price) > 0;
+    draftAnchors = [...draft.anchors, waits ? { ...previewAnchor, price: entry.price } : previewAnchor];
   }
   if (
     draftAnchors.length >= 2 &&
@@ -164,11 +171,7 @@ export function resolveUserDrawingRenderEntriesFromSlices({
     placementMode === 'click'
   ) {
     const terminalAnchor = draftAnchors[draftAnchors.length - 1]!;
-    // A position's unplaced level waits on the entry: a copy of the placed one would read as an invalid stop.
-    const unplacedAnchor =
-      draft.tool === 'longPosition' || draft.tool === 'shortPosition'
-        ? { ...terminalAnchor, price: draftAnchors[0]!.price }
-        : terminalAnchor;
+    const unplacedAnchor = isPosition ? { ...terminalAnchor, price: draftAnchors[0]!.price } : terminalAnchor;
     draftAnchors = [
       ...draftAnchors,
       ...Array.from({ length: requiredAnchorCount - draftAnchors.length }, () => unplacedAnchor),
