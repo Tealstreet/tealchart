@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
 import type { UserDrawingState, UserDrawingTool } from '../drawings';
+import type { ResolutionString } from '../types';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveDrawingToolIconName } from '../drawings';
 import { isChartChromeTarget } from '../interaction/chartChrome';
-import { clearChartStoreCache } from '../state/chartState';
+import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { ChartTopBar } from './ChartTopBar';
 import { renderDrawingIcon } from './dom';
 import { Modal } from './Modal';
@@ -141,7 +142,8 @@ describe('ChartTopBar drawing toolbar', () => {
       { render: false },
     );
 
-    const click = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
+    const click = (label: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
     click('Measure date and price range');
     click('Magnet snap off');
     click('Keep drawing mode off');
@@ -330,7 +332,7 @@ describe('ChartTopBar drawing toolbar', () => {
       '240',
     ]);
 
-    expect(input.value).toBe('60');
+    expect(input.value).toBe('1h');
     expect(input.closest('[role="dialog"]')!.querySelector('h2')?.textContent).toBe('Custom interval');
     expect(document.querySelector<HTMLElement>('[role="menu"]')).toBeNull();
     await submit('4h');
@@ -352,8 +354,8 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
-  it('changes nothing when the custom interval dialog is cancelled or left empty', async () => {
-    const { topBar, input, currentInput, submit, onIntervalChange } = openCustomIntervalDialog(
+  it('changes nothing when the custom interval dialog is cancelled, and says what to type when it is left empty', async () => {
+    const { topBar, input, currentInput, submit, error, onIntervalChange } = openCustomIntervalDialog(
       'topbar-custom-timeframe-cancel',
       ['1', '60'],
     );
@@ -372,7 +374,8 @@ describe('ChartTopBar drawing toolbar', () => {
     const dialog = currentInput().closest<HTMLElement>('[role="dialog"]')!;
     expect(dialog.style.display).toBe('flex');
     await submit('   ');
-    expect(dialog.style.display).toBe('none');
+    expect(dialog.style.display).toBe('flex');
+    expect(error()?.textContent).toContain('Enter a whole number');
 
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(topBar.getElement().textContent).toBe(before);
@@ -388,7 +391,7 @@ describe('ChartTopBar drawing toolbar', () => {
     await submit('abc');
 
     expect(error()?.hidden).toBe(false);
-    expect(error()?.textContent).toContain('Enter a number');
+    expect(error()?.textContent).toContain('Enter a whole number');
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.getAttribute('aria-describedby')).toBe(error()?.id);
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
@@ -401,6 +404,120 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
+  it.each(['0', '-5', '1.5h', 'abc', '45x'])('says what can be typed when %s cannot be read', async (typed) => {
+    const { topBar, input, submit, error, onIntervalChange } = openCustomIntervalDialog(
+      `topbar-custom-timeframe-unreadable-${typed}`,
+      ['1', '60'],
+    );
+    await submit(typed);
+
+    expect(error()?.hidden).toBe(false);
+    expect(error()?.textContent).toBe(
+      'Enter a whole number above 0 with an optional unit: s, m, h, D, W or M. For example 45m, 2h or 3D.',
+    );
+    expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    topBar.unmount();
+  });
+
+  it('names every unit the market can build when it refuses an interval', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-allowed', [
+      '1',
+      '3',
+      '5',
+      '60',
+      '1D',
+      '3D',
+      '1W',
+      '1M',
+    ]);
+    await submit('5s');
+
+    expect(error()?.textContent).toBe(
+      '5 seconds is not supported for this market. Allowed: multiples of 1 minute, 1 day, 1 week or 1 month, up to 24 hours, 365 days, 52 weeks or 12 months.',
+    );
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    topBar.unmount();
+  });
+
+  it.each([
+    ['1D', 'D', ['1', '60', 'D']],
+    ['1W', 'W', ['D', 'W', 'M']],
+    ['1M', 'M', ['D', 'W', 'M']],
+    ['1s', 'S', ['S']],
+    ['1', '01', ['01']],
+    ['1D', '1D', ['1', '1D']],
+    ['3D', '3D', ['1', 'D']],
+  ])('takes %s as the %s the market lists or builds', async (typed, interval, feed) => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog(
+      `topbar-custom-timeframe-spelling-${typed}-${feed.join('-')}`,
+      feed,
+    );
+    await submit(typed);
+
+    expect(error()?.textContent ?? '').toBe('');
+    expect(onIntervalChange).toHaveBeenLastCalledWith(interval);
+
+    topBar.unmount();
+  });
+
+  it.each([
+    ['90s', ['1', '60'], '90s is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.'],
+    ['400D', ['1', '60'], '400D is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.'],
+    // The menu has no entry for an interval past the limits, so a listed one could not be picked again.
+    [
+      '48h',
+      ['1', '60', '2880'],
+      '48h is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.',
+    ],
+    ['60s', ['30S'], '60s is not supported for this market. Allowed: multiples of 30 seconds, up to 59 seconds.'],
+    [
+      '25h',
+      ['3', '5', '1D'],
+      '25h is not supported for this market. Allowed: multiples of 3 minutes, 5 minutes or 1 day, up to 24 hours or 365 days.',
+    ],
+  ])('says what this market allows when %s is too long', async (typed, feed, message) => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog(
+      `topbar-custom-timeframe-too-long-${typed}`,
+      feed,
+    );
+    await submit(typed);
+
+    expect(error()?.textContent).toBe(message);
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    topBar.unmount();
+  });
+
+  it.each([
+    ['1', '1m'],
+    ['45', '45m'],
+    ['480', '8h'],
+    ['3D', '3D'],
+    ['1M', '1M'],
+    ['10S', '10s'],
+    ['D', '1D'],
+    ['S', '1s'],
+  ])('fills the dialog with %s as the menu writes it, ready to type over', async (interval, shown) => {
+    getChartStore(`topbar-custom-timeframe-prefill-${interval}`).settings.setKey(
+      'interval',
+      interval as ResolutionString,
+    );
+    const { topBar, input, submit, onIntervalChange } = openCustomIntervalDialog(
+      `topbar-custom-timeframe-prefill-${interval}`,
+      interval === 'D' || interval === 'S' ? [interval] : ['1S', '1', '1D', '1W', '1M'],
+    );
+
+    expect(input.value).toBe(shown);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, shown.length]);
+    await submit(input.value);
+    expect(onIntervalChange).toHaveBeenLastCalledWith(interval);
+
+    topBar.unmount();
+  });
+
   it('rejects custom intervals unsupported by the active datafeed', async () => {
     const alert = vi.spyOn(window, 'alert');
     const { topBar, input, submit, error, onIntervalChange } = openCustomIntervalDialog(
@@ -409,7 +526,9 @@ describe('ChartTopBar drawing toolbar', () => {
     );
     await submit('1D');
 
-    expect(error()?.textContent).toBe('1 day is not supported for this market.');
+    expect(error()?.textContent).toBe(
+      '1 day is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.',
+    );
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
@@ -462,8 +581,19 @@ describe('ChartTopBar drawing toolbar', () => {
       '1D',
     ]);
     await submit('1000000000D');
-    expect(error()?.textContent).toBe('Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.');
+    expect(error()?.textContent).toBe(
+      '1000000000D is not supported for this market. Allowed: multiples of 1 minute or 1 day, up to 24 hours or 365 days.',
+    );
     expect(onIntervalChange).not.toHaveBeenCalled();
+    topBar.unmount();
+  });
+
+  it('gives every limit when the datafeed lists no resolutions', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-no-list', []);
+    await submit('60s');
+    expect(error()?.textContent).toBe('Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.');
+    await submit('45');
+    expect(onIntervalChange).toHaveBeenLastCalledWith('45');
     topBar.unmount();
   });
 
@@ -473,7 +603,8 @@ describe('ChartTopBar drawing toolbar', () => {
     const topBar = new ChartTopBar({ chartKey: 'topbar-interval-menu-anchor', symbol: 'BTCUSDT' });
     topBar.mount(document.body);
     // Laid out like the real bar: the chevron sits after every button before it.
-    const buttonsBefore = (el: HTMLElement) => [...topBar.getElement().querySelectorAll('button')].indexOf(el as HTMLButtonElement);
+    const buttonsBefore = (el: HTMLElement) =>
+      [...topBar.getElement().querySelectorAll('button')].indexOf(el as HTMLButtonElement);
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
@@ -564,7 +695,9 @@ describe('ChartTopBar drawing toolbar', () => {
     expect(railBody?.style.overflowY).toBe('auto');
     expect(railBody?.style.minHeight).toBe('0px');
     expect(railBody?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(true);
-    expect(categoryList?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(false);
+    expect(categoryList?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(
+      false,
+    );
     expect(shapesCategory?.getAttribute('aria-pressed')).toBe('true');
     expect(linesCategory?.getAttribute('aria-pressed')).toBe('false');
     expect(linesCategory?.getAttribute('aria-haspopup')).toBe('menu');

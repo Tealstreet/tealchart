@@ -60,7 +60,8 @@ export function intervalToMs(resolution: ResolutionInput): number {
   const trimmed = normalizeResolution(resolution);
   const upper = trimmed.toUpperCase();
 
-  // Handle day/week resolutions without numeric prefix
+  // Handle second/day/week resolutions without numeric prefix
+  if (trimmed === 'S') return 1000;
   if (upper === '1D' || upper === 'D') return 24 * 60 * 60 * 1000;
   if (upper === '1W' || upper === 'W') return 7 * 24 * 60 * 60 * 1000;
 

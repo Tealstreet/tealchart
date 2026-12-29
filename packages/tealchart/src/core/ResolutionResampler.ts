@@ -97,6 +97,45 @@ export function resolveResampleBase(
   return (base?.resolution as ResolutionString | undefined) ?? null;
 }
 
+/** The native that is the requested resolution, in the datafeed's own spelling: `1D` finds a listed `D`. */
+export function findNativeResolution(
+  resolution: string,
+  nativeResolutions: readonly string[],
+): ResolutionString | null {
+  if (nativeResolutions.includes(resolution)) return resolution as ResolutionString;
+  const requested = parseResolution(resolution);
+  if (!requested) return null;
+  const native = nativeResolutions.find((candidate) => {
+    const parsed = parseResolution(candidate);
+    return parsed !== null && sameResolution(parsed, requested);
+  });
+  return (native as ResolutionString | undefined) ?? null;
+}
+
+/**
+ * The natives every buildable resolution is a multiple of, shortest unit first: `1`, `5`, `60`,
+ * `1D`, `3D` give `1`, `1D`. They say in few words what a custom interval may be.
+ */
+export function resolveBaseResolutions(nativeResolutions: readonly string[] | null | undefined): ResolutionString[] {
+  const units: ResolutionUnit[] = ['S', 'm', 'D', 'W', 'M'];
+  const natives = (nativeResolutions ?? []).flatMap((resolution) => {
+    const parsed = parseResolution(resolution);
+    return parsed ? [{ resolution: resolution as ResolutionString, ...parsed }] : [];
+  });
+  return natives
+    .filter(
+      ({ unit, count }, index) =>
+        !natives.some(
+          (other, otherIndex) =>
+            other.unit === unit &&
+            count % other.count === 0 &&
+            (other.count < count || (other.count === count && otherIndex < index)),
+        ),
+    )
+    .sort((a, b) => units.indexOf(a.unit) - units.indexOf(b.unit) || a.count - b.count)
+    .map(({ resolution }) => resolution);
+}
+
 /** Native resolutions plus the standard timeframes the resampler can build from them. */
 export function resolveOfferedResolutions(
   nativeResolutions: readonly ResolutionString[] | null | undefined,

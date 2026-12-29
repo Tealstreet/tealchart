@@ -109,12 +109,12 @@ describe('chartState', () => {
       expect(getResolutionLabel('10S' as ResolutionString)).toBe('10s');
       expect(getResolutionLabel('2D' as ResolutionString)).toBe('2D');
       expect(getResolutionLabel('D' as ResolutionString)).toBe('1D');
+      expect(getResolutionLabel('S' as ResolutionString)).toBe('1s');
       expect(getResolutionLabel('3M' as ResolutionString)).toBe('3M');
     });
 
     it('returns raw resolution for unrecognised values', () => {
       expect(getResolutionLabel('unknown' as ResolutionString)).toBe('unknown');
-      expect(getResolutionLabel('S' as ResolutionString)).toBe('S');
     });
   });
 

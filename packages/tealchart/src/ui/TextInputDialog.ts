@@ -5,7 +5,7 @@
  * supported."), and WebViews may not either, so every text the chart asks for
  * is typed here instead. `request` resolves the trimmed text, or null when the
  * user cancels or submits nothing, which is what callers used to get from a
- * dismissed prompt.
+ * dismissed prompt. A request with `validate` decides about empty text itself.
  */
 
 import { Modal } from './Modal';
@@ -15,6 +15,8 @@ let nextErrorId = 0;
 export interface TextInputRequest {
   title: string;
   defaultValue?: string;
+  /** Select the default text, so typing replaces it as in a native prompt. */
+  selectDefaultValue?: boolean;
   placeholder?: string;
   submitLabel?: string;
   /** Returns an error to show and keep the dialog open, or null to accept the text. */
@@ -89,7 +91,9 @@ export class TextInputDialog extends Modal {
     return new Promise((resolve) => {
       this.resolveRequest = resolve;
       this.open();
-      this.contentEl.querySelector('input')?.focus();
+      const input = this.contentEl.querySelector('input');
+      input?.focus();
+      if (request.selectDefaultValue) input?.select();
     });
   }
 
@@ -149,7 +153,7 @@ export class TextInputDialog extends Modal {
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const value = input.value.trim();
-      const error = value ? (request.validate?.(value) ?? null) : null;
+      const error = request.validate?.(value) ?? null;
       if (error) {
         showError(error);
         return;

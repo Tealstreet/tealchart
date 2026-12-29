@@ -29,6 +29,11 @@ describe('intervalToMs', () => {
     expect(intervalToMs('2W')).toBe(14 * DAY);
   });
 
+  it('reads a bare S as one second, as D and W are one day and one week', () => {
+    expect(intervalToMs('S')).toBe(1000);
+    expect(intervalToMs('30S')).toBe(30_000);
+  });
+
   it('gives a monthly chart a history window of months, not minutes', () => {
     // The widget's first fetch is `now - INITIAL_BAR_COUNT * intervalToMs(interval)`;
     // with "1M" read as a minute, 300 bars reached back five hours.
