@@ -1953,6 +1953,7 @@ describe('TealchartWidget', () => {
         expect(chart.store.isDirty.get()).toBe(false);
 
         // The replacement keeps the store: it holds another layout, with an edit of its own.
+        const next = createWidget(createMockDatafeed(), { chartKey: `removed-save-${end}`, symbol: bybitSymbol });
         chart.store.currentLayout.set({ layoutId: chart.a, layoutName: 'A' });
         chart.store.isDirty.set(true);
         held.finish(end === 'fails' ? new Error('offline') : undefined);
@@ -1960,6 +1961,91 @@ describe('TealchartWidget', () => {
         expect(chart.store.currentLayout.get()).toEqual({ layoutId: chart.a, layoutName: 'A' });
         expect(chart.store.isDirty.get()).toBe(true);
         expect(chart.store.saveStatus.get()).toBe('idle');
+        next.remove();
+      });
+
+      it.each([false, true])('keeps a first layout created as the chart went away (replaced: %s)', async (replaced) => {
+        const chartKey = `first-layout-removed-${replaced}`;
+        const adapter = new StorageSaveLoadAdapter(localStorage, { namespace: chartKey });
+        const datafeed = createMockDatafeed();
+        const options = { chartKey, symbol: bybitSymbol, save_load_adapter: adapter, auto_save_delay: 0.001 };
+        const widget = createWidget(datafeed, options);
+        completeInit(datafeed);
+        const { saveChart } = adapter;
+        let release = () => undefined as void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const create = vi.spyOn(adapter, 'saveChart').mockImplementationOnce(async (...args) => {
+          await gate;
+          return saveChart.apply(adapter, args);
+        });
+        widget.setUserDrawingState(createUserDrawingState({ drawings: [line('edit')] }));
+        await vi.waitFor(() => expect(create).toHaveBeenCalled());
+        widget.remove();
+        const next = replaced ? createWidget(createMockDatafeed(), options) : null;
+        release();
+        await vi.waitFor(async () => expect(await adapter.getAllCharts()).toHaveLength(1));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const [saved] = await adapter.getAllCharts();
+        expect(getChartStore(chartKey).currentLayout.get().layoutId).toBe(replaced ? null : saved!.id);
+        next?.remove();
+      });
+
+      it('autosaves the layout on the chart while a save as has no answer', async () => {
+        const chart = await setup('autosave-beside-save-as', 0.001);
+        const create = vi.spyOn(chart.adapter, 'saveChart').mockImplementationOnce(() => new Promise(() => undefined));
+        (chart.widget as unknown as { _handleSaveAsLayout(name: string): void })._handleSaveAsLayout('Copy');
+        await vi.waitFor(() => expect(create).toHaveBeenCalled());
+        chart.draw('edit');
+        await vi.waitFor(async () => expect(await chart.saved(chart.b)).toEqual(['b', 'edit']));
+        chart.widget.remove();
+      });
+
+      it('saves a new layout after one was deleted whose save has no answer', async () => {
+        const chart = await setup('autosave-after-delete', 0.001);
+        const held = holdWrite(chart.adapter);
+        chart.draw('edit');
+        await vi.waitFor(() => expect(held.write).toHaveBeenCalled());
+        (chart.widget as unknown as { _handleDeleteLayout(id: string): void })._handleDeleteLayout(chart.b);
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutId).toBeNull());
+        expect(chart.store.saveStatus.get()).toBe('idle');
+        chart.draw('next');
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutName).toBe('Default'));
+        expect(await chart.saved(String(chart.store.currentLayout.get().layoutId))).toContain('next');
+        chart.widget.remove();
+      });
+
+      it('holds autosave for a layout returned to whose old save has no answer', async () => {
+        const chart = await setup('autosave-returned');
+        const held = await leaveUnanswered(chart);
+        await chart.pick(chart.b);
+        (chart.widget as unknown as { _options: { auto_save_delay: number } })._options.auto_save_delay = 0.001;
+        chart.draw('newer');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(held.write).toHaveBeenCalledTimes(1);
+        expect(chart.store.saveStatus.get()).toBe('saving');
+        held.finish();
+        await vi.waitFor(() => expect(chart.store.isDirty.get()).toBe(false));
+        expect(await chart.saved(chart.b)).toEqual(['b', 'newer']);
+        chart.widget.remove();
+      });
+
+      it('keeps the new name of a layout left while it is being renamed', async () => {
+        const chart = await setup('pick-during-rename');
+        const held = holdWrite(chart.adapter);
+        chart.draw('edit');
+        (chart.widget as unknown as { _handleRenameLayout(id: string, name: string): void })._handleRenameLayout(
+          chart.b,
+          'Renamed',
+        );
+        await vi.waitFor(() => expect(held.write).toHaveBeenCalled());
+        chart.click(chart.a);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        held.finish();
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutId).toBe(chart.a));
+        const charts = await chart.adapter.getAllCharts();
+        expect(charts.find(({ id }) => id === chart.b)?.name).toBe('Renamed');
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        chart.widget.remove();
       });
 
       it.each([false, true])('does not bring back a deleted layout (edited since: %s)', async (edited) => {

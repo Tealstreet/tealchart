@@ -172,6 +172,11 @@ export async function saveNativeCurrentLayoutState(
   }
 }
 
+function onlyViewportDiffers(saved: ChartSettings | null, current: ChartSettings): boolean {
+  const content = (settings: ChartSettings) => JSON.stringify({ ...settings, viewport: undefined });
+  return saved !== null && content(saved) === content(current);
+}
+
 /** Closing the question keeps the edits. */
 function confirmDiscardingEdits(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -216,6 +221,11 @@ export function useNativeLayoutPersistence({
   const initialLayoutLoadedRef = useRef(false);
   const defaultLayoutEnsuredRef = useRef(false);
   const runningSaveRef = useRef<Promise<unknown> | null>(null);
+  const savedSettingsRef = useRef<ChartSettings | null>(null);
+  // The selection for which the chart's first layout is being created.
+  const firstLayoutSelectionRef = useRef<number | null>(null);
+  // A rename still running, so that a save queued behind it does not put the old name back.
+  const renameRef = useRef<{ layoutId: string; name: string } | null>(null);
 
   useEffect(() => {
     latestSettingsRef.current = currentSettings;
@@ -279,6 +289,7 @@ export function useNativeLayoutPersistence({
       const selection = selectionRevisionRef.current;
       const edit = dirtyRevisionRef.current;
       setNativeSaveStatus('saving');
+      savedSettingsRef.current = latestSettingsRef.current;
       const running = save(latestSettingsRef.current);
       runningSaveRef.current = running;
       // Once the chart has let go of its store, that store may belong to another chart.
@@ -311,12 +322,21 @@ export function useNativeLayoutPersistence({
         throw new Error('Layout not saved: it is still loading');
       }
       const { layoutId, layoutName } = chartStore.currentLayout.get();
+      if (layoutId && layoutName) {
+        const name = renameRef.current?.layoutId === String(layoutId) ? renameRef.current.name : layoutName;
+        await trackNativeLayoutSave(name, (settings) =>
+          updateTealchartLayout(String(layoutId), settings, name, adapter),
+        );
+        return;
+      }
       const name = layoutName ?? DEFAULT_LAYOUT_NAME;
-      await trackNativeLayoutSave(name, (settings) =>
-        layoutId && layoutName
-          ? updateTealchartLayout(String(layoutId), settings, name, adapter)
-          : saveTealchartLayout(settings, name, adapter),
-      );
+      const selection = selectionRevisionRef.current;
+      firstLayoutSelectionRef.current = selection;
+      try {
+        await trackNativeLayoutSave(name, (settings) => saveTealchartLayout(settings, name, adapter));
+      } finally {
+        if (firstLayoutSelectionRef.current === selection) firstLayoutSelectionRef.current = null;
+      }
     },
     [chartStore, setNativeSaveStatus, trackNativeLayoutSave],
   );
@@ -335,8 +355,10 @@ export function useNativeLayoutPersistence({
     clearSaveTimer();
     const save = () => {
       const { layoutId } = chartStore.currentLayout.get();
-      const writing = runningSaveRef.current || (saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, layoutId));
-      // Waits for the write still running, then saves everything edited since in one go.
+      const writing = layoutId
+        ? saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, layoutId)
+        : firstLayoutSelectionRef.current === selectionRevisionRef.current;
+      // Waits for the write still running to this layout, then saves everything edited since in one go.
       if (writing && !pickPendingRef.current && chartStore.isDirty.get()) {
         if (chartStore.saveStatus.get() === 'idle') setNativeSaveStatus('saving');
         saveTimerRef.current = setTimeout(save, autoSaveDelay * 1000);
@@ -427,7 +449,10 @@ export function useNativeLayoutPersistence({
       // as one here, and must not hold the pick back for ever.
       for (let pass = 1; picked && picked !== 'kept' && picked.saved && hasEditsToAutoSave(); pass += 1) {
         if (pass === LAYOUT_PICK_PASSES) {
-          if (!(await confirmDiscardingEdits())) picked = 'kept';
+          // The range alone moves with the market, so losing it is not worth a question.
+          if (!onlyViewportDiffers(savedSettingsRef.current, latestSettingsRef.current)) {
+            if (!(await confirmDiscardingEdits())) picked = 'kept';
+          }
           break;
         }
         picked = await saveThenRead();
@@ -501,6 +526,14 @@ export function useNativeLayoutPersistence({
     [clearSaveTimer, saveLoadAdapter, trackNativeLayoutSave],
   );
 
+  /** Renaming or deleting a layout stops the timer, which may hold edits of the layout on the chart. */
+  const resumeAutoSave = useCallback(
+    (session: number) => {
+      if (session === sessionRef.current && !pickPendingRef.current && chartStore.isDirty.get()) scheduleAutoSave();
+    },
+    [chartStore, scheduleAutoSave],
+  );
+
   const renameNativeLayout = useCallback(
     async (layoutId: string | number, nextName: string): Promise<void> => {
       if (!saveLoadAdapter) return;
@@ -512,14 +545,22 @@ export function useNativeLayoutPersistence({
       const isCurrent = currentLayout.layoutId != null && String(currentLayout.layoutId) === String(layoutId);
       if (isCurrent) selectionRevisionRef.current += 1;
       const selection = selectionRevisionRef.current;
-      if (isCurrent && initialLayoutLoadedRef.current && !applyingLayoutRef.current)
-        await updateTealchartLayout(String(layoutId), latestSettingsRef.current, normalizedName, saveLoadAdapter);
-      else await renameTealchartLayout(String(layoutId), normalizedName, saveLoadAdapter);
+      const session = sessionRef.current;
+      const rename = { layoutId: String(layoutId), name: normalizedName };
+      renameRef.current = rename;
+      try {
+        if (isCurrent && initialLayoutLoadedRef.current && !applyingLayoutRef.current)
+          await updateTealchartLayout(String(layoutId), latestSettingsRef.current, normalizedName, saveLoadAdapter);
+        else await renameTealchartLayout(String(layoutId), normalizedName, saveLoadAdapter);
+      } finally {
+        if (renameRef.current === rename) renameRef.current = null;
+        resumeAutoSave(session);
+      }
       if (isCurrent && selection === selectionRevisionRef.current) {
         setCurrentLayout({ layoutId: currentLayout.layoutId, layoutName: normalizedName });
       }
     },
-    [chartStore, clearSaveTimer, saveLoadAdapter, setCurrentLayout],
+    [chartStore, clearSaveTimer, resumeAutoSave, saveLoadAdapter, setCurrentLayout],
   );
 
   const deleteNativeLayout = useCallback(
@@ -527,18 +568,33 @@ export function useNativeLayoutPersistence({
       if (!saveLoadAdapter) return;
       clearSaveTimer();
       const session = sessionRef.current;
-      await deleteLayout(layoutId, saveLoadAdapter);
+      try {
+        await deleteLayout(layoutId, saveLoadAdapter);
+      } finally {
+        resumeAutoSave(session);
+      }
       const currentLayout = chartStore.currentLayout.get();
       if (currentLayout.layoutId && String(currentLayout.layoutId) === String(layoutId)) {
         setCurrentLayout({ layoutId: null, layoutName: null });
         // The chart moved to another store meanwhile: what it shows now was not deleted.
         if (session !== sessionRef.current) return;
         selectionRevisionRef.current += 1;
+        // A save still running belongs to the layout that is gone.
+        runningSaveRef.current = null;
+        if (chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
         showsDeletedLayoutRef.current = true;
         markNativeLayoutDirty();
       }
     },
-    [chartStore, clearSaveTimer, markNativeLayoutDirty, saveLoadAdapter, setCurrentLayout],
+    [
+      chartStore,
+      clearSaveTimer,
+      markNativeLayoutDirty,
+      resumeAutoSave,
+      saveLoadAdapter,
+      setCurrentLayout,
+      setNativeSaveStatus,
+    ],
   );
 
   useEffect(() => clearSaveTimer, [clearSaveTimer]);
@@ -616,6 +672,7 @@ export function useNativeLayoutPersistence({
       sessionRef.current += 1;
       loadRequestRef.current += 1;
       pickPendingRef.current = false;
+      runningSaveRef.current = null;
     };
   }, [chartStore, clearSaveTimer, currentLayoutStorage, currentLayoutStorageKey, saveLoadAdapter, setCurrentLayout]);
 

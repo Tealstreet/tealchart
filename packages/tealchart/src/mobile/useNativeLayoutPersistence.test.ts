@@ -1,4 +1,5 @@
 import type { ChartSettings } from '../state/chartState';
+import type { ISaveLoadAdapter } from '../transformer/saveLoadIntegration';
 import type { TealchartKeyValueStorage } from '../transformer/storageSaveLoadAdapter';
 import type { ResolutionString } from '../types';
 
@@ -190,6 +191,8 @@ describe('a layout picked before the autosave', () => {
   };
   const at = (interval: string): ChartSettings => ({ ...base, interval: interval as ResolutionString });
 
+  type HookProps = { settings: ChartSettings; store: ReturnType<typeof getChartStore>; adapter?: ISaveLoadAdapter };
+
   /** A chart on the Default layout (60m), beside a layout A (5m), with one unsaved edit (240m). */
   async function setup(chartKey: string, autoSaveDelay = 60) {
     const persistence = resolveNativeDefaultLayoutPersistence({ chartKey, storage: createMemoryStorage() });
@@ -199,7 +202,7 @@ describe('a layout picked before the autosave', () => {
     const chartStore = getChartStore(chartKey);
     const onApplyLayout = vi.fn();
     const hook = renderHook(
-      ({ settings, store }) =>
+      ({ settings, store, adapter: used = adapter }: HookProps) =>
         useNativeLayoutPersistence({
           autoSaveDelay,
           chartStore: store,
@@ -208,9 +211,9 @@ describe('a layout picked before the autosave', () => {
           currentSettings: settings,
           onApplyLayout,
           readyToCreateDefaultLayout: false,
-          saveLoadAdapter: adapter,
+          saveLoadAdapter: used,
         }),
-      { initialProps: { settings: at('60'), store: chartStore } },
+      { initialProps: { settings: at('60'), store: chartStore } as HookProps },
     );
     await waitFor(() => expect(hook.result.current.initialLayoutLoaded).toBe(true));
     onApplyLayout.mockClear();
@@ -495,6 +498,101 @@ describe('a layout picked before the autosave', () => {
     expect(chart.chartStore.currentLayout.get().layoutId).toBe(answer ? chart.a : chart.current);
     expect(chart.chartStore.isDirty.get()).toBe(!answer);
     expect(await chart.saved(chart.current)).toBe('30');
+  });
+
+  it('does not ask about a viewport that moved during every read', async () => {
+    const chart = await setup('native-pick-live-candle');
+    const ask = vi.spyOn(Alert, 'alert');
+    const { getAllCharts } = chart.adapter;
+    let reads = 0;
+    vi.spyOn(chart.adapter, 'getAllCharts').mockImplementation(async () => {
+      const viewport = { startTime: 1, endTime: 2, priceMin: 1, priceMax: 100 + (reads += 1) };
+      chart.hook.rerender({ settings: { ...at('240'), viewport }, store: chart.chartStore });
+      act(() => chart.hook.result.current.markNativeLayoutDirty());
+      return getAllCharts.call(chart.adapter);
+    });
+    expect(await chart.load(chart.a)).toBe(true);
+    expect(reads).toBe(3);
+    expect(ask).not.toHaveBeenCalled();
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
+  });
+
+  const never = () => new Promise<never>(() => undefined);
+
+  it('autosaves the layout on the chart while a save as has no answer', async () => {
+    const chart = await setup('native-autosave-beside-save-as', 0.02);
+    vi.spyOn(chart.adapter, 'saveChart').mockImplementationOnce(never);
+    act(() => void chart.hook.result.current.saveNativeLayoutAs('Copy'));
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.current)).toBe('15');
+  });
+
+  it('saves a new layout after one was deleted whose save has no answer', async () => {
+    const chart = await setup('native-autosave-after-delete', 0.02);
+    const write = vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(never);
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    await act(() => chart.hook.result.current.deleteNativeLayout(chart.current));
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    const { layoutId, layoutName } = chart.chartStore.currentLayout.get();
+    expect(layoutName).toBe(DEFAULT_LAYOUT_NAME);
+    expect(await chart.saved(String(layoutId))).toBe('15');
+  });
+
+  it('autosaves in the store the chart moved to while the old one has no answer', async () => {
+    const chart = await setup('native-autosave-next-store', 0.02);
+    const write = vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(never);
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    const store = getChartStore('native-autosave-next-store-2');
+    const persistence = resolveNativeDefaultLayoutPersistence({ chartKey: 'next', storage: createMemoryStorage() });
+    const adapter = persistence.saveLoadAdapter!;
+    await act(async () => chart.hook.rerender({ settings: at('1D'), store, adapter }));
+    await waitFor(() => expect(chart.hook.result.current.initialLayoutLoaded).toBe(true));
+    act(() => chart.hook.result.current.markNativeLayoutDirty());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await adapter.getAllCharts()).toHaveLength(1);
+    expect(store.isDirty.get()).toBe(false);
+  });
+
+  it('holds autosave for a layout returned to whose old save has no answer', async () => {
+    const chart = await setup('native-autosave-returned', 60);
+    const finish = await leaveUnanswered(chart);
+    await chart.pick(chart.current);
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+    expect(chart.adapter.updateChart).toHaveBeenCalledTimes(1);
+    expect(chart.chartStore.saveStatus.get()).toBe('saving');
+    await finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+    expect(await chart.saved(chart.current)).toBe('15');
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+  });
+
+  it.each(['rename', 'delete'])('still autosaves the edit after a %s of another layout', async (action) => {
+    const chart = await setup(`native-autosave-after-${action}`, 0.02);
+    const write = holdBack(chart.adapter, 'updateChart');
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalledTimes(1));
+    chart.edit('15');
+    const { deleteNativeLayout, renameNativeLayout } = chart.hook.result.current;
+    await act(() => (action === 'rename' ? renameNativeLayout(chart.a, 'Other') : deleteNativeLayout(chart.a)));
+    write.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.current)).toBe('15');
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+  });
+
+  it('keeps the new name of a layout left while it is being renamed', async () => {
+    const chart = await setup('native-pick-during-rename');
+    const write = holdBack(chart.adapter, 'updateChart');
+    const renaming = chart.hook.result.current.renameNativeLayout(chart.current, 'Renamed');
+    const picking = chart.load(chart.a);
+    await vi.advanceTimersByTimeAsync(5);
+    write.release();
+    await act(async () => void (await Promise.all([renaming, picking])));
+    const charts = await chart.adapter.getAllCharts();
+    expect(charts.find(({ id }) => id === chart.current)?.name).toBe('Renamed');
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
   });
 
   it('does not bring back a deleted layout', async () => {
