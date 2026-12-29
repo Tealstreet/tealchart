@@ -60,6 +60,8 @@ describe('web text drawing placement', () => {
 
   beforeEach(() => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasContext as never);
+    // Taps are timed: on a slow machine a tap turns into a long press, and a double tap into two single ones.
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_500_000_000);
     frames = new Map();
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       frames.set(nextFrameId, callback);
