@@ -58,8 +58,9 @@ const lastTrade = (price: number): PriceLine =>
   ({ id: 'last-trade', type: 'price', price, color: '#00ff00', lineStyle: 'dashed', renderLineOnCanvas: true,
     label: { primaryText: price.toFixed(2), backgroundColor: '#00ff00', textColor: '#000000', filled: true } }) as PriceLine;
 
-async function harness({ prices = [50], editable = true, brackets = false, cancellable = true, position = false }: {
+async function harness({ prices = [50], editable = true, brackets = false, cancellable = true, position = false, candles = { high: 80, low: 20 } }: {
   prices?: number[]; editable?: boolean; brackets?: boolean; cancellable?: boolean; position?: boolean;
+  candles?: { high: number; low: number };
 } = {}) {
   const container = document.createElement('div');
   document.body.append(container);
@@ -69,7 +70,7 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
   core = new ChartCore({ container, width: 600, height: 480, margins: { left: 8, top: 0, right: 76, bottom: 32 },
     renderOptions: { showVolume: false, pricePrecision: 0.01 }, isAutoScale: () => false, onOrderCancel: cancel, onPositionClose: close, onPositionReverse: reverse });
   const bars = (close: number) =>
-    Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: i === 29 ? close : 60, volume: 1 }));
+    Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, ...candles, close: i === 29 ? close : 60, volume: 1 }));
   core.setBars(bars(60));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
@@ -166,6 +167,8 @@ describe('hovering a trade label', () => {
   const HIDDEN = { visible: false, tooltips: 0, cursor: 'pointer' };
   const SHOWN = { visible: true, tooltips: 1, cursor: 'crosshair' };
   const EMPTY = { x: 120, y: 330 };
+  // TEAL-1393: a candle hides the crosshair too, so a test of what lies beside a label keeps them below it.
+  const CLEAR_OF_LABELS = { high: 6, low: 2 };
 
   it.each([1, 2])('keeps the crosshair hidden while ticks rebuild the lines, over %i label(s)', async (count) => {
     const { flashes } = await harness({ prices: [50, 53].slice(0, count) });
@@ -194,17 +197,17 @@ describe('hovering a trade label', () => {
     expect((core as unknown as { viewport: object }).viewport).toEqual(before);
   });
 
-  it('agrees with the click where raised candles cover the label: crosshair, tooltip and candle', async () => {
+  // TEAL-1393 reversed this: a raised candle over the label used to bring the crosshair and tooltip
+  // back. The candle takes the click there, so it now shows the pointer like the label around it.
+  it('stays hidden with the pointer where raised candles cover the label and take its click', async () => {
     const { probe, moveTo, boxes } = await harness({ prices: [50] });
     const [box] = boxes();
     probe.tradeLinesInFront = false;
     const y = Math.round((box.y0 + box.y1) / 2);
     const targets = new Set<string>();
     for (let x = Math.ceil(box.x0) + 1; x < box.x1 - 1; x++) {
-      const { visible, cursor } = moveTo(x, y);
-      const { target: click } = probe.resolvePlotTapAt(x, y);
-      targets.add(click);
-      expect([x, visible, cursor]).toEqual([x, click === 'candle', click === 'candle' ? 'crosshair' : 'pointer']);
+      expect({ x, ...moveTo(x, y) }).toEqual({ x, ...HIDDEN });
+      targets.add(probe.resolvePlotTapAt(x, y).target);
     }
     expect([...targets].sort()).toEqual(['candle', 'label']);
   });
@@ -221,7 +224,7 @@ describe('hovering a trade label', () => {
   });
 
   it('shows it again on the first move off the label, and hides it on the first move back', async () => {
-    const { moveTo, boxes } = await harness();
+    const { moveTo, boxes } = await harness({ candles: CLEAR_OF_LABELS });
     const [box] = boxes();
     const middle = (box.y0 + box.y1) / 2;
     expect(moveTo(EMPTY.x, EMPTY.y)).toEqual(SHOWN);
@@ -233,7 +236,7 @@ describe('hovering a trade label', () => {
   });
 
   it('keeps the crosshair over the bare line beside the label', async () => {
-    const { moveTo, boxes } = await harness();
+    const { moveTo, boxes } = await harness({ candles: CLEAR_OF_LABELS });
     const [box] = boxes();
     expect(moveTo(box.x0 - 60, (box.y0 + box.y1) / 2)).toEqual(SHOWN);
   });
@@ -258,7 +261,7 @@ describe('hovering a trade label', () => {
 
   // A label with no control has no reach past its box, so one pixel outside it is bare line.
   it.each([{ prices: [50] }, { prices: [50, 53] }])('ends exactly at the drawn edges, for labels at $prices', async ({ prices }) => {
-    const { moveTo, boxes } = await harness({ prices, editable: false, cancellable: false });
+    const { moveTo, boxes } = await harness({ prices, editable: false, cancellable: false, candles: CLEAR_OF_LABELS });
     const labels = boxes().map((box) => ({
       x0: Math.round(box.x0), x1: Math.round(box.x1) - 1, y0: Math.round(box.y0), y1: Math.round(box.y1) - 1,
     }));

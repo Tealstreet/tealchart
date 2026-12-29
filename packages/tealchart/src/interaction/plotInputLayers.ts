@@ -87,10 +87,11 @@ export function resolvePlotDragStart(hits: PlotDragHits): PlotDragTarget {
 }
 
 // Hover (web): the cursor shows where a press at the point goes, from the same hits. A layer that
-// takes the click shows the pointer, as does a TP/SL band, which holds the press for its drag. The
-// canvas, an armed tool and the candles, whose tap only re-orders the layers, keep the crosshair.
-export function plotHoverShowsPointer(tap: PlotTapTarget, drag: PlotDragTarget): boolean {
-  return tap === 'label' || tap === 'drawing' || drag === 'lineBody';
+// takes the click shows the pointer, as does a TP/SL band, which holds the press for its drag. A
+// candle does too while `candlesReorder`: there is a trade line or drawing its click can re-order.
+// The canvas and an armed tool keep the crosshair.
+export function plotHoverShowsPointer(tap: PlotTapTarget, drag: PlotDragTarget, candlesReorder: boolean): boolean {
+  return tap === 'label' || tap === 'drawing' || (tap === 'candle' && candlesReorder) || drag === 'lineBody';
 }
 
 export interface CandleHitGeometry {

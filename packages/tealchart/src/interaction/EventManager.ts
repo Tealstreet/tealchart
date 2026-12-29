@@ -42,6 +42,8 @@ export interface EventManagerCallbacks {
   onCrossHairMoved?: (x: number, y: number, options?: DrawingInputEventOptions) => void;
   /** Called when crosshair visibility changes */
   onCrossHairVisibilityChange?: (visible: boolean) => void;
+  /** Each hover frame on a candle that hides the crosshair. A visibility change of `false` ends it. */
+  onCandleReadout?: (x: number, y: number) => void;
   /** Snap a raw crosshair point to canonical render/callback coordinates. */
   snapCrosshairPoint?: (x: number, y: number) => { x: number; y: number };
   /** Called on mouse down (for hotkey integration) */
@@ -147,8 +149,10 @@ export interface EventManagerCallbacks {
 }
 
 export interface PlotHover {
-  /** A label, drawing or TP/SL band takes the press: the crosshair stands down. */
+  /** A label, drawing, candle or TP/SL band takes the press: the crosshair stands down. */
   pointer: boolean;
+  /** The pointer layer is a candle: the study readouts stay on it while the crosshair is hidden. */
+  candle?: boolean;
   cursor: string;
 }
 
@@ -364,6 +368,8 @@ export class EventManager {
   private touchAxisScalePassedThreshold = false;
   private touchPanIntent: 'pending' | 'chart' | 'page' = 'pending';
   private touchCrosshairLocked = false;
+  /** The readouts follow a hovered candle with the crosshair hidden. */
+  private candleReadout = false;
   private crosshairPinned = false;
   private touchCrosshairPosition = { x: 0, y: 0 };
   private pinchStartDistance = 0;
@@ -455,8 +461,9 @@ export class EventManager {
   }
 
   hideCrosshair(): void {
-    if (!this.crosshair.visible) return;
+    if (!this.crosshair.visible && !this.candleReadout) return;
     this.crosshair.visible = false;
+    this.candleReadout = false;
     this.touchCrosshairLocked = false;
     this.callbacks.onCrossHairVisibilityChange?.(false);
     this.scheduleRender();
@@ -578,7 +585,15 @@ export class EventManager {
   private restoreHoverCursorAt(x: number, y: number): void {
     this.state.hoveredX = x;
     this.state.hoveredY = y;
-    this.callbacks.onCursorChange?.(this.getHoverCursor());
+    if (!this.pointerOverPlot) {
+      this.callbacks.onCursorChange?.('crosshair');
+      return;
+    }
+    const dims = this.callbacks.getDimensions();
+    const hitState = this.resolveCrosshairHitState(x, y, dims);
+    // A pan shows the crosshair under the grabbing cursor; one that ends on a candle hides it again.
+    if (hitState.plotHover?.candle) this.updateCrosshairForMousePoint(x, y, undefined, hitState);
+    this.callbacks.onCursorChange?.(this.hoverCursorFor(x, y, dims, hitState));
   }
 
   private updateCrosshairForMousePoint(
@@ -598,9 +613,13 @@ export class EventManager {
     if (shouldShowCrosshair) {
       this.callbacks.onCrossHairMoved?.(point.x, point.y, options);
     }
-    if (wasVisible !== shouldShowCrosshair) {
+    const onCandle = !shouldShowCrosshair && (hitState.plotHover?.candle ?? false);
+    const leftCandle = this.candleReadout && !onCandle && !shouldShowCrosshair;
+    this.candleReadout = onCandle;
+    if (wasVisible !== shouldShowCrosshair || leftCandle) {
       this.callbacks.onCrossHairVisibilityChange?.(shouldShowCrosshair);
     }
+    if (onCandle) this.callbacks.onCandleReadout?.(x, y);
   }
 
   private updateCrosshairForPanDrag(x: number, y: number, options?: DrawingInputEventOptions): void {
@@ -1388,8 +1407,9 @@ export class EventManager {
     this.callbacks.onPlotLeave?.();
     if (this.crosshairPinned) return;
     if (!this.state.isDragging) {
-      const wasVisible = this.crosshair.visible;
+      const wasVisible = this.crosshair.visible || this.candleReadout;
       this.crosshair.visible = false;
+      this.candleReadout = false;
       if (wasVisible) {
         this.callbacks.onCrossHairVisibilityChange?.(false);
       }
@@ -1406,8 +1426,8 @@ export class EventManager {
     // Skip if dragging (drag continues via window listeners)
     if (this.state.isDragging) return;
     if (this.crosshairPinned) return;
-    // Skip if crosshair not visible (nothing to hide)
-    if (!this.crosshair.visible) return;
+    // Skip if there is no crosshair or candle readout to clear
+    if (!this.crosshair.visible && !this.candleReadout) return;
     // Don't overwrite a higher-priority pending event (move, drag, touchmove)
     // Both container mousemove and document mousemove fire for the same event —
     // container handler sets 'move', we must not clobber it with 'docmove'
@@ -1422,7 +1442,7 @@ export class EventManager {
   private processDocumentMouseMove(): void {
     if (this.state.isDragging) return;
     if (this.crosshairPinned) return;
-    if (!this.crosshair.visible) return;
+    if (!this.crosshair.visible && !this.candleReadout) return;
 
     const rect = this.container.getBoundingClientRect();
     const isInside =
@@ -1434,6 +1454,7 @@ export class EventManager {
     if (!isInside) {
       // Mouse is outside container - hide crosshair
       this.crosshair.visible = false;
+      this.candleReadout = false;
       this.state.isOverPriceAxis = false;
       this.callbacks.onCrossHairVisibilityChange?.(false);
       this.scheduleRender();

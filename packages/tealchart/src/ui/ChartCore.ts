@@ -861,6 +861,11 @@ export class ChartCore {
         this.crosshair = { ...this.crosshair, visible };
         if (!visible) this.options.onIndicatorReadoutTimeChange?.();
       },
+      onCandleReadout: (x, y) => {
+        const viewport = this.viewport ?? TealchartRenderer.calculateViewport(this.bars);
+        const snapped = this.resolveSnappedCrosshairPoint(x, y);
+        this.options.onIndicatorReadoutTimeChange?.(this.renderer.publicXToTime(snapped.x, viewport));
+      },
       onMouseDown: () => this.options.onMouseDown?.(),
       onMouseUp: (event) => this.options.onMouseUp?.(event),
       onPlotTap: (x, y, source, options) => this.handlePlotTap(x, y, source, options),
@@ -1335,8 +1340,22 @@ export class ChartCore {
     const hits = this.plotTapHitsAt(x, y, node !== null && !dragOnly, { additiveSelection: true });
     const tap = resolvePlotTap(hits, this.tradeLinesInFront);
     const drag = resolvePlotDragStart({ drawingTool: hits.drawingTool, label: hits.label, lineBody: dragOnly, drawing: false });
-    if (!plotHoverShowsPointer(tap.target, drag)) return { pointer: false, cursor: 'crosshair' };
-    return { pointer: true, cursor: (node && this.konvaCursorOf(node)) ?? 'pointer' };
+    if (!plotHoverShowsPointer(tap.target, drag, this.hasLayersCandlesReorder()))
+      return { pointer: false, cursor: 'crosshair' };
+    return {
+      pointer: true,
+      candle: tap.target === 'candle',
+      cursor: (node && this.konvaCursorOf(node)) ?? 'pointer',
+    };
+  }
+
+  /** The layers `plotTapLayerOrder` moves the candles past: trade lines, and drawings shown in the main pane. */
+  private hasLayersCandlesReorder(): boolean {
+    return (
+      this.orderLines.length > 0 ||
+      this.positionLines.length > 0 ||
+      (this.userDrawingState?.drawings.some((drawing) => drawing.visible && drawing.paneId === 'main') ?? false)
+    );
   }
 
   private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {

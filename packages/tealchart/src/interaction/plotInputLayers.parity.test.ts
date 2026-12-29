@@ -116,7 +116,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'acrossCandles',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
-    hoverCursor: 'crosshair',
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -134,7 +134,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: true,
     line: 'clear',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
-    hoverCursor: 'crosshair',
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -152,7 +152,7 @@ const FIXTURES: Fixture[] = [
     tradeLinesInFront: false,
     line: 'acrossCandles',
     expected: effects({ target: 'candle', tradeLinesInFront: false }),
-    hoverCursor: 'crosshair',
+    hoverCursor: 'pointer',
     nativeCanvasClicks: 0,
   },
   {
@@ -639,7 +639,8 @@ describe('plot input layers: web and native parity', () => {
   });
 
   // TEAL-752: the pointer marks a press that reaches a label, a drawing or a TP/SL band; the
-  // crosshair stays wherever the click reaches the canvas, an armed tool or the candles.
+  // crosshair stays wherever the click reaches the canvas or an armed tool. TEAL-1393 moved the
+  // three candle rows from crosshair to pointer: a candle is clickable, as every fixture has a line.
   it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))('%s: hover cursor on web', async (_name, fixture) => {
     const { container, probe, point, target } = await mountWeb(fixture);
     const chartContainer = container.firstElementChild as HTMLElement;

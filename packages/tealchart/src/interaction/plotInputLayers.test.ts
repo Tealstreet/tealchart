@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isPointOnCandle, plotTapLayerOrder, resolvePlotDragStart, resolvePlotTap } from './plotInputLayers';
+import { isPointOnCandle, plotHoverShowsPointer, plotTapLayerOrder, resolvePlotDragStart, resolvePlotTap } from './plotInputLayers';
 
 const none = { drawingTool: false, label: false, drawing: false, candle: false };
 
@@ -40,6 +40,20 @@ describe('resolvePlotDragStart', () => {
     ['an armed tool draws from every press', { drawingTool: true, label: true }, 'drawingTool'],
   ] as const)('%s', (_rule, hits, target) => {
     expect(resolvePlotDragStart({ ...noDrag, ...hits })).toBe(target);
+  });
+});
+
+describe('plotHoverShowsPointer', () => {
+  it.each([
+    ['a label', 'label', 'label', false, true],
+    ['a drawing', 'drawing', 'canvas', false, true],
+    ['a TP/SL band over canvas', 'canvas', 'lineBody', false, true],
+    ['a candle with something to re-order', 'candle', 'canvas', true, true],
+    ['a candle on a plain chart', 'candle', 'canvas', false, false],
+    ['empty canvas', 'canvas', 'canvas', true, false],
+    ['an armed tool', 'drawingTool', 'drawingTool', true, false],
+  ] as const)('%s', (_rule, tap, drag, candlesReorder, pointer) => {
+    expect(plotHoverShowsPointer(tap, drag, candlesReorder)).toBe(pointer);
   });
 });
 
