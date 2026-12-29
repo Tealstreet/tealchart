@@ -60,6 +60,7 @@ export function computeProjectedPriceLineLabelBounds(
       fixed: line.id === 'last-trade',
       renderLineOnCanvas: line.renderLineOnCanvas,
       countdownToTime: line.countdownToTime,
+      countdownThenTime: line.countdownThenTime,
       draggable: line.draggable,
       bracketsEditable: line.bracketsEditable,
       bracketOf: line.bracketOf,

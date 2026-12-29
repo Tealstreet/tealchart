@@ -2746,6 +2746,9 @@ the venue list alone left the custom-interval dialog nothing it could add.
 - The last-trade countdown uses the next bucket open for each resampled bar's
   close. The widget keeps that bucket alignment with the displayed bars while
   a market or interval switch loads.
+- Once that close has passed, the countdown runs to the following one (`countdownTargetMs`) until the
+  next bar arrives. Every painter of it, `PriceLineManager`'s one-second text update included, resolves
+  its target there; reading `countdownToTime` alone leaves the tag at 00:00.
 - Native bars are normalized and deduplicated on the native resolution before
   aggregating. A leading bucket whose first bar opens a whole base bar after the bucket
   is partial and dropped, so paging fetches it whole; a lone one (a new listing) is
