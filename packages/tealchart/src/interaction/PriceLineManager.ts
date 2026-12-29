@@ -1004,6 +1004,17 @@ export class PriceLineManager {
     refs.priceAxisSecondaryText?.width(textWidth);
   }
 
+  private setPriceAxisLabelX(refs: CachedLineContentRefs, bound: PriceLineLabelBounds, x: number): void {
+    const textX = x + getPriceAxisTagPaddingX(bound);
+    refs.priceAxisRect?.x(x);
+    refs.priceAxisPrimaryText?.x(textX);
+    refs.priceAxisSecondaryText?.x(textX);
+  }
+
+  private setAxisTagVisible(refs: CachedLineContentRefs, visible: boolean): void {
+    for (const node of [refs.priceAxisRect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(visible);
+  }
+
   private updatePriceAxisLabelPosition(
     group: Konva.Group,
     bound: PriceLineLabelBounds,
@@ -1388,7 +1399,7 @@ export class PriceLineManager {
 
   /**
    * What still moves while a rebuild waits: the held order's own line, and the tags of lines nobody can
-   * hold, the last price above all. Other tags only make room for them; their lines and texts wait.
+   * hold, the last price above all. Other tags make room for them where they can; their lines and texts wait.
    */
   private followHeldRebuild(): void {
     this.redrawDrag();
@@ -1405,6 +1416,8 @@ export class PriceLineManager {
         this.setCurrentBound(group, bound);
         this.updateLineContent(group, bound);
         this.setPriceAxisLabelWidth(refs, bound, bound.width);
+        this.setPriceAxisLabelX(refs, bound, this.options.width - this.options.margins.right);
+        this.setAxisTagVisible(refs, !bound.axisTagHidden);
       } else if (Math.abs(shift) <= 0.1 && refs.priceAxisRect.visible() === !bound.axisTagHidden) {
         this.updatePriceAxisLabelPosition(group, bound, refs);
       }
@@ -2052,7 +2065,7 @@ export class PriceLineManager {
 
   private bindAxisTag(group: Konva.Group, bound: PriceLineLabelBounds, refs: CachedLineContentRefs): void {
     const rect = refs.priceAxisRect!;
-    for (const node of [rect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(!bound.axisTagHidden);
+    this.setAxisTagVisible(refs, !bound.axisTagHidden);
     if ((!isTradeAxisTag(bound) && bound.axisTagOverflowCount === undefined) || bound.axisTagHidden) return;
     rect.listening(true);
     rect.hitFunc((context, shape) => {

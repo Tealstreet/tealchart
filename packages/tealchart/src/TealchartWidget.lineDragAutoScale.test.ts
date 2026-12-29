@@ -295,6 +295,7 @@ describe('the last-price tag while a trade line is held', () => {
     const neighbourLine = centre(refsOf(neighbour).segmentRects[0]);
 
     tick({ ...bars.at(-1)!, close: 96 });
+    expect(lastTradeTag().price).toBe('96.00');
     const gap = Math.abs(centre(refsOf(neighbour).priceAxisRect).y - lastTradeTag().y);
     const tagHeights = refsOf(neighbour).priceAxisRect.height() / 2 + 13;
     expect(gap).toBeGreaterThanOrEqual(tagHeights);
