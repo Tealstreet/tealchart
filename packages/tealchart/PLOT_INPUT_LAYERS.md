@@ -16,7 +16,7 @@ the one target the resolver returns.
 | 1 | **Armed drawing tool** (any tool except select, or the web ruler's measure mode) | claims | claims | — | Places a point, draws or measures. Trade labels are inert while a tool is armed: Konva stops listening on web, and native suspends chart interaction. |
 | 2 | **Trade labels and tags** (order, position and TP/SL labels, their controls, axis tags, "+N") | claims | claims (order body, TP/SL chip) | claims (order menu) | If the labels are behind and nothing else is hit, the tap raises them and does nothing else. Otherwise the label acts or selects. |
 | 3 | **Drawings**, select tool only | claims if a drawing is under the point, or one is selected | claims | — | Selects the drawing, or dismisses the selection (`userDrawingsClaimTapAtPoint`). |
-| 4 | **Candles** (body-width column from high to low, `isPointOnCandle`) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
+| 4 | **Candles** (column from high to low, `isPointOnCandle`: body width, or the whole slot for a web mouse, see Geometry) | claims | — | — | A lone candle raises the candle layer. The tap is consumed: no crosshair and no canvas click. |
 | — | **Line bodies** (order, position and TP/SL dashes) | — | TP/SL band only | — | A line body is never a tap target. Only an editable TP/SL band takes a drag, just below the labels. |
 | 5 | **Canvas** | claims | claims (pan) | claims (crosshair) | The crosshair and the host canvas click. On native, a canvas tap in the reset reveal strip shows the reset button instead of the crosshair; the reset gesture itself takes only presses on the visible button. The strip's part inside the time-axis band is chrome and reveals nothing. |
 
@@ -53,7 +53,11 @@ and it never reaches the canvas.
   - Labels: web uses Konva painted pieces and the gaps between one label's pieces
     (`PriceLineManager.isTradeLayerTargetAtPoint`); native
     uses rows, zones and tags (`isNativeTradeLineTarget` with `purpose: 'tap'`).
-  - Candles: `isPointOnCandle` on both.
+  - Candles: `isPointOnCandle` on both. The column is the body width on native and for a web touch: a
+    tap beside a candle must still bring up the crosshair on a phone. For a web mouse, from
+    `CANDLE_TARGET_MIN_SPACING` (5 px a bar) up, it is the whole slot, for click and hover, so the gaps
+    between neighbours are no edge. A label or drawing under the point keeps it at the body width: what
+    is seen between raised candles stays clickable.
   - Drawings: `userDrawingsClaimTapAtPoint` on both.
 - **Parity:** `src/interaction/plotInputLayers.parity.test.ts` runs one fixture table through both
   entry points: a label in front and behind, a line body over a candle and over the canvas, a lone
@@ -69,16 +73,24 @@ one Konva read (`konvaListeningNodeAt`), and resolves them through `resolvePlotT
 `resolvePlotDragStart`. `plotHoverShowsPointer` maps the result:
 
 - **Pointer:** a label or its controls (Konva's `tealchartCursor`, else `pointer`), a drawing under
-  the point, and an editable TP/SL band, which takes no tap but holds the press for its drag.
-- **Crosshair:** the canvas, an armed drawing tool, and the candles, whose tap only re-orders the
-  layers. A label covered by raised candles keeps the crosshair, because the candles take its click.
+  the point, a candle its click can re-order (below), and an editable TP/SL band, which takes no tap
+  but holds the press for its drag.
+- **Crosshair:** the canvas and an armed drawing tool.
+- **Candles (TEAL-1393)** show the pointer raised or behind, and also where raised candles cover a
+  label, because they take its click. The exception is a chart with nothing to move them past
+  (`ChartCore.candlesAreTargets`): no order or position line, and no visible drawing in the main
+  pane. Those are the two layers `plotTapLayerOrder` moves the candles past. A candle keeps the
+  crosshair there, or a plain chart would lose it over every candle. A press on a candle still pans.
+  Under 5 px a bar candles keep the crosshair too: nobody aims at one there, and the hover would switch
+  on almost every pixel. Their click still re-orders. A fill arrow keeps its tooltip over a candle,
+  drawn by the overlay without the crosshair, from the one arrow test a frame it always ran.
 - **Chrome** keeps its own cursor and never reaches the resolver: `ns-resize` over the price axis
   (trade tags included) and a pane divider, `pointer` over the crosshair "+". DOM chrome (legend
   buttons, the reset button) carries its own CSS cursor.
 
 The drawing hit is additive, the drawing under the point only: dismissing a selection is the
-canvas's click, so it shows the crosshair. That dismissal outranks only the candles and the canvas,
-which show the crosshair anyway.
+canvas's click, so it shows the crosshair. Over a candle the pointer shows with a drawing selected
+too, though a click there with the candles behind dismisses the selection first.
 
 `EventManager` asks once per animation frame (`resolvePlotHover`) and uses the answer twice: the
 cursor, and whether the crosshair and its tooltip stand down. They stand down exactly where the
@@ -88,6 +100,12 @@ no cursor on enter or leave; a Konva drag, a button press or a mouse gesture tha
 re-resolves the cursor at the pointer, chrome first (`EventManager.getHoverCursor`). The per-layer cursors are a column of the parity table, and
 `ChartCore.tradeLayering.test.ts` pins ChartCore's one Konva read and one candle test per hover
 frame (Konva's own stage listener reads its hit canvas per native event, as it always has).
+
+**Study values stay on the hovered candle.** A hidden crosshair sends the study readouts in the legends
+and the Data Window back to the latest bar, as over a label. Over a candle `EventManager` calls
+`onCandleReadout` each hover frame instead, and ends it with `onCrossHairVisibilityChange(false)` on a
+label, on chrome and on leaving the chart. The web legend's O H L C always shows the latest bar,
+crosshair or not. The host's `crossHairMoved` event stays quiet over a candle, as it does over a label.
 
 ## Why drawings rank between labels and candles
 

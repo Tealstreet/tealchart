@@ -13,7 +13,7 @@ export interface PlotTapHits {
   label: boolean;
   /** Select tool: a drawing is under the point, or one is selected (a tap elsewhere dismisses it). */
   drawing: boolean;
-  /** A candle's body-width column (`isPointOnCandle`). */
+  /** A candle's column (`isPointOnCandle`): body width, or for a mouse its whole slot. */
   candle: boolean;
 }
 
@@ -87,11 +87,18 @@ export function resolvePlotDragStart(hits: PlotDragHits): PlotDragTarget {
 }
 
 // Hover (web): the cursor shows where a press at the point goes, from the same hits. A layer that
-// takes the click shows the pointer, as does a TP/SL band, which holds the press for its drag. The
-// canvas, an armed tool and the candles, whose tap only re-orders the layers, keep the crosshair.
-export function plotHoverShowsPointer(tap: PlotTapTarget, drag: PlotDragTarget): boolean {
-  return tap === 'label' || tap === 'drawing' || drag === 'lineBody';
+// takes the click shows the pointer, as does a TP/SL band, which holds the press for its drag. A
+// candle does too while `candlesAreTargets`: wide enough to aim at, with a trade line or drawing its
+// click can re-order. The canvas and an armed tool keep the crosshair.
+export function plotHoverShowsPointer(tap: PlotTapTarget, drag: PlotDragTarget, candlesAreTargets: boolean): boolean {
+  return tap === 'label' || tap === 'drawing' || (tap === 'candle' && candlesAreTargets) || drag === 'lineBody';
 }
+
+/**
+ * Web mouse: from this many pixels a bar up, a candle shows the pointer and its hit fills its slot, so
+ * the gaps between neighbours are no edge. Below it nobody aims at one candle (TEAL-1393).
+ */
+export const CANDLE_TARGET_MIN_SPACING = 5;
 
 export interface CandleHitGeometry {
   centerX: number;

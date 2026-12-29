@@ -71,6 +71,7 @@ import {
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
 import { PriceLineManager } from '../interaction/PriceLineManager';
 import {
+  CANDLE_TARGET_MIN_SPACING,
   plotHoverShowsPointer,
   resolvePlotDragStart,
   resolvePlotTap,
@@ -453,7 +454,9 @@ export class ChartCore {
     return this.tradingRuntime.getPositionLines();
   }
   private executionLines: ExecutionLineRenderData[] = [];
-  /** Where the pointer is while the crosshair shows. Fill arrows sit at their own time, not at the bar it snaps to. */
+  /** A candle hides the crosshair: only a fill arrow's tooltip still shows. */
+  private candleHovered = false;
+  /** Where the pointer is while the crosshair shows, or on a candle that hides it. Fill arrows sit at their own time, not at the bar it snaps to. */
   private crosshairPointer = { x: 0, y: 0 };
   private plots: PlotOutput[] = [];
   private codedPlots: PlotOutput[] = [];
@@ -861,7 +864,16 @@ export class ChartCore {
       },
       onCrossHairVisibilityChange: (visible) => {
         this.crosshair = { ...this.crosshair, visible };
+        this.candleHovered = false;
         if (!visible) this.options.onIndicatorReadoutTimeChange?.();
+      },
+      onCandleReadout: (x, y) => {
+        const viewport = this.viewport ?? TealchartRenderer.calculateViewport(this.bars);
+        const snapped = this.resolveSnappedCrosshairPoint(x, y);
+        this.candleHovered = true;
+        this.crosshairPointer = { x, y };
+        this.crosshair = { visible: false, ...snapped };
+        this.options.onIndicatorReadoutTimeChange?.(this.renderer.publicXToTime(snapped.x, viewport));
       },
       onMouseDown: () => this.options.onMouseDown?.(),
       onMouseUp: (event) => this.options.onMouseUp?.(event),
@@ -1233,13 +1245,13 @@ export class ChartCore {
     }
   }
 
-  private isCandleAtPoint(x: number, y: number): boolean {
+  private isCandleAtPoint(x: number, y: number, fillSlot: boolean): boolean {
     return (
       this.viewport !== null &&
       x >= this.margins.left &&
       !this.isOverPriceAxis(x) &&
       this.getPaneAtY(y)?.paneId === 'main' &&
-      this.renderer.isCandleAtPoint(this.bars, this.viewport, this.getUnifiedLayout(), x, y)
+      this.renderer.isCandleAtPoint(this.bars, this.viewport, this.getUnifiedLayout(), x, y, fillSlot)
     );
   }
 
@@ -1313,16 +1325,27 @@ export class ChartCore {
     y: number,
     konvaLabel = false,
     options: DrawingInputEventOptions = {},
+    source: 'mouse' | 'touch' = 'mouse',
   ): PlotTap {
-    return resolvePlotTap(this.plotTapHitsAt(x, y, konvaLabel, options), this.tradeLinesInFront);
+    return resolvePlotTap(this.plotTapHitsAt(x, y, konvaLabel, options, source), this.tradeLinesInFront);
   }
 
-  private plotTapHitsAt(x: number, y: number, konvaLabel: boolean, options: DrawingInputEventOptions): PlotTapHits {
+  private plotTapHitsAt(
+    x: number,
+    y: number,
+    konvaLabel: boolean,
+    options: DrawingInputEventOptions,
+    source: 'mouse' | 'touch' = 'mouse',
+  ): PlotTapHits {
+    const label = konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false);
+    const drawing = this.userDrawingsClaimTapAt(x, y, options);
     return {
       drawingTool: isPlotDrawingInputArmed(this.userDrawingState),
-      label: konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false),
-      drawing: this.userDrawingsClaimTapAt(x, y, options),
-      candle: this.isCandleAtPoint(x, y),
+      label,
+      drawing,
+      // A label or drawing seen through the gap between raised candles keeps the click there, and a
+      // finger beside a candle keeps the crosshair, as on native.
+      candle: this.isCandleAtPoint(x, y, source === 'mouse' && !label && !drawing),
     };
   }
 
@@ -1337,8 +1360,27 @@ export class ChartCore {
     const hits = this.plotTapHitsAt(x, y, node !== null && !dragOnly, { additiveSelection: true });
     const tap = resolvePlotTap(hits, this.tradeLinesInFront);
     const drag = resolvePlotDragStart({ drawingTool: hits.drawingTool, label: hits.label, lineBody: dragOnly, drawing: false });
-    if (!plotHoverShowsPointer(tap.target, drag)) return { pointer: false, cursor: 'crosshair' };
-    return { pointer: true, cursor: (node && this.konvaCursorOf(node)) ?? 'pointer' };
+    if (!plotHoverShowsPointer(tap.target, drag, tap.target === 'candle' && this.candlesAreTargets()))
+      return { pointer: false, cursor: 'crosshair' };
+    return {
+      pointer: true,
+      candle: tap.target === 'candle',
+      cursor: (node && this.konvaCursorOf(node)) ?? 'pointer',
+    };
+  }
+
+  /**
+   * Whether candles are wide enough to aim at, with a layer `plotTapLayerOrder` moves them past: a
+   * trade line, or a drawing shown in the main pane.
+   */
+  private candlesAreTargets(): boolean {
+    if (!this.viewport || this.renderer.candleSlotWidth(this.bars, this.viewport) < CANDLE_TARGET_MIN_SPACING)
+      return false;
+    return (
+      this.orderLines.length > 0 ||
+      this.positionLines.length > 0 ||
+      (this.userDrawingState?.drawings.some((drawing) => drawing.visible && drawing.paneId === 'main') ?? false)
+    );
   }
 
   private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {
@@ -1363,7 +1405,7 @@ export class ChartCore {
     source: 'mouse' | 'touch',
     options: DrawingInputEventOptions = {},
   ): PlotTapResult {
-    const tap = this.resolvePlotTapAt(x, y, false, options);
+    const tap = this.resolvePlotTapAt(x, y, false, options, source);
     this.setTradeLinesInFront(tap.tradeLinesInFront);
     switch (tap.target) {
       case 'drawingTool':
@@ -2909,6 +2951,8 @@ export class ChartCore {
     const lineDragging = this.isTradeLineDragging();
     if (!this.crosshair.visible || lineDragging) {
       this._plusButtonBounds = null;
+      if (this.candleHovered && !lineDragging)
+        this._drawJailbreakTooltips(ctx, this.crosshair.x, this.crosshair.y, true);
       return;
     }
     if (!this.viewport) {
@@ -3120,10 +3164,15 @@ export class ChartCore {
   /**
    * Draw jailbreak indicator tooltips near the crosshair.
    * Collects tooltips from all visible indicators and from the fill arrows under
-   * the pointer, and renders them as one box of groups.
+   * the pointer, and renders them as one box of groups. Over a candle only the fills' show.
    */
-  private _drawJailbreakTooltips(ctx: CanvasRenderingContext2D, cursorX: number, cursorY: number): void {
-    const jailbreakManager = this.renderer.getJailbreakManager();
+  private _drawJailbreakTooltips(
+    ctx: CanvasRenderingContext2D,
+    cursorX: number,
+    cursorY: number,
+    fillsOnly = false,
+  ): void {
+    const jailbreakManager = fillsOnly ? undefined : this.renderer.getJailbreakManager();
     if (!this.viewport || this.bars.length === 0) return;
     const fillTooltips = this.renderer.getFillTooltips(this.crosshairPointer.x, this.crosshairPointer.y);
     if (!jailbreakManager?.size && fillTooltips.length === 0) return;

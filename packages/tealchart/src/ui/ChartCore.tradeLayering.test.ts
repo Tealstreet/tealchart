@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import type { Canvas } from '@napi-rs/canvas';
 import type Konva from 'konva';
+import type { UserDrawing } from '../drawings';
 
 import { createCanvas } from '@napi-rs/canvas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_USER_DRAWING_STYLE } from '../drawings';
+import { createUserDrawingState } from '../drawings/input';
 import { DIRTY } from '../rendering/RenderScheduler';
 import { clearChartStoreCache } from '../state/chartState';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
@@ -128,10 +131,22 @@ describe('rule 1: empty canvas changes nothing', () => {
     expect(probe.tradeLinesInFront).toBe(false);
   });
 
-  it('does not treat the gap between two candles as a candle', async () => {
-    const { probe, tap, candleX, onCandle } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
-    tap((candleX(20) + candleX(21)) / 2, onCandle.y);
-    expect(probe.tradeLinesInFront).toBe(true);
+  // TEAL-1393 reversed this for a mouse on candles at least 5 px apart: the gap counts as its candle, so
+  // the hover does not switch there. A finger, and candles closer together, keep the body-wide hit.
+  it.each([
+    ['mouse', 30, false],
+    ['mouse', 100, true],
+    ['touch', 30, true],
+  ] as const)('gap between two candles, %s tap, %i bars across: trades stay in front %s', async (source, count, inFront) => {
+    const { probe, tap, touch, onCandle } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const viewport = { ...VIEWPORT, endTime: count * HOUR };
+    core.setViewport(viewport);
+    core.paint(DIRTY.FULL);
+    const x = (index: number) => probe.renderer.publicTimeToX(index * HOUR, viewport);
+    const gap = (x(20) + x(21)) / 2;
+    if (source === 'mouse') tap(gap, onCandle.y);
+    else { touch('touchstart', gap, onCandle.y); touch('touchend', gap, onCandle.y); }
+    expect(probe.tradeLinesInFront).toBe(inFront);
   });
 });
 
@@ -534,12 +549,12 @@ describe('hover cursor', () => {
   });
 
   it('runs one Konva hit test a frame however many moves arrive', async () => {
-    const { probe, actionButton, emptyPlot } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const { probe, actionButton, emptyPlot, onCandle } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
     probe.stage.getLayers().forEach((layer) => layer.draw());
     const intersections = vi.spyOn(probe.stage, 'getIntersection');
     const candleHits = vi.spyOn(core as unknown as { isCandleAtPoint(x: number, y: number): boolean }, 'isCandleAtPoint');
     const button = centre(actionButton());
-    for (const point of [emptyPlot, button]) {
+    for (const point of [emptyPlot, button, onCandle]) {
       intersections.mockClear();
       candleHits.mockClear();
       // Straight to the chart container: Konva's own content listener is not the hover path.
@@ -574,5 +589,140 @@ describe('hover cursor', () => {
     for (const point of [emptyPlot, emptyPlot, button, button, button, emptyPlot, emptyPlot]) hoverAt(target, point.x, point.y);
     // Two elements carry the cursor, so each change is two writes.
     expect(writes).toEqual(['pointer', 'pointer', 'crosshair', 'crosshair']);
+  });
+});
+
+// TEAL-1393: a candle is clickable, so it hovers like a label wherever its click can re-order something.
+describe('hovering a candle', () => {
+  type Harness = Awaited<ReturnType<typeof harness>>;
+  const inner = () => core as unknown as {
+    crosshair: { visible: boolean };
+    options: { onIndicatorReadoutTimeChange?: (time?: number) => void };
+    viewport: typeof VIEWPORT;
+  };
+  const hover = ({ mouse, probe }: Harness, x: number, y: number) => {
+    mouse('mousemove', x, y);
+    return { visible: inner().crosshair.visible, cursor: probe.chartContainer.style.cursor };
+  };
+  const HIDDEN = { visible: false, cursor: 'pointer' };
+  const SHOWN = { visible: true, cursor: 'crosshair' };
+  const removeLines = () => {
+    core.setOrderLines([]);
+    core.paint(DIRTY.FULL);
+  };
+  const drawings = (overrides: object) =>
+    core.setUserDrawingState({
+      ...createUserDrawingState({ activeTool: 'select' }),
+      drawings: [{
+        id: 'trend', kind: 'trendLine', paneId: 'main', extend: 'none', visible: true, locked: false,
+        points: [{ time: HOUR, price: 97 }, { time: 3 * HOUR, price: 97 }],
+        createdAt: 0, updatedAt: 0, style: { ...DEFAULT_USER_DRAWING_STYLE }, ...overrides,
+      } as UserDrawing],
+    });
+  /** The bar the study readouts are on: undefined is the latest one, as with no crosshair. */
+  const trackReadout = () => {
+    const readout: { bar?: number } = {};
+    inner().options.onIndicatorReadoutTimeChange = (time) => {
+      readout.bar = time === undefined ? undefined : Math.round(time / HOUR);
+    };
+    return readout;
+  };
+
+  it.each([true, false])('shows the pointer and no crosshair, trades in front: %s', async (inFront) => {
+    const chart = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    chart.probe.tradeLinesInFront = inFront;
+    expect(hover(chart, chart.emptyPlot.x, chart.emptyPlot.y)).toEqual(SHOWN);
+    expect(hover(chart, chart.onCandle.x, chart.onCandle.y)).toEqual(HIDDEN);
+    expect(hover(chart, (chart.candleX(20) + chart.candleX(21)) / 2, chart.onCandle.y)).toEqual(HIDDEN);
+  });
+
+  it('never switches across neighbours from 5 px a bar, and keeps the crosshair below that', async () => {
+    const chart = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    core.setBars(Array.from({ length: 80 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })));
+    const sweep = (count: number) => {
+      core.setViewport({ ...VIEWPORT, endTime: count * HOUR });
+      core.paint(DIRTY.FULL);
+      return new Set(Array.from({ length: 60 }, (_, i) => hover(chart, 100 + i, chart.onCandle.y).cursor));
+    };
+    // The time axis is 382 px wide: 5.03 and 4.90 px a bar.
+    expect([...sweep(76)]).toEqual(['pointer']);
+    expect([...sweep(78)]).toEqual(['crosshair']);
+  });
+
+  it('leaves a label seen between raised candles its click, and stays a pointer across both', async () => {
+    const chart = await harness('order');
+    chart.probe.stage.getLayers().forEach((layer) => layer.draw());
+    chart.probe.tradeLinesInFront = false;
+    const button = chart.actionButton();
+    const y = button.y + button.height / 2;
+    const gap = Array.from({ length: 29 }, (_, i) => (chart.candleX(i) + chart.candleX(i + 1)) / 2)
+      .find((x) => x > button.x + 1 && x < button.x + button.width - 1)!;
+    expect(gap).toBeDefined();
+    for (let x = Math.ceil(button.x) + 1; x < button.x + button.width - 1; x += 1)
+      expect(hover(chart, x, y)).toEqual(HIDDEN);
+    chart.tap(gap, y);
+    expect(chart.probe.tradeLinesInFront).toBe(true);
+    expect(chart.action).not.toHaveBeenCalled();
+  });
+
+
+  it('keeps the crosshair while the chart has no trade line or drawing to re-order', async () => {
+    const chart = await harness('order');
+    removeLines();
+    const { x, y } = chart.onCandle;
+    expect(hover(chart, x, y)).toEqual(SHOWN);
+    drawings({ visible: false });
+    expect(hover(chart, x, y)).toEqual(SHOWN);
+    drawings({ paneId: 'rsi' });
+    expect(hover(chart, x, y)).toEqual(SHOWN);
+    drawings({});
+    expect(hover(chart, x, y)).toEqual(HIDDEN);
+  });
+
+  it('keeps the crosshair over a candle while a drawing tool is armed', async () => {
+    const chart = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    core.setUserDrawingState(createUserDrawingState({ activeTool: 'trendLine' }));
+    expect(hover(chart, chart.onCandle.x, chart.onCandle.y)).toEqual(SHOWN);
+  });
+
+  it('keeps the study readouts on the hovered candle, and lets go of it on a label and on leaving', async () => {
+    const chart = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    chart.probe.stage.getLayers().forEach((layer) => layer.draw());
+    const readout = trackReadout();
+    const { y } = chart.onCandle;
+    for (const bar of [12, 13, 20]) {
+      expect(hover(chart, chart.candleX(bar), y)).toEqual(HIDDEN);
+      expect(readout.bar).toBe(bar);
+    }
+    // From a candle straight to the label: the crosshair was hidden already.
+    const button = chart.actionButton();
+    expect(hover(chart, button.x + button.width / 2, button.y + button.height / 2)).toEqual(HIDDEN);
+    expect(readout.bar).toBeUndefined();
+    hover(chart, chart.candleX(12), y);
+    expect(readout.bar).toBe(12);
+    chart.probe.chartContainer.dispatchEvent(new MouseEvent('mouseleave'));
+    vi.advanceTimersByTime(20);
+    expect(readout.bar).toBeUndefined();
+    // A fast exit the container never hears.
+    hover(chart, chart.candleX(12), y);
+    vi.spyOn(chart.probe.chartContainer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 480));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 900, clientY: 100 }));
+    vi.advanceTimersByTime(20);
+    expect(readout.bar).toBeUndefined();
+  });
+
+  it('still pans from a press on a candle, with the grabbing cursor', async () => {
+    const chart = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const { mouse, probe, onCandle } = chart;
+    hover(chart, onCandle.x, onCandle.y);
+    const before = inner().viewport.startTime;
+    mouse('mousedown', onCandle.x, onCandle.y);
+    mouse('mousemove', onCandle.x - 40, onCandle.y);
+    expect(probe.chartContainer.style.cursor).toBe('grabbing');
+    expect(inner().viewport.startTime).toBeGreaterThan(before);
+    // The candle moved with the pointer, so the release is on it again.
+    mouse('mouseup', onCandle.x - 40, onCandle.y);
+    expect({ visible: inner().crosshair.visible, cursor: probe.chartContainer.style.cursor }).toEqual(HIDDEN);
+    expect(probe.tradeLinesInFront).toBe(true);
   });
 });

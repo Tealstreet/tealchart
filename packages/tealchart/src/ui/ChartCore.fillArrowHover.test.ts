@@ -84,7 +84,7 @@ async function harness(hours: number) {
   core.paint(DIRTY.FULL);
   vi.advanceTimersByTime(FRAME * 4);
   const probe = core as unknown as {
-    crosshair: { x: number };
+    crosshair: { x: number; visible: boolean };
     renderer: { publicTimeToX(time: number, viewport: typeof VIEWPORT): number };
     priceLineManager: { cachedLineGroups: Map<string, Konva.Group> };
   };
@@ -115,6 +115,16 @@ describe('hovering a fill arrow', () => {
     expect(hover(arrow.x + 40, arrow.y)).toEqual([]);
     expect(hover(arrow.x, arrow.y - 40)).toEqual([]);
     expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);
+  });
+
+  // TEAL-1393: a candle hides the crosshair, but the arrow on it keeps its details, from one arrow test a frame.
+  it('shows over a candle that hides the crosshair', async () => {
+    const { hover, arrow, probe } = await harness(5);
+    const arrowTests = vi.spyOn(probe.renderer as unknown as { getFillTooltips(): unknown }, 'getFillTooltips');
+    expect(hover(arrow.x, arrow.y)).toEqual(TOOLTIP);
+    expect(probe.crosshair.visible).toBe(false);
+    expect(arrowTests).toHaveBeenCalledTimes(1);
+    expect(hover(arrow.x, arrow.y - 40)).toEqual([]);
   });
 
   it('paints the count with the chart, not only on hover', async () => {
