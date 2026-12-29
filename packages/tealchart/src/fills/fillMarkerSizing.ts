@@ -5,7 +5,7 @@ export const MIN_FILL_ARROW_SIZE = 8;
 /** Coarse steps, so a small zoom does not restyle every arrow. */
 const SIZE_STEP = 2;
 /** Smallest count text that stays readable, in px. */
-const MIN_COUNT_FONT = 10;
+export const MIN_COUNT_FONT = 10;
 
 export interface FillMarkerPlacement {
   side: string;
@@ -13,6 +13,7 @@ export interface FillMarkerPlacement {
   /** The user's arrow size. */
   maxSize: number;
   x: number;
+  /** The arrow's tip. */
   y: number;
 }
 
@@ -25,7 +26,11 @@ export interface FillMarkerFit {
   isCountHidden: boolean;
 }
 
-/** Where the order count sits relative to its arrow. */
+/** The middle of an arrow whose tip is at `tipY`. A buy hangs below its tip, a sell stands on it. */
+export const getFillArrowCenterY = (tipY: number, side: string, size: number): number =>
+  tipY + ((side === 'buy' ? 1 : -1) * size * CARET_HEIGHT_RATIO) / 2;
+
+/** Where the order count sits relative to its arrow's middle. */
 export const getFillCountLayout = (size: number) => ({
   fontSize: Math.max(MIN_COUNT_FONT, Math.round(size * 0.5)),
   dx: size * 0.4,
@@ -73,12 +78,13 @@ export function fitFillMarkers(placed: readonly FillMarkerPlacement[]): FillMark
   const fits = available.map((room, index) => ({ ...toFit(room, placed[index].maxSize), isCountHidden: false }));
   const shown: { x: number; left: number; right: number; y: number; height: number }[] = [];
   for (const index of order.reverse()) {
-    const { orderCount, x, y } = placed[index];
+    const { orderCount, side, x, y } = placed[index];
     if (orderCount < 2 || fits[index].isDot) continue;
     const { fontSize: height, dx, dy } = getFillCountLayout(fits[index].size);
     const left = x + dx;
+    const centerY = getFillArrowCenterY(y, side, fits[index].size);
     // A bold digit is about 0.6em wide.
-    const count = { x, left, right: left + String(orderCount).length * height * 0.6, y: y + dy, height };
+    const count = { x, left, right: left + String(orderCount).length * height * 0.6, y: centerY + dy, height };
     let overlaps = false;
     // Counts are added right to left, so the search ends at the first arrow that starts beyond this count.
     for (let i = shown.length - 1; i >= 0 && !overlaps && shown[i].x < count.right; i--) {

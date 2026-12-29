@@ -1,5 +1,6 @@
 import type { CanvasContext } from '../rendering/CanvasContext';
 import type { ExecutionLineRenderData } from '../types';
+import type { FillPriceDash } from './fillMarkerPlacement';
 import type { FillMarkerFit } from './fillMarkerSizing';
 
 import { CARET_HEIGHT_RATIO, getFillCountLayout } from './fillMarkerSizing';
@@ -14,13 +15,31 @@ export interface PlacedFillMarker {
   line: ExecutionLineRenderData;
   fit: FillMarkerFit;
   x: number;
+  /** The arrow's middle, or the dot's. */
   y: number;
+  /** Marks the price of an arrow drawn outside its candle. */
+  dash?: FillPriceDash;
 }
 
-/** A caret sits ON the price, centred on `y`: the glyph TradingView's `icon` shapes draw. */
+/** Strokes the current path before it is filled. The fill covers the inner half, so `width` shows at half. */
+function strokeOutline(ctx: CanvasContext, color: string, width: number): void {
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+
+/** A caret centred on `y`: the glyph TradingView's `icon` shapes draw. */
 export function drawCaret(
   ctx: CanvasContext,
-  { x, y, size, direction, color }: { x: number; y: number; size: number; direction: 'buy' | 'sell'; color: string },
+  {
+    x,
+    y,
+    size,
+    direction,
+    color,
+    outlineColor,
+  }: { x: number; y: number; size: number; direction: 'buy' | 'sell'; color: string; outlineColor?: string },
 ): void {
   const halfWidth = size * 0.5;
   const halfHeight = (size * CARET_HEIGHT_RATIO) / 2;
@@ -32,20 +51,45 @@ export function drawCaret(
   ctx.lineTo(x + halfWidth, y + up * halfHeight);
   ctx.lineTo(x - halfWidth, y + up * halfHeight);
   ctx.closePath();
+  if (outlineColor) strokeOutline(ctx, outlineColor, Math.min(3, size / 6));
   ctx.fill();
   ctx.restore();
 }
 
-/** The fitted arrow, or the dot that replaces it. */
-export function drawFillMarker(ctx: CanvasContext, { line, fit, x, y }: PlacedFillMarker): void {
+/** Neutral, because in most themes a coloured dash would vanish on a candle of the same colour. */
+function drawDash(ctx: CanvasContext, { left, right, y }: FillPriceDash, color: string, outlineColor?: string): void {
+  // On whole pixels, or a 1px line blurs over two.
+  const top = Math.round(y);
+  ctx.save();
+  if (outlineColor) {
+    ctx.fillStyle = outlineColor;
+    ctx.fillRect(left, top - 1, right - left, 3);
+  }
+  ctx.fillStyle = color;
+  ctx.fillRect(left, top, right - left, 1);
+  ctx.restore();
+}
+
+/**
+ * The fitted arrow with its price dash, or the dot that replaces both. `outlineColor` is
+ * the chart's background, so an arrow on a candle of its own colour keeps an edge.
+ */
+export function drawFillMarker(
+  ctx: CanvasContext,
+  { line, fit, x, y, dash }: PlacedFillMarker,
+  outlineColor?: string,
+): void {
   if (!fit.isDot) {
-    drawCaret(ctx, { x, y, size: fit.size, direction: line.direction, color: line.arrowColor });
+    const dashColor = line.fill?.outsideCandle?.dashColor;
+    if (dash && dashColor) drawDash(ctx, dash, dashColor, outlineColor);
+    drawCaret(ctx, { x, y, size: fit.size, direction: line.direction, color: line.arrowColor, outlineColor });
     return;
   }
   ctx.save();
   ctx.fillStyle = line.arrowColor;
   ctx.beginPath();
   ctx.arc(x, y, DOT_RADIUS, 0, Math.PI * 2);
+  if (outlineColor) strokeOutline(ctx, outlineColor, 1);
   ctx.fill();
   ctx.restore();
 }
@@ -74,12 +118,22 @@ export function drawFillCount(
   ctx.restore();
 }
 
+/** To the arrow or to its price dash, whichever is closer; infinite when the pointer is on neither. */
+function hitDistance({ fit, x: centerX, y: centerY, dash }: PlacedFillMarker, x: number, y: number): number {
+  const toArrow = Math.hypot(centerX - x, centerY - y);
+  const toDash = dash && !fit.isDot ? Math.hypot(Math.max(dash.left - x, 0, x - dash.right), dash.y - y) : Infinity;
+  return Math.min(
+    toArrow <= Math.max(MIN_HIT_RADIUS, fit.size * CARET_REACH) ? toArrow : Infinity,
+    toDash <= MIN_HIT_RADIUS ? toDash : Infinity,
+  );
+}
+
 /** The nearest arrow under the pointer on each side; a buy and a sell can share a spot. */
 export function hitFillMarkers(placed: readonly PlacedFillMarker[], x: number, y: number): PlacedFillMarker[] {
   const nearest = new Map<string, { marker: PlacedFillMarker; distance: number }>();
   for (const marker of placed) {
-    const distance = Math.hypot(marker.x - x, marker.y - y);
-    if (!(distance <= Math.max(MIN_HIT_RADIUS, marker.fit.size * CARET_REACH))) continue;
+    const distance = hitDistance(marker, x, y);
+    if (!Number.isFinite(distance)) continue;
     const current = nearest.get(marker.line.direction);
     if (!current || distance < current.distance) nearest.set(marker.line.direction, { marker, distance });
   }

@@ -2647,6 +2647,12 @@ fills; an order belongs to the bar of its first fill) and passes the group as `f
 - `RenderOptions.fillTooltip` carries the host's wording, time zone, size step and privacy (`hideSize`).
   `TealchartWidget.setFillTooltip` merges changes in without a rebuild, and they outlive `changeTheme` and
   layout loads, which rebuild the render options from the host's.
+- An arrow's TIP is on the fill price (it was centred there until 2026-12), and every arrow and dot has a thin
+  outline in `backgroundColor`. `FillMarkerPlacement.y` is the tip; `PlacedFillMarker.y` is the arrow's middle.
+- Two opt-in modes; a host that passes neither gets the grouped look. `groupFills(..., { perOrder: true })` gives
+  one arrow per order. `fill.outsideCandle` puts buys below the candle and sells above it, with a dash at the
+  price (`placeFillMarker`). That arrow stops at the pane's edge but never crosses its own price, and falls back
+  to the price where no bar holds the fill (`findFillBar`: a data gap) or `hideCandles` is on.
 - `fill` is plain data so it survives a frame bridge. An icon without it draws exactly as before.
 - The native Skia chart paints no execution markers at all yet, so none of this shows there.
 

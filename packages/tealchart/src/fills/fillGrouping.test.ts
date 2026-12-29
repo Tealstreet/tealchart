@@ -49,6 +49,14 @@ describe('groupFills', () => {
     expect(group.price).toBeCloseTo((130 + 200 + 110) / 4);
   });
 
+  it('keeps one group per order when asked, still merging its partial fills', () => {
+    const fills = [fill(), fill({ timestamp: HOUR + 5 }), fill({ orderId: 'b', timestamp: HOUR + 60 })];
+    expect([...groupFills(fills, '60', { perOrder: true }).values()]).toEqual([
+      expect.objectContaining({ orderCount: 1, totalQty: 2, lastTime: HOUR + 5 }),
+      expect.objectContaining({ orderCount: 1, totalQty: 1, firstTime: HOUR + 60 }),
+    ]);
+  });
+
   it('splits maker and taker size, leaving out fills that did not say', () => {
     expect(groups([fill({ maker: true, qty: 3 }), fill({ maker: false }), fill()])[0]).toMatchObject({
       totalQty: 5,
