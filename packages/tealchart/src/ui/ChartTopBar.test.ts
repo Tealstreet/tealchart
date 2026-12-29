@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
 import type { UserDrawingState, UserDrawingTool } from '../drawings';
+import type { ResolutionString } from '../types';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveDrawingToolIconName } from '../drawings';
 import { isChartChromeTarget } from '../interaction/chartChrome';
-import { clearChartStoreCache } from '../state/chartState';
+import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { ChartTopBar } from './ChartTopBar';
 import { renderDrawingIcon } from './dom';
 import { Modal } from './Modal';
@@ -330,7 +331,7 @@ describe('ChartTopBar drawing toolbar', () => {
       '240',
     ]);
 
-    expect(input.value).toBe('60');
+    expect(input.value).toBe('1h');
     expect(input.closest('[role="dialog"]')!.querySelector('h2')?.textContent).toBe('Custom interval');
     expect(document.querySelector<HTMLElement>('[role="menu"]')).toBeNull();
     await submit('4h');
@@ -388,7 +389,7 @@ describe('ChartTopBar drawing toolbar', () => {
     await submit('abc');
 
     expect(error()?.hidden).toBe(false);
-    expect(error()?.textContent).toContain('Enter a number');
+    expect(error()?.textContent).toContain('Enter a whole number');
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.getAttribute('aria-describedby')).toBe(error()?.id);
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
@@ -401,6 +402,66 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
+  it.each(['0', '-5', '1.5h', 'abc', '45x'])('says what can be typed when %s cannot be read', async (typed) => {
+    const { topBar, input, submit, error, onIntervalChange } = openCustomIntervalDialog(
+      `topbar-custom-timeframe-unreadable-${typed}`,
+      ['1', '60'],
+    );
+    await submit(typed);
+
+    expect(error()?.hidden).toBe(false);
+    expect(error()?.textContent).toBe(
+      'Enter a whole number above 0 with an optional unit: s, m, h, D, W or M. For example 45m, 2h or 3D.',
+    );
+    expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    topBar.unmount();
+  });
+
+  it('names every unit the market can build when it refuses an interval', async () => {
+    const { topBar, submit, error, onIntervalChange } = openCustomIntervalDialog('topbar-custom-timeframe-allowed', [
+      '1',
+      '3',
+      '5',
+      '60',
+      '1D',
+      '3D',
+      '1W',
+      '1M',
+    ]);
+    await submit('5s');
+
+    expect(error()?.textContent).toBe(
+      '5 seconds is not supported for this market. Allowed: multiples of 1 minute, 1 day, 1 week or 1 month.',
+    );
+    expect(onIntervalChange).not.toHaveBeenCalled();
+
+    topBar.unmount();
+  });
+
+  it.each([
+    ['1', '1m'],
+    ['45', '45m'],
+    ['480', '8h'],
+    ['3D', '3D'],
+    ['1M', '1M'],
+    ['10S', '10s'],
+  ])('fills the dialog with %s as the menu writes it, ready to type over', async (interval, shown) => {
+    getChartStore(`topbar-custom-timeframe-prefill-${interval}`).settings.setKey('interval', interval as ResolutionString);
+    const { topBar, input, submit, onIntervalChange } = openCustomIntervalDialog(
+      `topbar-custom-timeframe-prefill-${interval}`,
+      ['1S', '1', '1D', '1W', '1M'],
+    );
+
+    expect(input.value).toBe(shown);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, shown.length]);
+    await submit(input.value);
+    expect(onIntervalChange).toHaveBeenLastCalledWith(interval);
+
+    topBar.unmount();
+  });
+
   it('rejects custom intervals unsupported by the active datafeed', async () => {
     const alert = vi.spyOn(window, 'alert');
     const { topBar, input, submit, error, onIntervalChange } = openCustomIntervalDialog(
@@ -409,7 +470,7 @@ describe('ChartTopBar drawing toolbar', () => {
     );
     await submit('1D');
 
-    expect(error()?.textContent).toBe('1 day is not supported for this market.');
+    expect(error()?.textContent).toBe('1 day is not supported for this market. Allowed: multiples of 1 minute.');
     expect(input.closest<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();

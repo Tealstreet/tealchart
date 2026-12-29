@@ -18,7 +18,12 @@ import type { RenderOptions, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 import type { LayoutSelectorCallbacks } from './LayoutSelector';
 
-import { createCustomTimeframeOption, parseResolution, resolveResampleBase } from '../core/ResolutionResampler';
+import {
+  createCustomTimeframeOption,
+  parseResolution,
+  resolveBaseResolutions,
+  resolveResampleBase,
+} from '../core/ResolutionResampler';
 import {
   getUserDrawingAllDrawingsUpdateOptions,
   getUserDrawingFavoriteTools,
@@ -54,6 +59,7 @@ import {
   filterTimeframesBySupportedResolutions,
   getChartStore,
   getDefaultFavoriteTimeframeValues,
+  getResolutionLabel,
   TIMEFRAME_GROUPS,
 } from '../state/chartState';
 import { TIME_AXIS_HEIGHT } from '../types';
@@ -2517,8 +2523,9 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     void this.textInputDialog
       .request({
         title: 'Custom interval',
-        defaultValue: this.state.interval,
-        placeholder: 'e.g. 5, 2h, 1D',
+        defaultValue: getResolutionLabel(this.state.interval),
+        selectDefaultValue: true,
+        placeholder: 'e.g. 45m, 2h, 3D',
         submitLabel: 'Add',
         validate: (value) => this.validateCustomInterval(value),
       })
@@ -2532,12 +2539,17 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   private validateCustomInterval(raw: string): string | null {
     const interval = this.normalizeCustomInterval(raw);
-    if (!interval) return 'Enter a number with an optional unit: s, m, h, D, W or M.';
+    if (!interval) {
+      return 'Enter a whole number above 0 with an optional unit: s, m, h, D, W or M. For example 45m, 2h or 3D.';
+    }
     if (!parseResolution(interval)) {
       return 'Enter at most 59 seconds, 24 hours, 365 days, 52 weeks or 12 months.';
     }
     if (!this.isIntervalOffered(interval)) {
-      return `${this.getIntervalLabel(interval)} is not supported for this market.`;
+      const bases = resolveBaseResolutions(this.supportedResolutions).map((base) => this.getIntervalLabel(base));
+      const allowed = bases.length > 1 ? `${bases.slice(0, -1).join(', ')} or ${bases.at(-1)}` : bases[0];
+      const refusal = `${this.getIntervalLabel(interval)} is not supported for this market.`;
+      return allowed ? `${refusal} Allowed: multiples of ${allowed}.` : refusal;
     }
     return null;
   }
