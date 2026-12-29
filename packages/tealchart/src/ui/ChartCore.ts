@@ -3366,13 +3366,9 @@ export class ChartCore {
   }
 
   /**
-   * Update interactive line layer
+   * Update interactive line layer. During a drag too: the manager holds back what would disturb it.
    */
   private updateInteractiveLines(): void {
-    if (this.priceLineManager?.isDragging()) {
-      this.priceLineManager.redrawDrag();
-      return;
-    }
     // Every interactive line is positioned against the main pane, so a
     // collapsed one leaves them nowhere to go but the seam.
     this.priceLineManager?.update(this.isMainPaneVisible() ? this.labelBoundsCache : [], {
