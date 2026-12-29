@@ -211,6 +211,7 @@ export function useNativeLayoutPersistence({
   const saveStatusFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveStatusIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyingLayoutRef = useRef(false);
+  const applyRunRef = useRef<Promise<void> | null>(null);
   const dirtyRevisionRef = useRef(0);
   // Counts changes of which layout the chart holds, so a save begun before one cannot undo it.
   const selectionRevisionRef = useRef(0);
@@ -280,6 +281,38 @@ export function useNativeLayoutPersistence({
     initialLayoutLoadedRef.current = true;
     setInitialLayoutLoaded(true);
   }, []);
+
+  /**
+   * Puts one layout on the chart at a time, as two at once would mix their indicators.
+   * `hold` records it before the next one starts. Applies nothing once the layout is no longer wanted.
+   */
+  const applyLayoutInTurn = useCallback(
+    async (
+      settings: ChartSettings,
+      context: NativeLayoutApplyContext | undefined,
+      isWanted: () => boolean,
+      hold: () => void,
+    ): Promise<void> => {
+      while (applyRunRef.current) await applyRunRef.current.catch(() => undefined);
+      if (!isWanted()) return;
+      const session = sessionRef.current;
+      // A save still running holds what the chart showed before this.
+      selectionRevisionRef.current += 1;
+      applyingLayoutRef.current = true;
+      const apply = async () => {
+        try {
+          await onApplyLayoutRef.current(settings, context);
+          if (session === sessionRef.current) hold();
+        } finally {
+          if (session === sessionRef.current) applyingLayoutRef.current = false;
+          applyRunRef.current = null;
+        }
+      };
+      applyRunRef.current = Promise.resolve().then(apply);
+      await applyRunRef.current;
+    },
+    [],
+  );
 
   const setCurrentLayout = useCallback(
     (state: CurrentLayoutState) => {
@@ -458,7 +491,6 @@ export function useNativeLayoutPersistence({
   const applyPickedLayout = useCallback(
     async (layoutId: string | number, request: number): Promise<boolean> => {
       if (!saveLoadAdapter) return true;
-      const session = sessionRef.current;
       const isCurrent = () => request === loadRequestRef.current;
       const saveThenRead = async () => {
         const saved = await autoSaveNow(isCurrent);
@@ -496,23 +528,18 @@ export function useNativeLayoutPersistence({
       clearSaveTimer();
       if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
 
-      selectionRevisionRef.current += 1;
-      applyingLayoutRef.current = true;
-      try {
-        await onApplyLayoutRef.current(result.data);
-        if (session !== sessionRef.current) return true;
+      await applyLayoutInTurn(result.data, undefined, isCurrent, () => {
         // A save still without an answer belongs to the layout just left.
         runningSaveRef.current = null;
         setCurrentLayout({ layoutId: String(layoutId), layoutName });
         chartStore.isDirty.set(false);
         setNativeSaveStatus('idle');
         markStartupLayoutSettled();
-        return true;
-      } finally {
-        if (session === sessionRef.current) applyingLayoutRef.current = false;
-      }
+      });
+      return true;
     },
     [
+      applyLayoutInTurn,
       autoSaveNow,
       autoSaves,
       chartStore,
@@ -666,8 +693,7 @@ export function useNativeLayoutPersistence({
 
     async function loadInitialLayout(): Promise<void> {
       // A pick, a Save As or a delete gives the chart another layout. A rename does not.
-      const isOwed = () => !cancelled && !initialLayoutLoadedRef.current && !applyingLayoutRef.current;
-      let applying = false;
+      const isOwed = () => !cancelled && !initialLayoutLoadedRef.current;
       try {
         const currentLayout =
           (await loadNativeCurrentLayoutState(currentLayoutStorage, currentLayoutStorageKey)) ??
@@ -693,18 +719,16 @@ export function useNativeLayoutPersistence({
         // Letting go of an unreadable layout makes the next save a new one, never a write over it.
         if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
 
-        // A Save As still running holds what the chart showed before this.
-        selectionRevisionRef.current += 1;
-        applying = true;
-        applyingLayoutRef.current = true;
-        await onApplyLayoutRef.current(result.data, { coldLaunch: true });
-        if (cancelled) return;
-        setCurrentLayout({ layoutId: layout.id, layoutName: layout.name });
-        chartStore.isDirty.set(false);
+        await applyLayoutInTurn(result.data, { coldLaunch: true }, isOwed, () => {
+          // The layout may have been deleted meanwhile.
+          if (!isOwed()) return;
+          setCurrentLayout({ layoutId: layout.id, layoutName: layout.name });
+          chartStore.isDirty.set(false);
+          markStartupLayoutSettled();
+        });
       } catch {
-        if (applying ? !cancelled : isOwed()) setCurrentLayout({ layoutId: null, layoutName: null });
+        if (isOwed()) setCurrentLayout({ layoutId: null, layoutName: null });
       } finally {
-        if (applying && !cancelled) applyingLayoutRef.current = false;
         if (isOwed()) markStartupLayoutSettled();
       }
     }
@@ -722,6 +746,7 @@ export function useNativeLayoutPersistence({
       runningSaveRef.current = null;
     };
   }, [
+    applyLayoutInTurn,
     chartStore,
     clearSaveTimer,
     currentLayoutStorage,

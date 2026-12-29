@@ -57,7 +57,7 @@ export function isLayoutWritePending(adapter: ISaveLoadAdapter, layoutId: string
 
 /**
  * Waits for the writes to this layout, those begun meanwhile included, and gives the revision it then has.
- * Each is waited for until `LAYOUT_ANSWER_LIMIT_MS` after it was asked for.
+ * Each is waited for until `LAYOUT_ANSWER_LIMIT_MS` after it was asked for, `LAYOUT_PICK_PASSES` in a row at most.
  */
 async function layoutWritesAnswered(adapter: ISaveLoadAdapter, layoutId: string | number): Promise<number> {
   let waitedFor: Promise<unknown> | undefined;

@@ -473,6 +473,80 @@ describe('a layout picked before the autosave', () => {
     expect(await chart.saved(chart.current)).toBe('240');
   });
 
+  /** Makes applying a layout take a while, as adding its indicators does, and tells how many ran at once. */
+  function applySlowly(chart: Awaited<ReturnType<typeof setup>>, failsAt?: string) {
+    const applied = { now: 0, most: 0 };
+    chart.onApplyLayout.mockImplementation(async ({ interval }: ChartSettings) => {
+      applied.most = Math.max(applied.most, (applied.now += 1));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      applied.now -= 1;
+      if (interval === failsAt) throw new Error('not applied');
+    });
+    return applied;
+  }
+
+  it('applies one layout at a time when the current one is picked while startup waits', async () => {
+    const chart = await setup('native-start-pick-current', 0.02);
+    const applied = applySlowly(chart);
+    const write = holdBack(chart.adapter, 'updateChart');
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalled());
+    const next = chart.swapStore();
+    const picking = chart.hook.result.current.loadNativeLayout(chart.current);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5)));
+    write.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+
+    expect(await picking).toBe(true);
+    expect(applied.most).toBe(1);
+    expect(chart.onApplyLayout.mock.lastCall![0].interval).toBe('240');
+    expect(next.currentLayout.get().layoutId).toBe(chart.current);
+  });
+
+  it('applies the newest pick last when the one before it is still being applied', async () => {
+    const chart = await setup('native-pick-during-apply', 0);
+    const applied = applySlowly(chart);
+    const first = chart.load(chart.a);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    const second = chart.load(chart.current);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(applied.most).toBe(1);
+    expect(chart.onApplyLayout.mock.calls.map(([settings]) => settings.interval)).toEqual(['5', '60']);
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.current);
+  });
+
+  it('opens the startup layout after a pick that could not be applied', async () => {
+    const chart = await setup('native-start-pick-fails', 0.02);
+    applySlowly(chart, '5');
+    const write = holdBack(chart.adapter, 'updateChart');
+    await vi.waitFor(() => expect(write.call).toHaveBeenCalled());
+    const next = chart.swapStore();
+    const picking = chart.hook.result.current.loadNativeLayout(chart.a).catch((error: Error) => error);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    write.release();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+
+    expect(await picking).toBeInstanceOf(Error);
+    expect(chart.hook.result.current.initialLayoutLoaded).toBe(true);
+    expect(chart.onApplyLayout.mock.lastCall![0].interval).toBe('240');
+    expect(next.currentLayout.get().layoutId).toBe(chart.current);
+  });
+
+  it('does not bring back a startup layout deleted while it is being applied', async () => {
+    const chart = await setup('native-start-apply-delete', 0);
+    applySlowly(chart);
+    const next = chart.swapStore();
+    next.currentLayout.set({ layoutId: chart.current, layoutName: DEFAULT_LAYOUT_NAME });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    expect(chart.onApplyLayout).toHaveBeenCalledTimes(1);
+    await act(() => chart.hook.result.current.deleteNativeLayout(chart.current));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+
+    expect(next.currentLayout.get().layoutId).toBeNull();
+    expect(chart.hook.result.current.initialLayoutLoaded).toBe(true);
+  });
+
   it('leaves the chart alone when its startup layout is deleted or saved as another meanwhile', async () => {
     for (const action of ['delete', 'save as']) {
       const chart = await setup(`native-start-superseded-${action}`, 0.02);

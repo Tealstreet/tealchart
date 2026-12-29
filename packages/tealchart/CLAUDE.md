@@ -273,9 +273,10 @@ and at startup alike (`readAfterLayoutWrites`). It is read again when a write be
 since the copy read may be the older one. Each write is waited for until `LAYOUT_ANSWER_LIMIT_MS` after it was
 asked for. Then the stored copy opens, and a later save from it can still replace what that write lands.
 Only writes through the same adapter object are seen, not those of another tab, device or adapter: a chart
-without `save_load_adapter` makes its own. What replaces an owed startup layout on native is a pick, a Save As or a
-delete, never a rename (`markStartupLayoutSettled`): marking it settled any earlier would let a save write
-over a layout the chart never showed.
+without `save_load_adapter` makes its own. What replaces an owed startup layout on native is a pick, a finished Save As or
+a delete, never a rename (`markStartupLayoutSettled`): marking it settled any earlier would let a save write
+over a layout the chart never showed. Native applies one layout at a time (`applyLayoutInTurn`): adding the
+indicators takes several steps, and two at once would leave both sets on the chart.
 Updates and renames of one layout go through `inLayoutWriteOrder`, one after another for every chart that
 shares the adapter object, because a write that timed out can still land. Only that layout waits: new layouts,
 other layouts and deletes do not, and a delete drops the writes still waiting. One already sent can bring the
