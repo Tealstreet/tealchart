@@ -60,6 +60,10 @@ layer, never on the page, and `followChartCorner` keeps the hosted ones over the
 chart. The properties surface's `text` is what a control shows and its `label` is the
 tooltip; do not show a raw value or a single letter.
 
+The web tool-rail flyout and the selected drawing's popover close on Escape through a `window` listener,
+and call `preventDefault()` only when they closed something. A host popup can then tell that the key was
+used, and a chart dialog on top, which listens on the document, still reads the key first.
+
 On web, placing a text drawing that starts empty opens its text editor
 (`TealchartWidget._handleUserDrawingInput`). Until that first edit ends, everything done
 shares the placement's undo step, and ending it without text removes the drawing. Later edits may leave a
@@ -198,6 +202,16 @@ Any other rebuild waits for its end, as for a held button: a price axis that gre
 no price, so the drag goes on. `ChartCore` asks for the frame that draws a held-back rebuild; a host with
 its own manager calls `update()` once the drag ends. A release that `acceptPointerEvent` refuses cancels.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
+
+**A web release sends the price last drawn, never a fresh reading of the pointer.** The axis can move
+under a still pointer, by a refit or a new pane for one, and the same height is then another price.
+`activeDrag.drawnPrice` (a Scale grabber's `drag.price`) is set where the price is shown, and only it
+commits; a drag that never showed one sends nothing. `redrawDrag()` puts a held order back on that price
+when the axis moves. The live-edge follow and its auto-scale refit wait while a trade line is held
+(`isTradeLineDragging`) and catch up on `onTradeLineDragEnd`. Native draws and commits one shared
+`activePrice`, so it never read the pointer again.
+Line updates are taken in during a web drag or pan, since a host sends each change once. A drag's end draws
+them. If the held line's own order or position leaves the snapshot, the drag ends and nothing is sent.
 
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
 Web `PriceLineManager` reports every order drag end, including in-place,
@@ -600,7 +614,10 @@ built by the web painter (`drawings/fibLevelPaint.ts`), using the web level
 math in `coordinates.ts` through `nativeDrawingContext`. Its drawing space is the live shared viewport
 over the main pane, so its levels, labels, colours and dashes match web, and a
 hidden fib paints nothing, as on web. `style.opacity` is not applied on native
-yet, so a fib below full opacity paints opaque on mobile. Those shared helpers
+yet, so a fib below full opacity paints opaque on mobile. Fib, Price range, Date and price
+range, Info line, Forecast and Projection labels take the decimals of the market's price step
+(`resolveUserDrawingPriceDecimals`), or two without one; percentages keep two. The precision is
+resolved on JS and captured by the picture. Fib is the only one of these labels native paints. Those shared helpers
 carry `'worklet'`; `nativeDrawingWorklet.test.ts` runs them serialized, for
 all three kinds.
 Serialized-worklet test `onUI` turns any plain function reached from a worklet
