@@ -665,7 +665,11 @@ export class ChartCore {
           growPriceAxisTagWidth: (bound, text) =>
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
-          onOrderMoveEnd: (orderId, committed) => this.options.onOrderMoveEnd?.(orderId, committed),
+          onOrderMoveEnd: (orderId, committed) => {
+            // Lines stand still during a drag; one that sent nothing owes them the updates it held back.
+            if (!committed) this.scheduleRender();
+            this.options.onOrderMoveEnd?.(orderId, committed);
+          },
           onOrderCancel: (orderId) => { if (this.labelPressTap?.labelActs) this.handleOrderCancel(orderId); },
           onPositionClose: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionClose(positionId); },
           onPositionReverse: (positionId) => { if (this.labelPressTap?.labelActs) this.handlePositionReverse(positionId); },
@@ -691,6 +695,7 @@ export class ChartCore {
           onTPSLDragCancel: () => {
             this._bracketDragState = null;
             this.renderCrosshairOverlay();
+            this.scheduleRender();
           },
           fontFamily: this.renderer.font,
           chartLabelMinX: this.getChartLabelMinX(),
@@ -1611,6 +1616,8 @@ export class ChartCore {
    * Dispose and clean up
    */
   dispose(preserveDom = false): void {
+    // First: an ended drag asks for a frame, which must be cancelled with the rest.
+    this.priceLineManager?.cancelDrag();
     this.stopWatchingDevicePixelRatio?.();
     this.stopWatchingDevicePixelRatio = undefined;
     if (this.rafId !== null) {

@@ -8,7 +8,7 @@ import {
   getOfferedBracketScale,
   resolveBracketScaleGrabbers,
 } from './bracketScale';
-import { isLonePress } from './lonePress';
+import { isDragRelease, isLonePress } from './lonePress';
 
 /** A TP/SL released on Scale: a held line at the first price, waiting for a grabber drag. */
 export interface PendingBracketScale {
@@ -228,12 +228,9 @@ export class BracketScaleOverlay {
     if (!pending) return;
     this.updateDrag(hit, count);
     const pointer = hit.getStage()?.getPointerPosition();
-    // Konva ends a drag on a cancelled touch too, and `stopDrag` ends one with no event: neither is a release.
     // Dragged back to where it was picked up: the user put it back.
     const returned =
-      !event ||
-      event.type === 'touchcancel' ||
-      event.type === 'pointercancel' ||
+      !isDragRelease(event) ||
       !pointer ||
       !this.dragStart ||
       Math.hypot(pointer.x - this.dragStart.x, pointer.y - this.dragStart.y) <= DRAG_THRESHOLD;

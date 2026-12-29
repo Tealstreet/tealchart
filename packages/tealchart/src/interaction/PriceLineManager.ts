@@ -30,7 +30,7 @@ import {
   normalizePartialBracketPercents,
   resolvePartialBracketScaleStep,
 } from './partialBrackets';
-import { isLonePress, isMultiTouch, isSecondaryMousePress } from './lonePress';
+import { isDragRelease, isLonePress, isMultiTouch, isSecondaryMousePress } from './lonePress';
 import { resolveTradingLineRowHitRect } from './tradingLineHitGeometry';
 
 // ============================================================================
@@ -740,6 +740,8 @@ export class PriceLineManager {
    * Update dimensions
    */
   setDimensions(width: number, height: number, margins: ChartMargins): void {
+    // A resize moves every price under the pointer. A wider price axis moves none, so a drag outlives it.
+    if (width !== this.options.width || height !== this.options.height) this.cancelDrag();
     this.options.width = width;
     this.options.height = height;
     this.options.margins = margins;
@@ -815,9 +817,9 @@ export class PriceLineManager {
     if (!this.activeDrag) return;
     const activeDrag = this.activeDrag;
     this.dragCancelled = true;
-    // stopDrag can synchronously fire dragend. Retire orders first so only this
+    // stopDrag can synchronously fire dragend. Retire the drag first so only this
     // cancellation path notifies the host, after all old-drag cleanup finishes.
-    if (activeDrag.type === 'order') this.activeDrag = null;
+    this.activeDrag = null;
     activeDrag.node.stopDrag();
     if (activeDrag.type === 'order') {
       this.restoreDraggedOrder(activeDrag);
@@ -829,7 +831,6 @@ export class PriceLineManager {
       activeDrag.node.y(activeDrag.originalY);
     }
     activeDrag.onCancel?.();
-    this.activeDrag = null;
     if (activeDrag.type === 'order' && !activeDrag.heldBeforeDrag) this.reslotOrderLine(activeDrag.lineId);
     this.layer.batchDraw();
     this.options.onCursorChange?.('crosshair');
@@ -1000,6 +1001,7 @@ export class PriceLineManager {
     this.endBracketPress?.({ rebuild: false });
     this.endButtonPress?.({ rebuild: false });
     this.overflowMenu?.close();
+    this.cancelDrag();
     this.group.destroy();
   }
 
@@ -1331,7 +1333,8 @@ export class PriceLineManager {
     // Konva arms a pressed band and drags it only once the pointer moves. A rebuild in between
     // would destroy it, so the pull would do nothing. The release rebuilds instead.
     // A pressed button waits too: a new label width would slide it out from under a click.
-    if (this.endBracketPress || this.pressedButton) {
+    // A drag waits for its end: destroying the dragged node would end it unreleased.
+    if (this.endBracketPress || this.pressedButton || this.activeDrag) {
       this.needsFullRebuild = true;
       return;
     }
@@ -1346,8 +1349,8 @@ export class PriceLineManager {
   }
 
   private rebuildLines(): void {
-    // ChartCore never rebuilds mid-drag (updateInteractiveLines waits; a rebuild would destroy
-    // the dragged node), so this carries every committed amend, even one from inside onOrderMove.
+    // `render` never rebuilds mid-drag, so this carries every committed amend, even one from
+    // inside onOrderMove.
     this.unslottedOrderLineIds.clear();
     this.resolveTradeLabelSlots();
     // Clear existing elements and cache
@@ -1741,7 +1744,7 @@ export class PriceLineManager {
       if (event.type === 'blur' && event.target !== window) return;
       if ('touches' in event && (event as TouchEvent).touches.length > 0) return;
       // After the event, so a drag it ends has committed before its node goes. A drag still going
-      // keeps the hold: destroying its node would fire dragend and commit an unreleased price.
+      // keeps the hold: destroying its node would end it unreleased.
       timer ??= setTimeout(() => {
         timer = undefined;
         if (!this.activeDrag) end();
@@ -1957,7 +1960,7 @@ export class PriceLineManager {
       hitRect.y(originalY);
       this.activeDrag = null;
       const parent = parentBound();
-      if (!this.dragCancelled && parent && Math.abs(finalY - startY) > DRAG_THRESHOLD && this.isOnPriceScale(finalY)) {
+      if (!this.dragCancelled && isDragRelease(e.evt) && parent && Math.abs(finalY - startY) > DRAG_THRESHOLD && this.isOnPriceScale(finalY)) {
         if (bracketOf.bracketType === 'tp') {
           this.options.onTPDragEnd?.(parent, price, undefined);
         } else {
@@ -2336,7 +2339,10 @@ export class PriceLineManager {
         dragRect.y(dragStartY);
 
         const committed =
-          !this.dragCancelled && Math.abs(finalY - activeDrag.originalY) > 1 && this.isOnPriceScale(finalY);
+          !this.dragCancelled &&
+          isDragRelease(e.evt) &&
+          Math.abs(finalY - activeDrag.originalY) > 1 &&
+          this.isOnPriceScale(finalY);
         if (committed) {
           // Dragging translates the whole group for smooth motion. The next
           // data-driven update must rebuild against the final price geometry
@@ -2651,26 +2657,28 @@ export class PriceLineManager {
             hitRect.y(activeDrag.originalY);
             this.activeDrag = null;
 
-            if (!this.dragCancelled && (onScale || moved) && !this.isOnPriceScale(currentCenterY)) {
-              this.options.onTPSLDragCancel?.();
-            } else if (!this.dragCancelled && onScale) {
+            const released = !this.dragCancelled && isDragRelease(e.evt);
+            const dropped = released && (onScale || moved) && this.isOnPriceScale(currentCenterY);
+            if (dropped && onScale) {
               this.options.onTPSLDragEnd?.();
               this.options.onBracketScaleStart?.(buttonType, currentBound.lineId, price, currentCenterX);
-            } else if (!this.dragCancelled && moved) {
+            } else if (dropped) {
               if (buttonType === 'tp') {
                 this.options.onTPDragEnd?.(currentBound, price, partialPercent);
               } else {
                 this.options.onSLDragEnd?.(currentBound, price, partialPercent);
               }
               this.options.onTPSLDragEnd?.();
-            } else if (!this.dragCancelled && !currentBound.actionState?.isPending) {
+            } else {
               // The click shares this hit rect with the drag, but not its rule:
               // a drag supersedes an unconfirmed action, a click would simply
               // submit the same one twice.
-              if (buttonType === 'tp') {
-                this.options.onTPClick?.(currentBound);
-              } else {
-                this.options.onSLClick?.(currentBound);
+              if (released && !onScale && !moved && !currentBound.actionState?.isPending) {
+                if (buttonType === 'tp') {
+                  this.options.onTPClick?.(currentBound);
+                } else {
+                  this.options.onSLClick?.(currentBound);
+                }
               }
               this.options.onTPSLDragCancel?.();
             }

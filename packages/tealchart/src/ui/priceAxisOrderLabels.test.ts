@@ -376,7 +376,7 @@ describe('web price-axis drags over order labels', () => {
     handle.fire('dragstart');
     pointer.mockReturnValue({ x: 100, y: 340 });
     handle.fire('dragmove');
-    handle.fire('dragend');
+    handle.fire('dragend', { evt: new MouseEvent('mouseup') });
     expect(onMove).toHaveBeenCalledOnce();
     expect(core.getViewport()).toEqual(before);
   });

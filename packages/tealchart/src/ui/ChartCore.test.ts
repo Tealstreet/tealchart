@@ -2136,7 +2136,7 @@ describe('ChartCore viewport management', () => {
     eventManagerInstances[0]?.callbacks.onCursorChange?.('crosshair');
     expect(chartContainer.style.cursor).toBe('grabbing');
 
-    orderDragRect!.fire('dragend');
+    orderDragRect!.fire('dragend', { evt: new MouseEvent('mouseup') });
     expect(chartContainer.style.cursor).toBe('crosshair');
     core.dispose();
   });

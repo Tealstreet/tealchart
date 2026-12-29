@@ -343,7 +343,7 @@ describe('PriceLineManager TP/SL dragging', () => {
     handle!.fire('dragstart');
     handle!.y(handle!.y() + 20);
     handle!.fire('dragmove');
-    handle!.fire('dragend');
+    handle!.fire('dragend', { evt: new MouseEvent('mouseup') });
 
     expect(onTPMovePreview).toHaveBeenCalledWith('order-1', 220, 100, expect.any(Number), expect.any(Number));
     expect(onTPDragEnd).toHaveBeenCalledExactlyOnceWith(
@@ -405,7 +405,7 @@ describe('PriceLineManager TP/SL dragging', () => {
     pointer.mockReturnValue({ x: 300, y: 240 });
     handle.fire('dragstart');
     handle.fire('dragmove');
-    handle.fire('dragend');
+    handle.fire('dragend', { evt: new MouseEvent('mouseup') });
 
     expect(onTPDragEnd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lineId: 'order-1' }), 240, undefined);
 
@@ -621,7 +621,7 @@ describe('PriceLineManager order dragging', () => {
 
         manager.cancelDrag();
         manager.update([]);
-        staleHandle.fire('dragend');
+        staleHandle.fire('dragend', { evt: new MouseEvent('mouseup') });
         expect(onOrderMove).not.toHaveBeenCalled();
         expect(manager.isDragging()).toBe(false);
         manager.cancelDrag();
@@ -648,7 +648,7 @@ describe('PriceLineManager order dragging', () => {
         handle.fire('dragstart');
         handle.y(handle.y() - 160);
         handle.fire('dragmove');
-        handle.fire('dragend');
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
         expect(onOrderMove).toHaveBeenCalledTimes(moves);
       },
       { onOrderMove, getPriceScaleBounds },
@@ -706,7 +706,7 @@ describe('PriceLineManager order dragging', () => {
         handle.fire('dragstart');
         handle.y(handle.y() + 24);
         handle.fire('dragmove');
-        handle.fire('dragend');
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
 
         expect(onOrderMove).toHaveBeenCalledWith('order-1', 124);
         expect((manager as unknown as PriceLineManagerProbe).needsFullRebuild).toBe(true);
@@ -746,7 +746,7 @@ describe('PriceLineManager order dragging', () => {
             fixed: true,
           }),
         );
-        handle.fire('dragend');
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
         expect(onOrderMove).toHaveBeenLastCalledWith('order-1', 100 + 20 / scale);
       },
       { priceToY: (price) => price * factor, yToPrice: (y) => y / factor, onOrderMove, onOrderMoving },
@@ -784,7 +784,7 @@ describe('PriceLineManager order dragging', () => {
         manager.update([{ ...draggableOrderBound(undefined), originalY: 200, adjustedY: 200 }]);
         const handle = dragHandle(manager);
         handle.fire('dragstart');
-        handle.fire('dragend');
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
         expect(onOrderMove).not.toHaveBeenCalled();
       },
       { priceToY: (price) => price * factor, yToPrice: (y) => y / factor, onOrderMove },
@@ -830,7 +830,7 @@ describe('PriceLineManager order dragging', () => {
         expect(refs?.priceAxisPrimaryText?.text()).toBe('9.00');
         expect(refs?.priceAxisRect?.width()).toBe(widestTag);
 
-        handle.fire('dragend');
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
       },
       { formatPrice, growPriceAxisTagWidth },
     );
@@ -851,7 +851,7 @@ describe('PriceLineManager order dragging', () => {
         handle.fire('dragstart');
         getPointerPosition.mockReturnValue({ x: 120, y: 124 });
         handle.fire('dragmove');
-        handle.fire('dragend');
+        handle.fire('dragend', { evt: new MouseEvent('mouseup') });
 
         expect(onOrderMove).toHaveBeenCalledWith('order-1', 124);
       },
@@ -966,7 +966,7 @@ describe('PriceLineManager TP/SL gating while an action is unconfirmed', () => {
     buttons[0].fire('dragstart');
     expect(manager.isDragging()).toBe(true);
 
-    buttons[0].fire('dragend');
+    buttons[0].fire('dragend', { evt: new MouseEvent('mouseup') });
     expect(onTPClick).not.toHaveBeenCalled();
 
     manager.dispose();
@@ -1145,7 +1145,7 @@ describe('PriceLineManager trade line draw order', () => {
       dragRect.fire('dragstart');
       expect(manager.isDragging()).toBe(true);
       above(groups, ids[1], ids[0]);
-      dragRect.fire('dragend');
+      dragRect.fire('dragend', { evt: new MouseEvent('mouseup') });
       manager.clearSelectedLine();
       above(groups, ids[0], ids[1]);
     } finally {
@@ -1221,7 +1221,7 @@ describe('PriceLineManager trade line draw order', () => {
       expect(manager.isDragging()).toBe(true);
       manager.updateHoverAt(x, 300);
       above(entryId, averageId);
-      dragRect.fire('dragend');
+      dragRect.fire('dragend', { evt: new MouseEvent('mouseup') });
       manager.clearHover();
       manager.clearSelectedLine();
       above(averageId, entryId);
@@ -1605,7 +1605,7 @@ describe('PriceLineManager held drop over stacked labels', () => {
       handle.fire('dragstart');
       pointer.mockReturnValue({ x: 20, y: 210 });
       handle.fire('dragmove');
-      handle.fire('dragend');
+      handle.fire('dragend', { evt: new MouseEvent('mouseup') });
       expect(groups().get('moved')!.getAttr('lineY')).toBeCloseTo(210, 5);
 
       expect(mismatches()).toEqual([]);
@@ -1665,7 +1665,7 @@ describe('PriceLineManager dragged order label', () => {
         target.fire('dragstart');
         pointer.mockReturnValue({ x: 20, y: toY });
         target.fire('dragmove');
-        return { end: () => target.fire('dragend') };
+        return { end: () => target.fire('dragend', { evt: new MouseEvent('mouseup') }) };
       },
       dispose: () => {
         manager.dispose();
@@ -2683,13 +2683,13 @@ describe('PriceLineManager order drag completion (TEAL-270)', () => {
         handle.fire('dragmove');
       }
       if (name === 'cancelled') manager.cancelDrag();
-      else handle.fire('dragend');
+      else handle.fire('dragend', { evt: new MouseEvent('mouseup') });
       expect(events).toEqual([
         ...prices.map((price) => ['preview', price]),
         ...(committed ? [['move', prices.at(-1)]] : []),
         ['end', committed],
       ]);
-      handle.fire('dragend');
+      handle.fire('dragend', { evt: new MouseEvent('mouseup') });
       expect(events.filter((event) => (event as unknown[])[0] === 'end')).toHaveLength(1);
     } finally {
       manager.dispose(); stage.destroy(); vi.restoreAllMocks();

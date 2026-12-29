@@ -190,6 +190,11 @@ commits. The check reads the very price that would commit, never a second readin
 native chip drag starts from the existing TP/SL price, so one that is off the scale must be dragged
 onto it. Web hosts that build their own `PriceLineManager` pass `getPriceScaleBounds`; without it
 every height commits, as before.
+Only letting go drops a web drag (`isDragRelease`: a mouse or touch end). Konva also fires `dragend`
+for `touchcancel`, for `stopDrag` and when the dragged shape is destroyed; those put the line back and
+send nothing. A new chart width or height, and disposal, cancel the drag. Any other rebuild waits for
+its end, as for a held button: a price axis that grew wider mid-drag moves no price, so the drag goes
+on. A drag that sent nothing asks for the frame its held-back updates need.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
