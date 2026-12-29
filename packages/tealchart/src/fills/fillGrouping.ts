@@ -23,6 +23,11 @@ export interface FillMarkerData {
   /** Their sum is below `totalQty` when some fills did not say. */
   makerQty: number;
   takerQty: number;
+  /**
+   * Draws the arrow beyond its candle's wick, buys below and sells above, with a dash
+   * in this colour at the price. Omitted, the arrow's tip points at the price.
+   */
+  outsideCandle?: { dashColor: string };
 }
 
 export interface FillGroup<Side extends string = 'buy' | 'sell'> extends FillMarkerData {
@@ -61,10 +66,13 @@ function addToGroup<Side extends string>(groups: Map<string, FillGroup<Side>>, k
  * the bar of its FIRST fill, so one that rests across bars stays a single arrow.
  * Fills without an order id count as one order per second and side. Keys are
  * stable while an order's first fill stays on the same bar.
+ *
+ * `perOrder` stops after the first step: one group per order, however many share a bar.
  */
 export function groupFills<Side extends string>(
   fills: readonly FillInput<Side>[],
   resolution: string,
+  { perOrder = false }: { perOrder?: boolean } = {},
 ): Map<string, FillGroup<Side>> {
   const orders = new Map<string, FillGroup<Side>>();
   for (const { orderId, side, price, qty, timestamp, maker } of fills) {
@@ -80,9 +88,11 @@ export function groupFills<Side extends string>(
       takerQty: maker === false ? qty : 0,
     });
   }
+  // Its partial fills were added up above.
+  for (const order of orders.values()) order.orderCount = 1;
+  if (perOrder) return orders;
   const bars = new Map<string, FillGroup<Side>>();
   for (const [key, order] of orders) {
-    order.orderCount = 1;
     const bar = fillBarStart(order.firstTime, resolution);
     addToGroup(bars, bar === undefined ? key : `b:${bar}:${order.side}`, order);
   }
