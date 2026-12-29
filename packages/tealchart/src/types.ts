@@ -193,6 +193,8 @@ export interface OemsLineActionState {
   isPending: boolean;
   isAwaitingCallback: boolean;
   isAwaitingConfirmation: boolean;
+  /** Drawn where the trader moved it, but gone from the host's own line: it can't be dragged. */
+  removedBracket?: 'tp' | 'sl';
 }
 
 /**

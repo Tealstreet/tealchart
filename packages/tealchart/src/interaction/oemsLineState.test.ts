@@ -1,14 +1,15 @@
 import type { OrderLineRenderData, PositionLineRenderData } from '../types';
 import type { OemsTradingLineState } from './oemsLineState';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OemsActionManager } from './oemsActionManager';
+import { OEMS_REMOVED_BRACKET_WAIT_MS, OemsActionManager } from './oemsActionManager';
 import {
   applyOemsBracketActionState,
   applyOemsOrderActionState,
   applyOemsPositionActionState,
   confirmOemsOrderLineSnapshots,
+  confirmOemsPositionLineSnapshots,
   getOemsOrderObjectId,
   getOemsPositionObjectId,
 } from './oemsLineState';
@@ -208,5 +209,107 @@ describe('confirmOemsOrderLineSnapshots', () => {
     confirmOemsOrderLineSnapshots(manager, []);
 
     expect(manager.getAction('order', 'order-1')).not.toBeNull();
+  });
+});
+
+// The host's line keeps its adapter and loses a TP or SL the chart is still showing at its own guess.
+describe('a TP or SL the host removes while an action waits for its echo', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const kinds = {
+    order: {
+      line: (brackets: object | null) => orderLine({ brackets } as Partial<OrderLineRenderData>),
+      confirm: confirmOemsOrderLineSnapshots,
+      apply: applyOemsOrderActionState,
+    },
+    position: {
+      line: (brackets: object | null) => positionLine({ brackets } as Partial<PositionLineRenderData>),
+      confirm: confirmOemsPositionLineSnapshots,
+      apply: applyOemsPositionActionState,
+    },
+  } as const;
+  const start = (objectType: 'order' | 'position', kind: 'TpMove' | 'SlMove' | 'Move', change: object) => {
+    const manager = pendingManager();
+    let answer = (): void => {};
+    manager.startAction({
+      objectType,
+      objectId: `${objectType}-1`,
+      kind: `${objectType}${kind}` as 'orderTpMove',
+      originalState: { price: 100, takeProfit: 110, stopLoss: 90, visible: true },
+      optimisticState: { price: 100, takeProfit: 110, stopLoss: 90, visible: true, ...change },
+      callback: () => new Promise<void>((resolve) => (answer = resolve)),
+    });
+    const { line, confirm, apply } = kinds[objectType];
+    return {
+      answer: async () => {
+        answer();
+        await vi.advanceTimersByTimeAsync(0);
+      },
+      show: (brackets: object | null) => confirm(manager, [line(brackets)] as never),
+      drawn: (brackets: object | null) => apply(line(brackets) as never, manager),
+      pending: () => manager.getActions().length > 0,
+    };
+  };
+
+  it.each(['order', 'position'] as const)('drops a moved TP of an %s after a short wait', async (objectType) => {
+    const action = start(objectType, 'TpMove', { takeProfit: 120 });
+    await action.answer();
+    action.show({ stopLoss: 90 });
+    expect(action.drawn({ stopLoss: 90 }).actionState?.removedBracket).toBe('tp');
+    await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS - 1);
+    expect(action.drawn({ stopLoss: 90 }).brackets).toEqual({ takeProfit: 120, stopLoss: 90 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(action.pending()).toBe(false);
+    expect(action.drawn({ stopLoss: 90 }).brackets).toEqual({ stopLoss: 90 });
+  });
+
+  it('counts the wait from the answer when the SL left before it', async () => {
+    const action = start('order', 'SlMove', { stopLoss: 80 });
+    action.show({ takeProfit: 110 });
+    await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS * 2);
+    expect(action.pending()).toBe(true);
+    await action.answer();
+    expect(action.drawn({ takeProfit: 110 }).actionState?.removedBracket).toBe('sl');
+    await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS);
+    expect(action.pending()).toBe(false);
+  });
+
+  it('keeps a move whose amend is a cancel and a place', async () => {
+    const action = start('order', 'TpMove', { takeProfit: 120 });
+    await action.answer();
+    action.show({ stopLoss: 90 });
+    await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS - 1);
+    action.show({ takeProfit: 110, stopLoss: 90 });
+    expect(action.drawn({ takeProfit: 110, stopLoss: 90 }).actionState?.removedBracket).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(OEMS_REMOVED_BRACKET_WAIT_MS * 2);
+    expect(action.pending()).toBe(true);
+    action.show({ takeProfit: 120, stopLoss: 90 });
+    expect(action.pending()).toBe(false);
+  });
+
+  it('still gives up at the first deadline once the bracket is back', async () => {
+    const action = start('order', 'TpMove', { takeProfit: 120 });
+    await action.answer();
+    action.show(null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    action.show({ takeProfit: 110, stopLoss: 90 });
+    await vi.advanceTimersByTimeAsync(28_999);
+    expect(action.pending()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(action.pending()).toBe(false);
+  });
+
+  it('never draws a removed TP that the waiting action did not move, and confirms without it', async () => {
+    const action = start('order', 'Move', { price: 105 });
+    await action.answer();
+    action.show({ stopLoss: 90 });
+    expect(action.pending()).toBe(true);
+    expect(action.drawn({ stopLoss: 90 })).toMatchObject({ price: 105, brackets: { stopLoss: 90 } });
+    expect(action.drawn({ stopLoss: 90 }).brackets?.takeProfit).toBeUndefined();
+    const sl = start('order', 'SlMove', { stopLoss: 80 });
+    await sl.answer();
+    sl.show({ stopLoss: 80 });
+    expect(sl.pending()).toBe(false);
   });
 });

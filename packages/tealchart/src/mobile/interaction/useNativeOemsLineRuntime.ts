@@ -18,6 +18,7 @@ import { useAnimatedReaction } from 'react-native-reanimated';
 import { runOnJS } from 'react-native-worklets';
 
 import { OemsActionManager } from '../../interaction/oemsActionManager';
+import { hasBracketPrice } from '../../interaction/oemsLineState';
 import { getTealchartApiLineRenderSnapshot } from '../../TealchartApi';
 import { reuseNativeRenderList } from '../utils/nativeLineSnapshotReuse';
 import { getNativeOrderObjectId, getNativePositionObjectId } from '../utils/tradeLineLayout';
@@ -587,8 +588,12 @@ export function useNativeOemsLineRuntime({
         objectType,
         objectId,
       );
+      const bracketField = bracketType === 'tp' ? 'takeProfit' : 'stopLoss';
+      const removedUnderDrag =
+        hasBracketPrice(captured.brackets?.[bracketField]) && !hasBracketPrice(current?.brackets?.[bracketField]);
       if (
         !current ||
+        removedUnderDrag ||
         nativeBracketMoveCallback(current, bracketType) !== nativeBracketMoveCallback(captured, bracketType)
       ) {
         clearNativeBracketDrag();

@@ -941,8 +941,7 @@ describe('line updates that arrive during a drag', () => {
       chart.mouse('mousemove', { x: from.x, y: from.y - 10 });
       chart.mouse('mousemove', { x: from.x, y });
     };
-    /** Moves the TP line once, then holds it again while the host has yet to show the first move. */
-    const holdAgain = async () => {
+    const moveOnce = async () => {
       const chart = await mountChart();
       chart.bracketEnd.mockResolvedValue(undefined);
       drag(chart, 100);
@@ -953,14 +952,50 @@ describe('line updates that arrive during a drag', () => {
       await vi.advanceTimersByTimeAsync(0);
       chart.redraw();
       expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
-      drag(chart, 60);
-      expect(chart.probe.priceLineManager.isDragging()).toBe(true);
       const update = (brackets: object) => {
         (chart.line as unknown as { setBrackets(next: object): void }).setBrackets(brackets);
         chart.redraw();
       };
       return { chart, update };
     };
+    /** Moves the TP line once, then holds it again while the host has yet to show the first move. */
+    const holdAgain = async () => {
+      const { chart, update } = await moveOnce();
+      drag(chart, 60);
+      expect(chart.probe.priceLineManager.isDragging()).toBe(true);
+      return { chart, update };
+    };
+    const isTakeProfitDrawn = (chart: Chart) =>
+      [...chart.probe.priceLineManager.cachedLineGroups.values()].some(
+        (group) => group.getAttr('boundData').bracketOf?.bracketType === 'tp',
+      );
+
+    it('starts no drag of a TP the host has removed, and stops drawing it', async () => {
+      const { chart, update } = await moveOnce();
+      const at = chart.band();
+      update({ stopLoss: 40 });
+      expect(isTakeProfitDrawn(chart)).toBe(true);
+      chart.mouse('mousedown', at);
+      chart.mouse('mousemove', { x: at.x, y: at.y - 10 });
+      expect(chart.probe.priceLineManager.isDragging()).toBe(false);
+      chart.mouse('mousemove', { x: at.x, y: 60 });
+      chart.mouse('mouseup', { x: at.x, y: 60 });
+      expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      chart.redraw();
+      expect(isTakeProfitDrawn(chart)).toBe(false);
+    });
+
+    it('starts no drag when the TP leaves between the press and the pull', async () => {
+      const { chart, update } = await moveOnce();
+      const at = chart.band();
+      chart.mouse('mousedown', at);
+      update({ stopLoss: 40 });
+      chart.mouse('mousemove', { x: at.x, y: at.y - 10 });
+      chart.mouse('mousemove', { x: at.x, y: 60 });
+      chart.mouse('mouseup', { x: at.x, y: 60 });
+      expect(chart.bracketEnd).toHaveBeenCalledTimes(1);
+    });
 
     it('ends the drag unsent when the host removes the TP', async () => {
       const { chart, update } = await holdAgain();
