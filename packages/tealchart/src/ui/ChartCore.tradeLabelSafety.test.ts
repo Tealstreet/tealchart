@@ -486,6 +486,36 @@ describe('a drop off the visible price scale', () => {
     });
   });
 
+  it.each([
+    ['a tap under a resting finger', (chart: Chart, at: Point) => {
+      const other = { x: 200, y: 400, id: 2 };
+      chart.touch('touchstart', other, { id: 2 });
+      chart.touch('touchstart', at, { others: [other] });
+      chart.touch('touchend', at, { others: [other] });
+      chart.touch('touchend', other, { id: 2 });
+    }],
+    ['a middle-button press', (chart: Chart, at: Point) => {
+      chart.mouse('mousedown', at, { button: 1, buttons: 4 });
+      chart.mouse('mousemove', { x: at.x, y: at.y - 30 }, { buttons: 4 });
+      chart.mouse('mouseup', { x: at.x, y: at.y - 30 }, { button: 1 });
+    }],
+    ['a left press with the middle button held', (chart: Chart, at: Point) => {
+      chart.mouse('mousedown', at, { button: 0, buttons: 5 });
+      chart.mouse('mousemove', { x: at.x, y: at.y - 30 }, { buttons: 5 });
+      chart.mouse('mouseup', { x: at.x, y: at.y - 30 }, { button: 0, buttons: 4 });
+    }],
+  ] as const)('keeps a label beside a close neighbour draggable after %s', async (_name, refusedPress) => {
+    const chart = await mountChart();
+    const neighbour = await api.createOrderLine();
+    neighbour.setCancellable(true).onCancel(chart.cancel).onMove(chart.move);
+    neighbour.setPrice(60.5).setText('Limit').setQuantity('370').setLineLength(50);
+    chart.redraw();
+    refusedPress(chart, chart.text());
+    expect(chart.move).not.toHaveBeenCalled();
+    chart.slide('mouse', chart.text(), { x: chart.text().x, y: 150 });
+    expect(chart.move).toHaveBeenCalledTimes(1);
+  });
+
   it('still moves an order, a TP chip and a TP line dropped on the scale, past the price axis included', async () => {
     const order = await mountChart();
     const at = order.text();

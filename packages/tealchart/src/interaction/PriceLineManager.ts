@@ -2243,7 +2243,8 @@ export class PriceLineManager {
       dragRect.dragDistance(0);
       this.clipTouchTargetToLabelSlot(dragRect, bound.lineId, 'drag');
 
-      let dragStartY = 0;
+      // Its own place from the start: a press refused before any drag puts the handle back here.
+      let dragStartY = dragRect.y();
 
       // Only a round trip still in the air blocks a drag. Blocking on the whole
       // pending window meant a confirmation that never matched - a host that
