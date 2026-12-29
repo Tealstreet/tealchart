@@ -659,6 +659,7 @@ export class ChartCore {
               this.viewport ?? TealchartRenderer.calculateViewport(this.bars),
               this.getUnifiedLayout(),
             ),
+          getPriceScaleBounds: () => this.getPriceScaleBounds(),
           onOrderMove: (orderId, newPrice) => this.handleOrderMove(orderId, newPrice),
           formatPrice: (price) => this.formatAxisTagPrice(price),
           growPriceAxisTagWidth: (bound, text) =>
@@ -3176,18 +3177,23 @@ export class ChartCore {
     return this.bars[this.bars.length - 1]?.close ?? null;
   }
 
-  private getBracketScalePlotArea(): BracketScalePlotArea | null {
+  /** The main pane's rows a trader can see: the opaque top bar covers its first ones. */
+  private getPriceScaleBounds(): { top: number; bottom: number } | null {
     const pane = computePaneGeometry({
       paneLayout: this.getUnifiedLayout(),
       height: this.options.height,
       topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((candidate) => candidate.type === 'main');
     if (!pane || !(pane.height > 0)) return null;
-    return {
+    return { top: Math.max(pane.top, this.margins.top), bottom: pane.bottom };
+  }
+
+  private getBracketScalePlotArea(): BracketScalePlotArea | null {
+    const scale = this.getPriceScaleBounds();
+    return scale && {
       left: Math.max(this.margins.left, this.getChartLabelMinX() ?? 0),
       right: this.options.width - this.margins.right,
-      top: Math.max(pane.top, this.margins.top),
-      bottom: pane.bottom,
+      ...scale,
     };
   }
 

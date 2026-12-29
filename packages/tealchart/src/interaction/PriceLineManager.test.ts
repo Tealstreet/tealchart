@@ -1327,7 +1327,7 @@ describe('PriceLineManager order-line context-menu hit test', () => {
     });
   });
 
-  // Every guarded surface: the cancel and reverse/close buttons ACT on mousedown,
+  // Every guarded surface: the cancel and reverse/close buttons take the press on mousedown,
   // and the order body and TP/SL chips call startDrag directly, which bypasses
   // Konva's own left-button-only drag default. The bracket band keeps that default.
   describe('a right or middle press is left to the menu', () => {
@@ -1411,19 +1411,27 @@ describe('PriceLineManager order-line context-menu hit test', () => {
       const { actions, dispose, fire, rects, startDrag } = setup(surface);
       expect(rects.length).toBeGreaterThan(0);
       fire('mousedown', new MouseEvent('mousedown', { button: 2 }));
+      fire('mouseup', new MouseEvent('mouseup', { button: 2 }));
       fire('mousedown', new MouseEvent('mousedown', { button: 1 }));
+      fire('mouseup', new MouseEvent('mouseup', { button: 1 }));
       expect(startDrag).not.toHaveBeenCalled();
       for (const action of Object.values(actions)) expect(action).not.toHaveBeenCalled();
       dispose();
     });
 
     it.each(Object.entries(surfaces))('%s: a primary press and a touch still act', (_name, surface) => {
-      for (const evt of [new MouseEvent('mousedown', { button: 0 }), new Event('touchstart')]) {
-        const { actions, dispose, fire, startDrag } = setup(surface);
-        fire(evt.type, evt);
-        if (surface.drags) expect(startDrag, evt.type).toHaveBeenCalled();
+      for (const [press, release] of [
+        [new MouseEvent('mousedown', { button: 0 }), new MouseEvent('mouseup', { button: 0 })],
+        [new Event('touchstart'), new Event('touchend')],
+      ]) {
+        const { actions, dispose, rects, startDrag } = setup(surface);
+        for (const rect of rects) {
+          rect.fire(press.type, { evt: press });
+          rect.fire(release.type, { evt: release });
+        }
+        if (surface.drags) expect(startDrag, press.type).toHaveBeenCalled();
         for (const action of surface.acts) {
-          expect(actions[action as keyof typeof actions], `${evt.type} ${action}`).toHaveBeenCalled();
+          expect(actions[action as keyof typeof actions], `${press.type} ${action}`).toHaveBeenCalled();
         }
         dispose();
       }
@@ -1732,7 +1740,8 @@ describe('PriceLineManager stacked label clicks through the hit canvas', () => {
       },
       click: (point: { x: number; y: number }) => {
         onOrderCancel.mockClear();
-        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        for (const type of ['mousedown', 'mouseup'])
+          stage.getIntersection(point)?.fire(type, { evt: new MouseEvent(type, { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
       stage,
@@ -2187,7 +2196,8 @@ describe('PriceLineManager labels on their own lines (TEAL-272)', () => {
       },
       click: (point: { x: number; y: number }) => {
         onOrderCancel.mockClear();
-        stage.getIntersection(point)?.fire('mousedown', { evt: new MouseEvent('mousedown', { button: 0 }) }, true);
+        for (const type of ['mousedown', 'mouseup'])
+          stage.getIntersection(point)?.fire(type, { evt: new MouseEvent(type, { button: 0 }) }, true);
         return onOrderCancel.mock.calls.map(([lineId]) => lineId);
       },
       tap: (point: { x: number; y: number }) => {

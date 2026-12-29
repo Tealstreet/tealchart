@@ -174,6 +174,16 @@ Pending tag clicks accept incoming order/position snapshots. Tag movement uses
 client displacement, so moving the chart alone cannot activate or change scaling.
 Escape balances the host press/release callbacks just as blur does.
 
+**A label button acts on release, and a drop off the price scale moves nothing.** Web cancel, close
+and reverse act when the press is released on the same button, matched by line and button rather than
+by node, because a tick can rebuild the label in between. Sliding off, Escape, a second press or
+finger, a menu, a window blur and `cancelDrag()` all back out. An order, a TP/SL chip or line, or a
+Scale hold dropped above or below the main pane's visible rows (the top bar, the time axis, an
+indicator pane, the page) cancels the drag on web and native: its price would be one the trader never
+saw. Only height counts, so a drop past the price axis at a visible price still commits. Web hosts that build their own
+`PriceLineManager` pass `getPriceScaleBounds`; without it every height commits, as before.
+`ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
+
 `onMoveEnd?(committed)` is an optional order-adapter notification (TEAL-270).
 Web `PriceLineManager` reports every order drag end, including in-place,
 out-and-back and cancelled drags. A moved drag invokes `onMove` first, then

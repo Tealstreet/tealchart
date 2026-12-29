@@ -126,7 +126,8 @@ async function harness({ prices = [50], editable = true, brackets = false, cance
       y0: Math.min(...rects.map((r) => r.y)), y1: Math.max(...rects.map((r) => r.y + r.height)) }];
   });
   const press = (x: number, y: number) => {
-    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+    for (const type of ['mousedown', 'mouseup'])
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
   };
   /** Every point of the labels, in small steps across, where the crosshair, tooltip, cursor or click is not the label's. */
   const flashes = ({ step = 1, withTick = false } = {}) => {
@@ -286,7 +287,7 @@ describe('hovering a trade label', () => {
   });
 });
 
-// Cancel, close and reverse act on press, so what a press hits must be what is on screen.
+// Cancel, close and reverse act on the control pressed, so what a press hits must be what is on screen.
 describe('a press in the frame a rebuild moved the controls', () => {
   it('closes the position when a shorter PnL text put the ✕ where ⇄ was', async () => {
     const { buttons, press, screen, update, positionLine, close, reverse } = await harness({ position: true });

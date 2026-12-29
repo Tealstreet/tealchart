@@ -70,6 +70,12 @@ function getLiveNativePricePerPixel(sharedViewport: NativeViewportSharedValues, 
   return frame.mainPane.height > 0 ? range / frame.mainPane.height : 0;
 }
 
+/** Off the visible price scale a drop has a price nobody saw, so it cancels the drag, as on web. */
+function isPriceOnLiveNativeScale(price: number, sharedViewport: NativeViewportSharedValues): boolean {
+  'worklet';
+  return price >= sharedViewport.priceMin.value && price <= sharedViewport.priceMax.value;
+}
+
 /**
  * A held static projection draws every trade line at its own price and nothing moves
  * it, while a drag prices itself off the live scale: one begun there would commit a
@@ -243,7 +249,11 @@ export function createNativeOrderDragGesture({
       const payload = getNativeOrderDragCommit(orderDragState, event.translationY);
       // Any claim stops the commit: the drag is one finger, so the claim is this touch's, and the
       // double-tap may have claimed a menu-only order drawn over the editable one dragged here.
-      if (!payload || (menuTapClaim && menuTapClaim.value !== '')) {
+      if (
+        !payload ||
+        (menuTapClaim && menuTapClaim.value !== '') ||
+        !isPriceOnLiveNativeScale(payload.price, sharedViewport)
+      ) {
         clearNativeOrderDragState(orderDragState);
         return;
       }
@@ -429,7 +439,7 @@ export function createNativeBracketDragGesture({
       const payload = success
         ? getNativeBracketDragCommit(bracketDragInteractionState, event.translationX, event.translationY)
         : null;
-      if (!payload) {
+      if (!payload || (payload !== 'clear' && !isPriceOnLiveNativeScale(payload.price, sharedViewport))) {
         clearNativeBracketDragState(bracketDragInteractionState);
         return;
       }
