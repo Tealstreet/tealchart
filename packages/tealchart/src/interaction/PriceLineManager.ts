@@ -742,10 +742,12 @@ export class PriceLineManager {
   setDimensions(width: number, height: number, margins: ChartMargins): void {
     // A resize can move the prices under the pointer, for a handle only pressed too. A wider price axis
     // moves none, so a drag outlives it.
-    if (width !== this.options.width || height !== this.options.height) this.dropHandle();
+    const resized = width !== this.options.width || height !== this.options.height;
     this.options.width = width;
     this.options.height = height;
     this.options.margins = margins;
+    // After the new size is stored: the host hears of the cancelled drag and may resize again.
+    if (resized) this.dropHandle();
     this.needsFullRebuild = true;
     this.render();
   }
@@ -1939,11 +1941,14 @@ export class PriceLineManager {
       if (!parent) return;
       const price = yToPrice(pointerY());
       const startX = activeDrag.originalPointerX ?? 0;
+      // The host's callback can end the drag, by a resize for one. It then gets no preview.
       if (bracketOf.bracketType === 'tp') {
         parent.callbacks?.onTPMove?.(price, 100);
+        if (this.activeDrag !== activeDrag) return;
         this.options.onTPMovePreview?.(parent.lineId, price, 100, startX, startX);
       } else {
         parent.callbacks?.onSLMove?.(price, 100);
+        if (this.activeDrag !== activeDrag) return;
         this.options.onSLMovePreview?.(parent.lineId, price, 100, startX, startX);
       }
     });
@@ -2615,6 +2620,7 @@ export class PriceLineManager {
 
             if (buttonType === 'tp') {
               currentBound.callbacks?.onTPMove?.(price, partialPercent);
+              if (this.activeDrag !== activeDrag) return;
               this.options.onTPMovePreview?.(
                 currentBound.lineId,
                 price,
@@ -2625,6 +2631,7 @@ export class PriceLineManager {
               );
             } else {
               currentBound.callbacks?.onSLMove?.(price, partialPercent);
+              if (this.activeDrag !== activeDrag) return;
               this.options.onSLMovePreview?.(
                 currentBound.lineId,
                 price,
@@ -2893,7 +2900,6 @@ export class PriceLineManager {
     if (e.key === 'Escape') this.cancelDrag();
   };
 
-  /** Capture hears a drag's own press before the drag exists, so a press heard during one is another. */
   /** Ends the drag of a trade line, or the press that would start one, unsent. A held label button stays held. */
   private dropHandle = (): void => {
     if (this.activeDrag) this.cancelDrag();
@@ -2905,6 +2911,7 @@ export class PriceLineManager {
 
   private setupCancelHandlers(): void {
     document.addEventListener('keydown', this.handleKeyDown, true);
+    // Capture hears a drag's own press before the drag exists, so a press heard during one is another.
     for (const type of ['mousedown', 'touchstart']) window.addEventListener(type, this.dropHandle, true);
   }
 }

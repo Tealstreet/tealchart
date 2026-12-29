@@ -631,6 +631,35 @@ it.each([
   expect(chart.bracketEnd).toHaveBeenCalledTimes(size === 'smaller' ? 1 : 2);
 });
 
+it('keeps the size a host sets while a resize cancels its drag', async () => {
+  const chart = await mountChart();
+  const from = chart.text();
+  chart.touch('touchstart', from);
+  chart.touch('touchmove', { x: from.x, y: 150 });
+  chart.moveEnd.mockImplementationOnce(() => core.resize(WIDTH - 100, HEIGHT - 80));
+  core.resize(WIDTH, HEIGHT - 40);
+  expect(chart.moveEnd).toHaveBeenCalledExactlyOnceWith(expect.any(String), false);
+  expect(chart.probe.priceLineManager.options).toMatchObject({ width: WIDTH - 100, height: HEIGHT - 80 });
+  expect(chart.move).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['TP line', 'order', (chart: Chart) => chart.band()],
+  ['TP chip', 'position', (chart: Chart) => chart.button('tp')],
+] as const)('draws no %s preview once the host ends the drag from its move callback', async (_name, kind, grab) => {
+  const chart = await mountChart(kind);
+  const onTPMove = vi.fn(() => core.resize(WIDTH, HEIGHT - 40));
+  (chart.line as unknown as { onTPMove(callback: () => void): void }).onTPMove(onTPMove);
+  chart.redraw();
+  const from = grab(chart);
+  chart.mouse('mousedown', from);
+  for (const dy of [20, 40]) chart.mouse('mousemove', { x: from.x, y: from.y - dy });
+  expect(onTPMove).toHaveBeenCalled();
+  expect((core as unknown as { _bracketDragState: unknown })._bracketDragState).toBeNull();
+  chart.mouse('mouseup', { x: from.x, y: from.y - 40 });
+  expect(chart.bracketEnd).not.toHaveBeenCalled();
+});
+
 describe('a drag that brings no price of its own', () => {
   const tagLeft = (chart: Chart) =>
     (chart.main().getAttr('contentRefs') as { priceAxisRect: Konva.Rect }).priceAxisRect.getClientRect({ skipStroke: true }).x;
