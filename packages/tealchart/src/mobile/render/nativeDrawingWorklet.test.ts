@@ -24,6 +24,8 @@ function loadWorklets(file: string, cache = new Map<string, Record<string, unkno
   const code = transformNativeWorklet(readFileSync(file, 'utf8'), file);
   new Function('require', 'exports', code)((name: string) => {
     if (name === '@shopify/react-native-skia') return { Skia };
+    // Formatting is outside the UI path, and chartState owns live stores (as in test/loadNativeModule.ts).
+    if (name.endsWith('/state/chartState')) return { getDecimalPlacesFromPrecision: () => 2 };
     if (name.startsWith('.')) return loadWorklets(resolve(file, '..', `${name}.ts`), cache);
     throw new Error(`Unexpected runtime dependency ${name}`);
   }, exports);
