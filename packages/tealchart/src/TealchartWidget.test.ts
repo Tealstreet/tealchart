@@ -2158,6 +2158,81 @@ describe('TealchartWidget', () => {
         chart.widget.remove();
       });
 
+      it('shows an edit as unsaved again when it could not be stored over a late save', async () => {
+        const chart = await setup('repeat-fails', 0.05);
+        const held = holdWrite(chart.adapter);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.draw('first');
+          await vi.waitFor(() => expect(held.write).toHaveBeenCalledTimes(1));
+          chart.draw('second');
+          await vi.advanceTimersByTimeAsync(12_000);
+          expect(chart.store.isDirty.get()).toBe(false);
+          held.write.mockRejectedValueOnce(new Error('offline'));
+          held.finish();
+          await vi.advanceTimersByTimeAsync(100);
+          expect(await chart.saved(chart.b)).toEqual(['b', 'first']);
+          expect(chart.store.saveStatus.get()).toBe('error');
+          expect(chart.store.isDirty.get()).toBe(true);
+          chart.click(chart.a);
+          await vi.advanceTimersByTimeAsync(100);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(chart.store.currentLayout.get().layoutId).toBe(chart.a);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'first', 'second']);
+        chart.widget.remove();
+      });
+
+      it('reports a slow save that a rename went past as saved, under the new name', async () => {
+        const chart = await setup('rename-past-slow-save', 0.05);
+        const held = holdWrite(chart.adapter);
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.draw('edit');
+          await vi.waitFor(() => expect(held.write).toHaveBeenCalledTimes(1));
+          (chart.widget as unknown as { _handleRenameLayout(id: string, name: string): void })._handleRenameLayout(
+            chart.b,
+            'Renamed',
+          );
+          await vi.advanceTimersByTimeAsync(11_000);
+          expect(chart.store.saveStatus.get()).toBe('idle');
+          held.finish();
+          await vi.advanceTimersByTimeAsync(2_000);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(chart.store.saveStatus.get()).toBe('idle');
+        expect(chart.store.isDirty.get()).toBe(false);
+        expect(chart.store.currentLayout.get().layoutName).toBe('Renamed');
+        expect((await chart.adapter.getAllCharts()).find(({ id }) => id === chart.b)?.name).toBe('Renamed');
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        chart.widget.remove();
+      });
+
+      it('knows the edits of a manual save are stored when a newer one went past an older', async () => {
+        const chart = await setup('manual-saves-past-hung', 0);
+        const save = () =>
+          (chart.widget as unknown as { _handleSaveCurrentLayout(): void })._handleSaveCurrentLayout();
+        const held = holdWrite(chart.adapter);
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          chart.draw('first');
+          save();
+          chart.draw('second');
+          save();
+          await vi.advanceTimersByTimeAsync(12_000);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(held.write).toHaveBeenCalledTimes(2);
+        expect(chart.store.isDirty.get()).toBe(false);
+        expect(chart.store.saveStatus.get()).toBe('idle');
+        expect(await chart.saved(chart.b)).toEqual(['b', 'first', 'second']);
+        chart.widget.remove();
+      });
+
       it('writes an edit made during a save as to the new layout alone', async () => {
         const chart = await setup('edit-during-save-as', 0.001);
         const held = holdCreate(chart.adapter);

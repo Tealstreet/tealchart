@@ -8,11 +8,7 @@ import { Alert } from 'react-native';
 
 import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
-import {
-  isLayoutWritePending,
-  LayoutWriteOvertakenError,
-  readAfterLayoutWrites,
-} from '../transformer/layoutWriteOrder';
+import { isLayoutWritePending, readAfterLayoutWrites } from '../transformer/layoutWriteOrder';
 import {
   deleteLayout,
   getAllLayouts,
@@ -229,6 +225,8 @@ export function useNativeLayoutPersistence({
   const defaultLayoutEnsuredRef = useRef(false);
   const runningSaveRef = useRef<Promise<unknown> | null>(null);
   const savedSettingsRef = useRef<ChartSettings | null>(null);
+  /** The newest edit known to be stored, and in which layout. */
+  const savedEditRef = useRef<{ layoutId: string; edit: number } | null>(null);
   // The new layout being created for this selection. `first` when autosave makes it, not a Save As.
   const creationRef = useRef<{
     selection: number;
@@ -347,13 +345,13 @@ export function useNativeLayoutPersistence({
       layoutName: string,
       savedOver: string | null | undefined,
       save: (settings: ChartSettings) => Promise<string>,
+      { edit, settings } = { edit: dirtyRevisionRef.current, settings: latestSettingsRef.current },
     ): Promise<void> => {
       const session = sessionRef.current;
       const selection = selectionRevisionRef.current;
-      const edit = dirtyRevisionRef.current;
       setNativeSaveStatus('saving');
-      savedSettingsRef.current = latestSettingsRef.current;
-      const running = save(latestSettingsRef.current);
+      savedSettingsRef.current = settings;
+      const running = save(settings);
       runningSaveRef.current = running;
       // Once the chart has let go of its store, that store may belong to another chart.
       const isCurrent = () => {
@@ -366,22 +364,44 @@ export function useNativeLayoutPersistence({
       };
       try {
         const layoutId = await running;
+        // An overtaken save ends with the newer one, which has reported its later edits already.
+        const saved = savedEditRef.current;
+        const newest = saved?.layoutId === String(layoutId) ? Math.max(saved.edit, edit) : edit;
+        savedEditRef.current = { layoutId: String(layoutId), edit: newest };
         if (!isCurrent()) return;
         markStartupLayoutSettled();
         setCurrentLayout({ layoutId, layoutName });
         // Edits made since are not in this layout, even when a save has put them in the one before it.
-        chartStore.isDirty.set(edit !== dirtyRevisionRef.current);
+        chartStore.isDirty.set(newest !== dirtyRevisionRef.current);
         showSaveSuccess();
       } catch (error) {
-        // The newer save holds the edits of one it overtook too, and is the one to report.
-        const overtaken = error instanceof LayoutWriteOvertakenError && runningSaveRef.current !== running;
-        if (!overtaken && isCurrent()) setNativeSaveStatus('error');
+        if (isCurrent()) setNativeSaveStatus('error');
         throw error;
       } finally {
         if (runningSaveRef.current === running) runningSaveRef.current = null;
       }
     },
     [chartStore, markStartupLayoutSettled, setCurrentLayout, setNativeSaveStatus, showSaveSuccess],
+  );
+
+  /** Writes the settings to their saved layout, and follows that save should it have to be sent again. */
+  const updateNativeLayout = useCallback(
+    (layoutId: string, settings: ChartSettings, layoutName: string, adapter: ISaveLoadAdapter): Promise<string> => {
+      const session = sessionRef.current;
+      const edit = dirtyRevisionRef.current;
+      // An older save may have replaced this one, so its edits are unsaved until it has been stored once more.
+      const onRepeat = (answer: Promise<unknown>) => {
+        const { layoutId: held, layoutName: name } = chartStore.currentLayout.get();
+        if (session !== sessionRef.current || held == null || String(held) !== layoutId) return;
+        savedEditRef.current = null;
+        chartStore.isDirty.set(true);
+        const repeated = () => answer.then(() => layoutId);
+        // The save status already shows a failure.
+        trackNativeLayoutSave(name ?? layoutName, layoutId, repeated, { edit, settings }).catch(() => undefined);
+      };
+      return updateTealchartLayout(layoutId, settings, layoutName, adapter, onRepeat);
+    },
+    [chartStore, trackNativeLayoutSave],
   );
 
   const createNativeLayout = useCallback(
@@ -411,13 +431,13 @@ export function useNativeLayoutPersistence({
       if (layoutId && layoutName) {
         const name = renamesRef.current.get(String(layoutId)) ?? layoutName;
         await trackNativeLayoutSave(name, String(layoutId), (settings) =>
-          updateTealchartLayout(String(layoutId), settings, name, adapter),
+          updateNativeLayout(String(layoutId), settings, name, adapter),
         );
         return;
       }
       await createNativeLayout(layoutName ?? DEFAULT_LAYOUT_NAME, adapter, true);
     },
-    [chartStore, createNativeLayout, setNativeSaveStatus, trackNativeLayoutSave],
+    [chartStore, createNativeLayout, setNativeSaveStatus, trackNativeLayoutSave, updateNativeLayout],
   );
 
   const saveNativeLayout = useCallback(async () => {
@@ -661,7 +681,7 @@ export function useNativeLayoutPersistence({
       renames.set(String(layoutId), normalizedName);
       try {
         if (isCurrent && initialLayoutLoadedRef.current && !applyingLayoutRef.current)
-          await updateTealchartLayout(String(layoutId), latestSettingsRef.current, normalizedName, saveLoadAdapter);
+          await updateNativeLayout(String(layoutId), latestSettingsRef.current, normalizedName, saveLoadAdapter);
         else await renameTealchartLayout(String(layoutId), normalizedName, saveLoadAdapter);
       } finally {
         if (renames.get(String(layoutId)) === normalizedName) renames.delete(String(layoutId));
@@ -671,7 +691,7 @@ export function useNativeLayoutPersistence({
         setCurrentLayout({ layoutId: currentLayout.layoutId, layoutName: normalizedName });
       }
     },
-    [chartStore, clearSaveTimer, resumeAutoSave, saveLoadAdapter, setCurrentLayout],
+    [chartStore, clearSaveTimer, resumeAutoSave, saveLoadAdapter, setCurrentLayout, updateNativeLayout],
   );
 
   const deleteNativeLayout = useCallback(

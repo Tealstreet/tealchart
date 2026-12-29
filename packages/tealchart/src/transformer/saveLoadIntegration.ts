@@ -11,7 +11,12 @@ import type { TransformResult, TvChartData } from './types';
 import { keepStoredMarketDrawings } from '../drawings/marketDrawings';
 import { withTimeLimit } from '../utils/timeLimit';
 import { fromTvFormat } from './fromTvFormat';
-import { dropWaitingLayoutWrites, inLayoutWriteOrder, readAfterLayoutWrites } from './layoutWriteOrder';
+import {
+  dropLayoutWrites,
+  readAfterLayoutWrites,
+  renameInLayoutWriteOrder,
+  updateInLayoutWriteOrder,
+} from './layoutWriteOrder';
 import { CURRENT_VERSION, migrateSettings } from './migrations';
 import { toTvFormat } from './toTvFormat';
 
@@ -120,21 +125,24 @@ export async function saveTealchartLayout(
  * @param settings - New settings
  * @param layoutName - Name for the layout
  * @param adapter - SaveLoadAdapter instance
+ * @param onRepeat - Told when this save is sent again, as an older one was answered late and may cover it
  */
 export async function updateTealchartLayout(
   chartId: string,
   settings: ChartSettings,
   layoutName: string,
   adapter: ISaveLoadAdapter,
+  onRepeat?: (answer: Promise<unknown>) => void,
 ): Promise<string> {
   const build = (content: string) => {
     const next = settings.marketDrawings ? settings : keepStoredMarketDrawings(settings, readStoredLayout(content));
     return { ...toTvFormat(next, layoutName), id: chartId };
   };
-  return inLayoutWriteOrder(adapter, chartId, 'update', async () => {
+  const write = async () => {
     if (adapter.updateChart) return adapter.updateChart(chartId, build);
     return adapter.saveChart(build(settings.marketDrawings ? '' : await adapter.getChartContent(chartId)));
-  });
+  };
+  return updateInLayoutWriteOrder(adapter, chartId, { write, onRepeat });
 }
 
 /** Renames a saved layout, keeping its stored content. Rejects without writing when that is unreadable. */
@@ -144,7 +152,7 @@ export async function renameTealchartLayout(
   adapter: ISaveLoadAdapter,
 ): Promise<string> {
   const build = (content: string) => ({ ...toTvFormat(readStoredLayout(content), layoutName), id: chartId });
-  return inLayoutWriteOrder(adapter, chartId, 'rename', async () => {
+  return renameInLayoutWriteOrder(adapter, chartId, async () => {
     if (adapter.updateChart) return adapter.updateChart(chartId, build);
     return adapter.saveChart(build(await adapter.getChartContent(chartId)));
   });
@@ -270,8 +278,13 @@ export async function getAllLayouts(adapter: ISaveLoadAdapter): Promise<LayoutMe
  * @param adapter - SaveLoadAdapter instance
  */
 export async function deleteLayout(chartId: string | number, adapter: ISaveLoadAdapter): Promise<void> {
-  dropWaitingLayoutWrites(adapter, chartId);
-  await adapter.removeChart(chartId);
+  const restoreWrites = dropLayoutWrites(adapter, chartId);
+  try {
+    await adapter.removeChart(chartId);
+  } catch (error) {
+    restoreWrites();
+    throw error;
+  }
 }
 
 // ============================================================================

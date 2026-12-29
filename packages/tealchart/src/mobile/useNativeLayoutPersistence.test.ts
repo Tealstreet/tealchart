@@ -757,6 +757,43 @@ describe('a layout picked before the autosave', () => {
     expect(await chart.saved(chart.current)).toBe('240');
   });
 
+  it('shows an edit as unsaved again when it could not be stored over a late save', async () => {
+    const chart = await setup('native-repeat-fails', 0.05);
+    const held = holdWrite(chart.adapter);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12_000)));
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+    held.write.mockRejectedValueOnce(new Error('offline'));
+    held.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(chart.chartStore.saveStatus.get()).toBe('error');
+    expect(chart.chartStore.isDirty.get()).toBe(true);
+    expect(await chart.pick(chart.a)).toBe(true);
+    expect(await chart.saved(chart.current)).toBe('15');
+  });
+
+  it.each(['save', 'rename'])('does not call a slow %s failed when an autosave went past it', async (action) => {
+    const chart = await setup(`native-slow-${action}`, 0.05);
+    const held = holdWrite(chart.adapter);
+    const { renameNativeLayout, saveNativeLayoutNow } = chart.hook.result.current;
+    const outcome = (action === 'save' ? saveNativeLayoutNow() : renameNativeLayout(chart.current, 'New')).then(
+      () => 'done',
+      (error: Error) => error,
+    );
+    chart.edit('15');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12_000)));
+    expect(await outcome).toBe('done');
+    held.finish();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2_000)));
+    expect(await chart.saved(chart.current)).toBe('15');
+    expect(chart.chartStore.saveStatus.get()).toBe('idle');
+    expect(chart.chartStore.isDirty.get()).toBe(false);
+    if (action === 'rename') expect(chart.chartStore.currentLayout.get().layoutName).toBe('New');
+  });
+
   /** Leaves the Default layout for A while Default's save has had no answer. */
   async function leaveUnanswered(chart: Awaited<ReturnType<typeof setup>>) {
     vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[1]?.onPress?.());

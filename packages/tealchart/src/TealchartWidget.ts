@@ -166,7 +166,7 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
-import { isLayoutWritePending, LayoutWriteOvertakenError, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
+import { isLayoutWritePending, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
@@ -481,6 +481,11 @@ export class TealchartWidget implements ITealchartWebWidget {
   } | null = null;
   /** Names still being written, by layout, so that a save queued behind one does not put the old name back. */
   private _layoutRenames = new Map<string, string>();
+  private _lastRename = 0;
+  /** By layout, the newest rename that has reached the chart. */
+  private readonly _shownRenames = new Map<string, number>();
+  /** The newest edit known to be stored, and in which layout. */
+  private _savedLayoutEdit: { layoutId: string; edit: number } | null = null;
   /** `_layoutEditRevision` when the layout on the chart was deleted: what it still shows was thrown away. */
   private _deletedLayoutEdit: number | null = null;
   // Throttled crosshair emission (50ms matches the chart session's crosshair throttle)
@@ -2952,10 +2957,21 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _updateSavedLayout(layoutId: string, currentName: string): Promise<boolean> {
     const settings = this._getCurrentSettings();
     const layoutName = this._layoutRenames.get(layoutId) ?? currentName;
+    const edit = this._layoutEditRevision;
+    const onRepeat = (answer: Promise<unknown>) => this._trackRepeatedSave(layoutId, edit, answer);
     return this._trackLayoutSave(layoutName, layoutId, async (adapter) => {
       const { updateTealchartLayout } = await import('./transformer');
-      return updateTealchartLayout(layoutId, settings, layoutName, adapter);
+      return updateTealchartLayout(layoutId, settings, layoutName, adapter, onRepeat);
     });
+  }
+
+  /** An older save may have replaced this one, so its edits are unsaved until it has been stored once more. */
+  private _trackRepeatedSave(layoutId: string, edit: number, answer: Promise<unknown>): void {
+    const { layoutId: held, layoutName } = this._chartStore?.currentLayout.get() ?? {};
+    if (this._disposed || held == null || String(held) !== layoutId) return;
+    this._savedLayoutEdit = null;
+    this._chartStore!.isDirty.set(true);
+    void this._trackLayoutSave(layoutName ?? DEFAULT_LAYOUT_NAME, layoutId, () => answer.then(() => layoutId), edit);
   }
 
   private _createSavedLayout(layoutName: string, first: boolean): Promise<boolean> {
@@ -2980,11 +2996,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     layoutName: string,
     savedOver: string | null | undefined,
     save: (adapter: ISaveLoadAdapter) => Promise<string>,
+    edit = this._layoutEditRevision,
   ): Promise<boolean> {
     const adapter = this._options.save_load_adapter;
     if (!this._chartStore || !adapter) return Promise.resolve(false);
     const selection = this._layoutSelectionRevision;
-    const edit = this._layoutEditRevision;
+    const nameBefore = this._chartStore.currentLayout.get().layoutName;
     const heldLayout = () => {
       const { layoutId } = this._chartStore?.currentLayout.get() ?? {};
       return layoutId == null ? null : String(layoutId);
@@ -3007,8 +3024,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     const running: Promise<boolean> = save(adapter)
       .then((layoutId) => {
         if (!this._chartStore) return true;
+        // An overtaken save ends with the newer one, which has reported its later edits already.
+        const saved = this._savedLayoutEdit;
+        const newest = saved?.layoutId === String(layoutId) ? Math.max(saved.edit, edit) : edit;
+        this._savedLayoutEdit = { layoutId: String(layoutId), edit: newest };
         // Edits made since are not in this layout, even when a save has put them in the one before it.
-        const edited = edit !== this._layoutEditRevision;
+        const edited = newest !== this._layoutEditRevision;
         // A layout saved as the chart went away is still the one to open next, unless another chart took over.
         const untouched = before === heldLayout() && selection === this._layoutSelectionRevision;
         if (this._disposed && untouched && this._ownsChartStore()) {
@@ -3017,16 +3038,17 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
         if (!isCurrent()) return true;
         this._initialLayoutLoaded = true;
-        this._chartStore.currentLayout.set({ layoutId, layoutName });
+        // A rename may have gone past this save.
+        const { layoutName: nameNow } = this._chartStore.currentLayout.get();
+        const shownName = savedOver != null && nameNow && nameNow !== nameBefore ? nameNow : layoutName;
+        this._chartStore.currentLayout.set({ layoutId, layoutName: shownName });
         this._chartStore.isDirty.set(edited);
         if (edited && !this._autoSaveTimer) this._scheduleAutoSave();
         this._showSaveSuccess();
-        this._ui?.setCurrentLayout(layoutId, layoutName);
+        this._ui?.setCurrentLayout(layoutId, shownName);
         return true;
       })
       .catch((error) => {
-        // The newer save holds these edits too, and is the one to report.
-        if (error instanceof LayoutWriteOvertakenError && this._layoutSave !== running) return false;
         this._logger?.error(LogCategory.Layout, 'Failed to save layout', error);
         if (!this._chartStore || !isCurrent()) return false;
         this._chartStore.saveStatus.set('error');
@@ -5701,12 +5723,17 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleRenameLayout(layoutId: string | number, newName: string): void {
     if (!this._options.save_load_adapter) return;
     this._layoutRenames.set(String(layoutId), newName);
+    this._lastRename += 1;
+    const rename = this._lastRename;
 
     import('./transformer')
       .then(({ renameTealchartLayout }) =>
         renameTealchartLayout(String(layoutId), newName, this._options.save_load_adapter!),
       )
       .then(() => {
+        // A rename that a newer one went past ends after it.
+        if (rename < (this._shownRenames.get(String(layoutId)) ?? 0)) return;
+        this._shownRenames.set(String(layoutId), rename);
         // If this is the current layout, update state
         if (this._chartStore) {
           const current = this._chartStore.currentLayout.get();
