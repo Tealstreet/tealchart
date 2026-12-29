@@ -399,9 +399,9 @@ export class ChartCore {
   private tradeLinesInFront = true;
   private layerPress: { x: number; y: number; time: number; moved: boolean } | null = null;
   /**
-   * The layer engine's answer for the last press on a trade label (PLOT_INPUT_LAYERS.md). Konva acts
-   * on labels at press time, so the label's own handlers read whether it acts here; it outlives the
-   * release because a TP/SL chip clicks on its dragend.
+   * The layer engine's answer for the last press on a trade label (PLOT_INPUT_LAYERS.md). Konva's
+   * own label handlers read here whether the press acts; it outlives the release because the label
+   * buttons act on it and a TP/SL chip clicks on its dragend.
    */
   private labelPressTap: PlotTap | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;

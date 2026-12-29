@@ -83,7 +83,7 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
   core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 14, high: 16, low: 12, close: 15, volume: 1 })));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
-  let line: { setText(text: string): unknown };
+  let line: { setLineLength(length: number): unknown };
   if (kind === 'order') {
     const order = await api.createOrderLine();
     line = order;
@@ -285,12 +285,13 @@ describe('a label button acts on release', () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the button under a click while a tick changes the label, then draws the change', async () => {
+  it('keeps the button under a click while an update moves the label, then draws the move', async () => {
     const { button, close, main, mouse, line, redraw, reverse } = await mountChart('position');
     const held = main();
     const at = { x: button('close').x + 7, y: button('close').y };
     mouse('mousedown', at);
-    line.setText('Long and a much longer text');
+    // The line length places the label by the plot's width, whatever fonts the machine has.
+    line.setLineLength(20);
     redraw();
     expect(main()).toBe(held);
     mouse('mouseup', at);
@@ -298,7 +299,7 @@ describe('a label button acts on release', () => {
     expect(reverse).not.toHaveBeenCalled();
     expect(main()).not.toBe(held);
     // The control: without the hold this click would have landed outside the ✕.
-    expect(Math.abs(button('close').x - at.x)).toBeGreaterThan(8);
+    expect(Math.abs(button('close').x - at.x)).toBeGreaterThan(50);
   });
 
   it('does nothing when the line left while its button was held', async () => {

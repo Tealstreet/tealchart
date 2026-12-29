@@ -161,6 +161,10 @@ function isSecondaryMousePress(evt: Event | undefined): boolean {
   return typeof MouseEvent !== 'undefined' && evt instanceof MouseEvent && evt.button !== 0;
 }
 
+function isMultiTouch(evt: Event | undefined): boolean {
+  return evt !== undefined && 'touches' in evt && (evt as TouchEvent).touches.length > 1;
+}
+
 function baseDrawRank(bound: PriceLineLabelBounds): number {
   const tier = bound.fixed ? 3 : (TRADE_LINE_BASE_DRAW_TIER[bound.type ?? 'price'] ?? 0);
   return (bound.floatingLabel ? 10 : 0) + tier;
@@ -1805,6 +1809,8 @@ export class PriceLineManager {
       if (isSecondaryMousePress(e.evt)) return;
       if (this.options.acceptPointerEvent && !this.options.acceptPointerEvent(e.evt, hitRect, 'down')) return;
       e.cancelBubble = true;
+      // The press a second finger just ended must not start again under that finger.
+      if (isMultiTouch(e.evt)) return;
       this.selectLine(this.getCurrentBound(group, bound).lineId);
       this.beginButtonPress(hitRect);
     });
