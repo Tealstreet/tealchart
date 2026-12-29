@@ -62,6 +62,7 @@ export {
   updateTealchartLayout,
   renameTealchartLayout,
   loadAsTealchart,
+  readPickedLayout,
   isTealchartLayout,
   getAllLayouts,
   deleteLayout,

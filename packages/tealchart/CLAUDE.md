@@ -119,6 +119,9 @@ zoom, pan, axis drag, auto scale or resize changed the price range.
 Tealchart has no log or percent price scale. Native drawings already share
 `sharedPriceToNativeY` and the frame with the candles.
 
+A Long or Short position label shows price differences in the main pane's `pricePrecision`, passed
+as `DrawingCoordinateSpace.pricePrecision`; other panes, and hosts without a precision, keep two decimals.
+
 **Web pointer input under the top bar uses the same origin (TEAL-415, TEAL-417).**
 `ChartCore.getPaneAtY` and the crosshair snap's pane lookup use
 `RENDERED_PANE_TOP_OFFSET` too. `EventManager` converts vertical-pan pixels to
@@ -253,6 +256,27 @@ Picked layouts apply only while their captured market request is current.
 A pick retires a pending startup restore, survives its bare market gaining a venue,
 and hands back to the startup layout if it never applies. A layout with missing or
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
+Where autosave is on, a pick first writes the edits it would replace, on web and native: it waits
+for a running save, saves, then reads the picked layout. If the chart was edited meanwhile it does so
+again, up to `LAYOUT_PICK_PASSES` times, and then asks before it drops what is left. On native a live candle
+counts as an edit, so a change of the viewport alone is dropped without asking there. The autosave timer
+leaves the writing to a pick that is under way, so then each save and each read request has
+`LAYOUT_ANSWER_LIMIT_MS` to answer; a pick reads the list and one layout, never every layout.
+When the save fails or gives no answer, the chart asks before it loads anyway, so a layout deleted
+elsewhere never traps the user. What a deleted layout left on the chart is not saved again by a pick. On
+native that covers any edit made before autosave starts a new layout: a live candle counts as one there.
+On native a pick ends when the chart's store or adapter changes, or it unmounts: the settings may be
+another market's by then, so it writes, asks and loads nothing more. Without autosave a pick drops
+unsaved edits, as before.
+Updates and renames of one layout go through `inLayoutWriteOrder`, one after another for every chart that
+shares the adapter object, because a write that timed out can still land. Only that layout waits: new layouts,
+other layouts and deletes do not, and a delete drops the writes still waiting. One already sent can bring the
+layout back in a store without `updateChart`. Autosave holds off only while a write to the layout on the chart,
+or the creation of its first one, is unanswered; if that never ends, it is not autosaved until the page reloads.
+A Save As holds it off too, for `LAYOUT_ANSWER_LIMIT_MS` at most. A finished update counts only while its
+layout is still on the chart, and edits newer than a new layout leave the chart dirty, to be saved into it.
+A save that ends after its chart was removed or unmounted leaves the store to the chart that took over; with
+none, web still records the layout. Its edits stay marked unsaved until that save has landed.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do
 not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
 An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both

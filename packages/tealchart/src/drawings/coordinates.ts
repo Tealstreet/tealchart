@@ -1495,6 +1495,7 @@ export function resolveRiskRewardPositionFromAnchors(
   const width = right - left;
   const metrics = resolveUserDrawingRiskRewardMetrics(kind, entryAnchor, targetAnchor, stopAnchor, {
     statsMode: options.statsMode,
+    pricePrecision: space.pricePrecision,
   });
 
   return {

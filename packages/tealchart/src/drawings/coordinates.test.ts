@@ -524,6 +524,29 @@ describe('user drawing coordinates', () => {
     }
   });
 
+  it('shows price differences in the decimals of the chart', () => {
+    const labels = (pricePrecision?: number) => {
+      const position = resolveRiskRewardPositionFromAnchors(
+        'shortPosition',
+        { time: 1_000, price: 0.01234 },
+        { time: 3_000, price: 0.01201 },
+        { time: 3_000, price: 0.01251 },
+        { ...space, pricePrecision },
+      );
+      return [position.rewardLabel, position.riskLabel, position.ratioLabel];
+    };
+    expect(labels(0.00001)).toEqual(['Reward +0.00033 (+2.67%)', 'Risk -0.00017 (-1.38%)', 'R:R 1.94']);
+    expect(labels()).toEqual(['Reward +0.00 (+2.67%)', 'Risk -0.00 (-1.38%)', 'R:R 1.94']);
+  });
+
+  it('keeps the sign of a gain and a loss when the entry is below zero', () => {
+    const position = resolveRiskRewardPositionFromAnchors(
+      'longPosition', { time: 1_000, price: -10 }, { time: 3_000, price: -8 }, { time: 3_000, price: -11 }, space,
+    );
+    expect(position.rewardLabel).toBe('Reward +2.00 (+20.00%)');
+    expect(position.riskLabel).toBe('Risk -1.00 (-10.00%)');
+  });
+
   it('accepts a target or a stop placed exactly on the entry', () => {
     const entry = { time: 1_000, price: 100 };
     const labels = (first: number, second: number) => {

@@ -1754,8 +1754,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       setNativeLayoutSelectorLoading(true);
       setNativeLayoutSelectorError(null);
       void loadNativeLayout(layoutId)
-        .then(() => {
-          setNativeLayoutSelectorOpen(false);
+        .then((loaded) => {
+          if (loaded) setNativeLayoutSelectorOpen(false);
+          else setNativeLayoutSelectorError('Could not save layout');
         })
         .catch(() => {
           setNativeLayoutSelectorError('Could not load layout');

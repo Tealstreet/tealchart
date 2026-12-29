@@ -350,6 +350,40 @@ describe('ChartCore user drawings stay anchored to their candles (TEAL-413)', ()
     return { ...viewport, priceMin: min - padding, priceMax: max + padding };
   }
 
+  it("labels a position box with the chart's own price decimals", async () => {
+    const core = await createCore({ top: 10 });
+    core.setViewport(TealchartRenderer.calculateViewport(bars));
+    const box = makeDrawing<Extract<UserDrawing, { kind: 'longPosition' }>>({
+      id: 'long',
+      kind: 'longPosition',
+      paneId: 'main',
+      points: [
+        { time: bars[20]!.time, price: 50_000 },
+        { time: bars[40]!.time, price: 50_100.1234 },
+        { time: bars[40]!.time, price: 49_949.9766 },
+      ],
+    });
+    core.setUserDrawingState({
+      version: 1,
+      activeTool: 'select',
+      selection: null,
+      draft: null,
+      textEdit: null,
+      drawings: [{ ...box, style: { ...box.style, labelsVisible: true } }],
+    });
+    const labels = (pricePrecision?: number) => {
+      core.setRenderOptions({ showVolume: false, pricePrecision });
+      texts.length = 0;
+      core.paint(DIRTY.FULL);
+      return [...new Set(texts.filter((text) => /^(Reward|Risk) /.test(text)))];
+    };
+
+    expect(labels(0.0001)).toEqual(['Reward +100.1234 (+0.20%)', 'Risk -50.0234 (-0.10%)']);
+    expect(labels(1)).toEqual(['Reward +100 (+0.20%)', 'Risk -50 (-0.10%)']);
+    expect(labels()).toEqual(['Reward +100.12 (+0.20%)', 'Risk -50.02 (-0.10%)']);
+    core.dispose();
+  });
+
   // 36 is the web top bar's height, which the widget passes as margins.top.
   it.each([
     ['without a top bar', { top: 10 }],

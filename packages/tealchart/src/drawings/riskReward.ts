@@ -1,5 +1,6 @@
 import type { UserDrawingAnchor, UserDrawingRiskRewardStatsMode } from './types';
 
+import { getDecimalPlacesFromPrecision } from '../state/chartState';
 import { DEFAULT_USER_DRAWING_RISK_REWARD_STATS_MODE, normalizeUserDrawingRiskRewardStatsMode } from './types';
 
 export interface UserDrawingRiskRewardMetrics {
@@ -17,11 +18,13 @@ export interface UserDrawingRiskRewardMetrics {
 
 export interface UserDrawingRiskRewardMetricOptions {
   statsMode?: UserDrawingRiskRewardStatsMode;
+  /** The market's price step. Price differences take its decimals, or two without it. */
+  pricePrecision?: number;
 }
 
-function formatSigned(value: number): string {
+function formatSigned(value: number, decimals = 2): string {
   const prefix = value > 0 ? '+' : '';
-  return `${prefix}${value.toFixed(2)}`;
+  return `${prefix}${value.toFixed(decimals)}`;
 }
 
 function positionGain(kind: 'longPosition' | 'shortPosition', from: UserDrawingAnchor, to: UserDrawingAnchor): number {
@@ -52,14 +55,15 @@ export function resolveUserDrawingRiskRewardMetrics(
   const risk = positionGain(kind, stop, entry);
   const targetMisplaced = reward < 0;
   const stopMisplaced = risk < 0;
-  const rewardPercent = entry.price === 0 ? 0 : (reward / entry.price) * 100;
-  const riskPercent = entry.price === 0 ? 0 : (risk / entry.price) * 100;
+  const rewardPercent = entry.price === 0 ? 0 : (reward / Math.abs(entry.price)) * 100;
+  const riskPercent = entry.price === 0 ? 0 : (risk / Math.abs(entry.price)) * 100;
   const ratio = !targetMisplaced && risk > 0 ? reward / risk : null;
   const statsMode = normalizeUserDrawingRiskRewardStatsMode(
     options.statsMode ?? DEFAULT_USER_DRAWING_RISK_REWARD_STATS_MODE,
   );
-  const rewardValueLabel = `${formatSigned(reward)} (${formatSigned(rewardPercent)}%)`;
-  const riskValueLabel = `${formatSigned(-risk)} (${formatSigned(-riskPercent)}%)`;
+  const decimals = options.pricePrecision ? getDecimalPlacesFromPrecision(options.pricePrecision) : 2;
+  const rewardValueLabel = `${formatSigned(reward, decimals)} (${formatSigned(rewardPercent)}%)`;
+  const riskValueLabel = `${formatSigned(-risk, decimals)} (${formatSigned(-riskPercent)}%)`;
 
   return {
     reward,

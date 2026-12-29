@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { createUserDrawingState } from '../drawings';
 import { readLayoutDrawings } from '../drawings/marketDrawings';
 import {
+  deleteLayout,
   loadAsTealchart,
   renameTealchartLayout,
   saveTealchartLayout,
@@ -219,5 +220,68 @@ describe('rewriting a stored layout (TEAL-859)', () => {
     await Promise.all([updateTealchartLayout(id, settings(A, [line('a')]), 'L', adapter), adapter.removeChart(id)]);
     expect(await adapter.getAllCharts()).toEqual([]);
     expect(await adapter.getChartContent(id)).toBe('');
+  });
+});
+
+describe('writes to one saved layout', () => {
+  /** A store that orders nothing itself, each write of which waits to be answered. */
+  async function setup() {
+    const names = new Map<string, string>();
+    const waiting: { name: string; answer(error?: Error): Promise<void> }[] = [];
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const adapter: ISaveLoadAdapter = {
+      ...createAdapter(JSON.stringify(createForeignTvLayout())),
+      saveChart: (data) =>
+        new Promise((resolve, reject) => {
+          const answer = (error?: Error) => {
+            if (error) reject(error);
+            else {
+              names.set(String(data.id), data.name);
+              resolve(String(data.id));
+            }
+            return settle();
+          };
+          waiting.push({ name: data.name, answer });
+        }),
+      removeChart: async (id) => void names.delete(String(id)),
+    };
+    const { data } = await loadAsTealchart('a', adapter);
+    const update = (id: string, name: string) =>
+      updateTealchartLayout(id, { ...data, marketDrawings: {} }, name, adapter).catch((error: Error) => error);
+    return { adapter, names, settle, sent: () => waiting.map(({ name }) => name), update, waiting };
+  }
+
+  it('are sent one after another, also past one that failed', async () => {
+    const store = await setup();
+    void store.update('a', 'first');
+    void store.update('a', 'second');
+    void renameTealchartLayout('a', 'third', store.adapter);
+    await store.settle();
+    expect(store.sent()).toEqual(['first']);
+    await store.waiting[0]!.answer(new Error('offline'));
+    expect(store.sent()).toEqual(['first', 'second']);
+    await store.waiting[1]!.answer();
+    expect(store.sent()).toEqual(['first', 'second', 'third']);
+    await store.waiting[2]!.answer();
+    expect(store.names.get('a')).toBe('third');
+  });
+
+  it('do not hold back another layout', async () => {
+    const store = await setup();
+    void store.update('a', 'a');
+    void store.update('b', 'b');
+    await store.settle();
+    expect(store.sent()).toEqual(['a', 'b']);
+  });
+
+  it('are dropped when the layout is deleted before their turn', async () => {
+    const store = await setup();
+    void store.update('a', 'first');
+    const second = store.update('a', 'second');
+    await deleteLayout('a', store.adapter);
+    await store.waiting[0]!.answer(new Error('offline'));
+    expect(await second).toBeInstanceOf(Error);
+    expect(store.sent()).toEqual(['first']);
+    expect(store.names.has('a')).toBe(false);
   });
 });
