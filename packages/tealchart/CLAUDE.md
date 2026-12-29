@@ -242,8 +242,8 @@ and hands back to the startup layout if it never applies. A layout with missing 
 unreadable content (`contentUnavailable`) never replaces what the chart holds.
 Where autosave is on, a pick first writes the edits it would replace, on web and native: it waits
 for a running save, saves, then reads the picked layout. If the chart was edited meanwhile it does so
-again: up to three passes on web, two on native, where a live candle counts as an edit. The autosave timer
-leaves the writing to a pick that is under way, so then each save and each read request has
+again, up to `LAYOUT_PICK_PASSES` times, and then asks before it drops what is left. On native a live candle
+counts as an edit. The autosave timer leaves the writing to a pick that is under way, so then each save and each read request has
 `LAYOUT_ANSWER_LIMIT_MS` to answer; a pick reads the list and one layout, never every layout.
 When the save fails or gives no answer, the chart asks before it loads anyway, so a layout deleted
 elsewhere never traps the user. What a deleted layout left on the chart is not saved again by a pick. On
@@ -251,6 +251,11 @@ native that covers any edit made before autosave starts a new layout: a live can
 On native a pick ends when the chart's store or adapter changes, or it unmounts: the settings may be
 another market's by then, so it writes, asks and loads nothing more. Without autosave a pick drops
 unsaved edits, as before.
+Updates and renames of one layout go through `inLayoutWriteOrder`, one after another for every chart that
+shares the adapter object, because a write that timed out can still land. Only that layout waits: new layouts,
+other layouts and deletes do not, and a delete drops the writes still waiting. Autosave holds off while a write
+to its layout is unanswered, so if one never ends that layout is not saved again until the page reloads.
+A save that ends after its chart was removed or unmounted changes nothing in the store.
 Rule for every layout write: when it is not certain what is stored, or who owns it, do
 not write. A rename, and an update without `marketDrawings`, reject on unreadable content.
 An update with the map does not need the old content. `StorageSaveLoadAdapter` rejects both

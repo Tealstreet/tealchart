@@ -6,8 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Alert } from 'react-native';
 
-import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS } from '../layoutDefaults';
+import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from '../layoutDefaults';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
+import { isLayoutWritePending } from '../transformer/layoutWriteOrder';
 import {
   deleteLayout,
   getAllLayouts,
@@ -274,22 +275,27 @@ export function useNativeLayoutPersistence({
   /** A finished save reports on the chart only while it still holds the layout that was saved. */
   const trackNativeLayoutSave = useCallback(
     async (layoutName: string, save: (settings: ChartSettings) => Promise<string>): Promise<void> => {
+      const session = sessionRef.current;
       const selection = selectionRevisionRef.current;
       const edit = dirtyRevisionRef.current;
       setNativeSaveStatus('saving');
       const running = save(latestSettingsRef.current);
       runningSaveRef.current = running;
+      // Once the chart has let go of its store, that store may belong to another chart.
+      const isCurrent = () => {
+        if (session !== sessionRef.current) return false;
+        if (selection === selectionRevisionRef.current) return true;
+        if (runningSaveRef.current === running && chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
+        return false;
+      };
       try {
         const layoutId = await running;
-        if (selection !== selectionRevisionRef.current) {
-          if (chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
-          return;
-        }
+        if (!isCurrent()) return;
         setCurrentLayout({ layoutId, layoutName });
         if (edit === dirtyRevisionRef.current) chartStore.isDirty.set(false);
         showSaveSuccess();
       } catch (error) {
-        setNativeSaveStatus('error');
+        if (isCurrent()) setNativeSaveStatus('error');
         throw error;
       } finally {
         if (runningSaveRef.current === running) runningSaveRef.current = null;
@@ -327,10 +333,19 @@ export function useNativeLayoutPersistence({
   const scheduleAutoSave = useCallback(() => {
     if (!autoSaveDelay || autoSaveDelay <= 0) return;
     clearSaveTimer();
-    saveTimerRef.current = setTimeout(() => {
+    const save = () => {
+      const { layoutId } = chartStore.currentLayout.get();
+      const writing = runningSaveRef.current || (saveLoadAdapter && isLayoutWritePending(saveLoadAdapter, layoutId));
+      // Waits for the write still running, then saves everything edited since in one go.
+      if (writing && !pickPendingRef.current && chartStore.isDirty.get()) {
+        if (chartStore.saveStatus.get() === 'idle') setNativeSaveStatus('saving');
+        saveTimerRef.current = setTimeout(save, autoSaveDelay * 1000);
+        return;
+      }
       void saveNativeLayout();
-    }, autoSaveDelay * 1000);
-  }, [autoSaveDelay, clearSaveTimer, saveNativeLayout]);
+    };
+    saveTimerRef.current = setTimeout(save, autoSaveDelay * 1000);
+  }, [autoSaveDelay, chartStore, clearSaveTimer, saveLoadAdapter, saveNativeLayout, setNativeSaveStatus]);
 
   const markNativeLayoutDirty = useCallback(() => {
     if (!saveLoadAdapter || applyingLayoutRef.current || !initialLayoutLoadedRef.current) return;
@@ -408,9 +423,16 @@ export function useNativeLayoutPersistence({
       };
 
       let picked = await saveThenRead();
-      // Once only: here a live candle that moves the price range counts as an edit too.
-      if (picked && picked !== 'kept' && picked.saved && hasEditsToAutoSave()) picked = await saveThenRead();
-      if (picked === 'kept') return false;
+      // Reads again after an edit made while it was reading. A live candle that moves the price range counts
+      // as one here, and must not hold the pick back for ever.
+      for (let pass = 1; picked && picked !== 'kept' && picked.saved && hasEditsToAutoSave(); pass += 1) {
+        if (pass === LAYOUT_PICK_PASSES) {
+          if (!(await confirmDiscardingEdits())) picked = 'kept';
+          break;
+        }
+        picked = await saveThenRead();
+      }
+      if (picked === 'kept') return !isCurrent();
       if (!picked || !isCurrent()) return true;
       const { layoutName, result } = picked;
       clearSaveTimer();
@@ -589,6 +611,7 @@ export function useNativeLayoutPersistence({
     return () => {
       cancelled = true;
       applyingLayoutRef.current = false;
+      if (chartStore.saveStatus.get() === 'saving') chartStore.saveStatus.set('idle');
       // A pick still running belongs to this store: it must not write, ask or load any more.
       sessionRef.current += 1;
       loadRequestRef.current += 1;

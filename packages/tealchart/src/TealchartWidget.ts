@@ -156,7 +156,7 @@ import {
 } from './indicators/builtinIndicators';
 import { withBuiltInContextMenuItems } from './interaction/contextMenuItems';
 import { JailbreakIndicatorManager } from './jailbreak/JailbreakIndicatorManager';
-import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS } from './layoutDefaults';
+import { DEFAULT_LAYOUT_NAME, LAYOUT_ANSWER_LIMIT_MS, LAYOUT_PICK_PASSES } from './layoutDefaults';
 import { applyChartOverridesToRenderOptions } from './overrides';
 import { PaneManager } from './rendering/PaneManager';
 import { DIRTY, RenderScheduler } from './rendering/RenderScheduler';
@@ -166,6 +166,7 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
+import { isLayoutWritePending } from './transformer/layoutWriteOrder';
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
@@ -468,6 +469,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The layout save still running. Resolves false when it failed. */
   private _layoutSave: Promise<boolean> | null = null;
+  /** The edit revision that save holds. */
+  private _layoutSaveEdit = -1;
   /** `_layoutEditRevision` when the layout on the chart was deleted: what it still shows was thrown away. */
   private _deletedLayoutEdit: number | null = null;
   // Throttled crosshair emission (50ms matches the chart session's crosshair throttle)
@@ -2834,6 +2837,16 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (this._isStartupLayoutOwed()) return;
     // A pick writes these edits itself, and schedules this again if it leaves any.
     if (this._layoutSelectionPending) return;
+    // Waits for the write still running, then saves everything edited since in one go.
+    const { layoutId } = this._chartStore.currentLayout.get();
+    if (this._layoutSave || isLayoutWritePending(this._options.save_load_adapter, layoutId)) {
+      if (this._chartStore.saveStatus.get() === 'idle') {
+        this._chartStore.saveStatus.set('saving');
+        this._scheduler.markDirty(DIRTY.FULL);
+      }
+      this._scheduleAutoSave();
+      return;
+    }
     void this._saveChartToItsLayout();
   }
 
@@ -2902,14 +2915,19 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._chartStore.saveStatus.set('saving');
     this._scheduler.markDirty(DIRTY.FULL);
 
-    const running = save(adapter)
+    // After the chart is removed, its store belongs to the chart that replaces it.
+    const isCurrent = () => {
+      if (this._disposed) return false;
+      if (selection === this._layoutSelectionRevision) return true;
+      if (this._layoutSave === running && this._chartStore?.saveStatus.get() === 'saving') {
+        this._chartStore.saveStatus.set('idle');
+        this._scheduler.markDirty(DIRTY.FULL);
+      }
+      return false;
+    };
+    const running: Promise<boolean> = save(adapter)
       .then((layoutId) => {
-        if (!this._chartStore) return true;
-        if (selection !== this._layoutSelectionRevision) {
-          if (this._chartStore.saveStatus.get() === 'saving') this._chartStore.saveStatus.set('idle');
-          this._scheduler.markDirty(DIRTY.FULL);
-          return true;
-        }
+        if (!this._chartStore || !isCurrent()) return true;
         this._initialLayoutLoaded = true;
         this._chartStore.currentLayout.set({ layoutId, layoutName });
         if (edit === this._layoutEditRevision) this._chartStore.isDirty.set(false);
@@ -2919,7 +2937,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       })
       .catch((error) => {
         this._logger?.error(LogCategory.Layout, 'Failed to save layout', error);
-        if (!this._chartStore) return false;
+        if (!this._chartStore || !isCurrent()) return false;
         this._chartStore.saveStatus.set('error');
         this._scheduler.markDirty(DIRTY.FULL);
         return false;
@@ -2928,6 +2946,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (this._layoutSave === running) this._layoutSave = null;
       });
     this._layoutSave = running;
+    this._layoutSaveEdit = edit;
     return running;
   }
 
@@ -3598,6 +3617,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (this._chartStore?.settings.get().symbol === this._currentMarketSymbol()) {
       this._chartStore.settings.setKey('userDrawingState', this.exportUserDrawingStateForLayout());
     }
+    // A save still running reports nothing once the chart is gone, so its state ends here.
+    if (this._chartStore?.saveStatus.get() === 'saving') this._chartStore.saveStatus.set('idle');
+    if (this._layoutSave && this._layoutSaveEdit === this._layoutEditRevision) this._chartStore?.isDirty.set(false);
     // Mark as disposed to invalidate all in-flight async callbacks
     this._disposed = true;
     this._clearQueuedLeftHistoryBackfill();
@@ -5500,13 +5522,15 @@ export class TealchartWidget implements ITealchartWebWidget {
     const saveThenRead = async () => {
       // Reads again after an edit made while it was reading: the pick may be the layout on the chart.
       // A host that keeps updating drawings must not hold the pick back for ever.
+      const discards = () => confirm('Your last changes could not be saved. Load the layout and lose them?');
       for (let pass = 1; ; pass += 1) {
         const saved = await this._autoSaveNow();
         if (!isCurrent()) return null;
-        if (!saved && !confirm('Your last changes could not be saved. Load the layout and lose them?')) return null;
+        if (!saved && !discards()) return null;
         const layout = await read();
         if (!isCurrent()) return null;
-        if (!saved || pass === 3 || !this._hasEditsToAutoSave()) return layout;
+        if (!saved || !this._hasEditsToAutoSave()) return layout;
+        if (pass === LAYOUT_PICK_PASSES) return discards() ? layout : null;
       }
     };
     saveThenRead()

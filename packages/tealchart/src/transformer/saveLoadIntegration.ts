@@ -11,6 +11,7 @@ import type { TransformResult, TvChartData } from './types';
 import { keepStoredMarketDrawings } from '../drawings/marketDrawings';
 import { withTimeLimit } from '../utils/timeLimit';
 import { fromTvFormat } from './fromTvFormat';
+import { dropWaitingLayoutWrites, inLayoutWriteOrder } from './layoutWriteOrder';
 import { CURRENT_VERSION, migrateSettings } from './migrations';
 import { toTvFormat } from './toTvFormat';
 
@@ -130,8 +131,10 @@ export async function updateTealchartLayout(
     const next = settings.marketDrawings ? settings : keepStoredMarketDrawings(settings, readStoredLayout(content));
     return { ...toTvFormat(next, layoutName), id: chartId };
   };
-  if (adapter.updateChart) return adapter.updateChart(chartId, build);
-  return adapter.saveChart(build(settings.marketDrawings ? '' : await adapter.getChartContent(chartId)));
+  return inLayoutWriteOrder(adapter, chartId, async () => {
+    if (adapter.updateChart) return adapter.updateChart(chartId, build);
+    return adapter.saveChart(build(settings.marketDrawings ? '' : await adapter.getChartContent(chartId)));
+  });
 }
 
 /** Renames a saved layout, keeping its stored content. Rejects without writing when that is unreadable. */
@@ -141,8 +144,10 @@ export async function renameTealchartLayout(
   adapter: ISaveLoadAdapter,
 ): Promise<string> {
   const build = (content: string) => ({ ...toTvFormat(readStoredLayout(content), layoutName), id: chartId });
-  if (adapter.updateChart) return adapter.updateChart(chartId, build);
-  return adapter.saveChart(build(await adapter.getChartContent(chartId)));
+  return inLayoutWriteOrder(adapter, chartId, async () => {
+    if (adapter.updateChart) return adapter.updateChart(chartId, build);
+    return adapter.saveChart(build(await adapter.getChartContent(chartId)));
+  });
 }
 
 // ============================================================================
@@ -260,6 +265,7 @@ export async function getAllLayouts(adapter: ISaveLoadAdapter): Promise<LayoutMe
  * @param adapter - SaveLoadAdapter instance
  */
 export async function deleteLayout(chartId: string | number, adapter: ISaveLoadAdapter): Promise<void> {
+  dropWaitingLayoutWrites(adapter, chartId);
   await adapter.removeChart(chartId);
 }
 
