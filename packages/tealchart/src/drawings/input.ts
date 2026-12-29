@@ -92,6 +92,8 @@ export interface PasteUserDrawingOptions {
 
 export interface UserDrawingTextEditOptions {
   now?: () => number;
+  /** Leave the drawing tool selected, for text typed right after a placement in stay-in-drawing mode. */
+  keepActiveTool?: boolean;
 }
 
 export interface UserDrawingImageSourceInput {
@@ -1339,7 +1341,7 @@ export function beginUserDrawingTextEdit(
 
   return {
     ...state,
-    activeTool: 'select',
+    activeTool: options.keepActiveTool ? state.activeTool : 'select',
     selection: { drawingId: drawing.id },
     draft: null,
     textEdit,

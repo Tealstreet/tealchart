@@ -58,7 +58,7 @@ describe('original chart UI adopted overlays', () => {
     const state: UserDrawingState = { version: 1, activeTool: 'select', selection: null, draft: null, textEdit: null, drawings: [] };
     let panel: UserDrawingPropertiesPanel | null;
     const panelClosed = vi.fn();
-    panel = new UserDrawingPropertiesPanel({ source: f.source, overlayHost: failure, surface: resolveUserDrawingPropertiesSurface(state),
+    panel = new UserDrawingPropertiesPanel({ parent: f.source, overlayHost: failure, surface: resolveUserDrawingPropertiesSurface(state),
       onDispatch: vi.fn(() => true), onClose: () => { panelClosed(); panel = null; } });
     expect(panel).not.toBeNull();
     await Promise.resolve();
@@ -195,12 +195,14 @@ describe('original chart UI adopted overlays', () => {
     const f = fixture();
     const dispatch = vi.fn(() => true);
     const panel = new UserDrawingPropertiesPanel({ surface: resolveUserDrawingPropertiesSurface(state), onDispatch: dispatch,
-      overlayHost: f.factory, source: f.source });
+      overlayHost: f.factory, parent: f.source });
     owned.push(() => panel.close());
     f.admit();
     await f.host.ready;
     const original = panel.getElement();
     expect(original.ownerDocument).toBe(f.target.document);
+    expect(original.style.left).toBe('158px');
+    expect(original.style.top).toBe('71px');
     const action = f.target.document.querySelector<HTMLButtonElement>('[data-tealchart-user-drawing-properties-controls="line"] button')!;
     fireEvent.click(action);
     expect(dispatch).toHaveBeenCalledOnce();

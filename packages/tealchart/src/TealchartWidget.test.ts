@@ -63,6 +63,7 @@ const widgetUiOptionsCalls: Array<{
   onUserDrawingToolSelect?: (tool: UserDrawingTool) => void;
   onUserDrawingUndo?: () => void;
   onUserDrawingRedo?: () => void;
+  onIntervalChange?: (interval: ResolutionString) => void;
   onViewportChange?: (viewport: Viewport) => void;
   onAutoScaleDisabled?: (paneId: string) => void;
   onAutoScaleEnabled?: (paneId: string) => void;
@@ -95,6 +96,7 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
       onUserDrawingToolSelect?: (tool: UserDrawingTool) => void;
       onUserDrawingUndo?: () => void;
       onUserDrawingRedo?: () => void;
+      onIntervalChange?: (interval: ResolutionString) => void;
     }) {
       widgetUiOptionsCalls.push(options);
     }
@@ -435,6 +437,10 @@ function createWidget(datafeed: MockDatafeed, overrides: Partial<TealchartWidget
   });
 }
 
+function widgetUiOverlayRoot(widget: TealchartWidget): HTMLElement {
+  return (widget as unknown as { _ui: { getOverlayRoot(): HTMLElement } })._ui.getOverlayRoot();
+}
+
 /**
  * Helper: complete the init flow (onReady → resolveSymbol → getBars)
  */
@@ -490,6 +496,156 @@ describe('TealchartWidget', () => {
     } catch {
       // ignore
     }
+  });
+
+  it('does not build its UI again after the widget is removed', () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed);
+    completeInit(datafeed);
+    widget.remove();
+    const built = widgetUiOptionsCalls.length;
+
+    widget.setUserDrawingState(createUserDrawingState({ activeTool: 'trendLine' }));
+
+    expect(widgetUiOptionsCalls).toHaveLength(built);
+  });
+
+  describe('interval autosave', () => {
+    function openWithStore() {
+      const datafeed = createMockDatafeed();
+      const saveChart = vi.fn(async (_chart: { content: string }) => 'saved');
+      const widget = createWidget(datafeed, {
+        auto_save_delay: 0.001,
+        save_load_adapter: {
+          saveChart,
+          getChartContent: async () => '',
+          getAllCharts: async () => [],
+          removeChart: async () => undefined,
+        },
+      });
+      completeInit(datafeed);
+      const { _chartStore: store } = widget as unknown as { _chartStore: ReturnType<typeof getChartStore> };
+      return { saveChart, store, widget };
+    }
+
+    it('saves the layout when the user picks an interval and changes nothing else', async () => {
+      const { saveChart, widget } = openWithStore();
+
+      widgetUiOptionsCalls.at(-1)!.onIntervalChange!('15' as ResolutionString);
+
+      await vi.waitFor(() => expect(saveChart).toHaveBeenCalled());
+      expect(fromTvFormat(saveChart.mock.calls.at(-1)![0].content).data.interval).toBe('15');
+      widget.remove();
+    });
+
+    it('leaves the layout clean for a repeated pick and for an interval the host sets', () => {
+      const { store, widget } = openWithStore();
+
+      widgetUiOptionsCalls.at(-1)!.onIntervalChange!('60' as ResolutionString);
+      expect(store.isDirty.get()).toBe(false);
+      widget.activeChart().setResolution('15' as ResolutionString);
+      expect(store.isDirty.get()).toBe(false);
+      widget.remove();
+    });
+  });
+
+  describe('text drawing placement', () => {
+    const point = { paneId: 'main', anchor: { time: 1_000, price: 100 }, position: { x: 0.5, y: 0.5 } };
+
+    const opened: TealchartWidget[] = [];
+    afterEach(() => opened.splice(0).forEach((widget) => widget.remove()));
+
+    function place(tool: UserDrawingTool, stayInDrawingMode = false) {
+      const widget = createWidget(createMockDatafeed());
+      opened.push(widget);
+      widget.setUserDrawingStayInDrawingMode(stayInDrawingMode);
+      widget.setActiveUserDrawingTool(tool);
+      const { _handleUserDrawingInput } = widget as unknown as {
+        _handleUserDrawingInput(input: typeof point): boolean;
+      };
+      expect(_handleUserDrawingInput.call(widget, point)).toBe(true);
+      return widget;
+    }
+
+    it.each<UserDrawingTool>([
+      'textLabel',
+      'note',
+      'comment',
+      'anchoredText',
+      'anchoredNote',
+      'priceLabel',
+      'balloon',
+      'signpost',
+    ])('opens the text editor on a placed %s, and undo removes it in one step', (tool) => {
+      const widget = place(tool);
+      const [placed] = widget.getUserDrawingState().drawings;
+      expect(widget.getUserDrawingState().textEdit).toMatchObject({ drawingId: placed!.id, value: '' });
+
+      widget.updateUserDrawingTextEdit('Range high');
+      expect(widget.commitUserDrawingTextEdit()).toBe(true);
+      expect(widget.getUserDrawingState()).toMatchObject({ textEdit: null, drawings: [{ text: 'Range high' }] });
+
+      expect(widget.undoUserDrawingCommand()).toBe(true);
+      expect(widget.getUserDrawingState().drawings).toEqual([]);
+      expect(widget.redoUserDrawingCommand()).toBe(true);
+      expect(widget.getUserDrawingState().drawings).toMatchObject([{ text: 'Range high' }]);
+    });
+
+    it.each<UserDrawingTool>(['emoji', 'sticker', 'horizontalLine'])('opens no editor on a placed %s', (tool) => {
+      const widget = place(tool);
+      expect(widget.getUserDrawingState()).toMatchObject({ textEdit: null, drawings: [{ kind: tool }] });
+    });
+
+    it.each(['left', 'cancelled', 'left blank'])('removes a new label whose editor is %s without text', (how) => {
+      const widget = place('textLabel');
+      if (how === 'left blank') widget.updateUserDrawingTextEdit('  ');
+      if (how === 'cancelled') widget.cancelUserDrawingTextEdit();
+      else widget.commitUserDrawingTextEdit();
+
+      expect(widget.getUserDrawingState()).toMatchObject({ drawings: [], textEdit: null, selection: null });
+      expect(widget.undoUserDrawingCommand()).toBe(false);
+    });
+
+    it('opens the text editor once a callout has both its points', () => {
+      const widget = place('callout');
+      expect(widget.getUserDrawingState()).toMatchObject({ drawings: [], textEdit: null });
+      const { _handleUserDrawingInput } = widget as unknown as {
+        _handleUserDrawingInput(input: typeof point): boolean;
+      };
+      _handleUserDrawingInput.call(widget, { ...point, anchor: { time: 2_000, price: 110 } });
+      expect(widget.getUserDrawingState()).toMatchObject({ drawings: [{ kind: 'callout' }], textEdit: { value: '' } });
+      widget.cancelUserDrawingTextEdit();
+      expect(widget.getUserDrawingState().drawings).toEqual([]);
+    });
+
+    it('keeps an existing label that is edited to nothing', () => {
+      const widget = place('textLabel');
+      widget.updateUserDrawingTextEdit('Range high');
+      widget.commitUserDrawingTextEdit();
+      widget.beginUserDrawingTextEdit();
+      widget.updateUserDrawingTextEdit('');
+      widget.commitUserDrawingTextEdit();
+      expect(widget.getUserDrawingState().drawings).toMatchObject([{ text: '' }]);
+    });
+
+    it('keeps the tool active while the text is typed when drawing mode stays on', () => {
+      const widget = place('textLabel', true);
+      expect(widget.getUserDrawingState()).toMatchObject({ activeTool: 'textLabel', textEdit: { value: '' } });
+      widget.updateUserDrawingTextEdit('First');
+      widget.commitUserDrawingTextEdit();
+      expect(widget.getUserDrawingState().activeTool).toBe('textLabel');
+    });
+
+    it('does not take focus from the editor when the pointer comes back over the chart', () => {
+      const widget = place('textLabel');
+      const { _container } = widget as unknown as { _container: HTMLElement };
+      const focus = vi.spyOn(_container, 'focus');
+      _container.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(focus).not.toHaveBeenCalled();
+      widget.cancelUserDrawingTextEdit();
+      _container.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(focus).toHaveBeenCalledOnce();
+    });
   });
 
   describe('market identity (TEAL-859)', () => {
@@ -5076,7 +5232,8 @@ describe('TealchartWidget', () => {
 
       let panel = document.querySelector<HTMLElement>('[aria-label="Drawing properties"]');
       expect(panel).not.toBeNull();
-      expect(panel?.textContent).toContain('horizontalLine properties');
+      expect(panel?.textContent).toContain('Horizontal line properties');
+      expect(panel?.parentElement).toBe(widgetUiOverlayRoot(widget));
       panel?.querySelector<HTMLButtonElement>('[aria-label="Blue line color"]')?.click();
       expect(widget.getUserDrawingState().drawings.find((drawing) => drawing.id === 'line')?.style.lineColor).toBe(
         '#38bdf8',

@@ -12,7 +12,7 @@ import {
 import type { RenderOptions } from '../types';
 import { applyChromeThemeVars } from './chromeTheme';
 import { button, div, input, span } from './dom';
-import { showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory } from './OverlayHost';
+import { followChartCorner, showWebOverlayError, type WebOverlayHost, type WebOverlayHostFactory } from './OverlayHost';
 
 export interface UserDrawingObjectTreePanelOptions {
   model: UserDrawingObjectTreeModel;
@@ -225,15 +225,8 @@ export class UserDrawingObjectTreePanel {
       this.host = host;
       void host.ready.then((environment) => {
         if (this.closed || this.host !== host) return;
-        const position = () => {
-          const rect = host.sourceRect();
-          const width = Math.min(320, Math.max(0, rect.width - 32));
-          const point = environment.targetPoint({ x: rect.x + rect.width - width - 16, y: rect.y + 56 });
-          Object.assign(this.el.style, { position: 'fixed', left: `${point.x}px`, top: `${point.y}px`, right: 'auto',
-            width: `${width}px`, maxWidth: `${width}px`, maxHeight: `${Math.max(0, rect.height - 72)}px` });
-        };
         environment.portalRoot.append(this.el);
-        position();
+        this.hostCleanup.push(followChartCorner(this.el, host, environment, source, { width: 320 }));
         host.setContent(this.el);
         this.hostCleanup.push(host.subscribeInput((input) => {
           if (input.type === 'keydown' && input.inside && (!input.sourceId || input.sourceId === host.surfaceId) && (input.event as KeyboardEvent).key === 'Escape') {
@@ -241,14 +234,6 @@ export class UserDrawingObjectTreePanel {
             this.close();
           }
         }));
-        const owner = environment.sourceWindow;
-        owner.addEventListener('resize', position);
-        owner.addEventListener('scroll', position, true);
-        const Resize = (owner as Window & typeof globalThis).ResizeObserver;
-        const resize = Resize ? new Resize(position) : undefined;
-        resize?.observe(source);
-        this.hostCleanup.push(() => owner.removeEventListener('resize', position),
-          () => owner.removeEventListener('scroll', position, true), () => resize?.disconnect());
       }).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)));
     } catch (error) { failed(error instanceof Error ? error.message : String(error)); }
   }
