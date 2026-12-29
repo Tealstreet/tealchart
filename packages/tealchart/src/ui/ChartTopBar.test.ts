@@ -354,8 +354,8 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
-  it('changes nothing when the custom interval dialog is cancelled or left empty', async () => {
-    const { topBar, input, currentInput, submit, onIntervalChange } = openCustomIntervalDialog(
+  it('changes nothing when the custom interval dialog is cancelled, and says what to type when it is left empty', async () => {
+    const { topBar, input, currentInput, submit, error, onIntervalChange } = openCustomIntervalDialog(
       'topbar-custom-timeframe-cancel',
       ['1', '60'],
     );
@@ -374,7 +374,8 @@ describe('ChartTopBar drawing toolbar', () => {
     const dialog = currentInput().closest<HTMLElement>('[role="dialog"]')!;
     expect(dialog.style.display).toBe('flex');
     await submit('   ');
-    expect(dialog.style.display).toBe('none');
+    expect(dialog.style.display).toBe('flex');
+    expect(error()?.textContent).toContain('Enter a whole number');
 
     expect(onIntervalChange).not.toHaveBeenCalled();
     expect(topBar.getElement().textContent).toBe(before);
@@ -465,6 +466,12 @@ describe('ChartTopBar drawing toolbar', () => {
   it.each([
     ['90s', ['1', '60'], '90s is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.'],
     ['400D', ['1', '60'], '400D is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.'],
+    // The menu has no entry for an interval past the limits, so a listed one could not be picked again.
+    [
+      '48h',
+      ['1', '60', '2880'],
+      '48h is not supported for this market. Allowed: multiples of 1 minute, up to 24 hours.',
+    ],
     ['60s', ['30S'], '60s is not supported for this market. Allowed: multiples of 30 seconds, up to 59 seconds.'],
     [
       '25h',

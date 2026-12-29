@@ -2538,8 +2538,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     void this.textInputDialog
       .request({
         title: 'Custom interval',
-        defaultValue:
-          createCustomTimeframeOption(this.state.interval)?.shortLabel ?? getResolutionLabel(this.state.interval),
+        defaultValue: getResolutionLabel(this.state.interval),
         selectDefaultValue: true,
         placeholder: 'e.g. 45m, 2h, 3D',
         submitLabel: 'Add',
@@ -2574,7 +2573,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
   /** The interval to switch to for a typed one, spelled as the datafeed lists it, or null when it cannot be shown. */
   private resolveCustomInterval(interval: ResolutionString): ResolutionString | null {
-    if (!this.supportedResolutions?.length) return parseResolution(interval) ? interval : null;
+    if (!parseResolution(interval)) return null;
+    if (!this.supportedResolutions?.length) return interval;
     const native = findNativeResolution(interval, this.supportedResolutions);
     return native ?? (resolveResampleBase(interval, this.supportedResolutions) ? interval : null);
   }

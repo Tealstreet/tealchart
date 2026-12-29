@@ -31,4 +31,17 @@ describe('TextInputDialog', () => {
     expect(document.activeElement).toBe(input);
     expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
   });
+
+  it('treats empty text as a cancel, unless the request checks its text', async () => {
+    dialog.mount(document.body);
+    const submitEmpty = () => document.querySelector('form')!.requestSubmit();
+    const unchecked = dialog.request({ title: 'Layout name' });
+    submitEmpty();
+    expect(await unchecked).toBeNull();
+
+    void dialog.request({ title: 'Custom interval', validate: (value) => (value ? null : 'Type something') });
+    submitEmpty();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('Type something');
+    expect(document.querySelector<HTMLElement>('[role="dialog"]')!.style.display).toBe('flex');
+  });
 });
