@@ -190,6 +190,13 @@ const styles = {
 // ============================================================================
 
 export class Modal extends Component<ModalState> {
+  private static readonly openModals = new Set<Modal>();
+
+  /** Whether a chart dialog is up. Escape is then for it, not for a menu it covers. */
+  static isAnyOpen(): boolean {
+    return Modal.openModals.size > 0;
+  }
+
   protected options: ModalOptions;
   protected overlay: HTMLElement;
   protected modalEl: HTMLElement;
@@ -380,6 +387,7 @@ export class Modal extends Component<ModalState> {
     if (this.state.isOpen) return;
 
     this.setState({ isOpen: true });
+    Modal.openModals.add(this);
     this.overlay.style.display = 'flex';
 
     if (this.overlayHostFactory) this.openHosted();
@@ -398,6 +406,7 @@ export class Modal extends Component<ModalState> {
     if (!this.state.isOpen) return;
 
     this.setState({ isOpen: false });
+    Modal.openModals.delete(this);
     this.overlay.style.display = 'none';
 
     this.overlayHost?.setActive(false);
@@ -592,6 +601,7 @@ export class Modal extends Component<ModalState> {
   }
 
   protected onUnmount(): void {
+    Modal.openModals.delete(this);
     this.el.ownerDocument.removeEventListener('keydown', this.boundKeyDown);
   }
 }

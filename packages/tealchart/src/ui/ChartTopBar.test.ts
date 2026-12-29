@@ -9,6 +9,7 @@ import { isChartChromeTarget } from '../interaction/chartChrome';
 import { clearChartStoreCache } from '../state/chartState';
 import { ChartTopBar } from './ChartTopBar';
 import { renderDrawingIcon } from './dom';
+import { Modal } from './Modal';
 
 // The heaviest file in the suite: each case builds the whole toolbar DOM, and
 // under the full run's parallelism the slowest were tipping past the 5s default
@@ -55,6 +56,12 @@ describe('ChartTopBar drawing toolbar', () => {
     expect(expandedTrigger?.getAttribute('aria-expanded')).toBe('true');
     expect(document.querySelector<HTMLElement>('[aria-label="Selected drawing style controls"]')).not.toBeNull();
     return expandedTrigger!;
+  }
+
+  function pressEscape(): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    return event;
   }
 
   afterEach(() => {
@@ -588,8 +595,9 @@ describe('ChartTopBar drawing toolbar', () => {
 
     linesMenu?.click();
     expect(linesCategory?.getAttribute('aria-expanded')).toBe('true');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(pressEscape().defaultPrevented).toBe(true);
     expect(linesCategory?.getAttribute('aria-expanded')).toBe('false');
+    expect(pressEscape().defaultPrevented).toBe(false);
 
     topBar.setUserDrawingState({ ...baseDrawingState, activeTool: 'trendLine' });
     expect(
@@ -697,9 +705,32 @@ describe('ChartTopBar drawing toolbar', () => {
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(linesCategory?.getAttribute('aria-expanded')).toBe('true');
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(pressEscape().defaultPrevented).toBe(true);
     expect(linesCategory?.getAttribute('aria-expanded')).toBe('false');
 
+    topBar.unmount();
+  });
+
+  it('gives Escape to a dialog over a pinned drawing tool flyout', () => {
+    const topBar = new ChartTopBar({
+      chartKey: 'topbar-drawing-tools-pinned-dialog',
+      symbol: 'BTCUSDT',
+      userDrawingState: { ...baseDrawingState, activeTool: 'trendLine' },
+    });
+    topBar.mount(document.body);
+    document.querySelector<HTMLButtonElement>('button[aria-label="Lines menu"]')?.click();
+    document
+      .getElementById('tealchart-drawing-tools-lines')
+      ?.querySelector<HTMLButtonElement>('button[aria-label="Pin drawing tools"]')
+      ?.click();
+    const dialog = new Modal({ title: 'Settings' });
+    dialog.mount(document.body);
+    dialog.open();
+
+    pressEscape();
+    expect(dialog.isOpen()).toBe(false);
+
+    dialog.unmount();
     topBar.unmount();
   });
 
@@ -1642,6 +1673,11 @@ describe('ChartTopBar drawing toolbar', () => {
       userDrawingSelectionActionAnchor: selectionActionAnchor,
     });
     topBar.mount(chartSurface);
+
+    expect(pressEscape().defaultPrevented).toBe(false);
+    openSelectedDrawingStylePopover();
+    expect(pressEscape().defaultPrevented).toBe(true);
+    expect(document.querySelector<HTMLElement>('[aria-label="Selected drawing style controls"]')).toBeNull();
 
     openSelectedDrawingStylePopover();
     chartGestureTarget.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));

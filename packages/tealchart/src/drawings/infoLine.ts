@@ -16,8 +16,9 @@ export function resolveUserDrawingInfoLineMetrics(
   first: UserDrawingAnchor,
   second: UserDrawingAnchor,
   bars?: readonly Pick<Bar, 'time'>[],
+  pricePrecision?: number,
 ): UserDrawingInfoLineMetrics {
-  const priceMetrics = resolveUserDrawingPriceRangeMetrics(first.price, second.price);
+  const priceMetrics = resolveUserDrawingPriceRangeMetrics(first.price, second.price, pricePrecision);
   const dateMetrics = resolveUserDrawingDateRangeMetrics(first, second, bars);
 
   return {

@@ -62,6 +62,13 @@ export class OemsTradingRuntime {
     this.positionLines = lines.map((line) => applyOemsPositionActionState(line, this.oemsActions));
   }
 
+  /** The host's own lines, without the changes still waiting for its confirmation. */
+  getHostOrderLines(): OrderLineRenderData[] {
+    return this.rawOrderLines;
+  }
+  getHostPositionLines(): PositionLineRenderData[] {
+    return this.rawPositionLines;
+  }
   getOrderLines(): OrderLineRenderData[] {
     return this.orderLines;
   }

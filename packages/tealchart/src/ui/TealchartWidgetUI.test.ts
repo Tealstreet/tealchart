@@ -12,6 +12,7 @@ import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, getChartStore } from '../
 import { TealchartWidget } from '../TealchartWidget';
 import { toTvFormat } from '../transformer';
 import { DEFAULT_MARGINS } from '../types';
+import { Modal } from './Modal';
 import { TealchartWidgetUI } from './TealchartWidgetUI';
 
 const events = vi.hoisted(() => ({ callbacks: null as EventManagerCallbacks | null }));
@@ -704,7 +705,9 @@ describe('TealchartWidgetUI legend layout', () => {
     expect(modal.isOpen()).toBe(true);
     expect(modal.getActiveTab()).toBe('scales');
     expect(container.textContent).toContain('Indicator Name Label');
+    expect(Modal.isAnyOpen()).toBe(true);
     ui.dispose();
+    expect(Modal.isAnyOpen()).toBe(false);
   });
 });
 

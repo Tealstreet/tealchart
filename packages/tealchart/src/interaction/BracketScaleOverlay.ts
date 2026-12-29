@@ -229,7 +229,6 @@ export class BracketScaleOverlay {
   private endDrag(hit: Konva.Rect, count: number, event: Event | undefined): void {
     const pending = this.pending;
     if (!pending) return;
-    this.updateDrag(hit, count);
     const pointer = hit.getStage()?.getPointerPosition();
     // Dragged back to where it was picked up: the user put it back.
     const returned =
@@ -244,9 +243,15 @@ export class BracketScaleOverlay {
 
     const position = this.options.getPosition(pending.lineId);
     const config = getOfferedBracketScale(position);
+    // The price is the one last drawn, so the axis moving under a still pointer changes only its height.
+    const area = this.options.getPlotArea();
+    const y = drag ? this.options.priceToY(drag.price) : NaN;
     // A press, a release off the plot or a refused range sends nothing and keeps the line for another try.
     if (
       drag?.inPlot &&
+      area &&
+      y >= area.top &&
+      y <= area.bottom &&
       config &&
       !position?.actionState?.isAwaitingCallback &&
       !buildBracketScaleLadder(config, count, pending.firstPrice, drag.price, {
