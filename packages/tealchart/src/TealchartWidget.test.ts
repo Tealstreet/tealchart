@@ -1652,6 +1652,138 @@ describe('TealchartWidget', () => {
       });
     });
 
+    describe('a pick made before the autosave', () => {
+      const line = (id: string): UserDrawing => ({ ...bybitLine, id });
+
+      /** A chart on layout B, beside a saved layout A, whose autosave is `delay` seconds away. */
+      async function setup(chartKey: string, delay = 60) {
+        const adapter = new StorageSaveLoadAdapter(localStorage, { namespace: chartKey });
+        const datafeed = createMockDatafeed();
+        const widget = createWidget(datafeed, {
+          chartKey,
+          symbol: bybitSymbol,
+          save_load_adapter: adapter,
+          auto_save_delay: delay,
+        });
+        const access = widget as unknown as LayoutAccess & { _handleLoadLayoutById(id: string): void };
+        completeInit(datafeed);
+        const layout = (id: string) => ({
+          ...access._getCurrentSettings(),
+          userDrawingState: createUserDrawingState({ drawings: [line(id)] }),
+        });
+        const a = await saveTealchartLayout(layout('a'), 'A', adapter);
+        const b = await saveTealchartLayout(layout('b'), 'B', adapter);
+        const store = getChartStore(chartKey);
+        const click = (id: string) => access._handleLoadLayoutById(id);
+        const pick = async (id: string) => {
+          click(id);
+          await vi.waitFor(() => expect(store.currentLayout.get().layoutId).toBe(id));
+        };
+        await pick(b);
+        const draw = (id: string) =>
+          widget.setUserDrawingState({
+            ...widget.getUserDrawingState(),
+            drawings: [...widget.getUserDrawingState().drawings, line(id)],
+          });
+        const drawn = () => widget.getUserDrawingState().drawings.map(({ id }) => id);
+        const saved = async (id: string) =>
+          (await loadAsTealchart(id, adapter)).data.userDrawingState?.drawings.map(({ id }) => id);
+        return { a, adapter, b, click, draw, drawn, pick, saved, store, widget };
+      }
+
+      afterEach(() => vi.restoreAllMocks());
+
+      it('saves the edit to the layout being left', async () => {
+        const chart = await setup('pick-saves');
+        chart.draw('edit');
+        await chart.pick(chart.a);
+
+        expect(chart.drawn()).toEqual(['a']);
+        expect(chart.store.isDirty.get()).toBe(false);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        expect(await chart.saved(chart.a)).toEqual(['a']);
+        await chart.pick(chart.b);
+        expect(chart.drawn()).toEqual(['b', 'edit']);
+        chart.widget.remove();
+      });
+
+      it('keeps the edit when the layout on the chart is picked again', async () => {
+        const chart = await setup('pick-same');
+        const getChartContent = vi.spyOn(chart.adapter, 'getChartContent');
+        chart.draw('edit');
+        chart.click(chart.b);
+        await vi.waitFor(() => expect(getChartContent).toHaveBeenCalled());
+        await vi.waitFor(() => expect(chart.store.isDirty.get()).toBe(false));
+
+        expect(chart.drawn()).toEqual(['b', 'edit']);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'edit']);
+        chart.widget.remove();
+      });
+
+      it('saves an edit made while the pick is loading', async () => {
+        const chart = await setup('pick-late-edit');
+        const { getAllCharts } = chart.adapter;
+        vi.spyOn(chart.adapter, 'getAllCharts').mockImplementationOnce(async () => {
+          chart.draw('late');
+          return getAllCharts.call(chart.adapter);
+        });
+        await chart.pick(chart.a);
+
+        expect(chart.drawn()).toEqual(['a']);
+        expect(await chart.saved(chart.b)).toEqual(['b', 'late']);
+        chart.widget.remove();
+      });
+
+      it('writes after a save that is still running', async () => {
+        const chart = await setup('pick-running-save', 0.001);
+        const { updateChart } = chart.adapter;
+        let release = () => undefined as void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const write = vi.spyOn(chart.adapter, 'updateChart').mockImplementationOnce(async (...args) => {
+          await gate;
+          return updateChart.apply(chart.adapter, args);
+        });
+        chart.draw('first');
+        await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+        chart.draw('second');
+        chart.click(chart.a);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(write).toHaveBeenCalledTimes(1);
+        release();
+        await vi.waitFor(() => expect(chart.store.currentLayout.get().layoutId).toBe(chart.a));
+
+        expect(await chart.saved(chart.b)).toEqual(['b', 'first', 'second']);
+        chart.widget.remove();
+      });
+
+      it.each([true, false])('asks before it drops an edit it could not save (answer: %s)', async (answer) => {
+        const chart = await setup(`pick-save-fails-${answer}`);
+        vi.spyOn(chart.adapter, 'updateChart').mockRejectedValue(new Error('offline'));
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(answer);
+        chart.draw('edit');
+        chart.click(chart.a);
+        await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+
+        expect(chart.store.currentLayout.get().layoutId).toBe(answer ? chart.a : chart.b);
+        expect(chart.drawn()).toEqual(answer ? ['a'] : ['b', 'edit']);
+        expect(chart.store.isDirty.get()).toBe(!answer);
+        expect(confirm).toHaveBeenCalledTimes(1);
+        chart.widget.remove();
+      });
+
+      it('writes nothing for a chart that does not autosave', async () => {
+        const chart = await setup('pick-no-autosave', 0);
+        const write = vi.spyOn(chart.adapter, 'updateChart');
+        chart.draw('edit');
+        await chart.pick(chart.a);
+
+        expect(write).not.toHaveBeenCalled();
+        expect(await chart.saved(chart.b)).toEqual(['b']);
+        chart.widget.remove();
+      });
+    });
+
     it.each(['pick', 'cold start'])('repairs a layout an older build saved over on %s', async (how) => {
       const chartKey = `old-build-${how}`;
       const binance = 'BINANCE:BTCUSDT';

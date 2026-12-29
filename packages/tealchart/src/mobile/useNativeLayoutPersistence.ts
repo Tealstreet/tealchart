@@ -4,6 +4,8 @@ import type { TealchartKeyValueStorage } from '../transformer/storageSaveLoadAda
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { Alert } from 'react-native';
+
 import { DEFAULT_LAYOUT_NAME } from '../layoutDefaults';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
 import {
@@ -53,7 +55,8 @@ export interface NativeLayoutPersistenceRuntime {
   deleteNativeLayout: (layoutId: string | number) => Promise<void>;
   getNativeLayouts: () => Promise<LayoutMetadata[]>;
   initialLayoutLoaded: boolean;
-  loadNativeLayout: (layoutId: string | number) => Promise<void>;
+  /** False when the user kept edits that could not be saved, so nothing was loaded. */
+  loadNativeLayout: (layoutId: string | number) => Promise<boolean>;
   markNativeLayoutDirty: () => void;
   renameNativeLayout: (layoutId: string | number, nextName: string) => Promise<void>;
   saveNativeLayoutAs: (layoutName: string) => Promise<void>;
@@ -166,6 +169,21 @@ export async function saveNativeCurrentLayoutState(
   }
 }
 
+/** Closing the question keeps the edits. */
+function confirmDiscardingEdits(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Changes not saved',
+      'Your last changes could not be saved. Load the layout and lose them?',
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Load layout', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
+
 export function useNativeLayoutPersistence({
   autoSaveDelay,
   chartStore,
@@ -189,6 +207,7 @@ export function useNativeLayoutPersistence({
   const loadRequestRef = useRef(0);
   const initialLayoutLoadedRef = useRef(false);
   const defaultLayoutEnsuredRef = useRef(false);
+  const runningSaveRef = useRef<Promise<unknown> | null>(null);
 
   useEffect(() => {
     latestSettingsRef.current = currentSettings;
@@ -250,8 +269,10 @@ export function useNativeLayoutPersistence({
       const selection = selectionRevisionRef.current;
       const edit = dirtyRevisionRef.current;
       setNativeSaveStatus('saving');
+      const running = save(latestSettingsRef.current);
+      runningSaveRef.current = running;
       try {
-        const layoutId = await save(latestSettingsRef.current);
+        const layoutId = await running;
         if (selection !== selectionRevisionRef.current) {
           if (chartStore.saveStatus.get() === 'saving') setNativeSaveStatus('idle');
           return;
@@ -262,6 +283,8 @@ export function useNativeLayoutPersistence({
       } catch (error) {
         setNativeSaveStatus('error');
         throw error;
+      } finally {
+        if (runningSaveRef.current === running) runningSaveRef.current = null;
       }
     },
     [chartStore, setCurrentLayout, setNativeSaveStatus, showSaveSuccess],
@@ -310,16 +333,53 @@ export function useNativeLayoutPersistence({
     return getAllLayouts(saveLoadAdapter);
   }, [saveLoadAdapter]);
 
-  const loadNativeLayout = useCallback(
-    async (layoutId: string | number): Promise<void> => {
-      if (!saveLoadAdapter) return;
-      clearSaveTimer();
-      const request = ++loadRequestRef.current;
+  /** Edits autosave has still to write. */
+  const hasEditsToAutoSave = useCallback(
+    () =>
+      Boolean(saveLoadAdapter && autoSaveDelay && autoSaveDelay > 0) &&
+      initialLayoutLoadedRef.current &&
+      !applyingLayoutRef.current &&
+      chartStore.isDirty.get(),
+    [autoSaveDelay, chartStore, saveLoadAdapter],
+  );
 
-      const layouts = await getAllLayouts(saveLoadAdapter);
-      const layoutName = layouts.find((layout) => String(layout.id) === String(layoutId))?.name ?? 'Untitled';
-      const result = await loadAsTealchart(layoutId, saveLoadAdapter);
-      if (request !== loadRequestRef.current) return;
+  /** Autosaves now rather than after the delay. False when the edits could not be saved. */
+  const autoSaveNow = useCallback(async (): Promise<boolean> => {
+    if (!saveLoadAdapter || !hasEditsToAutoSave()) return true;
+    // An older write must not land on top of this one.
+    while (runningSaveRef.current) await runningSaveRef.current.catch(() => undefined);
+    if (!hasEditsToAutoSave()) return true;
+    clearSaveTimer();
+    return saveCurrentNativeLayout(saveLoadAdapter).then(
+      () => true,
+      () => false,
+    );
+  }, [clearSaveTimer, hasEditsToAutoSave, saveCurrentNativeLayout, saveLoadAdapter]);
+
+  const loadNativeLayout = useCallback(
+    async (layoutId: string | number): Promise<boolean> => {
+      if (!saveLoadAdapter) return true;
+      const request = ++loadRequestRef.current;
+      const read = async () => {
+        const layouts = await getAllLayouts(saveLoadAdapter);
+        const layoutName = layouts.find((layout) => String(layout.id) === String(layoutId))?.name ?? 'Untitled';
+        return { layoutName, result: await loadAsTealchart(layoutId, saveLoadAdapter) };
+      };
+      const saveThenRead = async () => {
+        const saved = await autoSaveNow();
+        if (request !== loadRequestRef.current) return null;
+        if (!saved && !(await confirmDiscardingEdits())) return 'kept' as const;
+        const layout = await read();
+        return { ...layout, saved };
+      };
+
+      let picked = await saveThenRead();
+      // Once only: here a live candle that moves the price range counts as an edit too.
+      if (picked && picked !== 'kept' && picked.saved && hasEditsToAutoSave()) picked = await saveThenRead();
+      if (picked === 'kept') return false;
+      if (!picked || request !== loadRequestRef.current) return true;
+      const { layoutName, result } = picked;
+      clearSaveTimer();
       if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
 
       selectionRevisionRef.current += 1;
@@ -329,11 +389,20 @@ export function useNativeLayoutPersistence({
         setCurrentLayout({ layoutId: String(layoutId), layoutName });
         chartStore.isDirty.set(false);
         setNativeSaveStatus('idle');
+        return true;
       } finally {
         applyingLayoutRef.current = false;
       }
     },
-    [chartStore, clearSaveTimer, saveLoadAdapter, setCurrentLayout, setNativeSaveStatus],
+    [
+      autoSaveNow,
+      chartStore,
+      clearSaveTimer,
+      hasEditsToAutoSave,
+      saveLoadAdapter,
+      setCurrentLayout,
+      setNativeSaveStatus,
+    ],
   );
 
   const saveNativeLayoutNow = useCallback(async (): Promise<void> => {

@@ -3,12 +3,13 @@ import type { TealchartKeyValueStorage } from '../transformer/storageSaveLoadAda
 import type { ResolutionString } from '../types';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Alert } from 'react-native';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_LAYOUT_NAME } from '../layoutDefaults';
 import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { CHART_SETTINGS_VERSION } from '../state/safeDeepMerge';
-import { saveTealchartLayout } from '../transformer/saveLoadIntegration';
+import { loadAsTealchart, saveTealchartLayout } from '../transformer/saveLoadIntegration';
 import {
   loadNativeCurrentLayoutState,
   resolveNativeDefaultLayoutPersistence,
@@ -165,5 +166,124 @@ describe('native layout apply context', () => {
     await act(() => result.current.loadNativeLayout(layoutId));
     expect(onApplyLayout).toHaveBeenCalledTimes(2);
     expect(onApplyLayout.mock.calls[1]![1]?.coldLaunch).not.toBe(true);
+  });
+});
+
+describe('a layout picked before the autosave', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    clearChartStoreCache();
+  });
+
+  const base: ChartSettings = {
+    symbol: 'BTCUSDT',
+    interval: '60' as ResolutionString,
+    showVolume: true,
+    showIndicatorOutputAxisLabels: true,
+    volumeHeight: 0.2,
+    chartType: 'candle',
+    autoScale: true,
+    indicators: [],
+    version: CHART_SETTINGS_VERSION,
+  };
+  const at = (interval: string): ChartSettings => ({ ...base, interval: interval as ResolutionString });
+
+  /** A chart on the Default layout (60m), beside a layout A (5m), with one unsaved edit (240m). */
+  async function setup(chartKey: string, autoSaveDelay = 60) {
+    const persistence = resolveNativeDefaultLayoutPersistence({ chartKey, storage: createMemoryStorage() });
+    const adapter = persistence.saveLoadAdapter!;
+    const current = await saveTealchartLayout(at('60'), DEFAULT_LAYOUT_NAME, adapter);
+    const a = await saveTealchartLayout(at('5'), 'A', adapter);
+    const chartStore = getChartStore(chartKey);
+    const onApplyLayout = vi.fn();
+    const hook = renderHook(
+      ({ settings }) =>
+        useNativeLayoutPersistence({
+          autoSaveDelay,
+          chartStore,
+          currentLayoutStorage: persistence.currentLayoutStorage,
+          currentLayoutStorageKey: persistence.currentLayoutStorageKey,
+          currentSettings: settings,
+          onApplyLayout,
+          readyToCreateDefaultLayout: false,
+          saveLoadAdapter: adapter,
+        }),
+      { initialProps: { settings: at('60') } },
+    );
+    await waitFor(() => expect(hook.result.current.initialLayoutLoaded).toBe(true));
+    onApplyLayout.mockClear();
+    const edit = (interval: string) => {
+      hook.rerender({ settings: at(interval) });
+      act(() => hook.result.current.markNativeLayoutDirty());
+    };
+    edit('240');
+    const load = (id: string) => hook.result.current.loadNativeLayout(id);
+    const pick = async (id: string) => {
+      let applied = false;
+      await act(async () => {
+        applied = await load(id);
+      });
+      return applied;
+    };
+    const saved = async (id: string) => (await loadAsTealchart(id, adapter)).data.interval;
+    return { a, adapter, chartStore, current, edit, load, onApplyLayout, pick, saved };
+  }
+
+  it('saves the edit to the layout being left', async () => {
+    const chart = await setup('native-pick-saves');
+    const ask = vi.spyOn(Alert, 'alert');
+    expect(await chart.pick(chart.a)).toBe(true);
+
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(await chart.saved(chart.a)).toBe('5');
+    expect(chart.onApplyLayout.mock.calls[0]![0].interval).toBe('5');
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('keeps the edit when the layout on the chart is picked again', async () => {
+    const chart = await setup('native-pick-same');
+    await chart.pick(chart.current);
+    expect(chart.onApplyLayout.mock.calls[0]![0].interval).toBe('240');
+  });
+
+  it('saves an edit made while the pick is loading', async () => {
+    const chart = await setup('native-pick-late-edit');
+    const { getAllCharts } = chart.adapter;
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const list = vi.spyOn(chart.adapter, 'getAllCharts').mockImplementationOnce(async () => {
+      await gate;
+      return getAllCharts.call(chart.adapter);
+    });
+    const picking = chart.load(chart.a);
+    await vi.waitFor(() => expect(list).toHaveBeenCalled());
+    chart.edit('15');
+    release();
+    await act(async () => void (await picking));
+    expect(await chart.saved(chart.current)).toBe('15');
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(chart.a);
+  });
+
+  it.each([true, false])('asks before it drops an edit it could not save (answer: %s)', async (answer) => {
+    const chart = await setup(`native-pick-fails-${answer}`);
+    const ask = vi
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => buttons?.[answer ? 1 : 0]?.onPress?.());
+    vi.spyOn(chart.adapter, 'updateChart').mockRejectedValue(new Error('offline'));
+    expect(await chart.pick(chart.a)).toBe(answer);
+
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(chart.onApplyLayout).toHaveBeenCalledTimes(answer ? 1 : 0);
+    expect(chart.chartStore.currentLayout.get().layoutId).toBe(answer ? chart.a : chart.current);
+    expect(chart.chartStore.isDirty.get()).toBe(!answer);
+  });
+
+  it('writes nothing for a chart that does not autosave', async () => {
+    const chart = await setup('native-pick-no-autosave', 0);
+    await chart.pick(chart.a);
+    expect(await chart.saved(chart.current)).toBe('60');
   });
 });
