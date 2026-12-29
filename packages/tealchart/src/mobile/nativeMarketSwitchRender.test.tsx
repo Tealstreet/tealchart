@@ -148,7 +148,10 @@ it('draws nothing of the previous symbol through a slow load, then the new marke
   expect(screen.queryByText('Chart data unavailable')).toBeNull();
 });
 
-it("loads a failed interval again on the host's resetData, and never draws the old one", async () => {
+const drewOkx = () => drawn.frames.some(({ bars }) => bars.some((bar) => bar.close === OKX_PRICE));
+
+/** A 1m chart whose switch to 5m has failed. */
+async function failedInterval() {
   const pending: Array<{ onError: (reason: string) => void; onResult: (bars: DatafeedBar[]) => void }> = [];
   const datafeed: IBasicDataFeed = {
     ...switchingFeed().datafeed,
@@ -178,6 +181,11 @@ it("loads a failed interval again on the host's resetData, and never draws the o
   expect(screen.getByText('Chart data unavailable')).toBeTruthy();
 
   drawn.frames.length = 0;
+  return { chartApi, pending };
+}
+
+it("loads a failed interval again on the host's resetData, and never draws the old one", async () => {
+  const { chartApi, pending } = await failedInterval();
   act(() => chartApi.resetData());
   await waitFor(() => expect(pending).toHaveLength(2));
   const price = 56_280;
@@ -193,6 +201,16 @@ it("loads a failed interval again on the host's resetData, and never draws the o
   await waitFor(() =>
     expect(lastFrame().hasDataViewport && lastFrame().bars.some((bar) => bar.close === price)).toBe(true),
   );
-  expect(drawn.frames.some(({ bars }) => bars.some((bar) => bar.close === OKX_PRICE))).toBe(false);
+  expect(drewOkx()).toBe(false);
   expect(screen.queryByText('Chart data unavailable')).toBeNull();
+});
+
+it('does not bring cleared candles back at the switch after a failed retry', async () => {
+  const { chartApi, pending } = await failedInterval();
+  act(() => chartApi.resetData());
+  await waitFor(() => expect(pending).toHaveLength(2));
+  act(() => pending[1]!.onError('offline'));
+  act(() => chartApi.setResolution('15' as ResolutionString));
+  await waitFor(() => expect(pending).toHaveLength(3));
+  expect(drewOkx()).toBe(false);
 });

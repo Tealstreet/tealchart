@@ -320,6 +320,17 @@ export class ChartWidgetCore {
         console.error('[ChartWidgetCore] Failed to resolve symbol:', error);
         this._setLoading(false);
         this._onLoadFailed?.(this._getDataContext());
+        // A reset ended the subscription, so it owes the chart a new one, as below for a
+        // failed history load. Only for this market: its bars take the live ones.
+        if (
+          resubscribeOnError &&
+          this._symbolInfo &&
+          this._symbolInfoSymbol === this._symbol &&
+          this._symbolInfoSource === source &&
+          (this._bars.length === 0 || this._barsAreForCurrentMarket())
+        ) {
+          this._subscribeToBars();
+        }
       },
     );
   }
@@ -396,6 +407,11 @@ export class ChartWidgetCore {
       interval: this._interval,
       requestId: this._loadBarsRequestId,
     };
+  }
+
+  /** A switch keeps the bars of the market before it until its own have loaded. */
+  private _barsAreForCurrentMarket(): boolean {
+    return this._barsDataContext?.symbol === this._symbol && this._barsDataContext.interval === this._interval;
   }
 
   protected _emitBarsChanged(source: ChartWidgetBarsChangedContext['source']): void {
@@ -586,6 +602,8 @@ export class ChartWidgetCore {
     if (!this._symbolInfo) return;
     // A failed setSymbol leaves the previous symbol's info and bars: never page them under the new one.
     if (this._symbolInfoSymbol !== this._symbol) return;
+    // Nor the previous interval's.
+    if (this._bars.length > 0 && !this._barsAreForCurrentMarket()) return;
     if (this._isLoadingMoreBars) {
       this._queueLeftHistoryBackfill(hint);
       return;
@@ -729,6 +747,7 @@ export class ChartWidgetCore {
     this._lastLiveBarAt = receivedAt;
     if (this._bars.length === 0) {
       this._bars.push(bar);
+      this._barsDataContext = this._getDataContext();
     } else {
       const lastBar = this._bars[this._bars.length - 1];
       if (bar.time === lastBar.time) {
@@ -984,14 +1003,20 @@ export class ChartWidgetCore {
    */
   resetData(): void {
     if (this._disposed) return;
+    const source = this._datafeed.getSourceIdentity?.();
+    if (this._symbolInfo && source !== undefined && source !== this._symbolInfoSource) {
+      this._switchSource();
+      return;
+    }
+    // Loads and pages still running are of the connection being given up.
+    this._loadBarsRequestId += 1;
     if (this._barSubscriptionGuid) {
       this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
       this._barSubscriptionGuid = null;
     }
     this._clearPendingRealtimeUpdate();
     this._clearLiveGapBackfill();
-    const { symbol, interval } = this._barsDataContext ?? {};
-    if (this._bars.length > 0 && (symbol !== this._symbol || interval !== this._interval)) {
+    if (this._bars.length > 0 && !this._barsAreForCurrentMarket()) {
       this._bars = [];
       this._plots = [];
       this._emitBarsChanged('history');
@@ -1046,8 +1071,7 @@ export class ChartWidgetCore {
     if (this._disposed) return { status: 'unavailable', reason: 'disposed' };
     if (this._isLoading) return { status: 'unavailable', reason: 'loading' };
     if (!this._bars.length) return { status: 'unavailable', reason: 'no-data' };
-    if (this._barsDataContext?.symbol !== this._symbol || this._barsDataContext?.interval !== this._interval)
-      return { status: 'unavailable', reason: 'stale-market' };
+    if (!this._barsAreForCurrentMarket()) return { status: 'unavailable', reason: 'stale-market' };
     return {
       status: 'ready',
       context: {

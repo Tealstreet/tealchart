@@ -1026,6 +1026,90 @@ describe('ChartWidgetCore resetData', () => {
     core.resetData();
     expect(historyRequests).toHaveLength(2);
   });
+
+  it('keeps live prices when the market cannot be resolved, but never adds them to another interval', () => {
+    const { core, datafeed, historyRequests, subscriptions } = load('15');
+    const resolve = datafeed.resolveSymbol;
+    datafeed.resolveSymbol = (_symbol, _onResolve, onError) => onError('market list is not ready');
+    core.resetData();
+    expect(core.getBars()).toHaveLength(3);
+    expect(subscriptions).toHaveLength(2);
+
+    core.setInterval('5');
+    historyRequests.at(-1)!.onError('offline');
+    core.resetData();
+    expect(core.getBars()).toEqual([]);
+    expect(subscriptions.at(-1)?.resolution).toBe('5');
+
+    datafeed.resolveSymbol = resolve;
+    core.setSymbol('ETH');
+    historyRequests.at(-1)!.onError('offline');
+    datafeed.resolveSymbol = (_symbol, _onResolve, onError) => onError('market list is not ready');
+    core.setSymbol('SOL');
+    const before = subscriptions.length;
+    core.resetData();
+    // The symbol info in hand is still ETH's.
+    expect(subscriptions).toHaveLength(before);
+    core.dispose();
+  });
+
+  it('is a market switch under a new source', () => {
+    const { core, datafeed, historyRequests, subscriptions } = load('15');
+    core.dispose();
+    const source = { current: 'one' };
+    datafeed.getSourceIdentity = () => source.current;
+    const next = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15' });
+    next.initialize();
+    historyRequests.at(-1)!.onResult(makeBars(1_000_000, 15 * 60_000, 3));
+    source.current = 'two';
+    next.resetData();
+    expect(next.getBars()).toEqual([]);
+    expect(next.getSourceIdentity()).toBe('two');
+    historyRequests.at(-1)!.onError('offline');
+    subscriptions.at(-1)!.onTick(makeBars(9_000_000, 15 * 60_000, 1)[0]!);
+    expect(next.getBars()).toHaveLength(1);
+    next.dispose();
+  });
+
+  it('supersedes a load that is still running', () => {
+    const controlled = createControlledDatafeed();
+    const onLoadFailed = vi.fn();
+    const core = new ChartWidgetCore({ datafeed: controlled.datafeed, symbol: 'BTC', interval: '15', onLoadFailed });
+    core.initialize();
+    let resolved = (): void => {};
+    const { resolveSymbol } = controlled.datafeed;
+    controlled.datafeed.resolveSymbol = (...args) => (resolved = () => resolveSymbol(...args));
+    core.resetData();
+    controlled.historyRequests[0]!.onError('the old connection');
+    expect(onLoadFailed).not.toHaveBeenCalled();
+    resolved();
+    controlled.historyRequests.at(-1)!.onResult(makeBars(1_000_000, 15 * 60_000, 3));
+    expect(core.getBars()).toHaveLength(3);
+    core.dispose();
+  });
+
+  it('pages no history for the bars of another interval', () => {
+    const { core, historyRequests } = load('15');
+    core.setInterval('5');
+    historyRequests.at(-1)!.onError('offline');
+    const requests = historyRequests.length;
+    core.requestMoreBars('left');
+    expect(historyRequests).toHaveLength(requests);
+    core.dispose();
+  });
+
+  it('keeps a live candle that is all the chart has', () => {
+    const { datafeed, historyRequests, subscriptions } = createControlledDatafeed();
+    const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15' });
+    core.initialize();
+    historyRequests[0]!.onError('offline');
+    core.resetData();
+    historyRequests.at(-1)!.onError('offline');
+    subscriptions.at(-1)!.onTick(makeBars(9_000_000, 15 * 60_000, 1)[0]!);
+    core.resetData();
+    expect(core.getBars()).toHaveLength(1);
+    core.dispose();
+  });
 });
 
 // resolveSymbol blocks on the exchange's market list, which candles do not
