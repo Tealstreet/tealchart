@@ -579,6 +579,17 @@ describe('a second change to a line whose first is still waiting for its echo', 
       expect(f.manager.getActions()).toEqual([]);
     });
 
+    it('does not take a TP that went and came back at that price for the answer', async () => {
+      const f = await dragBack();
+      const { price, stopLoss } = HOST;
+      f.show({ price, stopLoss });
+      f.show(HOST);
+      expect(f.settled).toEqual([]);
+      expect(f.drawn()).toEqual({ ...HOST, pending: true });
+      await f.reply(false);
+      expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: false });
+    });
+
     it('waits only a moment for a host that never shows the first', async () => {
       const f = await dragBack();
       await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS * 2);

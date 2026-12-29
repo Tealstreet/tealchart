@@ -379,7 +379,9 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
         return action.phase === 'awaitingConfirmation' || this.stateEquals(action.optimisticState, confirmedState);
       }
       if (!this.showsChanges(action, confirmedState)) {
-        this.setMatchesStaleHost(action, false);
+        // A price that is only missing, mid-amend, is not another one.
+        const isMissing = [...action.changes].some((key) => !confirmedState[key]);
+        if (!isMissing) this.setMatchesStaleHost(action, false);
         return false;
       }
       return !action.matchesStaleHost;
