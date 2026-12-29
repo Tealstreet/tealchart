@@ -696,7 +696,7 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
           const price = bracketType === 'tp' ? line.brackets?.takeProfit : line.brackets?.stopLoss;
           const moveEnd = bracketType === 'tp' ? line.callbacks?.onTPMoveEnd : line.callbacks?.onSLMoveEnd;
           if (price === undefined || !(price > 0) || !moveEnd) return [];
-          if (line.actionState?.removedBracket === bracketType) return [];
+          if (line.actionState?.removedBrackets?.includes(bracketType)) return [];
           const chip = buttons.find((button) => button.type === bracketType);
           const color =
             chip?.backgroundColor ??

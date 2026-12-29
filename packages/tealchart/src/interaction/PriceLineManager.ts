@@ -11,7 +11,7 @@ import type { BracketDragScale } from '../rendering/bracketDragPreview';
 import type { ChartLabelButton, ChartMargins, PriceLineLabelBounds, RenderOptions } from '../types';
 import type { WebOverlayHostFactory } from '../ui/OverlayHost';
 import { ContextMenu } from '../ui/ContextMenu';
-import { isTradeAxisTag } from '../rendering/tradeAxisTagLayout';
+import { isTradeAxisTag, placeHeldAxisTag } from '../rendering/tradeAxisTagLayout';
 import { buildTradeAxisTagPickerItems, TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL } from './tradeAxisTagPicker';
 
 import Konva from 'konva';
@@ -480,6 +480,8 @@ export class PriceLineManager {
     originalPrice: number;
     /** The price last shown for the drag, and the only one a release sends: the axis can move after it. */
     drawnPrice?: number;
+    /** How far off its line an order's axis tag stood when the drag began. */
+    axisTagOffset?: number;
     /** How far the pointer has carried an order. */
     movedY?: number;
     startCenterX?: number;
@@ -740,6 +742,8 @@ export class PriceLineManager {
       }
     }
 
+    this.placeDraggedAxisTag();
+
     // Update crosshair
     this.updateCrosshair();
     this.pruneFloatingLineIds();
@@ -795,6 +799,7 @@ export class PriceLineManager {
     if (!Number.isFinite(shift) || Math.abs(shift) <= 0.1) return;
     group.y(group.y() + shift);
     group.setAttr('lineY', y);
+    this.placeDraggedAxisTag();
     this.layer.batchDraw();
   }
 
@@ -1018,6 +1023,25 @@ export class PriceLineManager {
     for (const node of [refs.priceAxisRect, refs.priceAxisPrimaryText, refs.priceAxisSecondaryText]) node?.visible(visible);
   }
 
+  /** Keeps a held order's axis tag off the last-price tag, wherever either has moved. */
+  private placeDraggedAxisTag(): void {
+    const { group, axisTagOffset } = this.activeDrag ?? {};
+    const refs = group?.getAttr('contentRefs') as CachedLineContentRefs | undefined;
+    if (!group || axisTagOffset === undefined || !refs) return;
+    const { height } = group.getAttr('boundData') as PriceLineLabelBounds;
+    const lineY = group.getAttr('lineY') as number;
+    const last = this.labelBounds.find((bound) => bound.fixed && !bound.axisTagHidden);
+    const lastLineY = last && (this.cachedLineGroups.get(last.lineId)?.getAttr('lineY') as number | undefined);
+    const centerY = placeHeldAxisTag(
+      { lineY, centerY: lineY + axisTagOffset, height },
+      last && lastLineY !== undefined
+        ? { lineY: lastLineY, centerY: lastLineY + last.adjustedY - last.originalY, height: last.height }
+        : null,
+      this.options.getPriceScaleBounds?.() ?? null,
+    );
+    this.setPriceAxisLabelCenterY(group, refs, height, centerY);
+  }
+
   private updatePriceAxisLabelPosition(
     group: Konva.Group,
     bound: PriceLineLabelBounds,
@@ -1025,15 +1049,21 @@ export class PriceLineManager {
   ): void {
     const lineY = group.getAttr('lineY') ?? this.options.priceToY(bound.price);
     const collisionOffset = bound.adjustedY - bound.originalY;
-    const labelCenterY = lineY + collisionOffset;
-    const labelTopY = labelCenterY - bound.height / 2;
-    const groupOffsetY = group.y();
-    const localLabelTopY = labelTopY - groupOffsetY;
+    this.setPriceAxisLabelCenterY(group, refs, bound.height, lineY + collisionOffset);
+  }
+
+  private setPriceAxisLabelCenterY(
+    group: Konva.Group,
+    refs: CachedLineContentRefs,
+    height: number,
+    centerY: number,
+  ): void {
+    const localLabelTopY = centerY - height / 2 - group.y();
 
     refs.priceAxisRect?.y(localLabelTopY);
     if (refs.priceAxisSecondaryText) {
       refs.priceAxisPrimaryText?.y(localLabelTopY + 1);
-      refs.priceAxisSecondaryText.y(localLabelTopY + bound.height / 2 - 1);
+      refs.priceAxisSecondaryText.y(localLabelTopY + height / 2 - 1);
     } else {
       refs.priceAxisPrimaryText?.y(localLabelTopY);
     }
@@ -1425,6 +1455,7 @@ export class PriceLineManager {
         this.updatePriceAxisLabelPosition(group, bound, refs);
       }
     }
+    this.placeDraggedAxisTag();
     this.layer.batchDraw();
   }
 
@@ -2370,6 +2401,7 @@ export class PriceLineManager {
         }
         dragStartY = dragRect.y();
         const startPointer = this.getStagePointerPosition(dragRect);
+        const axisTag = (group.getAttr('contentRefs') as CachedLineContentRefs | undefined)?.priceAxisRect;
         // Cached groups move during scale/pan updates without rebuilding these
         // listeners. The creation-time lineY is no longer their projected Y.
         this.activeDrag = {
@@ -2383,6 +2415,7 @@ export class PriceLineManager {
           originalAbsoluteY: dragRect.getAbsolutePosition().y + TOUCH_TARGET_HEIGHT / 2,
           originalPointerY: startPointer?.y,
           originalPrice: currentBound.price,
+          axisTagOffset: axisTag && group.y() + axisTag.y() + axisTag.height() / 2 - (group.getAttr('lineY') as number),
           heldBeforeDrag: this.unslottedOrderLineIds.has(currentBound.lineId),
         };
         this.dragCancelled = false;
@@ -2413,6 +2446,7 @@ export class PriceLineManager {
         activeDrag.drawnPrice = movingPrice;
         activeDrag.movedY = deltaY;
         this.updateDragPriceAxisLabel(activeDrag.group, currentBound, movingPrice);
+        this.placeDraggedAxisTag();
         this.options.onOrderMoving?.(currentBound.lineId, movingPrice);
         this.applyFloatingLineOrder();
         this.layer.batchDraw();

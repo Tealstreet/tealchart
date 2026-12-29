@@ -82,6 +82,7 @@ import { drawBracketDragPreview } from '../rendering/bracketDragPreview';
 import { drawBracketScalePreview } from '../rendering/bracketScalePreview';
 import { drawJailbreakTooltipGroups } from '../rendering/jailbreakTooltips';
 import { DIRTY } from '../rendering/RenderScheduler';
+import { placeHeldAxisTag } from '../rendering/tradeAxisTagLayout';
 import { WebCanvasContext } from '../rendering/WebCanvasContext';
 import { getDecimalPlacesFromPrecision } from '../state/chartState';
 import { TealchartRenderer } from '../TealchartRenderer';
@@ -377,6 +378,7 @@ interface CrosshairPlusButtonBounds {
 }
 
 const CROSSHAIR_PRICE_LABEL_HEIGHT = 18;
+const BRACKET_PREVIEW_LABEL_HEIGHT = 18;
 const BRACKET_PREVIEW_LABEL_PADDING_X = 8;
 const CROSSHAIR_PRICE_LABEL_HORIZONTAL_PADDING = 12;
 const CROSSHAIR_PRICE_LABEL_WIDTH_GUARD = 2;
@@ -3314,8 +3316,20 @@ export class ChartCore {
       // The top bar is opaque, so the usable pane starts below it.
       mainPane: mainPane && { top: Math.max(mainPane.top, this.margins.top), bottom: mainPane.bottom },
       priceToY: (price) => this.renderer.publicPriceToYWithLayout(price, this.viewport!, this.getUnifiedLayout()),
-      drawPriceAxisLabel: (context, price, y, color) =>
-        this._drawBracketPreviewPriceAxisLabel(context, price, y, color),
+      drawPriceAxisLabel: (context, price, y, color) => {
+        const last = this.labelBoundsCache.find((bound) => bound.fixed && !bound.axisTagHidden);
+        // Where the label is painted, off the scale included.
+        const centerY = Math.max(
+          this.margins.top + BRACKET_PREVIEW_LABEL_HEIGHT / 2,
+          Math.min(this.options.height - this.margins.bottom - BRACKET_PREVIEW_LABEL_HEIGHT / 2, y),
+        );
+        const tagY = placeHeldAxisTag(
+          { lineY: y, centerY, height: BRACKET_PREVIEW_LABEL_HEIGHT },
+          last ? { lineY: last.originalY, centerY: last.adjustedY, height: last.height } : null,
+          this.getPriceScaleBounds(),
+        );
+        this._drawBracketPreviewPriceAxisLabel(context, price, tagY, color);
+      },
     });
   }
 
@@ -3340,7 +3354,7 @@ export class ChartCore {
       else decimals = 6;
     }
     const priceText = getNumberFormatter(decimals).format(price);
-    const labelHeight = 18;
+    const labelHeight = BRACKET_PREVIEW_LABEL_HEIGHT;
     // The lane, not a fit to the price - the same rule the crosshair's tag
     // follows, and for the same reason: this tag is read while it moves.
     const lane = resolveWebPriceAxisLaneTagLayout(this.options.width, this.margins.right, PRICE_AXIS_RIGHT_PADDING);

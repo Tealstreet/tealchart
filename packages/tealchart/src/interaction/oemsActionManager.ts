@@ -34,6 +34,8 @@ export interface OemsAction<TState extends OemsActionState = OemsActionState> {
   phase: OemsActionPhase;
   originalState: TState;
   optimisticState: TState;
+  /** What the action changes. Only these are drawn from it and waited for; the rest is the host's. */
+  changes: ReadonlySet<keyof TState>;
   startedAt: number;
   expiresAt: number;
   timeoutId: ReturnType<typeof setTimeout> | null;
@@ -41,6 +43,8 @@ export interface OemsAction<TState extends OemsActionState = OemsActionState> {
   settleOnCallback: boolean;
   /** The host's line no longer has the TP or SL this action moved. */
   bracketRemoved: boolean;
+  /** A later action took the line. This one only waits for its echo: the line is not pending on it. */
+  overtaken: boolean;
 }
 
 export interface OemsActionStartArgs<TState extends OemsActionState = OemsActionState> {
@@ -73,7 +77,7 @@ export interface OemsActionObjectStatus<TState extends OemsActionState = OemsAct
 export interface OemsActionSettlement<TState extends OemsActionState = OemsActionState> {
   action: OemsAction<TState>;
   /**
-   * `superseded` is a second action taking the object while the first was only
+   * `superseded` is a second action changing the same field while the first was only
    * waiting for the venue's echo; `abandoned` is the object, or the TP or SL it
    * moved, leaving the chart before that echo arrived. Neither says anything went wrong.
    */
@@ -123,6 +127,7 @@ export interface OemsActionManagerOptions<TState extends OemsActionState = OemsA
 }
 
 const DEFAULT_OEMS_ACTION_TIMEOUT_MS = 30000;
+const NO_ACTIONS: readonly never[] = [];
 
 /** How long a moved TP or SL may be missing from the host's line: an amend can be a cancel and a place. */
 export const OEMS_REMOVED_BRACKET_WAIT_MS = 2000;
@@ -138,6 +143,28 @@ function getObjectKey(objectType: OemsActionObjectType, objectId: string): strin
 // Typed against the state so adding a price-bearing field without listing it
 // here fails the build rather than silently keeping the exact comparison.
 const OEMS_PRICE_STATE_KEYS = new Set<keyof OemsActionState>(['price', 'takeProfit', 'stopLoss']);
+
+/** The price a move sets. It is waited for even when the line already shows it. */
+const OEMS_MOVED_FIELDS: Partial<Record<OemsActionKind, keyof OemsActionState>> = {
+  orderMove: 'price',
+  orderTpMove: 'takeProfit',
+  orderSlMove: 'stopLoss',
+  positionTpMove: 'takeProfit',
+  positionSlMove: 'stopLoss',
+};
+
+function getActionChanges<TState extends OemsActionState>(
+  kind: OemsActionKind,
+  originalState: TState,
+  optimisticState: TState,
+): Set<keyof TState> {
+  const changes = new Set<keyof TState>(
+    Object.keys(optimisticState).filter((key) => !Object.is(optimisticState[key], originalState[key])),
+  );
+  const moved = OEMS_MOVED_FIELDS[kind];
+  if (moved !== undefined) changes.add(moved);
+  return changes;
+}
 
 /**
  * Compares an optimistic action against what the exchange came back with.
@@ -187,7 +214,8 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   private readonly onSettle?: (settlement: OemsActionSettlement<TState>) => void;
   private readonly onActionFailed?: (failure: OemsActionFailure) => void;
   private readonly stateEquals: (expected: TState, actual: TState) => boolean;
-  private readonly actionsByObject = new Map<string, OemsAction<TState>>();
+  /** Oldest first. All but the last started are `overtaken`. */
+  private readonly actionsByObject = new Map<string, OemsAction<TState>[]>();
   private nextSequence = 0;
 
   constructor(options: OemsActionManagerOptions<TState> = {}) {
@@ -203,7 +231,8 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
 
   startAction(args: OemsActionStartArgs<TState>): OemsActionStartResult<TState> {
     const objectKey = getObjectKey(args.objectType, args.objectId);
-    const existing = this.actionsByObject.get(objectKey);
+    const existing = this.actionsByObject.get(objectKey) ?? [];
+    const newest = existing[existing.length - 1];
     // Only a round trip still in the air owns the object. Once the venue has
     // answered we are merely waiting for a snapshot to echo the new state, and
     // that wait must never cost the user their next drag - an echo that never
@@ -212,15 +241,23 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     // A removal is the exception and holds the object outright: it is confirmed
     // by the line leaving the feed, so there is no echo to give up waiting for,
     // and letting a second click through would submit the same cancel twice.
-    if (existing && (existing.phase === 'awaitingCallback' || existing.confirmsRemoved)) {
+    if (newest && (newest.phase === 'awaitingCallback' || newest.confirmsRemoved)) {
       return {
         accepted: false,
         completedSynchronously: false,
-        action: existing,
+        action: newest,
         reason: 'conflicting-action',
       };
     }
-    if (existing) this.settleAction(existing, 'superseded');
+    // A change to something else keeps its wait: dropped, the line would jump back until its echo.
+    const changes = getActionChanges(args.kind, args.originalState, args.optimisticState ?? args.originalState);
+    for (const action of existing) {
+      const isReplaced = action.changes.size === 0 || [...action.changes].some((key) => changes.has(key));
+      if (isReplaced) this.settleAction(action, 'superseded');
+      else action.overtaken = true;
+    }
+    // The callback may answer at once and start nothing, so the line is told here that it is free.
+    if (newest?.overtaken) this.onChange?.();
 
     let callbackResult: Awaitable<OemsActionResult>;
     try {
@@ -259,8 +296,8 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       };
     }
 
-    const action = this.createAction(args);
-    this.actionsByObject.set(objectKey, action);
+    const action = this.createAction(args, changes);
+    this.actionsByObject.set(objectKey, [...(this.actionsByObject.get(objectKey) ?? []), action]);
     this.onChange?.();
 
     void Promise.resolve(callbackResult).then(
@@ -287,14 +324,22 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     };
   }
 
+  /** The action the object is pending on: the last one started, until it settles. */
   getAction(objectType: OemsActionObjectType, objectId: string): OemsAction<TState> | null {
+    const actions = this.getObjectActions(objectType, objectId);
+    const last = actions[actions.length - 1];
+    return last && !last.overtaken ? last : null;
+  }
+
+  /** That action, after any it has overtaken. No two change the same field. */
+  getObjectActions(objectType: OemsActionObjectType, objectId: string): readonly OemsAction<TState>[] {
     // Asked once per line per snapshot; with no actions, skip building the key.
-    if (this.actionsByObject.size === 0) return null;
-    return this.actionsByObject.get(getObjectKey(objectType, objectId)) ?? null;
+    if (this.actionsByObject.size === 0) return NO_ACTIONS;
+    return this.actionsByObject.get(getObjectKey(objectType, objectId)) ?? NO_ACTIONS;
   }
 
   getActions(): OemsAction<TState>[] {
-    return Array.from(this.actionsByObject.values());
+    return Array.from(this.actionsByObject.values()).flat();
   }
 
   getObjectStatus(
@@ -303,7 +348,11 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     currentState: TState,
   ): OemsActionObjectStatus<TState> {
     const action = this.getAction(objectType, objectId);
-    const state = action ? action.optimisticState : currentState;
+    let state = currentState;
+    for (const { changes, optimisticState } of this.getObjectActions(objectType, objectId)) {
+      state = { ...state };
+      for (const key of changes) state[key] = optimisticState[key];
+    }
 
     return {
       action,
@@ -314,13 +363,18 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     };
   }
 
+  /** Confirms every action whose changes `confirmedState` shows. */
   confirmState(objectType: OemsActionObjectType, objectId: string, confirmedState: TState): boolean {
-    const action = this.getAction(objectType, objectId);
-    if (!action || action.confirmsRemoved) return false;
-    if (!this.stateEquals(action.optimisticState, confirmedState)) return false;
-
-    this.settleAction(action, 'confirmed');
-    return true;
+    return this.settleMatching(objectType, objectId, 'confirmed', (action) => {
+      if (action.confirmsRemoved) return false;
+      // A click or a scaled exit changes nothing, so once answered it has no echo to wait for.
+      if (action.changes.size === 0) {
+        return action.phase === 'awaitingConfirmation' || this.stateEquals(action.optimisticState, confirmedState);
+      }
+      const expected = {} as TState;
+      for (const key of action.changes) expected[key] = action.optimisticState[key];
+      return this.stateEquals(expected, confirmedState);
+    });
   }
 
   /**
@@ -331,20 +385,20 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
    *
    * Restricted to `awaitingConfirmation`: a callback still in flight owns the
    * object, and a host that clears and re-adds its lines in one pass must not
-   * be able to cancel it.
+   * be able to cancel it. A removal is confirmed by the departure instead.
    */
   abandon(objectType: OemsActionObjectType, objectId: string): boolean {
-    const action = this.getAction(objectType, objectId);
-    if (!action || action.phase !== 'awaitingConfirmation') return false;
-
-    this.settleAction(action, 'abandoned');
-    return true;
+    return this.settleMatching(
+      objectType,
+      objectId,
+      'abandoned',
+      (action) => action.phase === 'awaitingConfirmation' && !action.confirmsRemoved,
+    );
   }
 
   /** Whether the host's line still has the TP or SL the action moved. Missing, the action soon gives it up. */
-  setBracketRemoved(objectType: OemsActionObjectType, objectId: string, removed: boolean): void {
-    const action = this.getAction(objectType, objectId);
-    if (!action || action.bracketRemoved === removed) return;
+  setBracketRemoved(action: OemsAction<TState>, removed: boolean): void {
+    if (!this.isCurrent(action) || action.bracketRemoved === removed) return;
     action.bracketRemoved = removed;
     if (action.phase === 'awaitingConfirmation') this.rearmTimeout(action);
   }
@@ -366,13 +420,13 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   }
 
   dispose(): void {
-    for (const action of this.actionsByObject.values()) {
+    for (const action of this.getActions()) {
       if (action.timeoutId) this.clearTimer(action.timeoutId);
     }
     this.actionsByObject.clear();
   }
 
-  private createAction(args: OemsActionStartArgs<TState>): OemsAction<TState> {
+  private createAction(args: OemsActionStartArgs<TState>, changes: ReadonlySet<keyof TState>): OemsAction<TState> {
     const startedAt = this.now();
     const sequence = ++this.nextSequence;
     // Create the timer before the action so its id is set by the time any
@@ -392,12 +446,14 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       phase: 'awaitingCallback',
       originalState: args.originalState,
       optimisticState: args.optimisticState ?? args.originalState,
+      changes,
       startedAt,
       expiresAt: startedAt + this.timeoutMs,
       timeoutId,
       confirmsRemoved: Boolean(args.confirmsRemoved),
       settleOnCallback: Boolean(args.settleOnCallback),
       bracketRemoved: false,
+      overtaken: false,
     };
     actionRef.current = action;
     return action;
@@ -430,13 +486,32 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     this.settleAction(action, abandoned ? 'abandoned' : 'timedOut');
   }
 
+  private settleMatching(
+    objectType: OemsActionObjectType,
+    objectId: string,
+    status: OemsActionSettlement<TState>['status'],
+    matches: (action: OemsAction<TState>) => boolean,
+  ): boolean {
+    let settled = false;
+    for (const action of this.getObjectActions(objectType, objectId)) {
+      // Settling calls the host, which may have settled the rest.
+      if (!this.isCurrent(action) || !matches(action)) continue;
+      this.settleAction(action, status);
+      settled = true;
+    }
+    return settled;
+  }
+
   private settleAction(
     action: OemsAction<TState>,
     status: OemsActionSettlement<TState>['status'],
     error?: unknown,
   ): void {
     if (action.timeoutId) this.clearTimer(action.timeoutId);
-    this.actionsByObject.delete(getObjectKey(action.objectType, action.objectId));
+    const objectKey = getObjectKey(action.objectType, action.objectId);
+    const left = (this.actionsByObject.get(objectKey) ?? []).filter((other) => other !== action);
+    if (left.length > 0) this.actionsByObject.set(objectKey, left);
+    else this.actionsByObject.delete(objectKey);
     this.onSettle?.({ action, status, error });
     this.onChange?.();
   }
@@ -451,6 +526,6 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   }
 
   private isCurrent(action: OemsAction<TState>): boolean {
-    return this.getAction(action.objectType, action.objectId)?.sequence === action.sequence;
+    return this.getObjectActions(action.objectType, action.objectId).includes(action);
   }
 }

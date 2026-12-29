@@ -3,7 +3,7 @@ import type { PriceLineLabelBounds } from '../types';
 import { describe, expect, it } from 'vitest';
 
 import { computeProjectedPriceLineLabelBounds } from './priceLineLayout';
-import { layoutTradeAxisTags } from './tradeAxisTagLayout';
+import { layoutTradeAxisTags, placeHeldAxisTag } from './tradeAxisTagLayout';
 
 function tag(lineId: string, y: number, type: PriceLineLabelBounds['type'] = 'order'): PriceLineLabelBounds {
   return {
@@ -188,5 +188,45 @@ describe('web trade axis layout', () => {
         paneBounds.filter((bound) => bound.axisTagOverflowCount !== undefined).map((bound) => bound.lineId),
       ).toEqual(originalIds.filter((id) => id.includes(pane.id)));
     }
+  });
+});
+
+// The last-price tag is 26 px high, the held one 18 px, and they keep 2 px between them.
+const LAST = { lineY: 100, centerY: 100, height: 26 };
+const SCALE = { top: 0, bottom: 400 };
+const held = (lineY: number, offset = 0) => ({ lineY, centerY: lineY + offset, height: 18 });
+
+describe('placeHeldAxisTag', () => {
+  it.each([
+    ['clear above', 70, 70],
+    ['just clear above', 76, 76],
+    ['just touching above', 77, 76],
+    ['above', 99, 76],
+    ['at the same price', 100, 124],
+    ['below', 101, 124],
+    ['clear below', 125, 125],
+  ])('%s', (_name, lineY, expected) => {
+    expect(placeHeldAxisTag(held(lineY), LAST, SCALE)).toBe(expected);
+  });
+
+  it('goes to the side of its line, wherever the tag stood when the drag began', () => {
+    expect(placeHeldAxisTag(held(98, -22), LAST, SCALE)).toBe(76);
+    expect(placeHeldAxisTag(held(110, -22), LAST, SCALE)).toBe(124);
+  });
+
+  it.each([
+    ['top', { top: 70, bottom: 400 }, 99, 124],
+    ['bottom', { top: 0, bottom: 130 }, 101, 76],
+  ])('takes the other side at the %s of the scale', (_edge, edge, lineY, expected) => {
+    expect(placeHeldAxisTag(held(lineY), LAST, edge)).toBe(expected);
+  });
+
+  it('keeps its own side on a scale with room for neither', () => {
+    expect(placeHeldAxisTag(held(99), LAST, { top: 80, bottom: 120 })).toBe(76);
+  });
+
+  it('stays put with no last-price tag, and needs no scale', () => {
+    expect(placeHeldAxisTag(held(100, 5), null, SCALE)).toBe(105);
+    expect(placeHeldAxisTag(held(99), LAST, null)).toBe(76);
   });
 });

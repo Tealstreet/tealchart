@@ -117,9 +117,23 @@ describe('native bracket move hook admission', () => {
       frame,
       sharedViewport: { startTime: shared(0), endTime: shared(100), priceMin: shared(90), priceMax: shared(120) },
       tradeLabelHeight: 18,
-      tradeLabelLayout: shared({ axisTags: [], staticPriceScale: { top: 0, height: 160, priceMin: 90, priceMax: 120 } }),
+      tradeLabelLayout: shared({
+        axisTags: [],
+        staticPriceScale: { top: 0, height: 160, priceMin: 90, priceMax: 120 },
+      }),
       tradeLineRows: shared([]),
-      tradeLineActionZones: shared([{ objectType: 'order', objectId: 'order-1', actionType: 'tp', price: 110, dragPrice: 110, lineDrag: true, x1: 20, x2: 170 }]),
+      tradeLineActionZones: shared([
+        {
+          objectType: 'order',
+          objectId: 'order-1',
+          actionType: 'tp',
+          price: 110,
+          dragPrice: 110,
+          lineDrag: true,
+          x1: 20,
+          x2: 170,
+        },
+      ]),
     } as never) as any;
     const fail = vi.fn();
     const point = { x: 60, y: 160 / 3 };
@@ -224,5 +238,103 @@ describe('native bracket move hook admission', () => {
     f.lift();
     commitBracketMove('order', 'order-1', 'tp', 112, undefined, gesture);
     expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['alone', false],
+    ['while a moved TP waits for its echo', true],
+  ])('lets go of an SL the host refuses at once, %s', async (_name, afterTp) => {
+    const f = fixture();
+    source.orders = [
+      {
+        ...source.orders[0],
+        brackets: { takeProfit: 110, stopLoss: 90 },
+        callbacks: { onMove: vi.fn(), onTPMoveEnd: () => Promise.resolve(), onSLMoveEnd: () => Promise.resolve(false) },
+      } as OrderLineRenderData,
+    ];
+    f.rerender(f.input);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    const drop = async (side: 'tp' | 'sl', price: number, sequence: number) => {
+      const gesture = f.touch(sequence);
+      act(() => f.result.current.beginBracketMove('order', 'order-1', side, gesture));
+      f.lift();
+      await act(async () => f.result.current.commitBracketMove('order', 'order-1', side, price, undefined, gesture));
+    };
+    if (afterTp) {
+      await drop('tp', 120, 1);
+      f.rerender(f.input);
+      act(() => f.result.current.syncNativeOemsDragStateForSnapshot());
+      for (const frame of frames.splice(0)) frame(0);
+      expect(f.state.activeObjectId.value).toBe('');
+    }
+    await drop('sl', 80, 2);
+    for (const frame of frames.splice(0)) frame(0);
+    expect(f.state.activeObjectId.value).toBe('');
+    f.rerender(f.input);
+    expect(f.result.current.lineSnapshot.orderLines[0].brackets).toEqual({
+      takeProfit: afterTp ? 120 : 110,
+      stopLoss: 90,
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the preview of a first SL the host accepts at once, until its line has it', async () => {
+    const f = fixture();
+    const callbacks = { onMove: vi.fn(), onTPMoveEnd: vi.fn(), onSLMoveEnd: () => Promise.resolve() };
+    source.orders = [{ ...source.orders[0], callbacks } as OrderLineRenderData];
+    f.rerender(f.input);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => callback(0));
+    const gesture = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'sl', gesture));
+    f.lift();
+    await act(async () => f.result.current.commitBracketMove('order', 'order-1', 'sl', 80, undefined, gesture));
+    expect(f.state.activeObjectId.value).toBe('order-1');
+    source.orders = [{ ...source.orders[0], brackets: { takeProfit: 110, stopLoss: 80 } } as OrderLineRenderData];
+    f.rerender(f.input);
+    act(() => f.result.current.syncNativeOemsDragStateForSnapshot());
+    expect(f.state.activeObjectId.value).toBe('');
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a dropped order's preview when an earlier TP move of the line gives up", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => callback(0));
+    const f = fixture();
+    const callbacks = { onMove: () => new Promise<void>(() => {}), onTPMoveEnd: () => Promise.resolve() };
+    source.orders = [{ ...source.orders[0], callbacks } as OrderLineRenderData];
+    const order = {
+      active: { value: false },
+      activeObjectId: { value: '' },
+      activePrice: { value: 100 },
+      startPrice: { value: 100 },
+      pricePerPixel: { value: 1 },
+      touchArmed: { value: false },
+      touchObjectId: { value: '' },
+      touchSequence: { value: 0 },
+      touchStartedAt: { value: 0 },
+    };
+    const input = { ...f.input, orderDragState: order as unknown as NativeOemsLineRuntimeInput['orderDragState'] };
+    f.rerender(input);
+    const tp = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', tp));
+    f.lift();
+    await act(async () => f.result.current.commitBracketMove('order', 'order-1', 'tp', 120, undefined, tp));
+    f.rerender(input);
+    await act(async () => vi.advanceTimersByTimeAsync(29_900));
+
+    const gesture = { sequence: 1, startedAt: Date.now() };
+    order.touchSequence.value = gesture.sequence;
+    order.touchStartedAt.value = gesture.startedAt;
+    order.activeObjectId.value = 'order-1';
+    order.active.value = true;
+    act(() => f.result.current.beginOrderMove('order-1', gesture));
+    order.active.value = false;
+    act(() => f.result.current.commitOrderMove('order-1', 105, gesture));
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(order.activeObjectId.value).toBe('order-1');
+    f.unmount();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 });
