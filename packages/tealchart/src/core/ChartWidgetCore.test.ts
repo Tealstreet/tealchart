@@ -987,6 +987,47 @@ describe('ChartWidgetCore failed loads', () => {
   });
 });
 
+describe('ChartWidgetCore resetData', () => {
+  const load = (interval: string) => {
+    const controlled = createControlledDatafeed();
+    const core = new ChartWidgetCore({ datafeed: controlled.datafeed, symbol: 'BTC', interval });
+    core.initialize();
+    controlled.historyRequests[0]!.onResult(makeBars(1_000_000, 15 * 60_000, 3));
+    return { ...controlled, core };
+  };
+
+  it('loads an interval that failed again, without the bars of the one before it', () => {
+    const { core, historyRequests, subscriptions } = load('15');
+    core.setInterval('5');
+    historyRequests.at(-1)!.onError('offline');
+    core.resetData();
+    expect(core.getBars()).toEqual([]);
+    expect(historyRequests).toHaveLength(3);
+    expect(historyRequests.at(-1)).toMatchObject({ symbol: 'BTC', resolution: '5' });
+
+    // A retry that fails too leaves live prices on an empty chart, never on the old bars.
+    historyRequests.at(-1)!.onError('offline');
+    expect(subscriptions.at(-1)?.resolution).toBe('5');
+    core.resetData();
+    historyRequests.at(-1)!.onResult(makeBars(2_000_000, 5 * 60_000, 4));
+    expect(core.getBars()).toHaveLength(4);
+    core.dispose();
+  });
+
+  it('keeps the bars of the market it reloads, and one live subscription', () => {
+    const { core, historyRequests, subscriptions, unsubscribedGuids } = load('15');
+    core.resetData();
+    expect(core.getBars()).toHaveLength(3);
+    expect(unsubscribedGuids).toEqual([subscriptions[0]!.guid]);
+    historyRequests.at(-1)!.onError('offline');
+    expect(core.getBars()).toHaveLength(3);
+    expect(subscriptions).toHaveLength(2);
+    core.dispose();
+    core.resetData();
+    expect(historyRequests).toHaveLength(2);
+  });
+});
+
 // resolveSymbol blocks on the exchange's market list, which candles do not
 // need — so a datafeed that already holds history paints it straight away.
 describe('ChartWidgetCore cached first paint', () => {

@@ -1,4 +1,5 @@
-import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
+import type { SkiaTealchartHandle } from '../SkiaTealchart';
+import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from '../types';
 
 import React from 'react';
 
@@ -144,5 +145,54 @@ it('draws nothing of the previous symbol through a slow load, then the new marke
     expect(lastFrame().hasDataViewport && lastFrame().bars.some((bar) => bar.close === hlPrice)).toBe(true),
   );
   expect(drawsOkx()).toBe(false);
+  expect(screen.queryByText('Chart data unavailable')).toBeNull();
+});
+
+it("loads a failed interval again on the host's resetData, and never draws the old one", async () => {
+  const pending: Array<{ onError: (reason: string) => void; onResult: (bars: DatafeedBar[]) => void }> = [];
+  const datafeed: IBasicDataFeed = {
+    ...switchingFeed().datafeed,
+    getBars(_info, interval, _period, onResult, onError) {
+      if (interval === '1') onResult(okxBars());
+      else pending.push({ onError, onResult });
+    },
+  };
+  const handle = React.createRef<SkiaTealchartHandle>();
+  render(
+    <SkiaTealchart
+      ref={handle}
+      chartKey="reset-data"
+      symbol="BTCUSD"
+      interval="1"
+      width={800}
+      height={500}
+      hideLegend
+      showTopBar={false}
+      datafeed={datafeed}
+    />,
+  );
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  const chartApi = handle.current!.activeChart();
+  act(() => chartApi.setResolution('5' as ResolutionString));
+  act(() => pending[0]!.onError('offline'));
+  expect(screen.getByText('Chart data unavailable')).toBeTruthy();
+
+  drawn.frames.length = 0;
+  act(() => chartApi.resetData());
+  await waitFor(() => expect(pending).toHaveLength(2));
+  const price = 56_280;
+  const fiveMinuteBars = [0, 1, 2].map((index) => ({
+    time: start + index * 300_000,
+    open: price,
+    high: price + 5,
+    low: price - 5,
+    close: price,
+    volume: 5,
+  }));
+  act(() => pending[1]!.onResult(fiveMinuteBars));
+  await waitFor(() =>
+    expect(lastFrame().hasDataViewport && lastFrame().bars.some((bar) => bar.close === price)).toBe(true),
+  );
+  expect(drawn.frames.some(({ bars }) => bars.some((bar) => bar.close === OKX_PRICE))).toBe(false);
   expect(screen.queryByText('Chart data unavailable')).toBeNull();
 });

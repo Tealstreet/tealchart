@@ -977,6 +977,35 @@ export class ChartWidgetCore {
     this._resolveSymbolAndLoad(this._symbol, true);
   }
 
+  /**
+   * TradingView's `resetData()`: resolves the market and loads it again, as on web.
+   * Its own bars stay until then. Another market's, kept by a switch that failed, go
+   * first: the reload would draw them again, and live bars would be added to them.
+   */
+  resetData(): void {
+    if (this._disposed) return;
+    if (this._barSubscriptionGuid) {
+      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSubscriptionGuid = null;
+    }
+    this._clearPendingRealtimeUpdate();
+    this._clearLiveGapBackfill();
+    const { symbol, interval } = this._barsDataContext ?? {};
+    if (this._bars.length > 0 && (symbol !== this._symbol || interval !== this._interval)) {
+      this._bars = [];
+      this._plots = [];
+      this._emitBarsChanged('history');
+      this._onPlotsChanged?.(this._plots);
+      this._indicatorManager?.setBars(this._bars);
+    }
+    this._hasMoreHistoricalData = true;
+    this._setLoadingMoreBars(false);
+    this._clearQueuedLeftHistoryBackfill();
+    this._setLoading(true);
+    this._scheduleRender();
+    this._resolveSymbolAndLoad(this._symbol, true);
+  }
+
   setInterval(interval: ResolutionInput): void {
     if (this._disposed) return;
     const normalizedInterval = normalizeResolution(interval, this._interval);

@@ -134,6 +134,9 @@ export function shouldHoldNativeRenderSnapshotForTransition({
   if (!canHoldPreviousSnapshot) return false;
   // Holding another market's snapshot is how its candles stayed up (AGT-127).
   if (nativeBarsBelongToOtherMarket({ barsContext: previousBarsContext, interval, loadFailed, symbol })) return false;
+  // The core has said that this interval has no bars, so another one's may not stand in for them.
+  const isKnownEmpty = barsLength === 0 && barsContext?.symbol === symbol && barsContext.interval === interval;
+  if (isKnownEmpty && previousBarsContext && previousBarsContext.interval !== interval) return false;
   if (barsLength === 0 || !hasDataViewport || !projectionReady) return true;
   // Only the loading clause gives way to a gesture. The others mean the data on
   // hand belongs to nothing the chart can draw, and holding is still right.

@@ -1222,12 +1222,10 @@ history would retry once per tick without bound.
 `DefaultDatafeed`'s `startMonitoring` watchdog re-subscribes its kline listener
 after `KLINES_TIMEOUT_MS` of silence, and `useChartSession` drives `resetData()`
 on every reconnect regardless — so a stranded guid costs the bars that CLOSED
-during the gap, plus the chart's own reset. Neither exists on mobile:
-`ChartWidgetCore` has no `resetData` at all (`useTealchartCore` exposes
-`setSymbol`/`setInterval` only), and the native datafeed has no equivalent of
-that watchdog, which is a `DefaultDatafeed` member. On mobile the same shape is
-terminal until the chart remounts, so do not read the web backstop as cover for
-both halves — and remember `packages/tealchart` is excluded from `yarn sync`, so
+during the gap, plus the chart's own reset. Mobile has the same `resetData()`
+(below), but `DefaultDatafeed`'s watchdog is not there, and a host that never calls
+`resetData()` leaves the same shape terminal until the chart remounts. So do not
+read the web backstop as cover for both halves — and remember `packages/tealchart` is excluded from `yarn sync`, so
 a fix here reaches mobile only through Copybara into its `vendor/tealchart`.
 
 ## Web drops another market's bars when its load fails (TEAL-848)
@@ -1281,6 +1279,13 @@ read for the request's own market; `loadFailed` then clears the previous
 interval too and shows "Chart data unavailable" whenever nothing is drawn. A
 failed reset of the same market keeps its bars, as the section above requires.
 
+`TealchartApi.resetData()` works on native as on web: it resolves the market and loads
+it again. A host calls it to retry a failed load, because the chart never does by
+itself. Bars that a failed switch left behind are another market's, so the core drops
+them first, and the render holds no other interval's snapshot once the core has no
+bars for this one. Kept, they came back faded under the new interval on every retry.
+Like web, a reset that fails subscribes anyway: live bars then start an empty chart.
+
 A venue change under an UNCHANGED symbol string (okx-t BTCUSDT -> woo-t
 BTCUSDT) arrives only as the datafeed's reset, which looks exactly like a
 reconnect. The datafeed's optional `getSourceIdentity()` tells them apart
@@ -1319,7 +1324,7 @@ Gap repair keeps the default page and is not trimmed.
 
 A live stream carries only the bar in progress, so bars that closed while iOS
 had the app suspended, or while the socket was down, never arrive on it. On
-mobile nothing else refills them: `resetData()` is not wired to the core, and
+mobile nothing else refills them: `resetData()` is the host's to call, and
 `DefaultDatafeed`'s missing-candle check parses TradingView's `SYM_#_RES` guid,
 which the core's `chart_*` guid never matches. So `_handleNewBar` refetches
 from the last held bar to now whenever a rollover skips a slot, or arrives after
