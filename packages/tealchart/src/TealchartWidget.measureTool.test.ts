@@ -181,6 +181,47 @@ describe('web measure tool and drawing rail (TEAL-855)', () => {
 
   const RULER = 'Measure date and price range';
 
+  describe('placing a long or short position', () => {
+    it.each([
+      { tool: 'longPosition' as const, first: 180, second: 380 },
+      { tool: 'longPosition' as const, first: 380, second: 180 },
+      { tool: 'shortPosition' as const, first: 380, second: 180 },
+      { tool: 'shortPosition' as const, first: 180, second: 380 },
+    ])('never reads as invalid on the way ($tool, levels at $first then $second)', ({ tool, first, second }) => {
+      const { widget, plot } = mountWidget();
+      widget.setUserDrawingState({ ...widget.getUserDrawingState(), activeTool: tool });
+      flushFrames();
+      const seen: string[] = [];
+      const paint = (act: () => void) => {
+        paintedTexts.length = 0;
+        act();
+        flushFrames();
+        seen.push(...paintedTexts);
+      };
+      const click = (x: number, y: number) => {
+        paint(() => mouse(plot, 'mousemove', x, y));
+        paint(() => {
+          mouse(plot, 'mousedown', x, y, 1);
+          mouse(plot, 'mouseup', x, y);
+        });
+      };
+
+      click(300, 280);
+      click(500, first);
+      // On the way to the other side of the entry.
+      paint(() => mouse(plot, 'mousemove', 500, first + Math.sign(280 - first) * 20));
+      expect(seen.some((text) => text.startsWith('Reward '))).toBe(true);
+      expect(seen.filter((text) => text.startsWith('Invalid'))).toEqual([]);
+
+      click(500, second);
+      expect(widget.getUserDrawingState().drawings).toHaveLength(1);
+      expect(paintedTexts.some((text) => text.startsWith('Reward +'))).toBe(true);
+      expect(paintedTexts.some((text) => text.startsWith('Risk -'))).toBe(true);
+      expect(paintedTexts.filter((text) => text.startsWith('Invalid'))).toEqual([]);
+      widget.remove();
+    });
+  });
+
   describe('drawing rail toggles', () => {
     it('presses the ruler on its own click and releases it on the next', () => {
       const { widget, container } = mountWidget();

@@ -923,6 +923,28 @@ describe('user drawing renderer', () => {
     expect(ctx.calls).toContain('fillText:R:R 3.00:50,38:#111:center:1:12px sans-serif');
   });
 
+  it('paints a position box green only for a gain', () => {
+    const paint = (kind: 'longPosition' | 'shortPosition', first: number, second: number) => {
+      const ctx = new RecordingCanvasContext();
+      renderUserDrawing(ctx, {
+        ...base,
+        id: 'position',
+        kind,
+        points: [{ time: 10, price: 50 }, { time: 90, price: first }, { time: 90, price: second }],
+      }, space);
+      return ctx.calls.filter((call) => /^(fillRect|strokeRect):/.test(call));
+    };
+    const green = (calls: string[]) => calls.filter((call) => /34, 197, 94|#22c55e/.test(call));
+
+    // Clicked stop first: the same boxes as target first.
+    expect(paint('longPosition', 40, 80)).toEqual(paint('longPosition', 80, 40));
+    expect(paint('shortPosition', 80, 40)).toEqual(paint('shortPosition', 40, 80));
+    // Both levels lose: no green at all.
+    expect(green(paint('longPosition', 40, 30))).toEqual([]);
+    expect(green(paint('shortPosition', 70, 80))).toEqual([]);
+    expect(green(paint('longPosition', 80, 40))).toHaveLength(2);
+  });
+
   it('renders compact risk reward position stats through CanvasContext', () => {
     const ctx = new RecordingCanvasContext();
     const drawing: UserDrawing = {
@@ -1134,9 +1156,11 @@ describe('user drawing renderer', () => {
     expect(ctx.calls).toContain('moveTo:10,20');
     expect(ctx.calls).toContain('lineTo:90,20');
     expect(ctx.calls.filter((call) => call === 'stroke:#f5c542:2:6,4:1')).toHaveLength(9);
-    expect(ctx.calls).toContain('fillText:0 20.00:14,78:#111:left:1:12px sans-serif');
+    // 0 is the end of the move, 1 its start.
+    expect(ctx.calls).toContain('fillText:0 80.00:14,18:#111:left:1:12px sans-serif');
     expect(ctx.calls).toContain('fillText:0.5 50.00:14,48:#111:left:1:12px sans-serif');
-    expect(ctx.calls).toContain('fillText:1 80.00:14,18:#111:left:1:12px sans-serif');
+    expect(ctx.calls).toContain('fillText:1 20.00:14,78:#111:left:1:12px sans-serif');
+    expect(ctx.calls.some((call) => call.startsWith('fillText:0.618 42.92:'))).toBe(true);
   });
 
   it('renders Fibonacci extension levels with labels', () => {

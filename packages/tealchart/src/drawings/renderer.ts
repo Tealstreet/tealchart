@@ -1423,7 +1423,7 @@ function renderRiskRewardPositionGeometry(
 
   if (drawing.style.fillVisible !== false) {
     withUserDrawingFillOpacity(ctx, drawing, () => {
-      ctx.fillStyle = RISK_REWARD_PROFIT_FILL;
+      ctx.fillStyle = position.targetMisplaced ? RISK_REWARD_RISK_FILL : RISK_REWARD_PROFIT_FILL;
       ctx.fillRect(position.profitRect.x, position.profitRect.y, position.profitRect.width, position.profitRect.height);
       ctx.fillStyle = RISK_REWARD_RISK_FILL;
       ctx.fillRect(position.riskRect.x, position.riskRect.y, position.riskRect.width, position.riskRect.height);
@@ -1433,7 +1433,7 @@ function renderRiskRewardPositionGeometry(
   if (drawing.style.lineVisible !== false) {
     ctx.lineWidth = Math.max(1, drawing.style.lineWidth);
     ctx.setLineDash(dashForUserDrawingLineStyle(drawing.style.lineStyle));
-    ctx.strokeStyle = RISK_REWARD_PROFIT_STROKE;
+    ctx.strokeStyle = position.targetMisplaced ? RISK_REWARD_RISK_STROKE : RISK_REWARD_PROFIT_STROKE;
     ctx.strokeRect(position.profitRect.x, position.profitRect.y, position.profitRect.width, position.profitRect.height);
     ctx.strokeStyle = RISK_REWARD_RISK_STROKE;
     ctx.strokeRect(position.riskRect.x, position.riskRect.y, position.riskRect.width, position.riskRect.height);

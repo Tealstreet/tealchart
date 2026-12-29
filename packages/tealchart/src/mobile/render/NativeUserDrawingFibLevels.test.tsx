@@ -138,6 +138,13 @@ function mountFibDrawing(drawing: NativeFibLevelDrawing, sharedViewport: SharedV
   };
 }
 
+/** The price of level 0, and the way to level 1: a retracement runs back from the end of the move. */
+function levelBasis(kind: NativeFibLevelDrawing['kind']) {
+  const move = secondAnchor.price - firstAnchor.price;
+  if (kind === 'fibRetracement') return { basePrice: secondAnchor.price, leg: -move };
+  return { basePrice: kind === 'trendBasedFibExtension' ? retraceAnchor.price : firstAnchor.price, leg: move };
+}
+
 /** What each level must be, read off the candle projection rather than the drawing code. */
 function expectedLevels(
   kind: NativeFibLevelDrawing['kind'],
@@ -146,13 +153,13 @@ function expectedLevels(
 ) {
   // A trend-based extension spans its first and third anchors and projects the first leg from the retrace.
   const endAnchor = kind === 'trendBasedFibExtension' ? retraceAnchor : secondAnchor;
-  const basePrice = kind === 'trendBasedFibExtension' ? retraceAnchor.price : firstAnchor.price;
+  const { basePrice, leg } = levelBasis(kind);
   const firstX = sharedTimeToNativeX(firstAnchor.time, sharedViewport, frame);
   const endX = sharedTimeToNativeX(endAnchor.time, sharedViewport, frame);
   const left = Math.min(firstX, endX);
   const right = Math.max(firstX, endX);
   return levels.map((ratio) => {
-    const price = basePrice + (secondAnchor.price - firstAnchor.price) * ratio;
+    const price = basePrice + leg * ratio;
     const y = sharedPriceToNativeY(price, sharedViewport, frame);
     return { left, right, price, ratio, y };
   });
@@ -192,10 +199,9 @@ describe('native fib level drawings', () => {
     const paint = mountFibDrawing(createFibDrawing(kind), sharedViewport);
 
     const initial = expectLevelsAnchored(paint, kind, levels, sharedViewport);
-    // The 0 level sits on the first anchor (the retrace, for a trend-based extension) and 1 one full leg on.
-    const basePrice = kind === 'trendBasedFibExtension' ? retraceAnchor.price : firstAnchor.price;
+    const { basePrice, leg } = levelBasis(kind);
     expect(initial[0]!.price).toBe(basePrice);
-    expect(initial[levels.indexOf(1)]!.price).toBe(basePrice + secondAnchor.price - firstAnchor.price);
+    expect(initial[levels.indexOf(1)]!.price).toBe(basePrice + leg);
 
     // Time zoom in, then out: x follows the anchors' times, y does not move.
     sharedViewport.startTime.value = 30;

@@ -18,7 +18,7 @@ import { resolveDrawingArrowMark, resolveDrawingArrowMarker } from './arrowGeome
 import { resolveUserDrawingDateRangeMetrics } from './dateRange';
 import { resolveUserDrawingIconGeometry } from './iconGeometry';
 import { resolveUserDrawingInfoLineMetrics } from './infoLine';
-import { resolveUserDrawingRiskRewardMetrics } from './riskReward';
+import { orderUserDrawingPositionLevels, resolveUserDrawingRiskRewardMetrics } from './riskReward';
 import {
   DEFAULT_USER_DRAWING_VOLUME_PROFILE_ROW_COUNT,
   DEFAULT_USER_DRAWING_VOLUME_PROFILE_VALUE_AREA_RATIO,
@@ -337,6 +337,10 @@ export interface DrawingScreenRiskRewardPosition {
   rewardLabel: string;
   riskLabel: string;
   ratioLabel: string;
+  /** The target would lose: it is on the loss side of the entry with the stop. */
+  targetMisplaced: boolean;
+  /** The stop would gain: it is on the profit side of the entry with the target. */
+  stopMisplaced: boolean;
 }
 
 export interface DrawingScreenForecast {
@@ -1474,11 +1478,12 @@ function resolveRectBetweenY(x: number, width: number, a: number, b: number): Dr
 export function resolveRiskRewardPositionFromAnchors(
   kind: 'longPosition' | 'shortPosition',
   entryAnchor: UserDrawingAnchor,
-  targetAnchor: UserDrawingAnchor,
-  stopAnchor: UserDrawingAnchor,
+  firstLevel: UserDrawingAnchor,
+  secondLevel: UserDrawingAnchor,
   space: DrawingCoordinateSpace,
   options: { statsMode?: UserDrawingRiskRewardStatsMode } = {},
 ): DrawingScreenRiskRewardPosition {
+  const { target: targetAnchor, stop: stopAnchor } = orderUserDrawingPositionLevels(kind, firstLevel, secondLevel);
   const entry = anchorToScreenPoint(entryAnchor, space);
   const target = anchorToScreenPoint(targetAnchor, space);
   const stop = anchorToScreenPoint(stopAnchor, space);
@@ -1501,6 +1506,8 @@ export function resolveRiskRewardPositionFromAnchors(
     rewardLabel: metrics.rewardLabel,
     riskLabel: metrics.riskLabel,
     ratioLabel: metrics.ratioLabel,
+    targetMisplaced: metrics.targetMisplaced,
+    stopMisplaced: metrics.stopMisplaced,
   };
 }
 
@@ -2103,7 +2110,8 @@ export function resolveFibRetracementFromAnchors(
   space: DrawingCoordinateSpace,
 ): DrawingScreenFibLevels {
   'worklet';
-  return resolveFibLevelsFromAnchors(first, second, space, FIB_RETRACEMENT_LEVELS);
+  // Measured back from the end of the move, as in TradingView: 0 at the second anchor, 1 at the first.
+  return resolveFibLevelsFromAnchors(second, first, space, FIB_RETRACEMENT_LEVELS);
 }
 
 export function resolveFibExtensionFromAnchors(
