@@ -101,7 +101,7 @@ describe('OemsActionManager object ownership', () => {
 
   // The drag that used to do nothing: the venue had already answered, so the
   // object was held only by a confirmation that might never match.
-  it('supersedes an action that is only waiting for the venue to echo', async () => {
+  it('starts beside an action that is only waiting for the venue to echo, and supersedes it once accepted', async () => {
     const settled: string[] = [];
     const manager = new OemsActionManager<{ price?: number }>({
       onSettle: (settlement) => settled.push(settlement.status),
@@ -110,11 +110,17 @@ describe('OemsActionManager object ownership', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    const second = start(manager, () => new Promise<never>(() => {}));
+    let accept = (): void => {};
+    const second = start(manager, () => new Promise<void>((resolve) => (accept = resolve)));
 
     expect(second.accepted).toBe(true);
+    expect(settled).toEqual([]);
+    expect(manager.getAction('order', 'line-1')).toBe(second.action);
+    accept();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(settled).toEqual(['superseded']);
-    expect(manager.getAction('order', 'line-1')?.optimisticState).toEqual({ price: 101 });
+    expect(manager.getActions()).toEqual([second.action]);
   });
 
   it('abandons an action whose object left the chart, but never one mid-callback', async () => {
