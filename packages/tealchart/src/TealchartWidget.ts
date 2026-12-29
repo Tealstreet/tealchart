@@ -166,7 +166,7 @@ import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi'
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
-import { isLayoutWritePending } from './transformer/layoutWriteOrder';
+import { isLayoutWritePending, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
@@ -473,7 +473,12 @@ export class TealchartWidget implements ITealchartWebWidget {
   /** The layout save still running. Resolves false when it failed. */
   private _layoutSave: Promise<boolean> | null = null;
   /** The new layout being created for this selection. `first` when autosave makes it, not a Save As. */
-  private _layoutCreation: { selection: number; first: boolean; startedAt: number } | null = null;
+  private _layoutCreation: {
+    selection: number;
+    first: boolean;
+    startedAt: number;
+    answered?: Promise<unknown>;
+  } | null = null;
   /** Names still being written, by layout, so that a save queued behind one does not put the old name back. */
   private _layoutRenames = new Map<string, string>();
   /** `_layoutEditRevision` when the layout on the chart was deleted: what it still shows was thrown away. */
@@ -944,7 +949,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const layoutStore = this._chartStore?.currentLayout;
     if (!adapter || !layoutStore || !this._isCurrentLayoutMarket(request)) return;
 
-    const { layoutId, layoutName } = layoutStore.get();
+    const { layoutId } = layoutStore.get();
     if (!layoutId) {
       this._initialLayoutLoaded = true;
       return;
@@ -969,14 +974,24 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     import('./transformer').then(({ loadAsTealchart }) => {
       if (!isCurrent()) return;
-      loadAsTealchart(layoutId, adapter)
+      const read = async () => {
+        for (;;) {
+          // A Save As takes the chart when it lands. When it fails, this layout may have been written since.
+          for (let saveAs = this._pendingSaveAs(); saveAs && isCurrent(); saveAs = this._pendingSaveAs())
+            await withTimeLimit(Promise.resolve(saveAs.answered), saveAs.timeLeft).catch(() => undefined);
+          if (!isCurrent()) return null;
+          const result = await readAfterLayoutWrites(adapter, layoutId, () => loadAsTealchart(layoutId, adapter));
+          if (!isCurrent() || !this._pendingSaveAs()) return result;
+        }
+      };
+      read()
         .then((result) => {
-          if (!isCurrent()) return;
+          if (!result || !isCurrent()) return;
           // Letting go of an unreadable layout makes the next save a new one, never a write over it.
           if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
           this._initialLayoutLoaded = true;
           this._layoutSelectionRevision += 1;
-          const name = layoutName || DEFAULT_LAYOUT_NAME;
+          const name = layoutStore.get().layoutName || DEFAULT_LAYOUT_NAME;
           this._handleLoadLayout(result.data, result.warnings, layoutId, name, { coldStart: true, ownerMarket });
           this._ui?.setCurrentLayout(layoutId, name);
         })
@@ -2880,14 +2895,22 @@ export class TealchartWidget implements ITealchartWebWidget {
     return this._createSavedLayout(DEFAULT_LAYOUT_NAME, true);
   }
 
+  /** The Save As that takes the chart once it lands, for as long as it may still be answered in time. */
+  private _pendingSaveAs(): { answered?: Promise<unknown>; timeLeft: number } | null {
+    const creation = this._layoutCreation;
+    if (!creation || creation.first || creation.selection !== this._layoutSelectionRevision) return null;
+    const timeLeft = creation.startedAt + LAYOUT_ANSWER_LIMIT_MS - Date.now();
+    return timeLeft > 0 ? { answered: creation.answered, timeLeft } : null;
+  }
+
   /** True while a running write decides what the next autosave should hold, or where it goes. */
   private _awaitsLayoutWrite(adapter: ISaveLoadAdapter): boolean {
     const layoutId = this._chartStore?.currentLayout.get().layoutId ?? null;
     if (isLayoutWritePending(adapter, layoutId)) return true;
-    const creation = this._layoutCreation;
-    if (creation?.selection !== this._layoutSelectionRevision) return false;
     // A Save As that never ends must not stop autosave. A second first layout would be a duplicate.
-    return creation.first ? layoutId === null : Date.now() - creation.startedAt < LAYOUT_ANSWER_LIMIT_MS;
+    if (this._pendingSaveAs()) return true;
+    const creation = this._layoutCreation;
+    return creation?.selection === this._layoutSelectionRevision && creation.first && layoutId === null;
   }
 
   private _autoSaves(): boolean {
@@ -2937,12 +2960,14 @@ export class TealchartWidget implements ITealchartWebWidget {
     const settings = this._getCurrentSettings();
     const creation = { selection: this._layoutSelectionRevision, first, startedAt: Date.now() };
     this._layoutCreation = creation;
-    return this._trackLayoutSave(layoutName, first ? null : undefined, async (adapter) => {
+    const saving = this._trackLayoutSave(layoutName, first ? null : undefined, async (adapter) => {
       const { saveTealchartLayout } = await import('./transformer');
       return saveTealchartLayout(settings, layoutName, adapter);
     }).finally(() => {
       if (this._layoutCreation === creation) this._layoutCreation = null;
     });
+    this._layoutCreation.answered = saving;
+    return saving;
   }
 
   /**
