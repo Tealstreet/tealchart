@@ -3034,7 +3034,8 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
 - Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
   clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
   until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
-- Only the main pane is shared. Trade lines, order lines and alerts are not `UserDrawing`s, and no message can carry them.
+- Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
+  drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values and image sources are embedded `data:` images. Anything that could make
   another member's browser fetch an address is refused.
 - A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its
