@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+
+import type { UserDrawing } from './drawings';
+import type { Bar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from './types';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createUserDrawingState, DEFAULT_USER_DRAWING_STYLE } from './drawings';
+import { clearChartStoreCache, getChartStore } from './state/chartState';
+import { TealchartWidget } from './TealchartWidget';
+import { FakeSharedRoom } from './test/fakeSharedRoom';
+
+const canvasContext = new Proxy({ canvas: { width: 800, height: 600 } } as Record<string, unknown>, {
+  get: (target, key: string) => {
+    if (key in target) return target[key];
+    if (key === 'measureText') return (text: string) => ({ width: text.length * 7 });
+    if (key === 'createLinearGradient') return () => ({ addColorStop: () => {} });
+    if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+    if (key === 'getTransform') return () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+    return () => {};
+  },
+});
+const START = 1_700_000_000_000;
+const bars: Bar[] = Array.from({ length: 120 }, (_, i) => {
+  const mid = 50_000 + Math.sin(i / 4) * 400;
+  return { time: START + i * 3_600_000, open: mid, high: mid + 60, low: mid - 70, close: mid + 25, volume: 1 };
+});
+const datafeed = {
+  onReady: (callback: (config: object) => void) => callback({ supported_resolutions: ['60'] }),
+  searchSymbols: () => {},
+  resolveSymbol: (name: string, onResolve: (info: LibrarySymbolInfo) => void) =>
+    onResolve({
+      name,
+      ticker: name,
+      type: 'crypto',
+      session: '24x7',
+      timezone: 'Etc/UTC',
+      exchange: 'TEST',
+      minmov: 1,
+      pricescale: 100,
+      has_intraday: true,
+      supported_resolutions: ['60'],
+    } as never),
+  getBars: (_info: unknown, _resolution: unknown, _params: unknown, onResult: (result: Bar[], meta: object) => void) =>
+    onResult(bars, {}),
+  subscribeBars: () => {},
+  unsubscribeBars: () => {},
+} as unknown as IBasicDataFeed;
+
+const line = (id: string, price = 50_000): UserDrawing => ({
+  id,
+  kind: 'horizontalLine',
+  paneId: 'main',
+  visible: true,
+  locked: false,
+  createdAt: 1,
+  updatedAt: 1,
+  style: DEFAULT_USER_DRAWING_STYLE,
+  price,
+});
+/** Several turns, because each hop to the room and back waits for the frames before it. */
+const settle = async () => {
+  for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
+describe('web chart in a shared session', () => {
+  const widgets: TealchartWidget[] = [];
+
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasContext as never);
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: never) => clearTimeout(id));
+  });
+  afterEach(() => {
+    widgets.splice(0).forEach((widget) => widget.remove());
+    clearChartStoreCache();
+    localStorage.clear();
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const mount = (chartKey: string, own: UserDrawing[]): TealchartWidget => {
+    const container = document.body.appendChild(document.createElement('div'));
+    const widget = new TealchartWidget(container, {
+      container,
+      chartKey,
+      symbol: 'TEST:BTCUSDT',
+      interval: '60' as ResolutionString,
+      datafeed,
+      gapDetection: { enabled: false },
+      disableDebugOverlay: true,
+      disable_default_layout_persistence: true,
+      userDrawingState: createUserDrawingState({ drawings: own }),
+    } as never);
+    widgets.push(widget);
+    return widget;
+  };
+  const ids = (widget: TealchartWidget) => widget.getUserDrawingState().drawings.map(({ id }) => id);
+  const isDirty = (chartKey: string) => getChartStore(chartKey).isDirty.get();
+
+  const startPair = async () => {
+    const room = new FakeSharedRoom();
+    const ann = mount('ann', [line('a')]);
+    const bob = mount('bob', [line('mine', 49_000)]);
+    await settle();
+    getChartStore('ann').isDirty.set(false);
+    getChartStore('bob').isDirty.set(false);
+    const layout = JSON.stringify(bob.exportUserDrawingStateForLayout());
+    const annLink = room.join('ann', 'owner');
+    const bobLink = room.join('bob');
+    ann.startSharedSession({ transport: annLink, shareOwnDrawings: true });
+    annLink.open();
+    await settle();
+    const session = bob.startSharedSession({ transport: bobLink });
+    bobLink.open();
+    await settle();
+    return { room, ann, bob, session, layout };
+  };
+
+  it('shares edits both ways and leaves the saved layout as it was', async () => {
+    const { ann, bob, session, layout } = await startPair();
+    expect(ids(bob)).toEqual(['a']);
+    bob.setUserDrawingState(createUserDrawingState({ drawings: [...bob.getUserDrawingState().drawings, line('b')] }));
+    await settle();
+    expect(ids(ann)).toEqual(['a', 'b']);
+    ann.clearUserDrawings();
+    await settle();
+    expect(ids(bob)).toEqual([]);
+    expect(JSON.stringify(bob.exportUserDrawingStateForLayout())).toBe(layout);
+    expect([isDirty('ann'), isDirty('bob')]).toEqual([false, false]);
+    expect(bob.canUndoUserDrawingCommand()).toBe(false);
+    expect(bob.undoUserDrawingCommand()).toBe(false);
+
+    bob.setUserDrawingMagnetMode('strong');
+    expect(isDirty('bob')).toBe(true);
+    session.leave();
+    expect(ids(bob)).toEqual(['mine']);
+  });
+
+  it('never sends order, position, fill or icon marks', async () => {
+    const { room, ann } = await startPair();
+    const before = room.received.length;
+    const api = ann.activeChart();
+    const order = await api.createOrderLine();
+    order.setPrice(50_100).setText('secret order').setQuantity('1');
+    const position = await api.createPositionLine();
+    position.setPrice(50_050).setText('secret position').setQuantity('2');
+    const fill = await api.createExecutionShape();
+    fill
+      .setPrice(50_000)
+      .setTime(START / 1_000)
+      .setText('secret fill');
+    await api.createMultipointShape([{ time: START / 1_000, price: 50_000 }], { shape: 'icon', icon: 0xf0d7 } as never);
+    order.setPrice(50_200);
+    await settle();
+    expect(room.received.slice(before)).toEqual([]);
+    ann.setUserDrawingState(createUserDrawingState({ drawings: [...ann.getUserDrawingState().drawings, line('b')] }));
+    await settle();
+    expect(room.received.slice(before)).toHaveLength(1);
+    expect(JSON.stringify(room.received)).not.toContain('secret');
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+  });
+
+  it('loads a layout into the own drawings, not into the room', async () => {
+    const { room, bob, session } = await startPair();
+    bob.importUserDrawingStateFromLayout(createUserDrawingState({ drawings: [line('loaded')] }));
+    await settle();
+    expect([ids(bob), room.drawings.map(({ id }) => id)]).toEqual([['a'], ['a']]);
+    session.leave();
+    expect(ids(bob)).toEqual(['loaded']);
+  });
+
+  it('ends when the chart moves to another market', async () => {
+    const { room, bob, session } = await startPair();
+    bob.activeChart().setSymbol('TEST:ETHUSDT');
+    await settle();
+    expect([session.isEnded, ids(bob), room.drawings.length]).toEqual([true, [], 1]);
+    bob.activeChart().setSymbol('TEST:BTCUSDT');
+    await settle();
+    expect(ids(bob)).toEqual(['mine']);
+  });
+
+  it('gives the own drawings back when the chart is removed', async () => {
+    const { bob, room } = await startPair();
+    bob.remove();
+    widgets.splice(widgets.indexOf(bob), 1);
+    expect(
+      getChartStore('bob')
+        .settings.get()
+        .userDrawingState?.drawings.map(({ id }) => id),
+    ).toEqual(['mine']);
+    expect(room.drawings).toHaveLength(1);
+  });
+});

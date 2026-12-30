@@ -1,3 +1,4 @@
+import type { SharedSessionOptions } from '../../collab/SharedDrawingSession';
 import type {
   DrawingCoordinateSpace,
   DrawingScreenPoint,
@@ -45,6 +46,7 @@ import {
   resolveUserDrawingObjectTreeDispatchActionCommands,
   undoUserDrawingCommand,
 } from '../../drawings';
+import { SharedDrawingSession, replaceShownDrawings } from '../../collab/SharedDrawingSession';
 import { createUserDrawingId } from '../../drawings/drawingId';
 
 const EMPTY_NATIVE_USER_DRAWING_AFFECTED_IDS: readonly string[] = [];
@@ -72,6 +74,10 @@ export interface NativeUserDrawingRuntimeInput {
   /** Host opens the object tree panel; the runtime owns no chrome of its own. */
   onUserDrawingObjectTreeOpen?: () => void;
   onUserDrawingStateChange?: (state: UserDrawingState) => void;
+  /** The market on the chart, which a shared session must match. */
+  market?: string;
+  /** The user's own drawings changed in a shared session, where edits of the room's are not theirs to save. */
+  onOwnUserDrawingsChange?: () => void;
 }
 
 export interface NativeUserDrawingRuntime {
@@ -98,6 +104,9 @@ export interface NativeUserDrawingRuntime {
   undoNativeUserDrawingCommand: () => boolean;
   updateNativeUserDrawingEditDrag: (point: DrawingScreenPoint) => boolean;
   userDrawingCommandAvailability: UserDrawingCommandAvailability;
+  startNativeSharedSession: (options: SharedSessionOptions) => SharedDrawingSession;
+  /** What a layout keeps: in a shared session the user's own drawings, never the room's. */
+  ownUserDrawingState: UserDrawingState;
   /** True between an edit drag starting and ending, for chrome that must stand down. */
   userDrawingEditDragActive: boolean;
   userDrawingRecentToolsByCategory: UserDrawingRecentToolByCategory;
@@ -339,6 +348,8 @@ export function useNativeUserDrawingRuntime({
   onUserDrawingCommand,
   onUserDrawingObjectTreeOpen,
   onUserDrawingStateChange,
+  market = '',
+  onOwnUserDrawingsChange,
 }: NativeUserDrawingRuntimeInput): NativeUserDrawingRuntime {
   const [userDrawingState, setUserDrawingState] = useState(() =>
     createUserDrawingState(initialUserDrawingState ?? undefined),
@@ -354,10 +365,11 @@ export function useNativeUserDrawingRuntime({
   const lastInitialUserDrawingStateRef = useRef(initialUserDrawingState);
   const onCommandRef = useRef(onUserDrawingCommand);
   const onStateChangeRef = useRef(onUserDrawingStateChange);
-
-  useEffect(() => {
-    stateRef.current = userDrawingState;
-  }, [userDrawingState]);
+  const onOwnDrawingsChangeRef = useRef(onOwnUserDrawingsChange);
+  const sharedSessionRef = useRef<SharedDrawingSession | null>(null);
+  /** The session's own drawings while it shows the room's; null otherwise. */
+  const [ownDrawings, setOwnDrawings] = useState<UserDrawingState['drawings'] | null>(null);
+  const marketRef = useRef(market);
 
   useEffect(() => {
     onCommandRef.current = onUserDrawingCommand;
@@ -368,8 +380,21 @@ export function useNativeUserDrawingRuntime({
   }, [onUserDrawingStateChange]);
 
   useEffect(() => {
+    onOwnDrawingsChangeRef.current = onOwnUserDrawingsChange;
+  }, [onOwnUserDrawingsChange]);
+
+  useEffect(() => {
+    marketRef.current = market;
+    sharedSessionRef.current?.handleMarketChange(market);
+  }, [market]);
+
+  useEffect(() => () => sharedSessionRef.current?.leave(), []);
+
+  useEffect(() => {
     if (Object.is(lastInitialUserDrawingStateRef.current, initialUserDrawingState)) return;
     lastInitialUserDrawingStateRef.current = initialUserDrawingState;
+    // In a shared session a host that hands back what it was told could be a change behind the room.
+    if (sharedSessionRef.current?.isActive) return;
     const previousState = stateRef.current;
     const result = resolveNativeUserDrawingExternalState(previousState, initialUserDrawingState);
     if (!result.changed) return;
@@ -398,6 +423,7 @@ export function useNativeUserDrawingRuntime({
     stateRef.current = nextState;
     setUserDrawingState(nextState);
     onStateChangeRef.current?.(nextState);
+    sharedSessionRef.current?.handleChartChange();
   }, []);
 
   const dispatchNativeUserDrawingCommandResult = useCallback(
@@ -509,7 +535,44 @@ export function useNativeUserDrawingRuntime({
   const endNativeUserDrawingEditDrag = useCallback(() => {
     editDragRef.current = null;
     setUserDrawingEditDragActive(false);
+    sharedSessionRef.current?.handleChartChange();
   }, []);
+
+  const startNativeSharedSession = useCallback(
+    (options: SharedSessionOptions): SharedDrawingSession => {
+      sharedSessionRef.current?.leave();
+      const getHeldDrawingIds = (): string[] => {
+        const drag = editDragRef.current?.drag;
+        return drag ? [drag.startDrawing, ...(drag.startDrawings ?? [])].map(({ id }) => id) : [];
+      };
+      const session: SharedDrawingSession = new SharedDrawingSession(
+        {
+          getMarket: () => marketRef.current,
+          getDrawings: () => stateRef.current.drawings,
+          getHeldDrawingIds,
+          getSelectedDrawingIds: () => getUserDrawingSelectionIds(stateRef.current.selection),
+          showDrawings: (drawings) => {
+            const ids = new Set(drawings.map(({ id }) => id));
+            if (getHeldDrawingIds().some((id) => !ids.has(id))) endNativeUserDrawingEditDrag();
+            setNativeUserDrawingState(replaceShownDrawings(stateRef.current, drawings));
+          },
+          onActiveChange: (active) => {
+            historyRef.current = createUserDrawingCommandHistory({ capacity: historyRef.current.capacity });
+            bumpHistoryRevision();
+            setOwnDrawings(active ? session.ownDrawings : null);
+          },
+          onOwnDrawingsChange: () => {
+            setOwnDrawings(session.ownDrawings);
+            onOwnDrawingsChangeRef.current?.();
+          },
+        },
+        options,
+      );
+      sharedSessionRef.current = session;
+      return session.connect();
+    },
+    [endNativeUserDrawingEditDrag, setNativeUserDrawingState],
+  );
 
   const selectNativeUserDrawingAtPoint = useCallback(
     (
@@ -655,6 +718,7 @@ export function useNativeUserDrawingRuntime({
   );
 
   const undoNativeUserDrawingCommand = useCallback(() => {
+    if (sharedSessionRef.current?.isActive) return false;
     const previousState = stateRef.current;
     const previousHistory = historyRef.current;
     const result = undoUserDrawingCommand(previousState, previousHistory);
@@ -681,6 +745,7 @@ export function useNativeUserDrawingRuntime({
   }, [setNativeUserDrawingState]);
 
   const redoNativeUserDrawingCommand = useCallback(() => {
+    if (sharedSessionRef.current?.isActive) return false;
     const previousState = stateRef.current;
     const previousHistory = historyRef.current;
     const result = redoUserDrawingCommand(previousState, previousHistory);
@@ -706,7 +771,7 @@ export function useNativeUserDrawingRuntime({
     return result.changed;
   }, [setNativeUserDrawingState]);
 
-  const replaceNativeUserDrawingState = useCallback(
+  const replaceOwnUserDrawingState = useCallback(
     (nextState?: UserDrawingState | null): boolean => {
       const previousState = stateRef.current;
       const nextStateValue = createUserDrawingState(nextState ?? undefined);
@@ -731,13 +796,30 @@ export function useNativeUserDrawingRuntime({
     },
     [setNativeUserDrawingState],
   );
+  const replaceNativeUserDrawingState = useCallback(
+    (nextState?: UserDrawingState | null): boolean => {
+      const session = sharedSessionRef.current;
+      if (!session?.isActive) return replaceOwnUserDrawingState(nextState);
+      const changed = session.runWithOwnDrawings(() => {
+        endNativeUserDrawingEditDrag();
+        return replaceOwnUserDrawingState(nextState);
+      });
+      if (session.isActive) setOwnDrawings(session.ownDrawings);
+      return changed;
+    },
+    [endNativeUserDrawingEditDrag, replaceOwnUserDrawingState],
+  );
 
   const userDrawingCommandAvailability = useMemo(
     () => ({
-      canUndo: canUndoUserDrawingCommand(historyRef.current),
-      canRedo: canRedoUserDrawingCommand(historyRef.current),
+      canUndo: ownDrawings === null && canUndoUserDrawingCommand(historyRef.current),
+      canRedo: ownDrawings === null && canRedoUserDrawingCommand(historyRef.current),
     }),
-    [historyRevision],
+    [historyRevision, ownDrawings],
+  );
+  const ownUserDrawingState = useMemo(
+    () => (ownDrawings === null ? userDrawingState : { ...userDrawingState, drawings: ownDrawings }),
+    [ownDrawings, userDrawingState],
   );
 
   return {
@@ -748,10 +830,12 @@ export function useNativeUserDrawingRuntime({
     dispatchNativeUserDrawingSelectedAction,
     endNativeUserDrawingEditDrag,
     handleNativeUserDrawingInput,
+    ownUserDrawingState,
     redoNativeUserDrawingCommand,
     replaceNativeUserDrawingState,
     selectNativeUserDrawingAtPoint,
     selectNativeUserDrawingTool,
+    startNativeSharedSession,
     undoNativeUserDrawingCommand,
     updateNativeUserDrawingEditDrag,
     userDrawingCommandAvailability,

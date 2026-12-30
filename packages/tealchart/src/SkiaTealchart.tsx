@@ -1,4 +1,5 @@
 import { buildTradeAxisTagPickerItems, TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, type TradeAxisTagPickerRow } from './interaction/tradeAxisTagPicker';
+import type { SharedDrawingSession, SharedSessionOptions } from './collab/SharedDrawingSession';
 import type { NativeViewportChangeSource } from './mobile/interaction/useNativeViewportRuntime';
 import type { SkImage } from '@shopify/react-native-skia';
 import type {
@@ -99,6 +100,7 @@ import { useFrameCallback, useSharedValue } from 'react-native-reanimated';
 
 import { LOADING_OPACITY } from './constants';
 import {
+  isUserDrawingLayoutStateEqual,
   resolveUserDrawingObjectTreeModel,
   resolveUserDrawingRenderEntriesFromSlices,
   resolveUserDrawingSelectionActionAnchorFromDrawings,
@@ -110,6 +112,7 @@ import {
   getIndicatorInstanceName,
   resolveSavedIndicatorInputs,
 } from './indicators/builtinIndicators';
+import { getSourceMarketSymbol, normalizeMarketSymbol } from './drawings/marketDrawings';
 import { NativeTealchartLoader } from './loader/NativeTealchartLoader';
 import { resolveNativeTealchartLoaderRect, resolveTealchartLoaderPhase } from './loader/tealchartLoaderModel';
 import { createBarSlotGrid } from './interaction/crosshairSnap';
@@ -272,13 +275,15 @@ function disposeNativeResizeSnapshot(snapshot: NativeResizeSnapshot | null): voi
 
 /**
  * Satisfies the same widget contract as the web `TealchartWidget`, so one host
- * lifecycle can drive either platform. `changeTheme` is a Tealstreet extension
- * with no TradingView counterpart, so it stays an own member.
+ * lifecycle can drive either platform. `changeTheme` and
+ * `startSharedSession` have no TradingView counterpart, so they stay own members.
  */
 export interface SkiaTealchartHandle extends ITealchartWidget {
   chart(index?: number): TealchartApi;
   activeChart(): TealchartApi;
   changeTheme(theme: ChartThemeInput): void;
+  /** Joins a shared session. It replaces one that is still running. */
+  startSharedSession(options: SharedSessionOptions): SharedDrawingSession;
 }
 
 export interface SkiaTealchartProps {
@@ -442,10 +447,16 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     },
     [markNativeLayoutDirtyIfReady, onSymbolChange],
   );
+  const sharedSessionRef = useRef<SharedDrawingSession | null>(null);
   const handleNativeUserDrawingCommandForLayout: UserDrawingCommandEventListener = useCallback(
     (event) => {
       onUserDrawingCommand?.(event);
-      if (event.source !== 'layout') markNativeLayoutDirtyIfReady();
+      if (event.source === 'layout') return;
+      // In a shared session the drawings are the room's, so only the user's preferences are theirs to save.
+      const isShared = sharedSessionRef.current?.isActive;
+      const preferences = (state: UserDrawingState) => ({ ...state, drawings: [] });
+      if (isShared && isUserDrawingLayoutStateEqual(preferences(event.previousState), preferences(event.state))) return;
+      markNativeLayoutDirtyIfReady();
     },
     [markNativeLayoutDirtyIfReady, onUserDrawingCommand],
   );
@@ -1149,6 +1160,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
             : undefined,
         );
       },
+      startSharedSession(options: SharedSessionOptions): SharedDrawingSession {
+        const session = startSharedSessionRef.current(options);
+        sharedSessionRef.current = session;
+        return session;
+      },
       startAnalysisSelection(): boolean {
         return !isWidgetDisposed() && (nativeAnalysisSelectorRef.current?.start() ?? false);
       },
@@ -1619,10 +1635,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     dispatchNativeUserDrawingSelectedAction,
     endNativeUserDrawingEditDrag,
     handleNativeUserDrawingInput,
+    ownUserDrawingState,
     redoNativeUserDrawingCommand,
     replaceNativeUserDrawingState,
     selectNativeUserDrawingAtPoint,
     selectNativeUserDrawingTool,
+    startNativeSharedSession,
     undoNativeUserDrawingCommand,
     updateNativeUserDrawingEditDrag,
     userDrawingCommandAvailability,
@@ -1631,14 +1649,18 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     userDrawingState: nativeUserDrawingState,
   } = useNativeUserDrawingRuntime({
     initialUserDrawingState: userDrawingState,
+    market: getSourceMarketSymbol(symbol, sourceIdentity) ?? normalizeMarketSymbol(symbol),
+    onOwnUserDrawingsChange: markNativeLayoutDirtyIfReady,
     onUserDrawingCommand: handleNativeUserDrawingCommandForLayout,
     onUserDrawingObjectTreeOpen: openNativeObjectTree,
     onUserDrawingStateChange,
   });
+  const startSharedSessionRef = useRef(startNativeSharedSession);
+  startSharedSessionRef.current = startNativeSharedSession;
   const { applyLayoutDrawings, layoutDrawings: nativeLayoutDrawings } = useNativeMarketDrawings({
     replaceUserDrawingState: replaceNativeUserDrawingState,
     symbol,
-    userDrawingState: nativeUserDrawingState,
+    userDrawingState: ownUserDrawingState,
   });
   const nativeObjectTreeModel = useMemo(
     () => resolveUserDrawingObjectTreeModel(nativeUserDrawingState),

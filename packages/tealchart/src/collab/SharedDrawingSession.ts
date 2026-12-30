@@ -1,0 +1,982 @@
+/** One chart in a shared session. Web and native use the same class. The rules are in CLAUDE.md. */
+
+import type { UserDrawing, UserDrawingState } from '../drawings/types';
+import type {
+  ChangeMessage,
+  ChangesMessage,
+  RejectedMessage,
+  SharedChangeRejection,
+  SharedDrawingRecord,
+  SharedMember,
+  SharedPresence,
+  SharedRoomCopy,
+  SharedSessionEndReason,
+  SharedSessionRole,
+  SharedSessionStatus,
+  SharedSessionTransport,
+  WelcomeMessage,
+} from './protocol';
+import type { OrderedDrawing } from './sharedDrawingOrder';
+
+import { createUserDrawingId } from '../drawings/drawingId';
+import { isSameMarket } from '../drawings/marketDrawings';
+import {
+  applyToSharedCopy,
+  canSendSharedMessage,
+  compareSharedDrawings,
+  getUtf8Size,
+  isSameSharedValue,
+  parseSharedDrawing,
+  parseSharedServerMessage,
+  SHARED_SESSION_LIMITS,
+  SHARED_SESSION_PANE_ID,
+  SHARED_SESSION_VERSION,
+} from './protocol';
+import { assignOrderKeys } from './sharedDrawingOrder';
+
+/** Below the server's rates, so uneven timing never crosses them. */
+const PREVIEW_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.previewsPerSecond;
+const PRESENCE_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.presencesPerSecond;
+const RATE_LIMIT_RETRY_MS = 1_000;
+/** A change, or a hello, without an answer for this long is sent again. */
+const ANSWER_LIMIT_MS = 10_000;
+/** Another member's drag is no longer shown once this long passed without a sign of it. Its end can get lost. */
+const PREVIEW_LIMIT_MS = 10_000;
+
+/** What the session needs from a chart. */
+export interface SharedDrawingChart {
+  /** The market on the chart, as `VENUE:SYMBOL` or a bare symbol. */
+  getMarket(): string;
+  /** The chart's user drawings only, back to front. Never a host's trade, order or alert lines. */
+  getDrawings(): readonly UserDrawing[];
+  /** Drawings an unfinished drag or text placement still holds. They are shared when it ends. */
+  getHeldDrawingIds(): readonly string[];
+  getSelectedDrawingIds(): readonly string[];
+  /** Shows these without a command event, an undo step or an unsaved edit. */
+  showDrawings(drawings: readonly UserDrawing[]): void;
+  /** The room's drawings replaced the user's own, or the other way round. */
+  onActiveChange(active: boolean): void;
+  /** The user edited a drawing that is not shared, so the layout has something to save. */
+  onOwnDrawingsChange(): void;
+}
+
+export type SharedSessionEndCause =
+  | SharedSessionEndReason
+  | 'left'
+  | 'marketChanged'
+  | 'marketMismatch'
+  /** The room sent something outside the contract: unreadable, over a limit, or from someone who is not in it. */
+  | 'invalidMessage'
+  | 'limitExceeded'
+  | 'unknownMember';
+
+export type SharedSessionEvent =
+  | { type: 'status'; status: SharedSessionStatus }
+  /** The room is on the chart, for the first time or again after a reconnect. */
+  | { type: 'ready' }
+  | { type: 'members'; members: readonly SharedMember[] }
+  | { type: 'role'; role: SharedSessionRole }
+  | { type: 'presence'; memberId: string; presence: SharedPresence | null }
+  | { type: 'bring'; memberId: string }
+  /** The room refused a change, or a viewer tried one, so the chart shows the room's version again. */
+  | { type: 'rejected'; reason: SharedChangeRejection; drawingIds: readonly string[] }
+  /**
+   * Someone else deleted or changed drawings this user made in the session or has selected. A new order is not a
+   * change. `memberId` is null when it happened while the connection was away and the room cannot say who deleted
+   * them, and `name` also when they have left.
+   */
+  | {
+      type: 'changedByOther';
+      action: 'deleted' | 'changed';
+      memberId: string | null;
+      name: string | null;
+      drawings: readonly { id: string; kind: UserDrawing['kind'] }[];
+    }
+  /** This drawing cannot be shared, as an image. It stays on this chart only; an edit of a shared one is undone. */
+  | { type: 'notShared'; drawingId: string; error: string }
+  /** `detail` is for a log, not for the user. */
+  | { type: 'ended'; reason: SharedSessionEndCause; detail?: string };
+
+export interface SharedSessionOptions {
+  transport: SharedSessionTransport;
+  /** An owner who opens an empty room puts their own drawings of this market in it, without the hidden ones. */
+  shareOwnDrawings?: boolean;
+  onEvent?: (event: SharedSessionEvent) => void;
+}
+
+/** Draws other members' drags at most once per frame. A test or a server has no frames. */
+const onNextFrame = (callback: () => void): void => {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(callback);
+  else setTimeout(callback, 16);
+};
+
+/** An own change on its way. */
+interface PendingChange {
+  upserts: PendingUpsert[];
+  deletes: string[];
+  /** What was sent, so it can be sent again as it was. Null until then. */
+  message: ChangeMessage | null;
+}
+
+interface PendingUpsert extends ShownRecord {
+  /** `edit` needs the drawing to be in the room, `create` needs it never to have been. */
+  kind: 'create' | 'edit';
+}
+
+interface ShownRecord {
+  drawing: UserDrawing;
+  z: string;
+}
+
+const createRandomId = (prefix: string): string =>
+  `${prefix}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}`;
+
+/** The drawing as it goes over the wire, or why it cannot. */
+const toWire = (drawing: UserDrawing, maxBytes: number): ReturnType<typeof parseSharedDrawing> => {
+  const text = JSON.stringify(drawing);
+  if (getUtf8Size(text) > maxBytes) return { ok: false, error: 'drawing too large' };
+  return parseSharedDrawing(JSON.parse(text));
+};
+
+/** Puts what `edited` changed on `original` onto `newest`, field by field and style by style. */
+export const mergeDrawingEdit = (original: UserDrawing, edited: UserDrawing, newest: UserDrawing): UserDrawing => {
+  if (edited.kind !== newest.kind || isSameSharedValue(original, newest)) return edited;
+  const merge = <T extends object>(from: T, mine: T, theirs: T): T => {
+    const result = { ...theirs };
+    for (const key of new Set([...Object.keys(from), ...Object.keys(mine)]) as Set<keyof T>) {
+      if (isSameSharedValue(from[key], mine[key])) continue;
+      if (mine[key] === undefined) delete result[key];
+      else result[key] = mine[key];
+    }
+    return result;
+  };
+  return {
+    ...merge(original, edited, newest),
+    style: merge(original.style, edited.style, newest.style),
+  } as UserDrawing;
+};
+
+/** A state with other drawings, where nothing personal points at a drawing that left. */
+export const replaceShownDrawings = (state: UserDrawingState, drawings: readonly UserDrawing[]): UserDrawingState => {
+  const ids = new Set(drawings.map(({ id }) => id));
+  const { selection, textEdit } = state;
+  const selectedIds = selection ? [...new Set([selection.drawingId, ...(selection.drawingIds ?? [])])] : [];
+  const kept = selectedIds.filter((id) => ids.has(id));
+  return {
+    ...state,
+    drawings,
+    selection:
+      kept.length === selectedIds.length
+        ? selection
+        : kept.length > 0
+          ? { drawingId: kept[0]!, ...(kept.length > 1 && { drawingIds: kept }) }
+          : null,
+    textEdit: textEdit && ids.has(textEdit.drawingId) ? textEdit : null,
+  };
+};
+
+/** Sends the latest value at most once per interval. */
+class LatestSender<T> {
+  private _timer: ReturnType<typeof setTimeout> | null = null;
+  private _waiting: { value: T } | null = null;
+  constructor(
+    private readonly _intervalMs: number,
+    private readonly _send: (value: T) => void,
+  ) {}
+
+  push(value: T): void {
+    this._waiting = { value };
+    if (this._timer === null) this._flush();
+  }
+
+  stop(): void {
+    if (this._timer !== null) clearTimeout(this._timer);
+    this._timer = null;
+    this._waiting = null;
+  }
+
+  private _flush = (): void => {
+    this._timer = null;
+    if (!this._waiting) return;
+    const { value } = this._waiting;
+    this._waiting = null;
+    this._timer = setTimeout(this._flush, this._intervalMs);
+    this._send(value);
+  };
+}
+
+type ChangedByOther = Extract<SharedSessionEvent, { type: 'changedByOther' }>;
+
+export class SharedDrawingSession {
+  private readonly _clientId = createRandomId('client');
+  private _status: SharedSessionStatus = 'connecting';
+  private _ended = false;
+  /** The room's drawings are on the chart. Stays true while the connection is away. */
+  private _active = false;
+  /** The room answered the last hello, so its changes follow on from `_seq`. */
+  private _ready = false;
+  /** The chart is being written to, so what it reports is not an edit. */
+  private _writing = false;
+
+  private _memberId: string | null = null;
+  private _market: string | null = null;
+  private _role: SharedSessionRole = 'viewer';
+  private _members = new Map<string, SharedMember>();
+  private _presences = new Map<string, SharedPresence>();
+
+  private _copy: SharedRoomCopy | null = null;
+  /** Own changes the room has not confirmed, oldest first. Only the first one is in flight. */
+  private _pending: PendingChange[] = [];
+  private _previews = new Map<string, { drawing: UserDrawing; timer: ReturnType<typeof setTimeout> }>();
+
+  /** The room with the pending changes on top. */
+  private _base = new Map<string, ShownRecord>();
+  /** What the chart showed before the edits since. */
+  private _shown = new Map<string, UserDrawing>();
+  /** The chart's object for a wire copy, so an unchanged drawing keeps its identity. */
+  private _chartCopies = new WeakMap<UserDrawing, UserDrawing>();
+  private _seenDrawings: readonly UserDrawing[] | null = null;
+  private _seenHeld = '';
+
+  /** The user's own drawings of this market. The layout keeps saving these. */
+  private _own: readonly UserDrawing[] = [];
+  /** Drawings this user made in the session. */
+  private _made = new Set<string>();
+  /** Own main-pane drawings that cannot be shared but stay in sight. */
+  private _notShared = new Set<string>();
+
+  private _answerTimer: ReturnType<typeof setTimeout> | null = null;
+  private _isPreviewing = false;
+  /** The room was sent a preview and not yet its end. */
+  private _isPreviewShown = false;
+  /** Drawings whose preview changed since the last frame. */
+  private _previewsToDraw = new Set<string>();
+  /** What a viewer's hand is on, so one drag is refused once. */
+  private _refusedHeld = '';
+  private readonly _unsubscribe: Array<() => void> = [];
+  private readonly _listeners = new Set<(event: SharedSessionEvent) => void>();
+  private readonly _previewSender = new LatestSender<UserDrawing | null>(PREVIEW_INTERVAL_MS, (drawing) => {
+    // A drawing too large to preview is still shared when the drag ends.
+    const wire = drawing && toWire(drawing, SHARED_SESSION_LIMITS.previewBytes - 64);
+    // Then the others stop seeing the last one that was small enough.
+    const value = wire?.ok ? wire.value : null;
+    if (!this._ready || !canSendSharedMessage(this._role, 'preview') || (!value && !this._isPreviewShown)) return;
+    this._isPreviewShown = value !== null;
+    this._options.transport.send({ type: 'preview', drawing: value });
+  });
+  private _presence: SharedPresence | null = null;
+  private readonly _presenceSender = new LatestSender<SharedPresence>(PRESENCE_INTERVAL_MS, (presence) => {
+    if (this._ready) this._options.transport.send({ type: 'presence', ...presence });
+  });
+
+  constructor(
+    private readonly _chart: SharedDrawingChart,
+    private readonly _options: SharedSessionOptions,
+  ) {
+    if (_options.onEvent) this._listeners.add(_options.onEvent);
+  }
+
+  /** The chart calls this once it holds the session, since a transport may answer at once. */
+  connect(): this {
+    const { transport } = this._options;
+    this._unsubscribe.push(transport.onMessage((message) => this._handleMessage(message)));
+    this._unsubscribe.push(transport.onStatus((status) => this._handleStatus(status)));
+    return this;
+  }
+
+  get isActive(): boolean {
+    return this._active;
+  }
+
+  get isEnded(): boolean {
+    return this._ended;
+  }
+
+  get status(): SharedSessionStatus {
+    return this._status;
+  }
+
+  get memberId(): string | null {
+    return this._memberId;
+  }
+
+  get role(): SharedSessionRole {
+    return this._role;
+  }
+
+  get members(): readonly SharedMember[] {
+    return [...this._members.values()];
+  }
+
+  /** Each other member's latest cursor and view. */
+  get presences(): ReadonlyMap<string, SharedPresence> {
+    return this._presences;
+  }
+
+  /** Whether every own change has reached the room. */
+  get isSynced(): boolean {
+    return this._ready && this._pending.length === 0;
+  }
+
+  /** The drawings the user's own layout keeps while the chart shows the room. */
+  get ownDrawings(): readonly UserDrawing[] {
+    return this._own;
+  }
+
+  subscribe(listener: (event: SharedSessionEvent) => void): () => void {
+    this._listeners.add(listener);
+    return () => this._listeners.delete(listener);
+  }
+
+  /** Shares this member's cursor and view. The latest wins; it is sent again after a reconnect. */
+  sendPresence(presence: SharedPresence): void {
+    if (this._ended) return;
+    this._presence = presence;
+    if (this._ready) this._presenceSender.push(presence);
+  }
+
+  /** Asks everyone to come to this member's view. False for a viewer, and without a connection. */
+  bringEveryone(): boolean {
+    if (!this._ready || !canSendSharedMessage(this._role, 'bring')) return false;
+    this._options.transport.send({ type: 'bring' });
+    return true;
+  }
+
+  /** Leaves the session and shows the user's own drawings again. */
+  leave(): void {
+    this._end('left');
+  }
+
+  /** The chart calls this after every change of its drawings, and when a drag or text placement ends. */
+  handleChartChange(): void {
+    if (!this._active || this._writing) return;
+    this._captureEdits();
+    this._show();
+  }
+
+  /** The chart calls this when its market may have changed. A session never follows it to another one. */
+  handleMarketChange(market: string): void {
+    if (this._market !== null && !isSameMarket(market, this._market)) this._end('marketChanged');
+  }
+
+  /** Runs `update` with the user's own drawings on the chart, so replacing them never touches the room. */
+  runWithOwnDrawings<T>(update: () => T): T {
+    if (!this._active || this._writing) return update();
+    this._writing = true;
+    try {
+      this._chart.showDrawings(this._own);
+      return update();
+    } finally {
+      this._own = this._chart.getDrawings();
+      this._writing = false;
+      if (this._active) this._keepImages();
+      this._show();
+    }
+  }
+
+  // -- Messages ---------------------------------------------------------------------------------
+
+  private _emit(event: SharedSessionEvent): void {
+    for (const listener of [...this._listeners]) listener(event);
+  }
+
+  private _handleStatus(status: SharedSessionStatus): void {
+    if (this._ended) return;
+    this._status = status;
+    this._ready = false;
+    this._stopWaiting();
+    this._clearOthers();
+    this._emit({ type: 'status', status });
+    if (status === 'open' && !this._ended) this._sayHello();
+    this._show();
+  }
+
+  private _clearOthers(): void {
+    for (const memberId of [...this._previews.keys()]) this._setPreview(memberId, null);
+    const memberIds = [...this._presences.keys()];
+    this._presences.clear();
+    for (const memberId of memberIds) this._emit({ type: 'presence', memberId, presence: null });
+  }
+
+  /** Also asks for the whole room again when a change went missing. */
+  private _sayHello(): void {
+    this._ready = false;
+    this._waitForAnswer(ANSWER_LIMIT_MS);
+    this._options.transport.send({
+      type: 'hello',
+      v: SHARED_SESSION_VERSION,
+      clientId: this._clientId,
+      ...(this._copy && { lastSeq: this._copy.seq }),
+    });
+  }
+
+  private _stopWaiting(): void {
+    if (this._answerTimer !== null) clearTimeout(this._answerTimer);
+    this._answerTimer = null;
+  }
+
+  private _waitForAnswer(delayMs: number, next: () => void = () => this._sayHello()): void {
+    this._stopWaiting();
+    this._answerTimer = setTimeout(() => {
+      this._answerTimer = null;
+      if (!this._ended && this._status === 'open') next();
+    }, delayMs);
+  }
+
+  private _handleMessage(raw: unknown): void {
+    if (this._ended) return;
+    const parsed = parseSharedServerMessage(raw);
+    if (!parsed.ok) {
+      this._end('invalidMessage', parsed.error);
+      return;
+    }
+    const message = parsed.value;
+    // A message of the previous connection can still arrive while there is none.
+    if (this._status !== 'open' && message.type !== 'ended') return;
+    switch (message.type) {
+      case 'welcome':
+        this._handleWelcome(message);
+        return;
+      case 'ended':
+        this._end(message.reason);
+        return;
+    }
+    if (!this._ready) return;
+    switch (message.type) {
+      case 'changes':
+        this._handleChanges(message);
+        return;
+      case 'rejected':
+        this._handleRejected(message);
+        return;
+      case 'preview':
+        if (message.memberId === this._memberId) return;
+        if (this._isMember(message.memberId)) this._setPreview(message.memberId, message.drawing);
+        return;
+      case 'presence': {
+        const { type: _type, memberId, ...presence } = message;
+        if (memberId === this._memberId) return;
+        if (!this._isMember(memberId)) return;
+        this._presences.set(memberId, presence);
+        this._emit({ type: 'presence', memberId, presence });
+        return;
+      }
+      case 'bring':
+        if (message.memberId === this._memberId || !this._isMember(message.memberId)) return;
+        this._emit({ type: 'bring', memberId: message.memberId });
+        return;
+      case 'member':
+        this._handleMember(message);
+    }
+  }
+
+  /** The room never speaks of someone it did not introduce, so then the session ends. */
+  private _isMember(memberId: string): boolean {
+    if (this._members.has(memberId)) return true;
+    this._end('unknownMember');
+    return false;
+  }
+
+  private _setPreview(memberId: string, drawing: UserDrawing | null): void {
+    const previous = this._previews.get(memberId);
+    clearTimeout(previous?.timer);
+    this._previews.delete(memberId);
+    if (previous) this._drawPreview(previous.drawing.id);
+    if (!drawing) return;
+    const timer = setTimeout(() => this._setPreview(memberId, null), PREVIEW_LIMIT_MS);
+    this._previews.set(memberId, { drawing, timer });
+    this._drawPreview(drawing.id);
+  }
+
+  private _drawPreview(id: string): void {
+    this._previewsToDraw.add(id);
+    if (this._previewsToDraw.size === 1) onNextFrame(() => this._drawPreviews());
+  }
+
+  /** Swaps only the drawings whose preview changed. Everything else on the chart stays as it is. */
+  private _drawPreviews(): void {
+    const ids = this._previewsToDraw;
+    this._previewsToDraw = new Set();
+    if (!this._active || this._writing) return;
+    const held = new Set(this._getHeldIds());
+    const current = this._chart.getDrawings();
+    const changed = new Map<string, UserDrawing>();
+    for (const id of ids) {
+      const record = this._base.get(id);
+      if (!record || held.has(id)) continue;
+      const latest = this._getLatest(id, record.drawing);
+      if (this._shown.get(id) !== latest) changed.set(id, latest);
+    }
+    if (changed.size === 0) return;
+    for (const [id, drawing] of changed) this._shown.set(id, drawing);
+    this._write(current.map((drawing) => changed.get(drawing.id) ?? drawing));
+  }
+
+  private _handleWelcome(message: WelcomeMessage): void {
+    // One that was asked for on an earlier connection can come late.
+    if (this._ready && this._copy && message.seq < this._copy.seq) return;
+    if (!isSameMarket(message.market, this._chart.getMarket())) {
+      this._end('marketMismatch');
+      return;
+    }
+    this._stopWaiting();
+    this._memberId = message.memberId;
+    this._market = message.market;
+    this._members = new Map(message.members.map((member) => [member.memberId, member]));
+    this._clearOthers();
+    const result = applyToSharedCopy(this._copy, message);
+    if (result.type === 'overLimit') {
+      this._end('limitExceeded');
+      return;
+    }
+    const others = this._takeCopy(result.copy!);
+    this._ready = true;
+    const previousRole = this._role;
+    this._role = message.role;
+    if (!this._active) this._activate(message);
+    this._rebuildBase();
+    this._show();
+    this._sendNextChange();
+    if (this._presence) this._presenceSender.push(this._presence);
+    this._emit({ type: 'members', members: this.members });
+    if (previousRole !== message.role) this._emit({ type: 'role', role: message.role });
+    this._emit({ type: 'ready' });
+    for (const event of others) this._emit(event);
+  }
+
+  private _activate({ role, seq, drawings }: WelcomeMessage): void {
+    this._own = this._chart.getDrawings();
+    this._active = true;
+    this._writing = true;
+    try {
+      this._chart.onActiveChange(true);
+    } finally {
+      this._writing = false;
+    }
+    this._keepImages();
+    if (!this._options.shareOwnDrawings || role !== 'owner' || seq > 0 || drawings.length > 0) return;
+    const shared = this._own.filter((drawing) => drawing.visible && !this._isOwnOnly(drawing));
+    const keys = assignOrderKeys(shared.map(({ id }) => ({ id, z: null })));
+    const upserts: PendingUpsert[] = [];
+    for (const drawing of shared) {
+      const wire = this._toWire(drawing);
+      if (wire) upserts.push({ kind: 'create', drawing: wire, z: keys.get(drawing.id)! });
+      else this._notShared.add(drawing.id);
+    }
+    this._queueChange(upserts, []);
+  }
+
+  /** Images are not shared, so the own ones stay in sight, and the host hears that nobody else sees them. */
+  private _keepImages(): void {
+    for (const { id, kind, paneId } of this._own) {
+      if (kind !== 'image' || paneId !== SHARED_SESSION_PANE_ID || this._notShared.has(id)) continue;
+      this._notShared.add(id);
+      this._emit({ type: 'notShared', drawingId: id, error: 'images are not shared' });
+    }
+  }
+
+  /** Takes over the room's new version. Drawings that did not change keep the chart's own objects. */
+  private _takeCopy(copy: SharedRoomCopy, own?: PendingChange, by?: string): ChangedByOther[] {
+    const previous = this._copy?.drawings;
+    const others = this._findOthersChanges(copy, by);
+    this._copy = copy;
+    for (const [id, record] of copy.drawings) {
+      const known = previous?.get(id);
+      if (known === record) continue;
+      const sent = own?.upserts.find(({ drawing }) => drawing.id === id)?.drawing ?? known?.drawing;
+      const shown = sent && (this._chartCopies.get(sent) ?? sent);
+      if (shown && isSameSharedValue(shown, record.drawing)) this._chartCopies.set(record.drawing, shown);
+    }
+    return others;
+  }
+
+  /** What others did to drawings this user made or has selected. Without `by` it is a welcome. */
+  private _findOthersChanges(copy: SharedRoomCopy, by?: string): ChangedByOther[] {
+    const watched = new Set([...this._made, ...this._chart.getSelectedDrawingIds()]);
+    const sent = this._pending[0]?.message?.deletes ?? [];
+    const events = new Map<string, ChangedByOther>();
+    for (const id of watched) {
+      const known = this._copy?.drawings.get(id);
+      const next = copy.drawings.get(id);
+      // Without a place on the chart the user deleted it themselves.
+      if (!known || known === next || !this._base.has(id)) continue;
+      if (next && isSameSharedValue(known.drawing, next.drawing)) continue;
+      if (!next && by === undefined && sent.some((item) => item.id === id)) continue;
+      const memberId = next?.by ?? by ?? null;
+      if (memberId === this._memberId) continue;
+      const action = next ? 'changed' : 'deleted';
+      const key = JSON.stringify([action, memberId]);
+      const drawings = [...(events.get(key)?.drawings ?? []), { id, kind: known.drawing.kind }];
+      const name = (memberId !== null && this._members.get(memberId)?.name) || null;
+      events.set(key, { type: 'changedByOther', action, memberId, name, drawings });
+    }
+    return [...events.values()];
+  }
+
+  private _handleChanges(message: ChangesMessage): void {
+    const { opId, by, upserts } = message;
+    const result = applyToSharedCopy(this._copy, message);
+    if (result.type === 'gap') {
+      this._sayHello();
+      return;
+    }
+    if (result.type === 'overLimit') {
+      this._end('limitExceeded');
+      return;
+    }
+    const isOwn = by === this._memberId && this._pending[0]?.message?.opId === opId;
+    const own = isOwn ? this._pending.shift() : undefined;
+    let others: ChangedByOther[] = [];
+    if (result.type === 'applied') {
+      others = this._takeCopy(result.copy!, own, by);
+      const previewed = this._previews.get(by)?.drawing.id;
+      if (upserts.some(({ drawing }) => drawing.id === previewed)) this._setPreview(by, null);
+    }
+    this._rebuildBase();
+    this._show();
+    if (own) {
+      this._stopWaiting();
+      this._sendNextChange();
+    }
+    for (const event of others) this._emit(event);
+  }
+
+  private _handleRejected({ opId, reason, current }: RejectedMessage): void {
+    const change = this._pending[0];
+    if (!change?.message || change.message.opId !== opId) return;
+    const { upserts, deletes } = change.message;
+    const named = new Set([...upserts.map(({ drawing }) => drawing.id), ...deletes.map(({ id }) => id)]);
+    if (current.some(({ drawing }) => !named.has(drawing.id))) {
+      this._end('invalidMessage', 'rejected names other drawings');
+      return;
+    }
+    if (reason === 'rateLimited') {
+      this._waitForAnswer(RATE_LIMIT_RETRY_MS, () => this._sendNextChange());
+      return;
+    }
+    this._stopWaiting();
+    const drawingIds = [...change.upserts.map(({ drawing }) => drawing.id), ...change.deletes];
+    const isSettled = reason === 'gone' ? this._dropGone(change, current) : reason === 'idTaken' && this._renew(change);
+    if (isSettled) change.message = null;
+    else this._pending.shift();
+    this._rebuildBase();
+    this._show();
+    this._sendNextChange();
+    if (!isSettled) this._emit({ type: 'rejected', reason, drawingIds });
+  }
+
+  /** Leaves out the edits of drawings someone deleted, so the rest can go again. False when there were none. */
+  private _dropGone(change: PendingChange, current: readonly SharedDrawingRecord[]): boolean {
+    const known = new Set(current.map(({ drawing }) => drawing.id));
+    const left = change.upserts.filter(({ kind, drawing }) => kind !== 'edit' || known.has(drawing.id));
+    if (left.length === change.upserts.length) return false;
+    change.upserts = left;
+    return true;
+  }
+
+  /** Gives the change's new drawings new ids, here and in the changes after it. False when it has none. */
+  private _renew(change: PendingChange): boolean {
+    const created = change.upserts.filter(({ kind }) => kind === 'create').map(({ drawing }) => drawing.id);
+    const ids = new Map(created.map((id) => [id, createUserDrawingId()]));
+    for (const pending of this._pending) {
+      pending.upserts = pending.upserts.map((upsert) => {
+        const id = ids.get(upsert.drawing.id);
+        if (id === undefined) return upsert;
+        const drawing = { ...upsert.drawing, id };
+        this._chartCopies.set(drawing, { ...(this._chartCopies.get(upsert.drawing) ?? upsert.drawing), id });
+        return { ...upsert, drawing };
+      });
+      pending.deletes = pending.deletes.map((id) => ids.get(id) ?? id);
+    }
+    for (const [id, renewed] of ids) if (this._made.delete(id)) this._made.add(renewed);
+    return ids.size > 0;
+  }
+
+  private _handleMember(message: Extract<ReturnType<typeof parseSharedServerMessage>, { ok: true }>['value']): void {
+    if (message.type !== 'member') return;
+    const memberId = message.event === 'joined' ? message.member.memberId : message.memberId;
+    if (message.event === 'left' && !this._members.has(memberId)) return;
+    if (message.event !== 'joined' && !this._isMember(memberId)) return;
+    if (message.event === 'joined' && !this._members.has(memberId)) {
+      if (this._members.size >= SHARED_SESSION_LIMITS.members) {
+        this._end('limitExceeded');
+        return;
+      }
+    }
+    // Whoever left, came back or became a viewer is not dragging any more.
+    const isDragging = message.event === 'renamed' || (message.event === 'role' && message.role !== 'viewer');
+    if (!isDragging) this._setPreview(memberId, null);
+    if (message.event === 'joined') this._members.set(message.member.memberId, message.member);
+    else if (message.event === 'left') {
+      this._members.delete(message.memberId);
+      if (this._presences.delete(message.memberId)) {
+        this._emit({ type: 'presence', memberId: message.memberId, presence: null });
+      }
+    } else {
+      const member = this._members.get(message.memberId);
+      if (member) {
+        const update = message.event === 'role' ? { role: message.role } : { name: message.name };
+        this._members.set(message.memberId, { ...member, ...update });
+      }
+      if (message.event === 'role' && message.memberId === this._memberId) {
+        this._role = message.role;
+        this._emit({ type: 'role', role: message.role });
+        this._show();
+      }
+    }
+    this._emit({ type: 'members', members: this.members });
+  }
+
+  private _end(reason: SharedSessionEndCause, detail?: string): void {
+    if (this._ended) return;
+    this._ended = true;
+    this._ready = false;
+    this._status = 'closed';
+    this._stopWaiting();
+    this._previewSender.stop();
+    this._presenceSender.stop();
+    for (const memberId of [...this._previews.keys()]) this._setPreview(memberId, null);
+    this._presences.clear();
+    this._members.clear();
+    for (const unsubscribe of this._unsubscribe) unsubscribe();
+    if (this._active) {
+      this._active = false;
+      this._writing = true;
+      this._chart.showDrawings(this._own);
+      this._chart.onActiveChange(false);
+      this._writing = false;
+    }
+    this._options.transport.close();
+    this._emit({ type: 'ended', reason, ...(detail !== undefined && { detail }) });
+  }
+
+  // -- Own edits --------------------------------------------------------------------------------
+
+  private _toWire(drawing: UserDrawing): UserDrawing | null {
+    // Room for the rest of the message around it.
+    const wire = toWire(drawing, SHARED_SESSION_LIMITS.messageBytes - 1_024);
+    if (!wire.ok) {
+      this._emit({ type: 'notShared', drawingId: drawing.id, error: wire.error });
+      return null;
+    }
+    this._chartCopies.set(wire.value, drawing);
+    return wire.value;
+  }
+
+  private _isOwnOnly({ id, paneId }: UserDrawing): boolean {
+    return !this._shown.has(id) && (paneId !== SHARED_SESSION_PANE_ID || this._notShared.has(id));
+  }
+
+  /** Compares the chart with what it was last given. Commands and their affected ids are not asked. */
+  private _captureEdits(): void {
+    const drawings = this._chart.getDrawings();
+    const held = new Set(this._chart.getHeldDrawingIds());
+    const heldKey = [...held].join('\n');
+    if (drawings === this._seenDrawings && heldKey === this._seenHeld) return;
+    this._seenDrawings = drawings;
+    this._seenHeld = heldKey;
+    if (this._role === 'viewer') {
+      this._captureOwnEdits(drawings);
+      this._refuseEdits(drawings, heldKey);
+      return;
+    }
+
+    const present = new Set<string>();
+    const order: OrderedDrawing[] = [];
+    const edits = new Map<string, UserDrawing>();
+    let preview: UserDrawing | null = null;
+    for (const drawing of drawings) {
+      const { id } = drawing;
+      present.add(id);
+      if (this._isOwnOnly(drawing)) continue;
+      const original = this._shown.get(id);
+      const newest = this._base.get(id);
+      if (held.has(id)) {
+        if (newest) order.push({ id, z: newest.z });
+        if (original && original !== drawing) preview ??= drawing;
+        continue;
+      }
+      if (original === drawing) {
+        if (newest) order.push({ id, z: newest.z });
+        continue;
+      }
+      // Deleted by someone else while this edit was under way.
+      if (original && !newest) continue;
+      const edited = original ? mergeDrawingEdit(original, drawing, newest!.drawing) : drawing;
+      const wire = this._toWire(edited);
+      if (wire && !(newest && isSameSharedValue(wire, newest.drawing))) edits.set(id, wire);
+      if (wire || newest) order.push({ id, z: newest?.z ?? null });
+      else this._notShared.add(id);
+    }
+
+    const deletes = [...this._shown.keys()].filter((id) => !present.has(id) && this._base.has(id));
+    const keys = assignOrderKeys(order);
+    const upserts = [...new Set([...edits.keys(), ...keys.keys()])].map((id): PendingUpsert => {
+      const known = this._base.get(id);
+      const drawing = edits.get(id) ?? known!.drawing;
+      return { kind: known ? 'edit' : 'create', drawing, z: keys.get(id) ?? known!.z };
+    });
+    if (upserts.length + deletes.length > 0) {
+      this._queueChange(upserts, deletes);
+      this._rebuildBase();
+    }
+    this._captureOwnEdits(drawings);
+
+    if (preview || this._isPreviewing) this._previewSender.push(preview);
+    this._isPreviewing = preview !== null;
+    this._sendNextChange();
+  }
+
+  /** Tells the host what a viewer tried. The chart is put back right after. */
+  private _refuseEdits(drawings: readonly UserDrawing[], heldKey: string): void {
+    const present = new Set(drawings.map(({ id }) => id));
+    const edited = drawings.filter((drawing) => !this._isOwnOnly(drawing) && this._shown.get(drawing.id) !== drawing);
+    const removed = [...this._shown.keys()].filter((id) => !present.has(id));
+    if (edited.length + removed.length === 0) return;
+    const isSameDrag = heldKey !== '' && heldKey === this._refusedHeld;
+    this._refusedHeld = heldKey;
+    const drawingIds = [...edited.map(({ id }) => id), ...removed];
+    if (!isSameDrag) this._emit({ type: 'rejected', reason: 'readOnly', drawingIds });
+  }
+
+  private _captureOwnEdits(drawings: readonly UserDrawing[]): void {
+    const edited = drawings.filter((drawing) => this._isOwnOnly(drawing));
+    const known = this._own.filter((drawing) => this._isOwnOnly(drawing));
+    if (edited.length === known.length && edited.every((drawing, index) => drawing === known[index])) return;
+    // Each one keeps its place among the drawings that are out of sight.
+    const waiting = edited[Symbol.iterator]();
+    const own: UserDrawing[] = [];
+    for (const drawing of this._own) {
+      if (!this._isOwnOnly(drawing)) own.push(drawing);
+      else {
+        const next = waiting.next();
+        if (!next.done) own.push(next.value);
+      }
+    }
+    this._own = [...own, ...waiting];
+    this._chart.onOwnDrawingsChange();
+  }
+
+  /** Splits a change that is too large for one message. */
+  private _queueChange(upserts: readonly PendingUpsert[], deletes: readonly string[]): void {
+    for (const { kind, drawing } of upserts) if (kind === 'create') this._made.add(drawing.id);
+    let change: PendingChange | undefined;
+    let size = 0;
+    const open = (item: unknown): PendingChange => {
+      const itemSize = getUtf8Size(JSON.stringify(item)) + 50;
+      if (!change || size + itemSize > SHARED_SESSION_LIMITS.messageBytes) {
+        change = { upserts: [], deletes: [], message: null };
+        this._pending.push(change);
+        size = 200;
+      }
+      size += itemSize;
+      return change;
+    };
+    for (const id of deletes) open(id).deletes.push(id);
+    for (const upsert of upserts) open(upsert).upserts.push(upsert);
+  }
+
+  /** The change as the room can take it now, or null when someone deleted all it was about. */
+  private _createMessage({ upserts, deletes }: PendingChange): ChangeMessage | null {
+    const room = this._copy!.drawings;
+    const message: ChangeMessage = {
+      type: 'change',
+      opId: createRandomId('op'),
+      upserts: upserts.flatMap(({ kind, drawing, z }) => {
+        if (kind === 'create') return { drawing, z, baseRev: 0 };
+        const baseRev = room.get(drawing.id)?.rev;
+        return baseRev === undefined ? [] : { drawing, z, baseRev };
+      }),
+      deletes: deletes.flatMap((id) => {
+        const baseRev = room.get(id)?.rev;
+        return baseRev === undefined ? [] : { id, baseRev };
+      }),
+    };
+    return message.upserts.length + message.deletes.length > 0 ? message : null;
+  }
+
+  /** One at a time: a change that has to be sent again can then never land on top of a later one. */
+  private _sendNextChange(): void {
+    if (!this._ready || this._answerTimer !== null) return;
+    for (let change = this._pending[0]; change; change = this._pending[0]) {
+      change.message ??= this._createMessage(change);
+      if (change.message) {
+        this._waitForAnswer(ANSWER_LIMIT_MS);
+        this._options.transport.send(change.message);
+        return;
+      }
+      this._pending.shift();
+    }
+  }
+
+  // -- The chart --------------------------------------------------------------------------------
+
+  private _rebuildBase(): void {
+    const base = new Map<string, ShownRecord>(this._copy?.drawings);
+    for (const { upserts, deletes } of this._pending) {
+      for (const id of deletes) base.delete(id);
+      for (const { kind, drawing, z } of upserts) {
+        // The room's own rule: an edit never brings back a drawing someone deleted.
+        if (kind !== 'edit' || base.has(drawing.id)) base.set(drawing.id, { drawing, z });
+      }
+    }
+    this._base = new Map([...base.values()].sort(compareSharedDrawings).map((record) => [record.drawing.id, record]));
+  }
+
+  private _getHeldIds(): readonly string[] {
+    return this._role === 'viewer' ? [] : this._chart.getHeldDrawingIds();
+  }
+
+  /** What to show of a drawing nobody holds here: another member's drag of it, or the room's version. */
+  private _getLatest(id: string, drawing: UserDrawing): UserDrawing {
+    if (this._previews.size > 0 && !this._isEditedLocally(id)) {
+      for (const preview of this._previews.values()) if (preview.drawing.id === id) return preview.drawing;
+    }
+    return this._chartCopies.get(drawing) ?? drawing;
+  }
+
+  private _write(drawings: readonly UserDrawing[]): void {
+    this._writing = true;
+    try {
+      this._chart.showDrawings(drawings);
+    } finally {
+      this._writing = false;
+    }
+    this._markSeen();
+  }
+
+  private _markSeen(): void {
+    this._seenDrawings = this._chart.getDrawings();
+    this._seenHeld = this._chart.getHeldDrawingIds().join('\n');
+  }
+
+  private _isEditedLocally(id: string): boolean {
+    return this._pending.some(({ upserts }) => upserts.some(({ drawing }) => drawing.id === id));
+  }
+
+  /** Puts the room, the own changes on it and the other members' drags on the chart. */
+  private _show(): void {
+    if (!this._active || this._writing) return;
+    const current = this._chart.getDrawings();
+    const held = new Set(this._getHeldIds());
+    const heldDrawings = new Map(current.filter(({ id }) => held.has(id)).map((drawing) => [drawing.id, drawing]));
+    const shown = new Map<string, UserDrawing>();
+    const drawings: UserDrawing[] = [];
+    for (const [id, { drawing }] of this._base) {
+      const latest = this._getLatest(id, drawing);
+      const heldDrawing = heldDrawings.get(id);
+      drawings.push(heldDrawing ?? latest);
+      // The version the drag began on, which its end is compared with.
+      shown.set(id, heldDrawing ? (this._shown.get(id) ?? latest) : latest);
+    }
+    for (const [id, drawing] of heldDrawings) {
+      if (!shown.has(id) && !this._shown.has(id) && !this._isOwnOnly(drawing)) drawings.push(drawing);
+    }
+    this._shown = shown;
+    drawings.push(...this._own.filter((drawing) => this._isOwnOnly(drawing)));
+
+    if (drawings.length !== current.length || drawings.some((drawing, index) => drawing !== current[index])) {
+      this._write(drawings);
+    } else this._markSeen();
+  }
+}

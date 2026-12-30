@@ -18,9 +18,11 @@ import {
   compareSharedDrawings,
   createOrderKeyBetween,
   createSharedRoom,
+  createSharedSnapshot,
   decodeSharedClientMessage,
   getUtf8Size,
   listSharedDrawings,
+  noteSharedPresence,
   parseSharedClientMessage,
   parseSharedDrawing,
   parseSharedServerMessage,
@@ -52,6 +54,16 @@ const makeDrawing = (kind: UserDrawingKind, id = `drawing_${kind}`): UserDrawing
 };
 const line = (id: string, price = 1): UserDrawing => ({ ...makeDrawing('horizontalLine', id), price }) as UserDrawing;
 
+/** A brush stroke of an exact size on the wire. */
+const makeSized = (id: string, bytes: number): UserDrawing => {
+  const point = { time: 1_000, price: 10 };
+  const make = (count: number, name: string) =>
+    ({ ...makeDrawing('brush', id), name, points: Array.from({ length: count }, () => point) }) as UserDrawing;
+  const size = (drawing: UserDrawing) => JSON.stringify(drawing).length;
+  const count = 2 + Math.floor((bytes - size(make(2, ''))) / (JSON.stringify(point).length + 1));
+  return make(count, 'x'.repeat(bytes - size(make(count, ''))));
+};
+
 const editor = { memberId: 'ann', role: 'editor' } as const;
 const other = { memberId: 'bob', role: 'owner' } as const;
 const upsert = (drawing: UserDrawing, baseRev = 0, restore?: boolean) => ({
@@ -77,7 +89,8 @@ describe('drawings on the wire', () => {
   it('imports nothing but the drawing types, so a server can run it', () => {
     const source = readFileSync(new URL('./protocol.ts', import.meta.url), 'utf8');
     const imports = [...source.matchAll(/from '([^']+)'/g)].map((match) => match[1]);
-    expect(new Set(imports)).toEqual(new Set(['../drawings/types']));
+    expect(new Set(imports)).toEqual(new Set(['../drawings/types', './roomMemory']));
+    expect(readFileSync(new URL('./roomMemory.ts', import.meta.url), 'utf8')).not.toMatch(/^import|from '/m);
     expect(readFileSync(new URL('../drawings/types.ts', import.meta.url), 'utf8')).not.toMatch(/^import|from '/m);
   });
 
@@ -92,7 +105,6 @@ describe('drawings on the wire', () => {
   });
 
   const trend = makeDrawing('trendLine');
-  const image = makeDrawing('image');
   it.each<[string, unknown]>([
     ['a kind that does not exist', { ...trend, kind: 'orderLine' }],
     ['a kind named like an object method', { ...trend, kind: 'constructor' }],
@@ -122,9 +134,12 @@ describe('drawings on the wire', () => {
     ['an unknown field in the style', { ...trend, style: { ...trend.style, glow: 1 } }],
     ['a style value outside its list', { ...trend, style: { ...trend.style, fontSize: 13 } }],
     ['a color that loads an address', { ...trend, style: { ...trend.style, lineColor: 'url(https://a.test/x)' } }],
-    ['an image that loads an address', { ...image, src: 'https://a.test/x.png' }],
-    ['an SVG image', { ...image, src: 'data:image/svg+xml;base64,AAAA' }],
+    ['an image', { ...makeDrawing('image'), src: 'data:image/png;base64,AAAA' }],
     ['a ragged table', { ...makeDrawing('table'), cells: [['a', 'b'], ['c']] }],
+    [
+      'a bar with its high below its low',
+      { ...makeDrawing('barsPattern'), bars: [{ time: 1, open: 1, high: 1, low: 2, close: 1 }] },
+    ],
     ['a __proto__ field', JSON.parse(`${JSON.stringify(trend).slice(0, -1)},"__proto__":{}}`)],
     ['a list', [trend]],
   ])('refuses %s', (_name, drawing) => {
@@ -132,7 +147,7 @@ describe('drawings on the wire', () => {
   });
 
   it('holds the bounds inside a drawing', () => {
-    const { textLength, nameLength, altTextLength, tableCellLength, pathPoints, time, price } = SHARED_SESSION_LIMITS;
+    const { textLength, nameLength, tableCellLength, pathPoints, time, price } = SHARED_SESSION_LIMITS;
     const text = (length: number) => 'x'.repeat(length);
     const at = (point: { time: number; price: number }) => ({ ...makeDrawing('pin'), point });
     const points = (length: number) => Array.from({ length }, (_, index) => ({ time: index, price: 1 }));
@@ -144,10 +159,6 @@ describe('drawings on the wire', () => {
       [
         { ...trend, name: text(nameLength) },
         { ...trend, name: text(nameLength + 1) },
-      ],
-      [
-        { ...image, alt: text(altTextLength) },
-        { ...image, alt: text(altTextLength + 1) },
       ],
       [
         { ...makeDrawing('table'), cells: [[text(tableCellLength)]] },
@@ -166,9 +177,8 @@ describe('drawings on the wire', () => {
     }
   });
 
-  it('accepts names, embedded images and the colors a chart writes', () => {
+  it('accepts names and the colors a chart writes', () => {
     expect(parseSharedDrawing({ ...trend, name: 'Support' }).ok).toBe(true);
-    expect(parseSharedDrawing({ ...image, src: 'data:image/png;base64,iVBORw0KGgo=' }).ok).toBe(true);
     for (const lineColor of ['#fff', '#11223344', 'red', 'rgba(1, 2, 3, 0.5)', 'hsl(10 20% 30% / 0.4)'])
       expect(parseSharedDrawing({ ...trend, style: { ...trend.style, lineColor } }).ok, lineColor).toBe(true);
   });
@@ -196,14 +206,14 @@ const SERVER_MESSAGES: Record<string, unknown>[] = [
     seq: 4,
     market: 'X:BTCUSD',
     drawings: [record],
-    members: [{ memberId: 'ann', name: 'Ann', role: 'viewer' }],
+    members: [{ memberId: 'ann', name: 'Ann', role: 'viewer', guest: false }],
   },
   { type: 'changes', seq: 1, opId: 'o', by: 'ann', upserts: [record], deletes: ['b'] },
   { type: 'rejected', opId: 'o', reason: 'roomFull', current: [record] },
   { type: 'preview', memberId: 'ann', drawing: null },
   { type: 'presence', memberId: 'ann', cursor: null, view, interval: '15' },
   { type: 'bring', memberId: 'ann' },
-  { type: 'member', event: 'joined', member: { memberId: 'ann', name: 'Ann', role: 'owner' } },
+  { type: 'member', event: 'joined', member: { memberId: 'ann', name: 'Ann', role: 'owner', guest: true } },
   { type: 'member', event: 'left', memberId: 'ann' },
   { type: 'member', event: 'role', memberId: 'ann', role: 'editor' },
   { type: 'member', event: 'renamed', memberId: 'ann', name: 'Anna' },
@@ -237,6 +247,18 @@ describe('messages', () => {
     ],
     ['a delete without its revision', change('o', { deletes: [{ id: 'a', baseRev: 0 }] })],
     ['a restore without its revision', change('o', { upserts: [upsert(line('a'), 0, true)] })],
+    ...(
+      [
+        ['a view past the last date', { endTime: 8.64e15 + 2 }],
+        ['a view of less than a millisecond', { endTime: 1.5 }],
+        ['a view with a price past the limit', { priceMax: 1.1e15 }],
+        ['a view with no price range', { priceMax: 1 }],
+        ['a view too flat to draw', { priceMin: 1e14, priceMax: 1e14 + 1 }],
+      ] as const
+    ).map(([name, part]): [string, unknown] => [
+      name,
+      { type: 'presence', cursor: null, view: { ...view, ...part }, interval: '1' },
+    ]),
     ['a negative revision', change('o', { deletes: [{ id: 'a', baseRev: -1 }] })],
     ['an order key with no room before it', change('o', { upserts: [{ ...upsert(line('a')), z: 'V0' }] })],
     [
@@ -247,20 +269,57 @@ describe('messages', () => {
     expect(parseSharedClientMessage(message).ok).toBe(false);
   });
 
+  it('refuses lists longer than a full room, one drawing twice, and a welcome without its receiver', () => {
+    const { drawings: most } = SHARED_SESSION_LIMITS;
+    const records = Array.from({ length: most + 1 }, (_, index) => ({ ...record, drawing: line(`d${index}`) }));
+    const ids = records.map(({ drawing }) => drawing.id);
+    const changes = { type: 'changes', seq: 1, opId: 'o', by: 'ann', upserts: [], deletes: [] };
+    const rejected = { type: 'rejected', opId: 'o', reason: 'gone' };
+    const isOk = (message: unknown) => parseSharedServerMessage(message).ok;
+    expect([isOk({ ...changes, deletes: ids.slice(1) }), isOk({ ...changes, deletes: ids })]).toEqual([true, false]);
+    expect(isOk({ ...changes, upserts: records })).toBe(false);
+    expect(isOk({ ...rejected, current: records.slice(1) })).toBe(true);
+    expect(isOk({ ...rejected, current: records })).toBe(false);
+    for (const parts of [
+      { upserts: [record, record] },
+      { deletes: ['a', 'a'] },
+      { upserts: [record], deletes: ['a'] },
+    ]) {
+      expect(isOk({ ...changes, ...parts })).toBe(false);
+    }
+    const welcome = SERVER_MESSAGES[0]!;
+    expect(isOk({ ...welcome, memberId: 'bob' })).toBe(false);
+  });
+
   it('decodes text within the size limit only, counted in bytes', () => {
     const decode = (text: string) => decodeSharedClientMessage(text);
     expect(decode('{"type":"bring"}')).toEqual({ ok: true, value: { type: 'bring' } });
     expect(decode('{')).toEqual({ ok: false, error: 'message is not JSON' });
-    const withImage = (size: number, alt = ''): string => {
-      const src = `data:image/png;base64,${'A'.repeat(size)}`;
-      const message: SharedClientMessage = { type: 'preview', drawing: { ...makeDrawing('image'), src, alt } as never };
-      return JSON.stringify(message);
+    const withSize = (bytes: number, name?: string): string => {
+      const empty = JSON.stringify(change('o', { upserts: [upsert({} as UserDrawing)] })).length - 2;
+      const drawing = makeSized('a', bytes - empty);
+      const sized = name === undefined ? drawing : { ...drawing, name: name.padEnd(drawing.name!.length, 'x') };
+      return JSON.stringify(change('o', { upserts: [upsert(sized)] }));
     };
-    const room = SHARED_SESSION_LIMITS.messageBytes - withImage(0).length;
-    expect(decode(withImage(room)).ok).toBe(true);
-    expect(decode(withImage(room + 1))).toEqual({ ok: false, error: 'message too large' });
-    expect(decode(withImage(room - 200, 'é'.repeat(100))).ok).toBe(true);
-    expect(decode(withImage(room - 199, 'é'.repeat(100)))).toEqual({ ok: false, error: 'message too large' });
+    const { messageBytes, previewBytes } = SHARED_SESSION_LIMITS;
+    expect(withSize(messageBytes)).toHaveLength(messageBytes);
+    expect(decode(withSize(messageBytes)).ok).toBe(true);
+    expect(decode(withSize(messageBytes + 1))).toEqual({ ok: false, error: 'message too large' });
+    expect(decode(withSize(messageBytes - 1, 'é')).ok).toBe(true);
+    expect(decode(withSize(messageBytes, 'é'))).toEqual({ ok: false, error: 'message too large' });
+
+    const preview = (bytes: number): SharedClientMessage => ({
+      type: 'preview',
+      drawing: makeSized('a', bytes - '{"type":"preview","drawing":}'.length),
+    });
+    expect(JSON.stringify(preview(previewBytes))).toHaveLength(previewBytes);
+    for (const [bytes, ok] of [
+      [previewBytes, true],
+      [previewBytes + 1, false],
+    ] as const) {
+      expect(decode(JSON.stringify(preview(bytes))).ok).toBe(ok);
+      expect(parseSharedServerMessage({ ...preview(bytes), memberId: 'ann' }).ok).toBe(ok);
+    }
   });
 
   it('counts UTF-8 bytes as an encoder does', () => {
@@ -400,7 +459,7 @@ describe('applyChange', () => {
       ['a', 1, 'ann'],
       ['b', 1, 'ann'],
     ]);
-    expect(before).toEqual(createSharedRoom());
+    expect(createSharedSnapshot(before)).toEqual(createSharedSnapshot(createSharedRoom()));
   });
 
   it('lets the last change win, also one made on an older version', () => {
@@ -473,13 +532,11 @@ describe('applyChange', () => {
     expect(apply(forgotten, change('o', { upserts: [upsert(line('a'), 4, true)] })).type).toBe('applied');
   });
 
-  it('gives a change that alters nothing no number, but remembers it', () => {
+  it('gives a change that alters nothing no number and keeps no trace of it', () => {
     const same = change('o2', { upserts: [upsert(line('a'), 1)], deletes: [{ id: 'x', baseRev: 1 }] });
     const result = apply(withLine, same, other);
     expect(result).toMatchObject({ type: 'unchanged', message: { seq: 1, by: 'bob', upserts: [], deletes: [] } });
-    expect([result.state.seq, result.state.drawings]).toEqual([1, withLine.drawings]);
-    const newer = apply(result.state, change('o3', { upserts: [upsert(line('a', 2), 1)] })).state;
-    expect(apply(newer, same, other).type).toBe('duplicate');
+    expect(result.state).toBe(withLine);
   });
 
   it('leaves out the part of a change that alters nothing', () => {
@@ -517,40 +574,152 @@ describe('applyChange', () => {
   });
 
   it('holds the size limit and keeps the size in step', () => {
-    const picture = (id: string, size: number) =>
-      ({ ...makeDrawing('image', id), src: `data:image/png;base64,${'A'.repeat(size)}` }) as UserDrawing;
     let state = createSharedRoom();
-    let result = apply(state, change('n0', { upserts: [upsert(picture('n0', 60_000))] }));
+    let result = apply(state, change('n0', { upserts: [upsert(makeSized('n0', 60_000))] }));
     for (let index = 1; result.type === 'applied'; index++) {
       state = result.state;
-      result = apply(state, change(`n${index}`, { upserts: [upsert(picture(`n${index}`, 60_000))] }));
+      result = apply(state, change(`n${index}`, { upserts: [upsert(makeSized(`n${index}`, 60_000))] }));
     }
     expect(result.message).toMatchObject({ reason: 'roomFull' });
     expect(state.bytes).toBeLessThanOrEqual(SHARED_SESSION_LIMITS.roomBytes);
     expect(state.bytes).toBeGreaterThan(SHARED_SESSION_LIMITS.roomBytes - 62_000);
     const smaller = apply(
       state,
-      change('s', { upserts: [upsert(picture('n0', 10), 1)], deletes: [{ id: 'n1', baseRev: 2 }] }),
+      change('s', { upserts: [upsert(line('n0'), 1)], deletes: [{ id: 'n1', baseRev: 2 }] }),
     ).state;
     expect(smaller.bytes).toBe(createSharedRoom({ seq: 0, drawings: [...smaller.drawings.values()] }).bytes);
   });
 
-  it('forgets the oldest deletes and change ids first', () => {
+  it("remembers each person's changes and deletes separately, and forgets their oldest first", () => {
     const { rememberedDeletes, rememberedChanges } = SHARED_SESSION_LIMITS;
+    const people = ['bob', 'ann'];
+    const list = <T>(length: number, make: (by: string, seq: number) => T) =>
+      people.flatMap((by) => Array.from({ length }, (_, seq) => make(by, seq)));
     const room = createSharedRoom({
       seq: 9_000,
       drawings: [record],
-      deleted: Array.from({ length: rememberedDeletes }, (_, index) => [`x${index}`, index] as const),
-      applied: Array.from({ length: rememberedChanges }, (_, index) => ({ opId: `p${index}`, by: 'ann', seq: index })),
+      deleted: list(rememberedDeletes, (by, seq) => ({ id: `${by}${seq}`, by, seq })),
+      applied: list(rememberedChanges, (by, seq) => ({ opId: `p${seq}`, by, seq })),
     });
     const { state } = apply(room, change('o', { deletes: [{ id: 'a', baseRev: 1 }] }));
-    expect([state.deleted.size, state.deleted.has('x0'), state.deleted.has('a')]).toEqual([
-      rememberedDeletes,
-      false,
-      true,
-    ]);
-    const opIds = [...state.applied.values()].map(({ opId }) => opId);
-    expect([opIds.length, opIds[0], opIds.at(-1)]).toEqual([rememberedChanges, 'p1', 'o']);
+    const of = <T extends { by: string }>(entries: { values(): Iterable<T> }, by: string): T[] =>
+      [...entries.values()].filter((entry) => entry.by === by);
+    expect(of(state.deleted, 'bob')).toEqual(of(room.deleted, 'bob'));
+    expect(of(state.applied, 'bob')).toEqual(of(room.applied, 'bob'));
+    const deleted = of(state.deleted, 'ann').map(({ id }) => id);
+    expect([deleted.length, deleted[0], deleted.at(-1)]).toEqual([rememberedDeletes, 'ann1', 'a']);
+    const applied = of(state.applied, 'ann').map(({ opId }) => opId);
+    expect([applied.length, applied[0], applied.at(-1)]).toEqual([rememberedChanges, 'p1', 'o']);
+  });
+
+  /** A room that remembers all it can: 40 people share the deletes evenly, and each has a share of the changes. */
+  const createFullRoom = (drawings: SharedDrawingRecord[] = [record]) => {
+    const { roomRememberedDeletes, roomRememberedChanges } = SHARED_SESSION_LIMITS;
+    const list = <T>(length: number, make: (by: string, seq: number) => T) =>
+      Array.from({ length }, (_, seq) => make(`p${seq % 40}`, seq));
+    return createSharedRoom({
+      seq: 90_000,
+      drawings,
+      deleted: list(roomRememberedDeletes, (by, seq) => ({ id: `x${seq}`, by, seq })),
+      applied: list(roomRememberedChanges, (by, seq) => ({ opId: `o${seq}`, by, seq })),
+    });
+  };
+
+  it('forgets people who left first when the room is full, then whoever has the most', () => {
+    const { roomRememberedChanges } = SHARED_SESSION_LIMITS;
+    let state = createFullRoom();
+    const countOf = (by: string) => [...state.applied.values()].filter((entry) => entry.by === by).length;
+    const work = (memberId: string, count: number) => {
+      for (let index = 0; index < count; index++) {
+        const drawing = line('a', state.seq);
+        const edit = change(`${memberId}-${state.seq}`, { upserts: [upsert(drawing, state.drawings.get('a')!.rev)] });
+        state = applyChange(state, { memberId, role: 'editor' }, edit).state;
+      }
+      expect(state.applied.size).toBe(roomRememberedChanges);
+    };
+    for (let index = 0; index < 40; index++) noteSharedPresence(state, `p${index}`, true);
+    noteSharedPresence(state, 'p7', false);
+    noteSharedPresence(state, 'p3', false);
+    work('new', 125);
+    expect([countOf('p7'), countOf('p3'), countOf('p1'), countOf('new')]).toEqual([1, 124, 125, 125]);
+    work('new', 5);
+    expect([countOf('p3'), countOf('new')]).toEqual([119, 130]);
+    noteSharedPresence(state, 'p3', true);
+    // `new` holds the most now, so their own oldest go, and nobody else loses anything.
+    work('new', 5);
+    expect([countOf('p3'), countOf('p1'), countOf('new')]).toEqual([119, 125, 130]);
+    work('other', 5);
+    expect([countOf('p3'), countOf('p1'), countOf('new'), countOf('other')]).toEqual([119, 125, 125, 5]);
+  });
+
+  it("keeps everyone's newest change through storage, also when that is more than a room should remember", () => {
+    const { roomRememberedChanges } = SHARED_SESSION_LIMITS;
+    const applied = Array.from({ length: roomRememberedChanges + 20 }, (_, seq) => ({
+      opId: `o${seq}`,
+      by: `p${seq % (roomRememberedChanges + 10)}`,
+      seq,
+    }));
+    const { state } = apply(
+      createSharedRoom({ seq: 90_000, drawings: [record], applied }),
+      change('o', { deletes: [{ id: 'a', baseRev: 1 }] }),
+    );
+    const stored = createSharedSnapshot(createSharedRoom(wire(createSharedSnapshot(state)))).applied;
+    expect(stored).toEqual(createSharedSnapshot(state).applied);
+    const newest = new Map(applied.map((entry) => [entry.by, entry.opId]));
+    expect(new Map([...stored].map((entry) => [entry.by, entry.opId]))).toEqual(newest.set('ann', 'o'));
+  });
+
+  it('costs the same however much the room remembers', () => {
+    // Copying or walking a map goes through these, so it would show here whatever the machine's speed.
+    const work = { steps: 0 };
+    const patched: [object, string, unknown][] = [];
+    const count = (target: object, name: string) => {
+      const original = Reflect.get(target, name) as (...args: unknown[]) => unknown;
+      patched.push([target, name, original]);
+      Reflect.set(target, name, function (this: unknown, ...args: unknown[]) {
+        work.steps += 1;
+        return original.apply(this, args);
+      });
+    };
+    const measure = (state: SharedRoomState): number => {
+      const parts = { upserts: [upsert(line('a', 9), 1), upsert(line('new'))], deletes: [{ id: 'b', baseRev: 1 }] };
+      const before = work.steps;
+      const result = applyChange(state, editor, change('fresh', parts));
+      const { steps } = work;
+      expect(result.type).toBe('applied');
+      return steps - before;
+    };
+    const records = [record, { ...record, drawing: line('b') }];
+    const [fresh, full] = [createSharedRoom({ seq: 1, drawings: records }), createFullRoom(records)];
+    try {
+      for (const target of [Map.prototype, Set.prototype]) {
+        for (const name of ['get', 'has', 'set', 'add', 'delete']) if (name in target) count(target, name);
+      }
+      count(Object.getPrototypeOf(new Map().entries()) as object, 'next');
+      count(Object.getPrototypeOf(new Set().values()) as object, 'next');
+      const [cost, fullCost] = [measure(fresh), measure(full)];
+      expect(cost).toBeGreaterThan(5);
+      // The rest is dropping one oldest entry from each full list.
+      expect(fullCost - cost).toBeLessThan(40);
+    } finally {
+      for (const [target, name, original] of patched) Reflect.set(target, name, original);
+    }
+  });
+
+  it('reads an older version of a room as it was, also after much has been forgotten since', () => {
+    const start = createFullRoom();
+    const before = createSharedSnapshot(createFullRoom());
+    let state = start;
+    for (let index = 0; index < 300; index++) {
+      const id = `n${index}`;
+      state = apply(state, change(`c${index}`, { upserts: [upsert(line(id))] })).state;
+      state = apply(state, change(`d${index}`, { deletes: [{ id, baseRev: state.seq }] })).state;
+    }
+    const after = createSharedSnapshot(state);
+    expect(createSharedSnapshot(start)).toEqual(before);
+    expect(createSharedSnapshot(state)).toEqual(after);
+    expect(apply(start, change('c0', { upserts: [upsert(line('n0'))] })).type).toBe('applied');
+    expect(apply(state, change('c299', { upserts: [upsert(line('n299'))] })).type).toBe('duplicate');
   });
 
   it('comes back from storage the same', () => {
@@ -558,12 +727,9 @@ describe('applyChange', () => {
       withLine,
       change('o2', { upserts: [upsert(line('b'))], deletes: [{ id: 'a', baseRev: 1 }] }),
     );
-    const { seq, drawings, deleted, applied } = state;
-    expect(
-      createSharedRoom(
-        wire({ seq, drawings: [...drawings.values()], deleted: [...deleted], applied: [...applied.values()] }),
-      ),
-    ).toEqual(state);
+    const again = createSharedRoom(wire(createSharedSnapshot(state)));
+    expect(createSharedSnapshot(again)).toEqual(createSharedSnapshot(state));
+    expect(again.bytes).toBe(state.bytes);
   });
 });
 
@@ -575,7 +741,7 @@ describe("a client's copy", () => {
     seq: state.seq,
     market: 'X:BTCUSD',
     drawings: listSharedDrawings(state),
-    members: [],
+    members: [{ memberId: 'ann', name: 'Ann', role: 'editor' as const, guest: false }],
   });
 
   it('starts from a welcome, ignores a repeat and reports a gap', () => {
@@ -595,12 +761,42 @@ describe("a client's copy", () => {
     expect(applyToSharedCopy(copy, welcome(third.state)).copy).toEqual(three);
   });
 
-  it('ends the same as the room through random changes, repeats and losses', () => {
+  it('holds the room limits too', () => {
+    const { drawings: most } = SHARED_SESSION_LIMITS;
+    const records = Array.from({ length: most }, (_, index) => ({ ...record, drawing: line(`d${index}`) }));
+    const { copy } = applyToSharedCopy(null, welcome(createSharedRoom({ seq: 1, drawings: records })));
+    const add = { type: 'changes', seq: 2, opId: 'o', by: 'ann', upserts: [record], deletes: [] } as const;
+    expect(applyToSharedCopy(copy, add)).toEqual({ type: 'overLimit', copy });
+    expect(applyToSharedCopy(copy, { ...add, deletes: ['d0'] }).type).toBe('applied');
+    const large = Array.from({ length: 36 }, (_, index) => ({ ...record, drawing: makeSized(`l${index}`, 60_000) }));
+    expect(applyToSharedCopy(null, welcome(createSharedRoom({ seq: 1, drawings: large }))).type).toBe('overLimit');
+  });
+
+  it('takes a confirmation that is ahead as a gap, because the change itself never came', () => {
+    const { state, message } = apply(createSharedRoom(), change('o1', { upserts: [upsert(line('a'))] }));
+    const copy = applyToSharedCopy(null, welcome(createSharedRoom())).copy;
+    const again = apply(state, change('o1', { upserts: [upsert(line('a'))] })).message as ChangesMessage;
+    const unchanged = apply(state, change('o2', { deletes: [{ id: 'x', baseRev: 1 }] })).message as ChangesMessage;
+    for (const confirmation of [again, unchanged]) {
+      expect(confirmation.seq).toBe(1);
+      expect(applyToSharedCopy(copy, confirmation)).toEqual({ type: 'gap', copy });
+      const current = applyToSharedCopy(copy, message as ChangesMessage).copy;
+      expect(applyToSharedCopy(current, confirmation)).toEqual({ type: 'ignored', copy: current });
+    }
+  });
+
+  it('is the room as it was at every step, through random changes, repeats and losses', () => {
     let seed = 11;
     const random = (limit: number): number => (seed = (seed * 48_271) % 2_147_483_647) % limit;
     let state = createSharedRoom();
-    let copy = applyToSharedCopy(null, welcome(state)).copy;
-    const counts: Record<string, number> = {};
+    const asList = (drawings: ReadonlyMap<string, SharedDrawingRecord>) =>
+      [...drawings.values()].sort(compareSharedDrawings);
+    /** The room after each `seq`, which a copy at that `seq` has to equal. */
+    const history = [asList(state.drawings)];
+    // One hears everything and gets a single welcome, at the start. The other loses some and has to ask again.
+    let whole = applyToSharedCopy(null, welcome(state)).copy;
+    let lossy = whole;
+    const counts: Record<string, number> = { welcomes: 0 };
     for (let index = 0; index < 4_000; index++) {
       const id = `d${random(40)}`;
       const baseRev = state.drawings.get(id)?.rev ?? random(3);
@@ -609,16 +805,25 @@ describe("a client's copy", () => {
       const message = change(`o${random(2_000)}`, isDelete ? { deletes: [{ id, baseRev }] } : { upserts });
       const result = apply(state, message, random(2) ? editor : other);
       state = result.state;
+      history[state.seq] = asList(state.drawings);
       counts[result.type] = (counts[result.type] ?? 0) + 1;
-      if (result.message.type !== 'changes' || random(10) === 0) continue;
+      if (result.message.type !== 'changes') continue;
       for (let times = random(5) === 0 ? 2 : 1; times > 0; times--) {
-        const next = applyToSharedCopy(copy, result.message);
-        copy = next.type === 'gap' ? applyToSharedCopy(copy, wire(welcome(state))).copy : next.copy;
+        const next = applyToSharedCopy(whole, wire(result.message));
+        expect(next.type).not.toBe('gap');
+        whole = next.copy;
       }
+      expect(whole!.seq).toBe(state.seq);
+      expect(asList(whole!.drawings)).toEqual(history[state.seq]);
+      expect(whole!.bytes).toBe(state.bytes);
+      if (random(10) === 0) continue;
+      const next = applyToSharedCopy(lossy, wire(result.message));
+      expect(asList(next.copy!.drawings)).toEqual(history[next.copy!.seq]);
+      if (next.type === 'gap') counts.welcomes! += 1;
+      lossy = next.type === 'gap' ? applyToSharedCopy(lossy, wire(welcome(state))).copy : next.copy;
     }
-    expect(Object.keys(counts).sort()).toEqual(['applied', 'duplicate', 'rejected', 'unchanged']);
-    copy = applyToSharedCopy(copy, welcome(state)).copy;
-    expect(copy!.drawings).toEqual(new Map(listSharedDrawings(state).map((held) => [held.drawing.id, held])));
+    expect(Object.keys(counts).sort()).toEqual(['applied', 'duplicate', 'rejected', 'unchanged', 'welcomes']);
+    expect(counts.welcomes).toBeGreaterThan(50);
     expect(state.bytes).toBe(createSharedRoom({ seq: 0, drawings: [...state.drawings.values()] }).bytes);
   });
 });

@@ -1,0 +1,167 @@
+import type { UserDrawing } from '../drawings';
+import type { SkiaTealchartHandle } from '../SkiaTealchart';
+import type { IBasicDataFeed, LibrarySymbolInfo } from '../types';
+
+import React from 'react';
+
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { createUserDrawingState, DEFAULT_USER_DRAWING_STYLE } from '../drawings';
+import { SkiaTealchart } from '../SkiaTealchart';
+import { clearChartStoreCache } from '../state/chartState';
+import { FakeSharedRoom } from '../test/fakeSharedRoom';
+import { useNativeUserDrawingRuntime } from './interaction/useNativeUserDrawingRuntime';
+
+vi.mock('./render/NativeChartCanvasLayers', () => ({ NativeChartCanvas: () => null }));
+vi.mock('react-native-reanimated', async (original) => ({
+  ...(await original<typeof import('react-native-reanimated')>()),
+  useSharedValue: (value: unknown) => React.useRef({ value }).current,
+}));
+vi.mock('react-native', async (original) => ({
+  ...(await original<typeof import('react-native')>()),
+  AppState: { addEventListener: () => ({ remove() {} }) },
+}));
+vi.mock('@shopify/react-native-skia', async (original) => {
+  const runtime = await original<typeof import('@shopify/react-native-skia')>();
+  return { ...runtime, useCanvasRef: () => React.useRef(null), RoundedRect: runtime.Rect };
+});
+vi.mock('./TealscriptWebViewWorkerHost', () => ({
+  useTealscriptWebViewWorkerBridge: () => ({ createWorker: undefined, hostElement: null }),
+}));
+
+afterEach(() => {
+  cleanup();
+  clearChartStoreCache();
+});
+
+const line = (id: string, price = 100): UserDrawing => ({
+  id,
+  kind: 'horizontalLine',
+  paneId: 'main',
+  visible: true,
+  locked: false,
+  createdAt: 1,
+  updatedAt: 1,
+  style: DEFAULT_USER_DRAWING_STYLE,
+  price,
+});
+/** Several turns, because each hop to the room and back waits for the renders before it. */
+const settle = () =>
+  act(async () => {
+    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
+describe('native chart in a shared session', () => {
+  const mountHook = (own: UserDrawing[], market = 'TEST:BTCUSDT') => {
+    const onOwnUserDrawingsChange = vi.fn();
+    const initial = createUserDrawingState({ drawings: own });
+    const hook = renderHook(
+      (props: { market: string; state: typeof initial }) =>
+        useNativeUserDrawingRuntime({
+          initialUserDrawingState: props.state,
+          market: props.market,
+          onOwnUserDrawingsChange,
+        }),
+      { initialProps: { market, state: initial } },
+    );
+    return { ...hook, initial, onOwnUserDrawingsChange };
+  };
+  const startPair = async () => {
+    const room = new FakeSharedRoom();
+    const ann = mountHook([line('a')]);
+    const bob = mountHook([line('mine')]);
+    const [annLink, bobLink] = [room.join('ann', 'owner'), room.join('bob')];
+    act(() => void ann.result.current.startNativeSharedSession({ transport: annLink, shareOwnDrawings: true }));
+    act(() => annLink.open());
+    await settle();
+    act(() => void bob.result.current.startNativeSharedSession({ transport: bobLink }));
+    act(() => bobLink.open());
+    await settle();
+    return { room, ann, bob, bobLink };
+  };
+  const ids = (hook: ReturnType<typeof mountHook>) => hook.result.current.userDrawingState.drawings.map(({ id }) => id);
+
+  it('shares edits both ways, keeps the layout own, and has no undo that could touch others', async () => {
+    const { ann, bob } = await startPair();
+    expect(ids(bob)).toEqual(['a']);
+    expect(bob.result.current.ownUserDrawingState.drawings.map(({ id }) => id)).toEqual(['mine']);
+    act(() => void bob.result.current.dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('b') }));
+    await settle();
+    expect(ids(ann)).toEqual(['a', 'b']);
+    expect(bob.result.current.userDrawingCommandAvailability.canUndo).toBe(false);
+    act(() => expect(bob.result.current.undoNativeUserDrawingCommand()).toBe(false));
+    expect(bob.onOwnUserDrawingsChange).not.toHaveBeenCalled();
+  });
+
+  it('ignores a state the host hands back, and takes a layout as own drawings', async () => {
+    const { room, bob } = await startPair();
+    bob.rerender({ market: 'TEST:BTCUSDT', state: createUserDrawingState({ drawings: [line('stale')] }) });
+    act(
+      () =>
+        void bob.result.current.replaceNativeUserDrawingState(createUserDrawingState({ drawings: [line('loaded')] })),
+    );
+    await settle();
+    expect([ids(bob), room.drawings.map(({ id }) => id)]).toEqual([['a'], ['a']]);
+    expect(bob.result.current.ownUserDrawingState.drawings.map(({ id }) => id)).toEqual(['loaded']);
+  });
+
+  it('ends on another market and on unmount', async () => {
+    const { room, bob, ann, bobLink } = await startPair();
+    bob.rerender({ market: 'TEST:ETHUSDT', state: bob.initial });
+    expect([ids(bob), bobLink.isClosed]).toEqual([['mine'], true]);
+    ann.unmount();
+    await settle();
+    expect(room.drawings).toHaveLength(1);
+  });
+
+  it('starts from the chart handle and never sends trade lines', async () => {
+    const datafeed = {
+      onReady: (callback: (config: object) => void) => callback({ supported_resolutions: ['1'] }),
+      searchSymbols() {},
+      resolveSymbol: (name: string, callback: (info: LibrarySymbolInfo) => void) =>
+        callback({
+          name,
+          ticker: name,
+          type: 'crypto',
+          session: '24x7',
+          exchange: 'TEST',
+          pricescale: 10,
+          minmov: 1,
+        } as never),
+      getBars() {},
+      subscribeBars() {},
+      unsubscribeBars() {},
+    } as unknown as IBasicDataFeed;
+    const chart = React.createRef<SkiaTealchartHandle>();
+    render(
+      <SkiaTealchart
+        ref={chart}
+        symbol="BTCUSDT"
+        interval="1"
+        width={800}
+        height={500}
+        hideLegend
+        showTopBar={false}
+        datafeed={datafeed}
+        userDrawingState={createUserDrawingState({ drawings: [line('a')] })}
+      />,
+    );
+    await settle();
+    const room = new FakeSharedRoom();
+    const link = room.join('ann', 'owner');
+    act(() => void chart.current!.startSharedSession({ transport: link, shareOwnDrawings: true }));
+    act(() => link.open());
+    await settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a']);
+    const before = room.received.length;
+    await act(async () => {
+      const api = chart.current!.activeChart();
+      (await api.createOrderLine()).setPrice(101).setText('secret').setQuantity('1');
+      (await api.createPositionLine()).setPrice(102).setText('secret').setQuantity('1');
+      (await api.createExecutionShape()).setPrice(103).setTime(1_700_000_000).setText('secret');
+    });
+    await settle();
+    expect(room.received.slice(before)).toEqual([]);
+  });
+});
