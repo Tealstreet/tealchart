@@ -867,6 +867,9 @@ src/
 ├── GapDetectionManager.ts      # Gap detection + auto-recovery
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
+├── collab/
+│   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   └── sharedDrawingOrder.ts   # A chart's drawing order as order keys
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -3044,3 +3047,30 @@ standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A z
 (indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
 layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
 drives the real widget, rail and `EventManager`.
+
+## Shared chart sessions: the wire contract (`collab/protocol.ts`)
+
+Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
+`applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
+`drawings/types.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
+
+- Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
+  clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
+  until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
+- Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
+  drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
+- Colors are plain color values and image sources are embedded `data:` images. Anything that could make
+  another member's browser fetch an address is refused.
+- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
+  `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
+  have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
+- A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
+  `memberId` must survive a reconnect. The room remembers the last 5,000. One that is sent again is confirmed, not applied.
+- A change that alters nothing takes no `seq` and is confirmed to its author only.
+- `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the
+  client sends `hello` with `lastSeq` on the same connection, and the room answers with a `welcome`.
+- `canSendSharedMessage` says which role may send what, for both sides. The server enforces the rates; `applyChange` has no clock.
+- `z` orders drawings back to front, equal keys by drawing id. `assignOrderKeys` turns a chart's order into the fewest
+  new keys, and gives neighbours new ones where a gap got too tight.
+- The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.
