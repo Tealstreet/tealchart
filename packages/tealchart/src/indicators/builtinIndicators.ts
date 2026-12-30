@@ -1270,9 +1270,9 @@ hline(50, "Middle", color=color.gray)`,
     overlay: false,
     code: `//@version=6
 indicator("MACD")
-fastLen = input.int(12, "Fast Length")
-slowLen = input.int(26, "Slow Length")
-signalLen = input.int(9, "Signal Length")
+fastLen = input.int(12, "Fast Length", minval=1)
+slowLen = input.int(26, "Slow Length", minval=1)
+signalLen = input.int(9, "Signal Length", minval=1)
 [macdLine, signalLine, histLine] = ta.macd(close, fastLen, slowLen, signalLen)
 plot(macdLine, "MACD", color=color.blue, linewidth=2)
 plot(signalLine, "Signal", color=color.orange, linewidth=2)
@@ -1286,9 +1286,9 @@ plot(histLine, "Histogram", style=plot.style_histogram, linewidth=3, color=histL
     yAxisRange: { min: 0, max: 100 },
     code: `//@version=6
 indicator("Stochastic")
-kLength = input.int(14, "K Length")
-kSmooth = input.int(3, "K Smoothing")
-dSmooth = input.int(3, "D Smoothing")
+kLength = input.int(14, "K Length", minval=1)
+kSmooth = input.int(3, "K Smoothing", minval=1)
+dSmooth = input.int(3, "D Smoothing", minval=1)
 rawK = ta.stoch(close, high, low, kLength)
 k = ta.sma(rawK, kSmooth)
 d = ta.sma(k, dSmooth)
@@ -1412,9 +1412,9 @@ plotshape(osSignal, title="OS Signal", style=shape.triangleup, location=location
     overlay: false,
     code: `//@version=6
 indicator("MACD with Signals")
-fastLen = input.int(12, "Fast Length")
-slowLen = input.int(26, "Slow Length")
-signalLen = input.int(9, "Signal Length")
+fastLen = input.int(12, "Fast Length", minval=1)
+slowLen = input.int(26, "Slow Length", minval=1)
+signalLen = input.int(9, "Signal Length", minval=1)
 [macdLine, signalLine, histLine] = ta.macd(close, fastLen, slowLen, signalLen)
 plot(macdLine, "MACD", color=color.blue, linewidth=2)
 plot(signalLine, "Signal", color=color.orange, linewidth=2)
@@ -1621,8 +1621,8 @@ export function resolveSavedIndicatorInputs(
   return withIndicatorInputDefaults(indicator, inputs, indicator.savedInputDefaults);
 }
 
-/** The title a script gives itself, which its legend shows: "RSI" for Relative Strength Index. */
-const SCRIPT_TITLE = /^\s*indicator\(\s*(["'])(.*?)\1/m;
+/** The title a script gives itself, usually the short name traders know: "RSI" for Relative Strength Index. */
+const SCRIPT_TITLE = /^\s*indicator\(\s*(?:title\s*=\s*)?(["'])(.*?)\1/m;
 
 /** Whether a search finds the indicator, by its name, its script's title or its description. */
 export function indicatorMatchesQuery(indicator: BuiltinIndicator, query: string): boolean {

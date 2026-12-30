@@ -9,6 +9,7 @@ import {
   BUILTIN_INDICATORS,
   getIndicatorById,
   getNewIndicatorState,
+  indicatorMatchesQuery,
   resolveSavedIndicatorInputs,
   searchIndicators,
 } from './builtinIndicators';
@@ -200,7 +201,26 @@ describe('indicator search', () => {
     expect(searchIndicators(query).map((indicator) => indicator.id)).toContain(id);
   });
 
+  it.each(['indicator("ZZ", overlay=true)', "indicator(title='ZZ')", 'indicator(title = "ZZ")'])(
+    'reads the title of a study written %s',
+    (declaration) => {
+      const study = { ...getIndicatorById('rsi')!, name: 'Mine', description: '', code: `//@version=6\n${declaration}\n` };
+      expect(indicatorMatchesQuery(study, 'zz')).toBe(true);
+      expect(indicatorMatchesQuery(study, 'overlay')).toBe(false);
+    },
+  );
+
   it('does not search the rest of the script', () => {
     expect(searchIndicators('input.int')).toEqual([]);
   });
+});
+
+it('gives every whole-number input of a built-in script a minimum, which the settings keep to', () => {
+  const open = BUILTIN_INDICATORS.flatMap(({ id, code }) =>
+    code
+      .split('\n')
+      .filter((line) => line.includes('input.int(') && !line.includes('minval='))
+      .map((line) => `${id}: ${line}`),
+  );
+  expect(open).toEqual([]);
 });

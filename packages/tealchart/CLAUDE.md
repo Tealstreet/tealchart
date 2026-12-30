@@ -601,8 +601,9 @@ Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
 
 **Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
-description, and the title the script gives itself, which is the short name its legend shows. The settings
-dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it kept.
+description, and the title the script gives itself (`indicator("RSI")`), usually the short name traders know.
+The settings dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it
+kept, so a built-in's `input.int` needs a `minval`.
 
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
