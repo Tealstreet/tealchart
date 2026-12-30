@@ -9,7 +9,10 @@ export interface RememberedEntry {
 
 export interface RoomMemoryLimits {
   perPerson: number;
+  /** Exceeded only when nobody has more than their `kept` entries. */
   total: number;
+  /** How many of a person's newest entries are never forgotten. */
+  kept: number;
 }
 
 /** The newest version's entries. Every step on it is a few map operations, however much it holds. */
@@ -21,7 +24,7 @@ class LiveEntries<T extends RememberedEntry> {
   /** People by how many entries they have. */
   private readonly _peopleWith = new Map<number, Set<string>>();
   private _most = 0;
-  /** People who left and still have entries, whoever left first in front. */
+  /** People who left and have entries to give up, whoever left first in front. */
   private readonly _left = new Set<string>();
 
   constructor(private readonly _limits: RoomMemoryLimits) {}
@@ -36,8 +39,9 @@ class LiveEntries<T extends RememberedEntry> {
     if (keys.size > this._limits.perPerson) removed.push(...this._removeOldestOf(entry.by));
     if (this.byKey.size > this._limits.total) {
       const [gone] = this._left;
-      const [holder] = this._peopleWith.get(this._most)!;
-      removed.push(...this._removeOldestOf(gone ?? holder!));
+      const [holder] = this._most > this._limits.kept ? this._peopleWith.get(this._most)! : [];
+      const person = gone ?? holder;
+      if (person !== undefined) removed.push(...this._removeOldestOf(person));
     }
     return removed;
   }
@@ -49,16 +53,14 @@ class LiveEntries<T extends RememberedEntry> {
     const keys = this._keysOf.get(entry.by)!;
     keys.delete(key);
     this._recount(entry.by, keys.size + 1, keys.size);
-    if (keys.size === 0) {
-      this._keysOf.delete(entry.by);
-      this._left.delete(entry.by);
-    }
+    if (keys.size === 0) this._keysOf.delete(entry.by);
+    if (keys.size <= this._limits.kept) this._left.delete(entry.by);
     return [[key, entry]];
   }
 
   notePresence(person: string, isPresent: boolean): void {
     if (isPresent) this._left.delete(person);
-    else if (this._keysOf.has(person)) this._left.add(person);
+    else if ((this._keysOf.get(person)?.size ?? 0) > this._limits.kept) this._left.add(person);
   }
 
   private _removeOldestOf(person: string): [key: string, entry: T][] {
