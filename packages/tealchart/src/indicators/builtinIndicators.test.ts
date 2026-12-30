@@ -5,7 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { executeScript, parse } from '@tealstreet/tealscript';
 import { getIndicatorOutputAxisLabelSources } from '../rendering/indicatorOutputAxisLabels';
 import { getIndicatorOutputReadouts } from '../rendering/indicatorOutputReadouts';
-import { BUILTIN_INDICATORS, getIndicatorById, getNewIndicatorState, resolveSavedIndicatorInputs } from './builtinIndicators';
+import {
+  BUILTIN_INDICATORS,
+  getIndicatorById,
+  getNewIndicatorState,
+  indicatorMatchesQuery,
+  resolveSavedIndicatorInputs,
+  searchIndicators,
+} from './builtinIndicators';
 
 function createBars(count: number): Bar[] {
   return Array.from({ length: count }, (_, index) => {
@@ -180,4 +187,40 @@ describe('signal markers in the legend and on the price axis', () => {
     expect(legend).toEqual([['Mine', 0]]);
     expect(axis).toEqual([['Mine', 0]]);
   });
+});
+
+describe('indicator search', () => {
+  it.each([
+    ['RSI', 'rsi'],
+    ['ema', 'ema'],
+    ['SMA', 'sma'],
+    [' atr ', 'atr'],
+    ['OBV', 'obv'],
+    ['Average True', 'atr'],
+  ])('finds what %s stands for', (query, id) => {
+    expect(searchIndicators(query).map((indicator) => indicator.id)).toContain(id);
+  });
+
+  it.each(['indicator("ZZ", overlay=true)', "indicator(title='ZZ')", 'indicator(title = "ZZ")'])(
+    'reads the title of a study written %s',
+    (declaration) => {
+      const study = { ...getIndicatorById('rsi')!, name: 'Mine', description: '', code: `//@version=6\n${declaration}\n` };
+      expect(indicatorMatchesQuery(study, 'zz')).toBe(true);
+      expect(indicatorMatchesQuery(study, 'overlay')).toBe(false);
+    },
+  );
+
+  it('does not search the rest of the script', () => {
+    expect(searchIndicators('input.int')).toEqual([]);
+  });
+});
+
+it('gives every whole-number input of a built-in script a minimum, which the settings keep to', () => {
+  const open = BUILTIN_INDICATORS.flatMap(({ id, code }) =>
+    code
+      .split('\n')
+      .filter((line) => line.includes('input.int(') && !line.includes('minval='))
+      .map((line) => `${id}: ${line}`),
+  );
+  expect(open).toEqual([]);
 });

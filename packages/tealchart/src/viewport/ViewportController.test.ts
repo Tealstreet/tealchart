@@ -3,6 +3,7 @@ import type { Bar, Viewport } from '../types';
 
 import { describe, expect, it } from 'vitest';
 
+import { captureMarketSwitchPlacement, createLayoutPlacement } from './liveEdge';
 import { ViewportController } from './ViewportController';
 
 // ---------------------------------------------------------------------------
@@ -427,5 +428,54 @@ describe('ViewportController interval change flow', () => {
     // Verify: 50 bar count * 4h = 200h duration
     const visibleDuration = restored.endTime - restored.startTime;
     expect(visibleDuration).toBeCloseTo(50 * fourHourMs, 0);
+  });
+});
+
+describe('the newest candle kept clear, beside a view set by the program', () => {
+  const MINUTE = 60_000;
+  const bars = (intervalMs: number) =>
+    Array.from({ length: 400 }, (_, i) => ({
+      time: i * intervalMs,
+      open: 100,
+      high: 110,
+      low: 90,
+      close: 101,
+      volume: 1,
+    }));
+  const open = () => {
+    const share = { value: 0.1 };
+    const controller = new ViewportController();
+    controller.setClearShareSource(() => share.value);
+    const viewport = controller.handleBarsLoaded(bars(MINUTE), MINUTE);
+    return { controller, share, viewport };
+  };
+  /** The price axis grows until the newest candle would sit under it. */
+  const growAxis = ({ controller, share }: ReturnType<typeof open>, viewport: Viewport, intervalMs: number) => {
+    share.value = 0.6;
+    return controller.keepNewestCandleClear(viewport, bars(intervalMs), intervalMs);
+  };
+
+  it('goes on after a timeframe switch from the live edge', () => {
+    const chart = open();
+    chart.controller.handleMarketSwitch(captureMarketSwitchPlacement(chart.viewport, bars(MINUTE), MINUTE));
+    const switched = chart.controller.handleBarsLoaded(bars(5 * MINUTE), 5 * MINUTE);
+    expect(growAxis(chart, switched, 5 * MINUTE)).not.toBeNull();
+  });
+
+  it('goes on after a restore at the live edge', () => {
+    const chart = open();
+    chart.controller.restoreAtLiveEdge(100);
+    const restored = chart.controller.handleBarsLoaded(bars(MINUTE), MINUTE);
+    expect(growAxis(chart, restored, MINUTE)).not.toBeNull();
+  });
+
+  it.each([true, false])('leaves a set view alone while its bars load, shown already: %s', (shown) => {
+    const chart = open();
+    const view = { ...chart.viewport, startTime: 300 * MINUTE, endTime: 405 * MINUTE };
+    chart.controller.placeViewOnNextLoad(createLayoutPlacement(view, MINUTE, { keepPrice: false }), shown);
+    if (shown) expect(growAxis(chart, view, MINUTE)).toBeNull();
+    const landed = chart.controller.handleBarsLoaded(bars(MINUTE), MINUTE);
+    expect(landed.endTime).toBeCloseTo(view.endTime, 3);
+    expect(growAxis(chart, landed, MINUTE)).toBeNull();
   });
 });

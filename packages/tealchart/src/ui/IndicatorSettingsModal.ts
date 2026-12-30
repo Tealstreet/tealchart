@@ -627,7 +627,12 @@ export class IndicatorSettingsModal extends Modal {
             def.type === 'int'
               ? parseInt((e.target as HTMLInputElement).value, 10)
               : parseFloat((e.target as HTMLInputElement).value);
-          this.updateValue(def.id, isNaN(val) ? def.defval : val);
+          // A typed number ignores the field's own limits, and a study past them draws nothing.
+          const kept = isNaN(val)
+            ? def.defval
+            : Math.min(def.maxval ?? Infinity, Math.max(def.minval ?? -Infinity, val));
+          input.value = String(kept);
+          this.updateValue(def.id, kept);
         });
         row.appendChild(input);
         break;

@@ -117,8 +117,8 @@ import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
-import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
-import { defaultViewport } from '../viewport/liveEdge';
+import { orderLineToPriceLine, paintOutlinePriceTag, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { defaultViewport, resolvePriceAxisClearShare } from '../viewport/liveEdge';
 import { createChartViewInsets } from '../viewport/viewFollower';
 import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
@@ -253,6 +253,7 @@ export interface ChartCoreOptions {
   onIndicatorReadoutTimeChange?: (time?: number) => void;
   /** Fires when measured labels widen the price axis, so overlays can keep clear of it. */
   onPriceAxisWidthChange?: (priceAxisWidth: number) => void;
+  keepNewestCandleClearOfPriceAxis?: boolean;
   /** Called when pane heights change via divider drag */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
@@ -983,7 +984,11 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
+      this.viewport = defaultViewport(
+        this.bars,
+        this.options.interval ? intervalToMs(this.options.interval) : 0,
+        this.getPriceAxisClearShare(),
+      );
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -1637,7 +1642,11 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
+    this.viewport = defaultViewport(
+      this.bars,
+      this.options.interval ? intervalToMs(this.options.interval) : 0,
+      this.getPriceAxisClearShare(),
+    );
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);
@@ -2771,6 +2780,7 @@ export class ChartCore {
     const renderOptions = { ...this.renderer.getOptions(), ...this.options.renderOptions };
     const positiveTradingColor = resolvePositiveTradingColor(renderOptions);
     const negativeTradingColor = resolveNegativeTradingColor(renderOptions);
+    const chartBackgroundColor = renderOptions.backgroundColor;
 
     // Build all price lines
     const allPriceLines: PriceLine[] = [
@@ -2792,13 +2802,13 @@ export class ChartCore {
         }
         return { ...p, priority: p.priority ?? 100 };
       }),
-      ...this.orderLines.map((o) => orderLineToPriceLine(o, formatPrice, positiveTradingColor)),
+      ...this.orderLines.map((o) => orderLineToPriceLine(o, formatPrice, positiveTradingColor, chartBackgroundColor)),
       ...this.positionLines.map((p) =>
-        positionLineToPriceLine(p, formatPrice, positiveTradingColor, negativeTradingColor),
+        positionLineToPriceLine(p, formatPrice, positiveTradingColor, negativeTradingColor, chartBackgroundColor),
       ),
       ...this.orderLines.flatMap((o) => tradingLineToBracketLines(o, formatPrice, positiveTradingColor)),
       ...this.positionLines.flatMap((p) => tradingLineToBracketLines(p, formatPrice, positiveTradingColor)),
-    ];
+    ].map((line) => paintOutlinePriceTag(line, chartBackgroundColor));
 
     // Skip the line being dragged — the Konva drag line replaces it during drag.
     const dragLineId = this.priceLineManager?.getDragLineId() ?? null;
@@ -2832,7 +2842,7 @@ export class ChartCore {
         .sort()
         .join(',') +
       `|${safeToFixed(vp.priceMin, 4, 'collisionKey.priceMin')},${safeToFixed(vp.priceMax, 4, 'collisionKey.priceMax')}`;
-    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}`;
+    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}|bg:${chartBackgroundColor}`;
     const now = Date.now();
     const collisionKeyChanged = collisionKeyWithAxis !== this.lastCollisionKey;
     const isDragging = this.eventManager.getIsDragging();
@@ -2924,7 +2934,7 @@ export class ChartCore {
       this.drawings,
       {
         suppressMainSeries: !this.tradeLinesInFront,
-        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines),
+        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines, chartBackgroundColor),
       },
     );
     if (!this.tradeLinesInFront)
@@ -3488,6 +3498,13 @@ export class ChartCore {
 
   getPriceAxisWidth(): number {
     return this.margins.right;
+  }
+
+  /** The share of the view under the price axis plus a small gap, or undefined where the host leaves the usual one. */
+  getPriceAxisClearShare(): number | undefined {
+    return this.options.keepNewestCandleClearOfPriceAxis
+      ? resolvePriceAxisClearShare(this.margins.right, this.options.width - this.margins.left)
+      : undefined;
   }
 
   private growPriceAxisWidthFromMeasuredLabels(): void {

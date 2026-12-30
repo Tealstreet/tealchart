@@ -6,9 +6,11 @@ import { getOemsOrderObjectId, getOemsPositionObjectId } from '../../interaction
 import { hasOrderLineContextMenu } from '../../interaction/orderLineContextMenu';
 import { computeTradingLineLabelMinX, MOBILE_CHART_CHROME_METRICS } from '../../layout/chartGeometry';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
+import { resolveTradeLabelPaint } from '../../utils/tradeLabelPaint';
 import { measureTradeLineEdgeMarkerWidth } from '../../utils/tradeLineEdgeMarker';
 import {
   orderTradeLineButtonsForDisplay,
+  resolveBracketDragColor,
   resolveOrderTradeLineLabel,
   resolvePositionTradeLineLabel,
 } from '../../utils/tradeLineLabel';
@@ -135,6 +137,8 @@ export interface NativeTradeLineGeometry {
   contextMenu?: true;
   /** An order's off-range edge marker (TEAL-632): its text and measured box width. */
   edgeMarker?: { text: string; width: number } | null;
+  /** The axis tag's box and text, also the edge marker's, as painted on this chart's background. */
+  tagColors: { backgroundColor: string; textColor: string };
 }
 
 export interface NativeTradeLineBracketConnector {
@@ -161,6 +165,7 @@ export interface NativeTradeLineGeometryInput {
   priceAxisTagWidthCache?: PriceAxisTagWidthCache;
   positiveColor: string;
   negativeColor: string;
+  chartBackgroundColor?: string;
   chartLabelMinX?: number;
 }
 
@@ -560,8 +565,8 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
   const objectId = isOrderLineRenderData(line) ? getNativeOrderObjectId(line) : getNativePositionObjectId(line);
   const priceLabelText = formatNativeTradeLinePrice(line.price, pricePrecision);
   const label = isOrderLineRenderData(line)
-    ? resolveOrderTradeLineLabel(line, positiveColor)
-    : resolvePositionTradeLineLabel(line, positiveColor, negativeColor);
+    ? resolveOrderTradeLineLabel(line, positiveColor, input.chartBackgroundColor)
+    : resolvePositionTradeLineLabel(line, positiveColor, negativeColor, input.chartBackgroundColor);
   const measuredPriceLabelWidth = measureNativeTradeLinePriceLabelWidth(priceLabelText, priceTextWidth);
   const priceLabelWidth =
     input.priceAxisTagWidthCache?.resolve(`${objectType}:${objectId}`, measuredPriceLabelWidth) ??
@@ -698,11 +703,11 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
           if (price === undefined || !(price > 0) || !moveEnd) return [];
           if (line.actionState?.removedBrackets?.includes(bracketType)) return [];
           const chip = buttons.find((button) => button.type === bracketType);
-          const color =
-            chip?.backgroundColor ??
-            (bracketType === 'tp'
+          const color = chip?.accentColor
+            ? resolveBracketDragColor(bracketType, line.bodyBackgroundColor, chip.accentColor)
+            : bracketType === 'tp'
               ? (line.brackets?.takeProfitColor ?? positiveColor)
-              : (line.brackets?.stopLossColor ?? negativeColor));
+              : (line.brackets?.stopLossColor ?? negativeColor);
           return [
             {
               objectType,
@@ -738,7 +743,10 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
       ...(bracketScaleText && (button.type === 'tp' || button.type === 'sl') ? { bracketScaleText } : null),
       positionNotional: positionData?.notional ?? 0,
       positionIsLong: positionData?.isLong ?? true,
-      color: button.type === 'tp' || button.type === 'sl' ? button.backgroundColor : line.lineColor,
+      color:
+        (button.type === 'tp' || button.type === 'sl') && button.accentColor
+          ? resolveBracketDragColor(button.type, line.bodyBackgroundColor, button.accentColor)
+          : line.lineColor,
       lineColor: button.accentColor ?? line.lineColor,
       x1: button.x - TRADE_LABEL_HIT_SLOP,
       x2: button.x + button.width + TRADE_LABEL_HIT_SLOP,
@@ -778,6 +786,11 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
             width: measureTradeLineEdgeMarkerWidth(textWidth(line.edgeMarkerText)),
           }
         : null,
+    tagColors: resolveTradeLabelPaint({
+      backgroundColor: line.bodyBackgroundColor,
+      textColor: line.bodyTextColor,
+      chartBackgroundColor: input.chartBackgroundColor,
+    }),
     labelX: layout.labelX,
     labelWidth: renderedLabelWidth,
     leftLineStartX: layout.lineStartX,
