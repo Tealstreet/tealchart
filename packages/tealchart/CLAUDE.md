@@ -206,6 +206,12 @@ no price, so the drag goes on. `ChartCore` asks for the frame that draws a held-
 its own manager calls `update()` once the drag ends. A release that `acceptPointerEvent` refuses cancels.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
+**The newest candle and the price axis (web).** Candles are drawn under the axis, so the usual gap of 15% of the
+bars' span hides the newest one on a phone-width chart. `keepNewestCandleClearOfPriceAxis` (default false: every
+placement is exactly the usual one) makes a view the chart places itself keep it clear. The first load widens the
+gap; a reload keeps the saved zoom and shifts instead, or each reload would zoom out a little more. An axis that grows
+after the first paint, or a resize, shifts a view the user has not placed. Native has `liveEdgeRightMargin`.
+
 **A web release sends the price last drawn, never a fresh reading of the pointer.** The axis can move
 under a still pointer, by a refit or a new pane for one, and the same height is then another price.
 `activeDrag.drawnPrice` (a Scale grabber's `drag.price`) is set where the price is shown, and only it
@@ -600,6 +606,18 @@ Mobile removal callbacks also clean dependent indicator entries, panes and cache
 Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
 
+**What only the host knows.** `clockOffsetMs` (web option and native prop) says how far the host's time is
+ahead of the device's clock; `buildLastTradePriceLine` moves the bar countdown's targets by it, so every
+renderer keeps counting by `Date.now()`. Native asks for it every second (`useNativeClockOffset`), because a
+live tick skips React; web asks with each new price. `setDataLive` on the web widget and `dataLive` on
+native say whether the data is live: a filled or hollow dot in the legend, with a label for screen readers. Untold, web
+keeps its plain green dot and native has none.
+
+**Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
+description, and the title the script gives itself (`indicator("RSI")`), usually the short name traders know.
+The settings dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it
+kept, so a built-in's `input.int` needs a `minval`.
+
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
 saved one means by leaving an input out: CCI reads `hlc3`, but one saved before it had a Source
@@ -849,6 +867,9 @@ src/
 ├── GapDetectionManager.ts      # Gap detection + auto-recovery
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
+├── collab/
+│   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   └── sharedDrawingOrder.ts   # A chart's drawing order as order keys
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -2575,6 +2596,11 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
+- **A label's box and text go through `resolveTradeLabelPaint`** (`utils/tradeLabelPaint.ts`), web and native, with the
+  chart's background. The default box is dark. On a light chart (relative luminance over 0.5) it takes the chart's
+  background, and its text is darkened only until it reads at 4.5:1. A dark, see-through or unknown background, a box
+  colour the host set itself, and a text colour that cannot be parsed are painted exactly as given. Lines, borders and
+  filled tags keep their colours, and a native TP/SL drag keeps its dark-chart tint (`resolveBracketDragColor`).
 - **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
   label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
   them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed
@@ -3042,3 +3068,30 @@ standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A z
 (indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
 layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
 drives the real widget, rail and `EventManager`.
+
+## Shared chart sessions: the wire contract (`collab/protocol.ts`)
+
+Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
+`applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
+`drawings/types.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
+
+- Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
+  clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
+  until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
+- Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
+  drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
+- Colors are plain color values and image sources are embedded `data:` images. Anything that could make
+  another member's browser fetch an address is refused.
+- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
+  `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
+  have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
+- A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
+  `memberId` must survive a reconnect. The room remembers the last 5,000. One that is sent again is confirmed, not applied.
+- A change that alters nothing takes no `seq` and is confirmed to its author only.
+- `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the
+  client sends `hello` with `lastSeq` on the same connection, and the room answers with a `welcome`.
+- `canSendSharedMessage` says which role may send what, for both sides. The server enforces the rates; `applyChange` has no clock.
+- `z` orders drawings back to front, equal keys by drawing id. `assignOrderKeys` turns a chart's order into the fewest
+  new keys, and gives neighbours new ones where a gap got too tight.
+- The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.

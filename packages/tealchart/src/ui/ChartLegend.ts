@@ -171,8 +171,8 @@ const styles = {
   dot: {
     width: '6px',
     height: '6px',
+    boxSizing: 'border-box',
     borderRadius: '50%',
-    backgroundColor: 'var(--tc-buy-color, #0ECB81)',
     marginLeft: '4px',
   } as Partial<CSSStyleDeclaration>,
 
@@ -299,6 +299,9 @@ export class ChartLegend extends Component<ChartLegendState> {
   private volumeRow: HTMLElement | null = null;
   private volumeActions: HTMLElement | null = null;
   private volumeEyeBtn: HTMLElement | null = null;
+  private statusDot: HTMLElement | null = null;
+  /** Null until the host says: the plain green dot then claims nothing. */
+  private dataLive: boolean | null = null;
 
   constructor(options: ChartLegendOptions) {
     super('div', {
@@ -366,6 +369,22 @@ export class ChartLegend extends Component<ChartLegendState> {
     if (chromeMetrics === this.options.chromeMetrics) return;
     this.options.chromeMetrics = chromeMetrics;
     this.applyPosition();
+  }
+
+  setDataLive(live: boolean): void {
+    this.dataLive = live;
+    this.paintStatusDot();
+  }
+
+  private paintStatusDot(): void {
+    if (!this.statusDot) return;
+    const notLive = this.dataLive === false;
+    this.statusDot.style.backgroundColor = notLive ? 'transparent' : 'var(--tc-buy-color, #0ECB81)';
+    this.statusDot.style.border = notLive ? '1px solid var(--tc-text2, #787b86)' : '';
+    if (this.dataLive === null) return;
+    const label = getTranslation(this.options.translations, notLive ? 'dataNotLive' : 'dataLive');
+    this.statusDot.setAttribute('role', 'img');
+    this.statusDot.setAttribute('aria-label', label);
   }
 
   setDataUnavailable(reason: ChartLoadFailureReason | null, loading: boolean): void {
@@ -615,7 +634,9 @@ export class ChartLegend extends Component<ChartLegendState> {
     }
 
     // Status dot
-    symbolSection.appendChild(div({ style: styles.dot }));
+    this.statusDot = div({ style: styles.dot });
+    this.paintStatusDot();
+    symbolSection.appendChild(this.statusDot);
     mainRow.appendChild(symbolSection);
 
     // OHLC values

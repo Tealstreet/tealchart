@@ -1,11 +1,22 @@
 import type { OrderLineRenderData, PositionLineRenderData, PriceLine } from '../types';
+import type { TradeLabelPaint } from './tradeLabelPaint';
 
+import { DEFAULT_TRADE_LINE_LABEL_COLOR } from '../constants';
+import { resolveTradeLabelPaint } from './tradeLabelPaint';
 import { resolveOrderTradeLineLabel, resolvePositionTradeLineLabel } from './tradeLineLabel';
+
+/** On a light chart, what an outlined tag is painted in; also the web "+N" tag, which borrows its first line's label. */
+function outlineColors(givenBox: string, tag: TradeLabelPaint) {
+  return tag.backgroundColor === givenBox
+    ? {}
+    : { outlineBackgroundColor: tag.backgroundColor, outlineTextColor: tag.textColor };
+}
 
 export function orderLineToPriceLine(
   order: OrderLineRenderData,
   formatPrice: (price: number) => string,
   positiveColor: string,
+  chartBackgroundColor?: string,
 ): PriceLine {
   const lineStyleMap: Record<number, 'solid' | 'dashed' | 'dotted'> = {
     0: 'solid',
@@ -14,7 +25,12 @@ export function orderLineToPriceLine(
     3: 'dashed',
     4: 'dashed',
   };
-  const chartLabel = resolveOrderTradeLineLabel(order, positiveColor);
+  const chartLabel = resolveOrderTradeLineLabel(order, positiveColor, chartBackgroundColor);
+  const tag = resolveTradeLabelPaint({
+    backgroundColor: order.bodyBackgroundColor,
+    textColor: order.bodyTextColor,
+    chartBackgroundColor,
+  });
 
   return {
     id: order.id,
@@ -30,8 +46,8 @@ export function orderLineToPriceLine(
     draggable: order.editable,
     label: {
       primaryText: formatPrice(order.price),
-      backgroundColor: order.bodyBackgroundColor,
-      textColor: order.bodyTextColor,
+      ...tag,
+      ...outlineColors(order.bodyBackgroundColor, tag),
     },
     chartLabel,
     orderId: order.orderId,
@@ -52,6 +68,7 @@ export function positionLineToPriceLine(
   formatPrice: (price: number) => string,
   positiveColor: string,
   negativeColor: string,
+  chartBackgroundColor?: string,
 ): PriceLine {
   const lineStyleMap: Record<number, 'solid' | 'dashed' | 'dotted'> = {
     0: 'solid',
@@ -61,7 +78,12 @@ export function positionLineToPriceLine(
     4: 'dashed',
   };
 
-  const chartLabel = resolvePositionTradeLineLabel(position, positiveColor, negativeColor);
+  const chartLabel = resolvePositionTradeLineLabel(position, positiveColor, negativeColor, chartBackgroundColor);
+  const tag = resolveTradeLabelPaint({
+    backgroundColor: position.bodyBackgroundColor,
+    textColor: position.bodyTextColor,
+    chartBackgroundColor,
+  });
 
   return {
     id: position.id,
@@ -77,8 +99,8 @@ export function positionLineToPriceLine(
     draggable: false,
     label: {
       primaryText: formatPrice(position.price),
-      backgroundColor: position.bodyBackgroundColor,
-      textColor: position.bodyTextColor,
+      ...tag,
+      ...outlineColors(position.bodyBackgroundColor, tag),
     },
     chartLabel,
     positionId: position.positionId,
@@ -89,4 +111,19 @@ export function positionLineToPriceLine(
     actionState: position.actionState,
     callbacks: position.callbacks,
   };
+}
+
+/** An outlined price tag, such as the last price, painted for the chart it is on. A filled tag has its own colours. */
+export function paintOutlinePriceTag<TLine extends PriceLine>(
+  line: TLine,
+  chartBackgroundColor: string | undefined,
+): TLine {
+  if ((line.type !== undefined && line.type !== 'price') || line.label.filled) return line;
+  const tag = resolveTradeLabelPaint({
+    backgroundColor: DEFAULT_TRADE_LINE_LABEL_COLOR,
+    textColor: line.label.textColor ?? line.color,
+    chartBackgroundColor,
+  });
+  if (tag.backgroundColor === DEFAULT_TRADE_LINE_LABEL_COLOR) return line;
+  return { ...line, label: { ...line.label, ...outlineColors(DEFAULT_TRADE_LINE_LABEL_COLOR, tag) } };
 }

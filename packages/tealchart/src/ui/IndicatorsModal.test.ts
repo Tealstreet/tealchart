@@ -65,6 +65,19 @@ describe('IndicatorsModal', () => {
     modal.unmount();
   });
 
+  it('finds an indicator by the short name its legend shows', () => {
+    const modal = new IndicatorsModal({ onSelectIndicator: vi.fn() });
+    modal.mount(document.body);
+    modal.open();
+    const search = document.querySelector<HTMLInputElement>('input')!;
+    search.value = 'RSI';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+
+    expect(document.body.textContent).toContain('Relative Strength Index');
+    expect(document.body.textContent).not.toContain('Average True Range');
+    modal.unmount();
+  });
+
   it('searches only within the available indicators', () => {
     const movingAverage = BUILTIN_INDICATORS.find((indicator) => indicator.id === 'sma');
     if (!movingAverage) {
