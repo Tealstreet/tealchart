@@ -3069,6 +3069,8 @@ what it last put there, by reference, after every change. It never reads command
   `onUserDrawingStateChange` gets the room's drawings, so it must use `exportUserDrawingStateForLayout`.
 - Drawings on indicator panes, images and other new ones the protocol refuses stay on this chart and in its own layout,
   for every role. `notShared` tells the host. `shareOwnDrawings` also leaves out hidden drawings.
+- `changedByOther` tells the host when someone else changed or deleted a drawing the user made in this session or has
+  selected, and who. One event covers all of one change.
 - A viewer's change of a shared drawing is undone. That, and a refused command (`reportViewOnly`), reach the host as
   `rejected` with `readOnly`.
 - Other members' drags are drawn at most once per frame (`_drawPreviews`), which swaps those drawings only.
@@ -3087,9 +3089,13 @@ what it last put there, by reference, after every change. It never reads command
   no check of its own; a new way to change drawings without a command does.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
 - **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
-  chart and would erase other people's work. A step holds only the drawings one own edit changed. It is taken back
-  only while all of them are still as that edit left them. Otherwise it is skipped and the next older step is
-  tried. Another member's reorder alone does not block a step. The chart's history restarts empty afterwards.
+  chart and would erase other people's work. One history holds all the user does, shared and private, in order. A step is
+  one thing they did, such as a whole drag, and undo always takes the last one. A private part is taken back on this chart only.
+- A step's shared part is taken back only while its drawings are still as the step left them. Otherwise nothing
+  happens but an `undoSkipped`, which names the drawings and who changed them, and the next undo takes the step before. Another member's reorder alone does not count. When
+  two people delete one drawing, only the one whose delete the room applied can bring it back (`_gone`). The one case
+  the room cannot tell apart is a delete that was on its way when the connection broke: it counts as the user's own.
+- The chart's own history restarts empty after a session.
 - A web duplicate drag begins inside `runBeforeDrag`, so the copy is sent once, where it is dropped, as one step.
 - Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
 

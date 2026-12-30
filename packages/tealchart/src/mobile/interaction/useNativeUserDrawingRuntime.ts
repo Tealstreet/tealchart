@@ -563,6 +563,7 @@ export function useNativeUserDrawingRuntime({
           getMarket: () => marketRef.current,
           getDrawings: () => stateRef.current.drawings,
           getHeldDrawingIds,
+          getSelectedDrawingIds: () => getUserDrawingSelectionIds(stateRef.current.selection),
           showDrawings: (drawings) => {
             const ids = new Set(drawings.map(({ id }) => id));
             if (getHeldDrawingIds().some((id) => !ids.has(id))) endNativeUserDrawingEditDrag();
