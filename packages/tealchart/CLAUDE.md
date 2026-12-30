@@ -849,6 +849,8 @@ src/
 ├── GapDetectionManager.ts      # Gap detection + auto-recovery
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
+├── collab/
+│   └── protocol.ts             # Shared chart sessions: messages, validators, room rules
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -3021,3 +3023,23 @@ standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A z
 (indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
 layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
 drives the real widget, rail and `EventManager`.
+
+## Shared chart sessions: the wire contract (`collab/protocol.ts`)
+
+Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
+`applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
+`drawings/types.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
+
+- Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
+  clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
+  until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
+- Only the main pane is shared. Trade lines, order lines and alerts are not `UserDrawing`s, and no message can carry them.
+- Colors are plain color values and image sources are embedded `data:` images. Anything that could make
+  another member's browser fetch an address is refused.
+- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its
+  `baseRev`. An edit of a deleted drawing is left out of the `changes` that confirms it, unless it has `restore`.
+- A change is applied once per `opId`. Sent again, only its author gets a confirmation, with empty lists.
+- `z` orders drawings back to front (`createOrderKeyBetween`), equal keys by drawing id. Two equal keys
+  have nothing between them, so moving a drawing there must also give one neighbour a new key.
+- The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.
