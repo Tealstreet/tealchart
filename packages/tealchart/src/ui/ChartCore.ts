@@ -978,10 +978,10 @@ export class ChartCore {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
       this.viewport = defaultViewport(
-      this.bars,
-      this.options.interval ? intervalToMs(this.options.interval) : 0,
-      this.getPriceAxisClearShare(),
-    );
+        this.bars,
+        this.options.interval ? intervalToMs(this.options.interval) : 0,
+        this.getPriceAxisClearShare(),
+      );
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }

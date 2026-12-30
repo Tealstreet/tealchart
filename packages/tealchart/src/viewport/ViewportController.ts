@@ -21,6 +21,7 @@ import {
   createLiveEdgeViewScale,
   createNewestCandleViewScale,
   defaultViewport,
+  isTimeInViewport,
   resolveMarketSwitchViewScale,
   shiftNewestCandleClear,
   withoutLayout,
@@ -37,6 +38,9 @@ export class ViewportController {
   private _clearShare: () => number | undefined = () => undefined;
   /** The view is where the chart placed it at the live edge, not where the user did. */
   private _atDefaultPlacement = false;
+  /** The time range last placed or reported, and whether that report changed it. */
+  private _window: { startTime: number; endTime: number } | null = null;
+  private _windowMoved = false;
 
   // ---------------------------------------------------------------------------
   // Core viewport operations
@@ -51,6 +55,8 @@ export class ViewportController {
   handleViewportChange(viewport: Viewport, bars: Bar[], intervalMs: number): Viewport {
     const fitted = this._autoScaleManager.applyToViewport(viewport, bars);
     this._viewScale = captureViewScale(fitted, bars, intervalMs);
+    this._windowMoved = fitted.startTime !== this._window?.startTime || fitted.endTime !== this._window.endTime;
+    this._window = fitted;
     return fitted;
   }
 
@@ -99,7 +105,14 @@ export class ViewportController {
       this._atDefaultPlacement = true;
     }
 
+    const newest = bars[bars.length - 1];
+    const clearShare = this._clearShare();
+    // A gap carried from another market was measured before the chart was turned or its axis grew.
+    if (clearShare !== undefined && newest && this._atDefaultPlacement) {
+      vp = shiftNewestCandleClear(vp, newest.time, intervalMs, clearShare);
+    }
     vp = applyLayoutSavedPrice(this._autoScaleManager.applyToViewport(vp, bars), pending, this.isAutoScale('main'));
+    this._window = vp;
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
   }
@@ -122,12 +135,14 @@ export class ViewportController {
 
   /**
    * The price axis grew or the chart was resized: a view the chart placed itself moves until its newest
-   * candle is clear again. Null when there is nothing to move, always so once the user placed the view.
+   * candle is clear again. Null when there is nothing to move: always so once the user placed the view, and
+   * where the view does not follow the market (auto scale off, or the newest candle has left it).
    */
   keepNewestCandleClear(viewport: Viewport, bars: Bar[], intervalMs: number): Viewport | null {
     const clearShare = this._clearShare();
     const newest = bars[bars.length - 1];
     if (clearShare === undefined || !newest || !this._atDefaultPlacement) return null;
+    if (!this.isAutoScale('main') || !isTimeInViewport(viewport, newest.time)) return null;
     const moved = shiftNewestCandleClear(viewport, newest.time, intervalMs, clearShare);
     return moved === viewport ? null : this.handleViewportChange(moved, bars, intervalMs);
   }
@@ -152,7 +167,8 @@ export class ViewportController {
    * the screen. The queued window still lands if its own load does.
    */
   handleUserPlacement(): void {
-    this._atDefaultPlacement = false;
+    // A reset, or auto scale turned back on, reports the window it was already on.
+    if (this._windowMoved) this._atDefaultPlacement = false;
     this._pendingSwitchPinned = false;
   }
 
@@ -188,6 +204,8 @@ export class ViewportController {
     this._autoScaleManager.resetAll();
     let vp = defaultViewport(bars, intervalMs, this._clearShare());
     vp = this._autoScaleManager.applyToViewport(vp, bars);
+    this._atDefaultPlacement = true;
+    this._window = vp;
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
   }

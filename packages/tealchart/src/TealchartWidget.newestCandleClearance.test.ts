@@ -55,6 +55,8 @@ interface Core {
   getViewport(): Viewport;
   getPriceAxisWidth(): number;
   resetViewport(): void;
+  resetPriceScale(): void;
+  setPaneAutoScale(paneId: string, enabled: boolean): void;
   setViewport(viewport: Viewport): void;
   options: { onViewportChange(viewport: Viewport): void };
   getRenderer(): { publicTimeToX(time: number, viewport: Viewport): number };
@@ -70,13 +72,14 @@ async function openChart(options: { clear?: boolean; count?: number; base?: numb
     return { time: START + i * MINUTE, open: price, high: price * 1.002, low: price * 0.998, close: price, volume: 1 };
   });
   let live: (bar: Bar) => void = () => {};
+  let held: (() => void)[] | null = null;
   const datafeed: IBasicDataFeed = {
     onReady: (callback) => callback({ supported_resolutions: ['1'] }),
     searchSymbols: (_input, _exchange, _type, onResult) => onResult([]),
-    resolveSymbol: (_symbol, onResolve) =>
+    resolveSymbol: (symbol, onResolve) =>
       onResolve({
-        name: 'BTCUSDT',
-        ticker: 'BTCUSDT',
+        name: symbol,
+        ticker: symbol,
         type: 'crypto',
         session: '24x7',
         exchange: 'TEST',
@@ -84,7 +87,10 @@ async function openChart(options: { clear?: boolean; count?: number; base?: numb
         pricescale: 100,
         supported_resolutions: ['1'],
       } as unknown as LibrarySymbolInfo),
-    getBars: (_info, _resolution, _params, onResult) => onResult(bars, { noData: false }),
+    getBars: (_info, _resolution, _params, onResult) => {
+      if (held) held.push(() => onResult(bars, { noData: false }));
+      else onResult(bars, { noData: false });
+    },
     subscribeBars: (_info, _resolution, onTick) => {
       live = onTick as typeof live;
     },
@@ -115,6 +121,14 @@ async function openChart(options: { clear?: boolean; count?: number; base?: numb
     visibleBars: () => (core.getViewport().endTime - core.getViewport().startTime) / MINUTE,
     tick: (bar: Bar) => live(bar),
     last: () => bars[bars.length - 1],
+    holdHistory() {
+      held = [];
+    },
+    releaseHistory() {
+      const waiting = held ?? [];
+      held = null;
+      for (const deliver of waiting) deliver();
+    },
     close() {
       widget?.remove();
       widget = null;
@@ -183,6 +197,47 @@ describe('keepNewestCandleClearOfPriceAxis', () => {
 
     chart.core.resetViewport();
     await vi.advanceTimersByTimeAsync(100);
+    expect(chart.clearance()).toBeGreaterThanOrEqual(7.5);
+  });
+
+  it.each([
+    ['a reset', (core: Core) => core.resetViewport()],
+    ['a price scale reset', (core: Core) => core.resetPriceScale()],
+  ])('is still kept after %s, when the phone is then turned', async (_name, reset) => {
+    size = { width: 844, height: 390 };
+    const chart = await openChart({ clear: true });
+    reset(chart.core);
+    await vi.advanceTimersByTimeAsync(100);
+    size = { width: 390, height: 844 };
+    notifyResize();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(chart.clearance()).toBeGreaterThanOrEqual(7.5);
+  });
+
+  it('never jumps to the market when auto scale is off and the chart no longer follows it', async () => {
+    const chart = await openChart({ clear: true });
+    chart.core.setPaneAutoScale('main', false);
+    await vi.advanceTimersByTimeAsync(100);
+    for (let bar = 1; bar <= 60; bar += 1) chart.tick({ ...chart.last(), time: chart.last().time + bar * MINUTE });
+    await vi.advanceTimersByTimeAsync(200);
+    const { startTime, endTime } = chart.core.getViewport();
+    size = { width: 360, height: 500 };
+    notifyResize();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(chart.core.getViewport()).toMatchObject({ startTime, endTime });
+  });
+
+  it('lands clear on another symbol after the phone was turned while it loaded', async () => {
+    size = { width: 844, height: 390 };
+    const chart = await openChart({ clear: true });
+    chart.holdHistory();
+    widget!.activeChart().setSymbol('ETHUSDT');
+    await vi.advanceTimersByTimeAsync(100);
+    size = { width: 390, height: 844 };
+    notifyResize();
+    await vi.advanceTimersByTimeAsync(100);
+    chart.releaseHistory();
+    await vi.advanceTimersByTimeAsync(300);
     expect(chart.clearance()).toBeGreaterThanOrEqual(7.5);
   });
 

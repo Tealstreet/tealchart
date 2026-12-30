@@ -2160,6 +2160,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       onTradeLineDragEnd: () => {
         if (this._disposed) return;
         this._followLiveEdge();
+        this._keepNewestCandleClear();
         this._scheduler.markDirty(DIRTY.VIEWPORT);
       },
       onOrderCancel: (orderId) => this._chartApi.triggerOrderCancel(orderId),
