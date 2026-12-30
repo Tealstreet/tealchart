@@ -1412,7 +1412,9 @@ through `setViewController`. TradingView's own time-scale setters stay as they a
 - **No bars yet.** The window applies at once and its history is paged in; it does not move when that lands or when
   there is none. While the market's own bars are loading it is queued like a picked layout, so the load lands on it.
   The time range is cut to `DEFAULT_MAX_VISIBLE_BARS` intervals.
-- **Native** streams a drag from the shared viewport only while someone listens (`useNativeChartView`).
+- **Checked twice.** A view can come from another person's machine. `normalizeChartViewTarget` checks what comes in and
+  what the cut leaves, and a view that cannot be drawn is refused with the chart left as it is.
+- With nobody listening, neither platform does any view work per frame (web `_reportsView`, native `useNativeChartView`).
 
 ## Follow mode, web + native (`viewport/viewFollower.ts`)
 
@@ -1424,6 +1426,8 @@ the axis back (`releasePrice`).
 - **Covered plot.** Candles run on under the price axis (web and native) and the web top bar. The followed range goes
   into the part that nothing covers, so a narrow chart loses none of it. Send `visible` from `viewChanged`, not
   `view`: sending `view` would zoom out a little each time the lead passes from one chart to the other.
+- **Every value is checked.** A followed view goes through `normalizeChartViewTarget`, then once more with the covered
+  part added (`ViewFollower.follow`). A bad one is refused and the chart goes on to the last good one.
 - A press that has not moved the chart pauses the frames and does not end following.
 - A move the chart makes itself (a load, a layout) is put right. A symbol or timeframe change drops the last view and
   waits for the next, so change the market first and then call `followView`.

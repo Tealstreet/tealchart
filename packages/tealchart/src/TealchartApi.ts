@@ -766,7 +766,7 @@ export class TealchartApi {
     const target = controller && normalizeChartViewTarget(view, intervalToMs(this._interval));
     if (!controller || !target) return false;
     if (!this._viewFollower.isFollowing && controller.isUserMoving()) return false;
-    this._viewFollower.follow(target);
+    if (!this._viewFollower.follow(target)) return false;
     this._updateViewListening();
     return true;
   }

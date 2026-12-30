@@ -7,7 +7,7 @@
 
 import type { ChartView, ChartViewOrigin, ChartViewTarget } from './chartView';
 
-import { hasChartViewPrice, isSameChartView } from './chartView';
+import { hasChartViewPrice, isSameChartView, isValidChartViewTarget } from './chartView';
 
 /** The share of the plot that chart chrome is painted over: the price axis, and the web top bar. */
 export interface ChartViewInsets {
@@ -97,10 +97,13 @@ export class ViewFollower {
     return this._following;
   }
 
-  follow(target: ChartViewTarget): void {
+  /** `target` is a view the chart accepts. False when the window around it would not be. */
+  follow(target: ChartViewTarget): boolean {
+    if (!isValidChartViewTarget(viewShowing(target, this._host.getInsets()))) return false;
     this._following = true;
     this._target = target;
     this._requestFrame();
+    return true;
   }
 
   stop(origin: ChartViewOrigin = 'program'): void {
@@ -152,6 +155,11 @@ export class ViewFollower {
   private _step(): void {
     if (!this._target) return;
     const target = viewShowing(this._target, this._host.getInsets());
+    // The covered part may have grown since the view was accepted.
+    if (!isValidChartViewTarget(target)) {
+      this.forgetTarget();
+      return;
+    }
     const current = this._placed ?? this._host.getView();
     const now = Date.now();
     // The first frame of a move has no frame before it to measure from.

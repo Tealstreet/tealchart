@@ -145,4 +145,27 @@ describe('setting the native view', () => {
     expect(input.priceAutoScale.active.value).toBe(false);
     expect(input.onViewportChange.mock.calls.at(-1)).toEqual([view, { origin: 'program', fromSetView: true }]);
   });
+
+  it.each([
+    ['a range that overflows', { startTime: -1e308, endTime: 1e308 }],
+    ['a range too large to cut', { startTime: 0, endTime: 1e300 }],
+    ['a time no date has', { startTime: 8.64e15, endTime: 8.64e15 + MINUTE }],
+    ['an empty range', at(5, 5)],
+    ['a reversed range', at(5, 1)],
+    ['a missing number', { startTime: Number.NaN, endTime: 5 }],
+    ['half a price range', { ...at(1, 5), priceMin: 3 }],
+    ['a flat price range', { ...at(1, 5), priceMin: 3, priceMax: 3 }],
+    ['an endless price', { ...at(1, 5), priceMin: 0, priceMax: Number.POSITIVE_INFINITY }],
+    ['a price no market has', { ...at(1, 5), priceMin: 0, priceMax: 1e16 }],
+  ])('refuses %s and leaves the chart as it is', (_name, target) => {
+    const { input, result } = renderRuntime(makeBars(400));
+    const before = result.current.viewport;
+    input.onViewportChange.mockClear();
+    act(() => {
+      expect(result.current.setNativeView(target)).toBe(false);
+    });
+    expect(result.current.viewport).toEqual(before);
+    expect(input.priceAutoScale.active.value).toBe(true);
+    expect(input.onViewportChange).not.toHaveBeenCalled();
+  });
 });
