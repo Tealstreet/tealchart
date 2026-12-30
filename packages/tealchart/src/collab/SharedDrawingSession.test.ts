@@ -349,13 +349,17 @@ describe('a shared drawing session', () => {
   });
 
   describe.each(['running', 'just loaded from storage'])('a full room (%s)', (state) => {
-    it.each(['new drawing', 'edit with a newer one by someone else'])(
+    it.each(['new drawing', 'edit with a newer one by someone else', 'undo with a newer edit by someone else'])(
       'still recognises a change when someone reconnects: %s',
       (what) => {
         const { room, ann, bob } = startPair();
+        const isUndo = what.startsWith('undo');
+        if (isUndo) bob.color('a', '#111111');
+        settle();
         // Bob's change arrives, but its answer does not.
         const deliver = vi.spyOn(bob.connection, 'deliver').mockImplementation(() => {});
         if (what === 'new drawing') bob.add(trend('c'));
+        else if (isUndo) bob.session.undo();
         else bob.color('a', '#111111');
         settle();
         bob.connection.break();
@@ -766,6 +770,53 @@ describe('undo in a shared session', () => {
     settle();
     expect(bob.ids).toEqual(['a', 'b', 'rsi', 'image']);
     expect([bob.get('rsi')?.style.lineColor, ann.get('a')?.style.lineColor]).toEqual(['#111111', '#111111']);
+  });
+
+  it.each(['private', 'private and shared'])('forgets a label given up at once, after a %s step', (what) => {
+    const { room, ann } = startPair();
+    const bob = new Chart(room.join('cara'), [trend('rsi', 50, 'rsi-pane')]);
+    bob.connection.open();
+    settle();
+    const isShared = what !== 'private';
+    bob.do({ type: 'selectMany', drawingIds: isShared ? ['a', 'rsi'] : ['rsi'] });
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    bob.color('rsi', '#222222');
+    bob.session.undo();
+    settle();
+    expect([bob.session.canUndo, bob.session.canRedo]).toEqual([true, true]);
+
+    const label = { ...trend('label', 1, 'rsi-pane'), kind: 'textLabel', point: { time: 1, price: 1 }, text: '' };
+    bob.placedId = 'label';
+    bob.add({ ...label, textAlign: 'center' } as never);
+    bob.placedId = null;
+    bob.remove('label');
+    expect([bob.session.canUndo, bob.session.canRedo]).toEqual([true, true]);
+
+    expect(bob.session.redo()).toBe(true);
+    expect(bob.get('rsi')?.style.lineColor).toBe('#222222');
+    expect([bob.session.undo(), bob.session.undo()]).toEqual([true, true]);
+    settle();
+    expect([bob.get('rsi')?.style.lineColor, ann.get('a')?.style.lineColor]).toEqual([plain, plain]);
+    expect(skips(bob)).toEqual([]);
+  });
+
+  it('keeps an undo the room refused as something still to undo', () => {
+    const { room, ann, bob } = startPair();
+    bob.color('a', '#111111');
+    settle();
+    const receive = vi.spyOn(room, 'receive').mockImplementationOnce((client, text) => {
+      const { opId } = JSON.parse(text) as { opId: string };
+      client.deliver({ type: 'rejected', opId, reason: 'roomFull', current: [] });
+    });
+    bob.session.undo();
+    settle();
+    receive.mockRestore();
+    expect(bob.get('a')?.style.lineColor).toBe('#111111');
+    expect([bob.session.canUndo, bob.session.canRedo]).toEqual([true, false]);
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(plain);
+    expect(skips(bob)).toEqual([]);
   });
 
   it('forgets private steps when a layout replaces the own drawings, and keeps the shared ones', () => {

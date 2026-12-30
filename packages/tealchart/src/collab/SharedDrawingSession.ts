@@ -278,6 +278,8 @@ export class SharedDrawingSession {
   private _redoSteps: UndoStep[] = [];
   /** The step a drag or text placement is still adding to. */
   private _openStep: UndoStep | null = null;
+  /** What could be redone before that step. It can be again when the step comes to nothing. */
+  private _redoBeforeOpen: UndoStep[] = [];
   /** Drawings of own steps that left the room: their last `rev`, and whether the user deleted them. */
   private _gone = new Map<string, { rev: number; isOwn: boolean }>();
   /** Who else last changed or deleted a drawing of an own step. */
@@ -770,6 +772,12 @@ export class SharedDrawingSession {
     this._undoSteps = this._undoSteps.filter(
       (step) => !step.shared.some(({ id }) => refused.has(id)) || this._isUntouched(step, 'before'),
     );
+    // The same for an undo, so what it took back can still be undone.
+    const isRefusedUndo = (step: UndoStep) =>
+      step.shared.some(({ id }) => refused.has(id)) && !this._isUntouched(step, 'after');
+    const undone = this._redoSteps.filter(isRefusedUndo);
+    this._redoSteps = this._redoSteps.filter((step) => !undone.includes(step));
+    this._undoSteps.push(...undone.filter((step) => this._isUntouched(step, 'before')));
     this._reportUndo();
     this._emit({ type: 'rejected', reason, drawingIds });
   }
@@ -808,6 +816,7 @@ export class SharedDrawingSession {
     });
     this._undoSteps = this._undoSteps.map(renewStep);
     this._redoSteps = this._redoSteps.map(renewStep);
+    this._redoBeforeOpen = this._redoBeforeOpen.map(renewStep);
     for (const [id, renewed] of ids) if (this._made.delete(id)) this._made.add(renewed);
     return ids.size > 0;
   }
@@ -964,17 +973,24 @@ export class SharedDrawingSession {
       if (open) this._undoSteps.pop();
       const shared = new Map(open?.shared.map((item) => [item.id, item]));
       for (const item of items) shared.set(item.id, { ...item, before: shared.get(item.id)?.before ?? item.before });
-      const step: UndoStep = {
-        shared: [...shared.values()],
-        own: own ? { before: open?.own?.before ?? own.before, after: own.after } : (open?.own ?? null),
-      };
-      this._openStep = step;
-      // A label that was placed and given up leaves nothing to take back.
-      if (step.shared.length > 0 || (step.own && !isSameList(step.own.before, step.own.after))) {
+      let ownPart = own ? { before: open?.own?.before ?? own.before, after: own.after } : (open?.own ?? null);
+      if (ownPart && isSameList(ownPart.before, ownPart.after)) {
+        // Steps know the own drawings by the list they left, so the old list comes back.
+        this._own = ownPart.before;
+        ownPart = null;
+      }
+      if (!open) this._redoBeforeOpen = this._redoSteps;
+      const step: UndoStep = { shared: [...shared.values()], own: ownPart };
+      if (step.shared.length > 0 || step.own) {
+        this._openStep = step;
         this._undoSteps.push(step);
         if (this._undoSteps.length > UNDO_CAPACITY) this._undoSteps.shift();
         this._redoSteps = [];
-      } else this._openStep = null;
+      } else {
+        // A label that was placed and given up leaves nothing to take back.
+        this._openStep = null;
+        this._redoSteps = this._redoBeforeOpen;
+      }
     }
     if (heldKey === '') this._openStep = null;
   }
