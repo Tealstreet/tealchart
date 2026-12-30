@@ -487,6 +487,11 @@ export class EventManager {
     return (isDragging && dragMode !== 'heldPress' && dragMode !== 'paneDivider') || this.pinchStartViewport !== null;
   }
 
+  /** A gesture, or the zoom glide a wheel leaves running after it. */
+  isUserMovingViewport(): boolean {
+    return this.isViewportGestureActive() || this.zoomMomentumRafId !== null;
+  }
+
   /**
    * Cursor intent owned by the active gesture. While this returns a cursor,
    * hover/crosshair layers must not override it.

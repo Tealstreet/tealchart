@@ -145,7 +145,7 @@ function toSceneLine(
   // A trading line's tag fills with its own colour, the same rule web applies.
   const tagStyle = resolvePriceAxisTagStyle({
     type: 'order',
-    label: { backgroundColor: line.bodyBackgroundColor, textColor: line.bodyTextColor },
+    label: geometry.tagColors,
     color: line.lineColor,
   });
   const priceTextWidth = geometry.priceLabelText.length * priceCharacterWidth;
@@ -197,9 +197,9 @@ function toSceneLine(
         ? {
             text: geometry.edgeMarker.text,
             width: geometry.edgeMarker.width,
-            backgroundColor: line.bodyBackgroundColor,
+            backgroundColor: geometry.tagColors.backgroundColor,
             borderColor: line.lineColor,
-            textColor: line.bodyTextColor,
+            textColor: geometry.tagColors.textColor,
           }
         : null,
     },

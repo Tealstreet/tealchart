@@ -32,6 +32,7 @@ import {
   LOADING_DOT_PERIOD_MS,
   LOADING_DOT_STAGGER_MS,
 } from '../../constants';
+import { getTranslation } from '../../i18n/defaults';
 import {
   getIndicatorOutputReadouts,
   resolveIndicatorReadoutSourceIndex,
@@ -107,6 +108,8 @@ export interface NativeChartLegendOverlayProps {
   onToggleIndicator?: (indicatorId: string) => void;
   pricePrecision: number;
   symbol: string;
+  /** Whether the host's data is live, shown as a dot. Without it the legend has none. */
+  dataLive?: boolean;
   textColor: string;
   upColor: string;
 }
@@ -647,6 +650,7 @@ function NativeChartLegendOverlayView({
   livePlotSource,
   activeIndicators = [],
   bars,
+  dataLive,
   liveMarket,
   liveTailBar,
   plots = [],
@@ -708,6 +712,17 @@ function NativeChartLegendOverlayView({
             >
               {getResolutionLabel(interval as ResolutionString)}
             </Text>
+            {dataLive !== undefined && (
+              <View
+                accessible
+                accessibilityLabel={getTranslation(undefined, dataLive ? 'dataLive' : 'dataNotLive')}
+                accessibilityRole="image"
+                style={[
+                  styles.statusDot,
+                  dataLive ? { backgroundColor: upColor } : { borderColor: mutedTextColor, borderWidth: 1 },
+                ]}
+              />
+            )}
           </View>
           {isLoading && <NativeLegendLoadingDots color={mutedTextColor} />}
           {liveTailSource ? (
@@ -1125,6 +1140,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     marginBottom: 1,
+  },
+  statusDot: {
+    borderRadius: 3,
+    height: 6,
+    marginLeft: 8,
+    width: 6,
   },
   indicatorRow: {
     alignItems: 'center',

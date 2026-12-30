@@ -21,6 +21,13 @@ describe('resolveNativeIndicatorGroups', () => {
     expect(names).toContain('Relative Strength Index');
     expect(names).not.toContain('SMA');
   });
+
+  it('finds an indicator by the short name its legend shows', () => {
+    const groups = resolveNativeIndicatorGroups('atr');
+    const names = groups.flatMap((group) => group.indicators.map((indicator) => indicator.name));
+
+    expect(names).toContain('Average True Range');
+  });
 });
 
 describe('NativeIndicatorsOverlay', () => {

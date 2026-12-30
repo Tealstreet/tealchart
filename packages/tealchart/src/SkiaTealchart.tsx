@@ -1,5 +1,6 @@
 import { buildTradeAxisTagPickerItems, TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, type TradeAxisTagPickerRow } from './interaction/tradeAxisTagPicker';
 import type { SharedDrawingSession, SharedSessionOptions } from './collab/SharedDrawingSession';
+import type { NativeViewportChangeSource } from './mobile/interaction/useNativeViewportRuntime';
 import type { SkImage } from '@shopify/react-native-skia';
 import type {
   DrawingOutput,
@@ -147,6 +148,9 @@ import {
   useNativeUserDrawingRuntime,
 } from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
+import { NativePeerCursorOverlay } from './mobile/render/NativePeerCursorOverlay';
+import { useNativeChartView } from './mobile/useNativeChartView';
+import { ChartViewPublisher } from './viewport/chartView';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
 import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
 import { NativeAnalysisSelectorOverlay } from './mobile/render/NativeAnalysisSelectorOverlay';
@@ -198,7 +202,7 @@ import {
   resolveNativeSelectedDrawingActionOverlayModel,
 } from './mobile/render/NativeUserDrawingSelectionActionOverlay';
 import { useTealscriptWebViewWorkerBridge } from './mobile/TealscriptWebViewWorkerHost';
-import { useNativeCountdownClock } from './mobile/render/useNativeCountdownClock';
+import { useNativeClockOffset, useNativeCountdownClock } from './mobile/render/useNativeCountdownClock';
 import { useNativeSkiaLayoutRuntime } from './mobile/render/useNativeSkiaLayoutRuntime';
 import { useNativeSkiaRenderModel } from './mobile/render/useNativeSkiaRenderModel';
 import { readNativeAnalysisContext } from './mobile/nativeAnalysisContext';
@@ -286,6 +290,13 @@ export interface SkiaTealchartProps {
   width?: number;
   height?: number;
   datafeed?: IBasicDataFeed;
+  /**
+   * How far the host's time is ahead of the device's clock, in ms. Bar countdowns go by it, so they
+   * stay right where that clock is wrong. Asked again every second, so pass one stable function.
+   */
+  clockOffsetMs?: () => number;
+  /** Whether the host's data is live, shown as a dot in the legend (web: `setDataLive`). Without it there is none. */
+  dataLive?: boolean;
   symbol: string;
   interval?: string;
   renderOptions?: Partial<RenderOptions>;
@@ -359,6 +370,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     width: propWidth,
     height: propHeight,
     datafeed,
+    clockOffsetMs,
+    dataLive,
     symbol: propSymbol,
     interval: propInterval = '15',
     renderOptions,
@@ -916,12 +929,19 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     },
     [chartApi],
   );
+  const nativeViewPublisher = useMemo(
+    () => new ChartViewPublisher((change) => chartApi.emitViewChanged(change)),
+    [chartApi],
+  );
+  const cancelPendingNativeViewMoveRef = useRef<() => void>(() => undefined);
   const handleNativeViewportChangeForLayout = useCallback(
-    (nextViewport: Viewport) => {
+    (nextViewport: Viewport, { fromSetView, origin }: NativeViewportChangeSource) => {
       onViewportChange?.(nextViewport);
-      markNativeLayoutDirtyIfReady();
+      cancelPendingNativeViewMoveRef.current();
+      nativeViewPublisher.publish(nextViewport, origin);
+      if (!fromSetView) markNativeLayoutDirtyIfReady();
     },
-    [markNativeLayoutDirtyIfReady, onViewportChange],
+    [markNativeLayoutDirtyIfReady, nativeViewPublisher, onViewportChange],
   );
   const loadedBarsInterval = bars.length > 0 ? (barsContext?.interval ?? interval) : interval;
   const {
@@ -951,6 +971,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     viewportGestureOwner,
     viewportSyncEpoch,
   } = useNativeSkiaInteractionRuntime({ autoScaleEnabled: nativeAutoScaleEnabled, liveTail: nativeLiveTail.tail });
+  const nativeTradeLineActive = useMemo(
+    () => [orderDragState.active, bracketDragActive],
+    [bracketDragActive, orderDragState],
+  );
 
   // One bitmap per pane, captured when a divider drag starts. The drag stretches
   // these instead of re-laying-out the chart every frame; committing the real
@@ -1311,6 +1335,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     hasPendingRestorePriceFit,
     projection,
     resetNativeViewport,
+    getNativeGlideView,
+    placeNativeView,
+    releaseNativeHeldPrice,
+    setNativeView,
     viewport,
     viewportGestureActive: nativeViewportGestureActive,
   } = useNativeViewportRuntime({
@@ -1334,9 +1362,37 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     sharedViewport,
     symbol: nativeViewportMarket(symbol, sourceIdentity),
     timeScaleActive,
+    tradeLineActive: nativeTradeLineActive,
     viewportGestureOwner,
     viewportSyncEpoch,
   });
+  const nativeViewRuntime = useMemo(
+    () => ({ getNativeGlideView, placeNativeView, releaseNativeHeldPrice, setNativeView }),
+    [getNativeGlideView, placeNativeView, releaseNativeHeldPrice, setNativeView],
+  );
+  const nativeViewGestures = useMemo(
+    () => [panActive, pinchActive, priceScaleActive, timeScaleActive],
+    [panActive, pinchActive, priceScaleActive, timeScaleActive],
+  );
+  const nativeScaleGrabberHeldRef = useRef<() => boolean>(() => false);
+  const isNativeTradeLineHeld = useCallback(
+    () => orderDragState.active.value || bracketDragActive.value || nativeScaleGrabberHeldRef.current(),
+    [bracketDragActive, orderDragState],
+  );
+  const { cancelPendingMove: cancelPendingNativeViewMove } = useNativeChartView({
+    autoScaleEnabled: nativeAutoScaleEnabled,
+    chartApi,
+    frame,
+    gestures: nativeViewGestures,
+    interval,
+    isTradeLineHeld: isNativeTradeLineHeld,
+    publisher: nativeViewPublisher,
+    runtime: nativeViewRuntime,
+    sharedViewport,
+    sourceIdentity,
+    symbol,
+  });
+  cancelPendingNativeViewMoveRef.current = cancelPendingNativeViewMove;
   const liveNativeRenderSnapshot = useMemo(
     () => ({
       bars,
@@ -2066,6 +2122,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     pricePrecision: nativePricePrecision,
     symbol,
   });
+  nativeScaleGrabberHeldRef.current = () => Boolean(bracketScale.view?.drag.value);
   const latestNativeMenuLinesRef = useRef([...lineSnapshot.orderLines, ...lineSnapshot.positionLines]);
   latestNativeMenuLinesRef.current = [...lineSnapshot.orderLines, ...lineSnapshot.positionLines];
   const findNativeContextMenuLine = useCallback(
@@ -2109,6 +2166,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     }
   }, [lineSnapshot.orderLines, lineSnapshot.positionLines, nativeSelectedTradeLine]);
 
+  const nativeClockOffsetMs = useNativeClockOffset(clockOffsetMs);
   const {
     axisFont,
     backgroundColor,
@@ -2134,6 +2192,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     volumeHeight,
   } = useNativeSkiaRenderModel({
     bars: nativeRenderBars,
+    clockOffsetMs: nativeClockOffsetMs,
     frame,
     interval: nativeRenderInterval,
     indicatorsEnabled: true,
@@ -2914,6 +2973,14 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               volumeHeight={volumeHeight}
             />
           </NativeStableGestureDetector>
+          {hasDataViewport ? (
+            <NativePeerCursorOverlay
+              chartApi={chartApi}
+              frame={frame}
+              outlineColor={backgroundColor}
+              sharedViewport={sharedViewport}
+            />
+          ) : null}
         </View>
       ) : null}
       {frame && nativeLoaderPhase !== 'hidden' ? (
@@ -2969,6 +3036,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       {frame && !hideLegend && (
         <NativeChartLegendOverlay
           bars={nativeRenderBars}
+          dataLive={dataLive}
           liveMarket={nativeRenderLiveMarket}
           subscribeLivePlots={subscribeNativeIndicatorTail}
           subscribeLiveTail={nativeLiveTail.subscribe}

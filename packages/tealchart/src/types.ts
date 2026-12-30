@@ -372,6 +372,10 @@ export interface PriceLineLabel {
   textColor?: string;
   /** Render simple price-axis labels as filled tags instead of outline-only tags. */
   filled?: boolean;
+  /** @internal Set by the chart on a light background: how an outlined tag is painted there. */
+  outlineBackgroundColor?: string;
+  /** @internal */
+  outlineTextColor?: string;
 }
 
 /**
@@ -1226,8 +1230,19 @@ export interface TealchartWidgetOptions {
   /** Initial interval. Numeric legacy values are stringified; null/empty values use the persisted/default interval. */
   interval?: ResolutionString | number | null;
   datafeed: IBasicDataFeed;
+  /**
+   * How far the host's time is ahead of the device's clock, in ms. Bar countdowns go by it, so they
+   * stay right where that clock is wrong. Asked again whenever the last bar changes.
+   */
+  clockOffsetMs?: () => number;
   /** Initial render options applied before overrides and symbol metadata. */
   renderOptions?: Partial<RenderOptions>;
+  /**
+   * Whether a view the chart places itself (first load, reload, reset) keeps the newest candle clear of
+   * the price axis, which candles are drawn under. On a phone-width chart the usual gap is narrower than
+   * the axis. Default: false, the usual gap. Native has `liveEdgeRightMargin` instead.
+   */
+  keepNewestCandleClearOfPriceAxis?: boolean;
   /** Localized web chart failure notice and Retry labels. Omitted entries use English defaults. */
   translations?: ChartFailureNoticeTranslations;
   /** Initial user drawing state. */

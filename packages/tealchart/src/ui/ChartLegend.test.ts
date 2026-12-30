@@ -291,3 +291,29 @@ describe('ChartLegend layout', () => {
     legend.unmount();
   });
 });
+
+it('shows and says whether its data is live, once the host has told it', () => {
+  const legend = new ChartLegend({ symbol: 'BTCUSDT', interval: '60' });
+  legend.mount(document.body);
+  const dot = () => legend.getElement().firstElementChild!.firstElementChild!.lastElementChild as HTMLElement;
+  // A host that never says so keeps the plain green dot, which claims nothing to a screen reader.
+  expect(dot().style.backgroundColor).toBe('var(--tc-buy-color, #0ECB81)');
+  expect(dot().hasAttribute('aria-label')).toBe(false);
+
+  legend.setDataLive(false);
+  // A hollow ring, so it does not rest on colour alone.
+  expect(dot().style.backgroundColor).toBe('transparent');
+  expect(dot().style.border).toBe('1px solid var(--tc-text2, #787b86)');
+  expect(dot().getAttribute('role')).toBe('img');
+  expect(dot().getAttribute('aria-label')).toBe('Data is not live');
+  // A redraw keeps it.
+  legend.setInterval('15' as never);
+  expect(dot().style.backgroundColor).toBe('transparent');
+  expect(dot().getAttribute('aria-label')).toBe('Data is not live');
+
+  legend.setDataLive(true);
+  expect(dot().style.backgroundColor).toBe('var(--tc-buy-color, #0ECB81)');
+  expect(dot().style.border).toBe('');
+  expect(dot().getAttribute('aria-label')).toBe('Data is live');
+  legend.unmount();
+});

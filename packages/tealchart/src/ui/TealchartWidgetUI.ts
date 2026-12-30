@@ -1,3 +1,5 @@
+import type { PeerCursorTrack } from '../rendering/peerCursors';
+import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, InputDefinition, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisRequestIntent } from '../analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
@@ -152,6 +154,8 @@ export interface TealchartWidgetUIOptions {
   /** Host-supplied categories for available custom indicators */
   additionalIndicatorCategories?: IndicatorCategory[];
   customIndicatorEditor?: CustomIndicatorEditorActions;
+  keepNewestCandleClearOfPriceAxis?: boolean;
+  onPriceAxisWidthChange?: () => void;
   /** Callback when indicator visibility is toggled */
   onToggleIndicator?: (indicatorId: string) => void;
   /** Callback when indicator settings are requested */
@@ -173,6 +177,8 @@ export interface TealchartWidgetUIOptions {
   ) => void;
   /** Callback when viewport changes */
   onViewportChange?: (viewport: Viewport) => void;
+  onViewportMove?: (viewport: Viewport) => void;
+  onViewInsetsChange?: () => void;
   /** Callback when more bars are needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved */
@@ -652,6 +658,8 @@ export class TealchartWidgetUI {
       chartLabelMinX: this.getChartLabelMinX(),
       renderOptions: this.options.renderOptions,
       onViewportChange: this.options.onViewportChange,
+      onViewportMove: this.options.onViewportMove,
+      onViewInsetsChange: this.options.onViewInsetsChange,
       onRequestMoreBars: this.options.onRequestMoreBars,
       onOrderMove: this.options.onOrderMove,
       onOrderMoving: this.options.onOrderMoving,
@@ -666,7 +674,11 @@ export class TealchartWidgetUI {
       onMouseDown: this.options.onMouseDown,
       onMouseUp: this.options.onMouseUp,
       onCrossHairMoved: this.options.onCrossHairMoved,
-      onPriceAxisWidthChange: (priceAxisWidth) => this.legend?.setPriceAxisWidth(priceAxisWidth),
+      keepNewestCandleClearOfPriceAxis: this.options.keepNewestCandleClearOfPriceAxis,
+      onPriceAxisWidthChange: (priceAxisWidth) => {
+        this.legend?.setPriceAxisWidth(priceAxisWidth);
+        this.options.onPriceAxisWidthChange?.();
+      },
       onIndicatorReadoutTimeChange: (time) => {
         this.readoutTime = time;
         const index = resolveIndicatorReadoutSourceIndex(this.chartCore?.getBars() ?? [], time);
@@ -766,8 +778,28 @@ export class TealchartWidgetUI {
     return this.chartCore?.isViewportGestureActive() ?? false;
   }
 
+  setPeerCursors(tracks: readonly PeerCursorTrack[]): void {
+    this.chartCore?.setPeerCursors(tracks);
+  }
+
+  getViewInsets(): ChartViewInsets | null {
+    return this.chartCore?.getViewInsets() ?? null;
+  }
+
+  getViewport(): Viewport | null {
+    return this.chartCore?.getViewport() ?? null;
+  }
+
+  isUserMovingViewport(): boolean {
+    return this.chartCore?.isUserMovingViewport() ?? false;
+  }
+
   isTradeLineDragging(): boolean {
     return this.chartCore?.isTradeLineDragging() ?? false;
+  }
+
+  getPriceAxisClearShare(): number | undefined {
+    return this.chartCore?.getPriceAxisClearShare();
   }
 
   getMainPaneCover(): PaneCover | null {
@@ -1195,6 +1227,10 @@ export class TealchartWidgetUI {
     if (this.loadingDots) {
       this.loadingDots.style.display = opacity < 1 && !hasBars ? 'block' : 'none';
     }
+  }
+
+  setDataLive(live: boolean): void {
+    this.legend?.setDataLive(live);
   }
 
   /** A failed history load left nothing to draw (TEAL-848). */

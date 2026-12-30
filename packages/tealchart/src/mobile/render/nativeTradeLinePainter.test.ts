@@ -260,6 +260,7 @@ function geometryFor(objectType: 'order' | 'position', objectId: string, price: 
     bracketConnector: null,
     dragZone: null,
     actionZones: [],
+    tagColors: { backgroundColor: '#20242a', textColor: '#18aee8' },
   };
 }
 
@@ -648,7 +649,12 @@ describe('liquidation-only overflow (TEAL-297)', () => {
 });
 
 describe('off-range edge markers (TEAL-632)', () => {
-  const STOP = { segments: [], buttons: [], edgeMarker: { text: 'Auto SL 93,414.0', width: 120 } };
+  const STOP = {
+    segments: [],
+    buttons: [],
+    edgeMarker: { text: 'Auto SL 93,414.0', width: 120 },
+    tagColors: { backgroundColor: '#20242a', textColor: '#12c48b' },
+  };
   const stopLine = { bodyBackgroundColor: '#20242a', bodyTextColor: '#12c48b', lineColor: '#12c48b' };
   const markerTexts = (ops: DrawOp[]) => ops.filter((op) => op.op === 'text' && op.text.startsWith('Auto SL'));
 
@@ -757,7 +763,12 @@ describe('reusing recorded line art (TEAL-909)', () => {
   const freshCache = () => getNativeTradeLineArtCache(`teal-909-test-${(caches += 1)}`);
   // The UI runtime unpacks every scene write into new objects, so reuse must never lean on identity.
   const unpacked = (scene: Scene): Scene => structuredClone(scene);
-  const STOP = { segments: [], buttons: [], edgeMarker: { text: 'Auto SL 93,414.0', width: 120 } };
+  const STOP = {
+    segments: [],
+    buttons: [],
+    edgeMarker: { text: 'Auto SL 93,414.0', width: 120 },
+    tagColors: { backgroundColor: '#20242a', textColor: '#12c48b' },
+  };
   const BOOK: Entry[] = [
     { type: 'position', id: 'p', price: 63777 },
     { type: 'order', id: 'a', price: 63500, geometry: { priceLabelText: '63,500.0' } },
