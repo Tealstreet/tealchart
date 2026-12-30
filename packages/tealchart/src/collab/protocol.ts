@@ -51,7 +51,8 @@ export const SHARED_SESSION_LIMITS = {
   viewPriceShare: 1e-12,
   /**
    * What a room remembers, of each person and in all. A person's oldest go first. When the room is full, the
-   * oldest of people who left go first, and then the oldest of whoever has the most.
+   * oldest of people who left go first, and then the oldest of whoever has the most. Everyone's newest change stays,
+   * even over the limit, so a change is still recognised when someone reconnects.
    */
   rememberedDeletes: 2_000,
   rememberedChanges: 500,
@@ -829,10 +830,13 @@ export const createSharedRoom = (snapshot: SharedRoomSnapshot = { seq: 0, drawin
   deleted: RoomMemory.from(snapshot.deleted ?? [], ({ id }) => id, {
     perPerson: SHARED_SESSION_LIMITS.rememberedDeletes,
     total: SHARED_SESSION_LIMITS.roomRememberedDeletes,
+    kept: 0,
   }),
   applied: RoomMemory.from(snapshot.applied ?? [], ({ by, opId }) => getAppliedKey(by, opId), {
     perPerson: SHARED_SESSION_LIMITS.rememberedChanges,
     total: SHARED_SESSION_LIMITS.roomRememberedChanges,
+    // A client waits for each answer before it sends more, so this is the only one it can send again.
+    kept: 1,
   }),
   bytes: snapshot.drawings.reduce((bytes, record) => bytes + getRecordBytes(record), 0),
 });
