@@ -3065,7 +3065,11 @@ what it last put there, by reference, after every change. It never reads command
   answer in 10 s, or when a `seq` is skipped, the session says `hello` again on the same connection and gets
   the whole room. A `rateLimited` change is tried again; any other rejection is dropped and reported.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
-- Undo and redo are off in a session: their snapshots hold the whole chart and would erase other people's work.
+- **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
+  chart and would erase other people's work. A step holds only the drawings one own edit changed. It is taken back
+  only while all of them are still as that edit left them. Otherwise it is skipped and the next older step is
+  tried. Another member's reorder alone does not block a step. The chart's history restarts empty afterwards.
+- A web duplicate drag begins inside `runBeforeDrag`, so the copy is sent once, where it is dropped, as one step.
 - Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
 
 `SharedDrawingSession.test.ts` drives several charts through random work, delays, duplicates and broken

@@ -38,6 +38,7 @@ class Chart {
   placedId: string | null = null;
   market = 'TEST:BTCUSDT';
   ownChanges = 0;
+  readonly undoChanges: boolean[][] = [];
   readonly events: SharedSessionEvent[] = [];
   readonly session: SharedDrawingSession;
 
@@ -64,6 +65,7 @@ class Chart {
         },
         onActiveChange: () => {},
         onOwnDrawingsChange: () => this.ownChanges++,
+        onUndoChange: () => this.undoChanges.push([this.session.canUndo, this.session.canRedo]),
       },
       { transport: connection, onEvent: (event) => this.events.push(event), ...options },
     ).connect();
@@ -428,6 +430,125 @@ describe('a shared drawing session', () => {
   });
 });
 
+describe('undo in a shared session', () => {
+  it('takes back only own edits, and redoes them', () => {
+    const { room, ann, bob } = startPair();
+    expect([ann.session.canUndo, bob.session.canUndo]).toEqual([false, false]);
+    bob.color('a', '#111111');
+    ann.color('b', '#222222');
+    settle();
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(DEFAULT_USER_DRAWING_STYLE.lineColor);
+    expect(ann.get('b')?.style.lineColor).toBe('#222222');
+    expect(bob.session.undo()).toBe(false);
+    expect(bob.session.redo()).toBe(true);
+    settle();
+    expect(room.drawings.map(({ style }) => style.lineColor)).toEqual(['#111111', '#222222']);
+    expect(bob.undoChanges).toEqual([
+      [true, false],
+      [false, true],
+      [true, false],
+    ]);
+  });
+
+  it('skips a step someone else built on and takes back the one before it', () => {
+    const { ann, bob } = startPair();
+    bob.color('b', '#111111');
+    bob.color('a', '#111111');
+    settle();
+    ann.color('a', '#222222');
+    settle();
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe('#222222');
+    expect(ann.get('b')?.style.lineColor).toBe(DEFAULT_USER_DRAWING_STYLE.lineColor);
+    expect([bob.session.canUndo, bob.session.undo()]).toEqual([false, false]);
+  });
+
+  it('brings a deleted drawing back in its place, and removes one it made', () => {
+    const { room, ann, bob } = startPair();
+    bob.remove('a');
+    settle();
+    expect(ann.ids).toEqual(['b']);
+    bob.session.undo();
+    settle();
+    expect([ann.ids, bob.ids]).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+    bob.add(trend('c'));
+    settle();
+    bob.session.undo();
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+    bob.session.redo();
+    settle();
+    expect(ann.ids).toEqual(['a', 'b', 'c']);
+  });
+
+  it('never brings back or changes a drawing someone else deleted', () => {
+    const { room, ann, bob } = startPair();
+    bob.color('a', '#111111');
+    settle();
+    ann.remove('a');
+    settle();
+    expect(bob.session.undo()).toBe(false);
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['b']);
+  });
+
+  it('takes back a whole drag as one step, without what others added to it', () => {
+    const { ann, bob } = startPair();
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    ann.color('a', '#123456');
+    settle();
+    expect(bob.session.undo()).toBe(false);
+    bob.moveDrag(0, -60);
+    bob.endDrag();
+    settle();
+    bob.session.undo();
+    settle();
+    expect([ann.price('a'), ann.get('a')?.style.lineColor]).toEqual([100, '#123456']);
+  });
+
+  it('sends a copy made by dragging once, where it is dropped, as one step', () => {
+    const { room, ann, bob } = startPair();
+    const before = room.received.length;
+    bob.session.runBeforeDrag(() => bob.add(trend('copy')));
+    bob.startDrag('copy');
+    bob.moveDrag(0, -50);
+    ann.color('a', '#123456');
+    settle();
+    expect([bob.price('copy'), ann.ids]).toEqual([150, ['a', 'b']]);
+    bob.endDrag();
+    settle();
+    expect(ann.price('copy')).toBe(150);
+    expect(room.received.slice(before).filter(({ type }) => type === 'change')).toHaveLength(2);
+    bob.session.undo();
+    settle();
+    expect(ann.ids).toEqual(['a', 'b']);
+  });
+
+  it("undoes an order change, and keeps someone else's", () => {
+    const { ann, bob } = startPair();
+    bob.do({ type: 'reorder', action: 'bringToFront', options: { drawingId: 'a' } });
+    settle();
+    bob.session.undo();
+    settle();
+    expect(ann.ids).toEqual(['a', 'b']);
+    bob.color('a', '#111111');
+    settle();
+    ann.do({ type: 'reorder', action: 'bringToFront', options: { drawingId: 'a' } });
+    settle();
+    bob.session.undo();
+    settle();
+    expect(ann.ids).toEqual(['b', 'a']);
+    expect(ann.get('a')?.style.lineColor).toBe(DEFAULT_USER_DRAWING_STYLE.lineColor);
+  });
+});
+
 describe('mergeDrawingEdit', () => {
   it('keeps the other side of an edit, field by field', () => {
     const original = trend('a');
@@ -487,6 +608,8 @@ describe('random work by several people', () => {
       else if (action < 0.8) chart.moveDrag(Math.floor(random() * 90), Math.floor(random() * 90));
       else if (action < 0.88) chart.endDrag();
       else if (action < 0.885) chart.do({ type: 'clear' });
+      else if (action < 0.94) chart.session.undo();
+      else if (action < 0.97) chart.session.redo();
       settle(Math.floor(random() * 250));
     }
     for (const chart of charts) {

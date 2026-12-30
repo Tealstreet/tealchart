@@ -3884,6 +3884,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());
         },
         onOwnDrawingsChange: () => this._markDirty(),
+        onUndoChange: () => this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability()),
       },
       options,
     );
@@ -4046,11 +4047,13 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   canUndoUserDrawingCommand(): boolean {
-    return !this._sharedSession?.isActive && canUndoUserDrawingCommandHistory(this._userDrawingHistory);
+    if (this._sharedSession?.isActive) return this._sharedSession.canUndo;
+    return canUndoUserDrawingCommandHistory(this._userDrawingHistory);
   }
 
   canRedoUserDrawingCommand(): boolean {
-    return !this._sharedSession?.isActive && canRedoUserDrawingCommandHistory(this._userDrawingHistory);
+    if (this._sharedSession?.isActive) return this._sharedSession.canRedo;
+    return canRedoUserDrawingCommandHistory(this._userDrawingHistory);
   }
 
   private _getUserDrawingCommandAvailability() {
@@ -4064,10 +4067,17 @@ export class TealchartWidget implements ITealchartWebWidget {
     return this._undoUserDrawingCommand('api');
   }
 
+  private _stepSharedDrawings(type: 'undo' | 'redo', source: UserDrawingCommandSource): boolean {
+    const previousState = this._userDrawingState;
+    if (!this._sharedSession?.[type]()) return false;
+    this._emitUserDrawingHistoryCommandEvent(previousState, this._userDrawingState, { type, meta: { source } });
+    return true;
+  }
+
   private _undoUserDrawingCommand(source: UserDrawingCommandSource): boolean {
     if (this._isTextPlacementEmpty()) return this._removeTextPlacement();
     this._settleUserDrawingText();
-    if (!this.canUndoUserDrawingCommand()) return false;
+    if (this._sharedSession?.isActive) return this._stepSharedDrawings('undo', source);
     const previousState = this._userDrawingState;
     const result = undoUserDrawingCommandHistory(previousState, this._userDrawingHistory);
     this._userDrawingHistory = result.history;
@@ -4087,7 +4097,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _redoUserDrawingCommand(source: UserDrawingCommandSource): boolean {
     this._settleUserDrawingText();
-    if (!this.canRedoUserDrawingCommand()) return false;
+    if (this._sharedSession?.isActive) return this._stepSharedDrawings('redo', source);
     const previousState = this._userDrawingState;
     const result = redoUserDrawingCommandHistory(previousState, this._userDrawingHistory);
     this._userDrawingHistory = result.history;
@@ -4848,17 +4858,19 @@ export class TealchartWidget implements ITealchartWebWidget {
     const duplicateOnDrag = options?.duplicateOnDrag === true || this._userDrawingDuplicateEditDragEnabled;
     const transactionKey = `${duplicateOnDrag ? 'duplicate-drag' : 'edit-drag'}-${++this._userDrawingEditDragTransactionCounter}`;
     const previousState = this._userDrawingState;
+    const beginDuplicateDrag = () =>
+      this.dispatchUserDrawingCommandWithResult({
+        type: 'beginDuplicateEditDragAtPoint',
+        point,
+        spacesByPaneId,
+        options: {
+          createId: createUserDrawingId,
+          hitTest: this._getUserDrawingHitTestOptions(),
+        },
+        meta: { source: 'pointer', transactionKey },
+      });
     const result = duplicateOnDrag
-      ? this.dispatchUserDrawingCommandWithResult({
-          type: 'beginDuplicateEditDragAtPoint',
-          point,
-          spacesByPaneId,
-          options: {
-            createId: createUserDrawingId,
-            hitTest: this._getUserDrawingHitTestOptions(),
-          },
-          meta: { source: 'pointer', transactionKey },
-        })
+      ? (this._sharedSession?.runBeforeDrag(beginDuplicateDrag) ?? beginDuplicateDrag())
       : dispatchUserDrawingCommand(previousState, {
           type: 'beginEditDragAtPoint',
           point,

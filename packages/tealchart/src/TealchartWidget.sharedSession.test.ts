@@ -129,13 +129,32 @@ describe('web chart in a shared session', () => {
     expect(ids(bob)).toEqual([]);
     expect(JSON.stringify(bob.exportUserDrawingStateForLayout())).toBe(layout);
     expect([isDirty('ann'), isDirty('bob')]).toEqual([false, false]);
-    expect(bob.canUndoUserDrawingCommand()).toBe(false);
-    expect(bob.undoUserDrawingCommand()).toBe(false);
 
     bob.setUserDrawingMagnetMode('strong');
     expect(isDirty('bob')).toBe(true);
     session.leave();
     expect(ids(bob)).toEqual(['mine']);
+  });
+
+  it('undoes own edits only, and starts the undo history afresh afterwards', async () => {
+    const { ann, bob, session } = await startPair();
+    const undone = vi.fn();
+    bob.subscribe('user_drawing_command', undone);
+    expect(bob.canUndoUserDrawingCommand()).toBe(false);
+    bob.setUserDrawingState(createUserDrawingState({ drawings: [...bob.getUserDrawingState().drawings, line('b')] }));
+    await settle();
+    ann.setUserDrawingState(createUserDrawingState({ drawings: [...ann.getUserDrawingState().drawings, line('c')] }));
+    await settle();
+    expect(bob.canUndoUserDrawingCommand()).toBe(true);
+    undone.mockClear();
+    expect(bob.undoUserDrawingCommand()).toBe(true);
+    expect(undone).toHaveBeenCalledTimes(1);
+    expect(undone.mock.calls[0][0].command.type).toBe('undo');
+    await settle();
+    expect(ids(ann)).toEqual(['a', 'c']);
+    expect(bob.redoUserDrawingCommand()).toBe(true);
+    session.leave();
+    expect([bob.canUndoUserDrawingCommand(), bob.canRedoUserDrawingCommand()]).toEqual([false, false]);
   });
 
   it('never sends order, position, fill or icon marks', async () => {
