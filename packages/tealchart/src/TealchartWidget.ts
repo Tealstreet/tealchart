@@ -549,7 +549,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._datafeed = options.datafeed;
     this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._viewportController.setMainPaneCoverSource(() => this._ui?.getMainPaneCover() ?? null);
-    this._viewportController.setClearShareSource(() => this._ui?.getPriceAxisClearShare());
+    if (options.keepNewestCandleClearOfPriceAxis) {
+      this._viewportController.setClearShareSource(() => this._ui?.getPriceAxisClearShare());
+    }
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
     this._requestedSymbol = options.symbol;
