@@ -75,7 +75,7 @@ const NAME_LENGTH_LIMIT = 200;
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 function cleanName(name: unknown): string {
-  const text = String(name ?? '').slice(0, NAME_LENGTH_LIMIT * 4).replace(UNPRINTABLE, ' ').trim();
+  const text = (typeof name === 'string' ? name : '').slice(0, NAME_LENGTH_LIMIT * 4).replace(UNPRINTABLE, ' ').trim();
   let kept = '';
   for (const character of splitVisibleCharacters(text).slice(0, PEER_CURSOR_NAME_LIMIT)) {
     if (kept.length + character.length > NAME_LENGTH_LIMIT) break;
@@ -131,10 +131,11 @@ export function updatePeerCursorTracks(
   const next = new Map<string, PeerCursorTrack>();
   for (const cursor of cursors) {
     if (next.size >= PEER_CURSOR_LIMIT) break;
-    const { id } = cursor;
+    // Another person's client sent this, whatever its type says.
+    const id: unknown = cursor?.id;
     if (typeof id !== 'string' || !id || next.has(id) || !isValidChartPoint(cursor.time, cursor.price)) continue;
     // One form that both platforms read alike. Of others, canvas keeps the last person's colour and Skia makes black.
-    const color = HEX_COLOR.test(cursor.color) ? cursor.color : FALLBACK_COLOR;
+    const color = typeof cursor.color === 'string' && HEX_COLOR.test(cursor.color) ? cursor.color : FALLBACK_COLOR;
     const label = { id, name: cleanName(cursor.name), color, textColor: pickReadableTextColor(color, '#131722', '#ffffff') };
     const known = previous.get(id);
     if (known && known.toTime === cursor.time && known.toPrice === cursor.price) {

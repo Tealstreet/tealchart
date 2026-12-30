@@ -69,6 +69,27 @@ describe('a list of any length', () => {
   });
 });
 
+describe('a cursor that is not what its type says', () => {
+  it.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['text', 'cursor'],
+    ['a time in text', cursor({ time: '1000' as never })],
+    ['a price in a list', cursor({ price: [50] as never })],
+    ['an object with a value', cursor({ time: { valueOf: () => 1_000 } as never })],
+    ['an id that is an object', cursor({ id: { toString: () => 'a' } as never })],
+  ])('leaves out %s and keeps the rest', (_name, bad) => {
+    const tracks = updatePeerCursorTracks([], [bad as PeerCursor, cursor({ id: 'good' })], 0);
+    expect(tracks.map(({ id }) => id)).toEqual(['good']);
+  });
+
+  it('gives an object for a colour or a name no way in', () => {
+    const track = only([cursor({ color: ['#ff8800'] as never, name: { toString: () => 'Ana' } as never })]);
+    expect(track.color).toBe('#888888');
+    expect(track.name).toBe('');
+  });
+});
+
 describe('long names', () => {
   it('never splits a visible character at the cut', () => {
     const family = '👨‍👩‍👧';
