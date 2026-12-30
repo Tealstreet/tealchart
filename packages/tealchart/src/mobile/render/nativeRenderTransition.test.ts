@@ -270,12 +270,13 @@ describe('native render transition during a live gesture', () => {
     expect(shouldHoldNativeRenderSnapshotForTransition({ ...holdInput, viewportGestureActive: true })).toBe(false);
   });
 
-  it('holds no other interval once the core has no bars for this one', () => {
+  it('holds nothing once the core has no bars for the market', () => {
     const context = { interval: holdInput.interval, requestId: 3, source: 'history' as const, symbol: holdInput.symbol };
     const emptied = { ...holdInput, barsContext: context, barsLength: 0 };
     const previous = { ...context, requestId: 2, interval: `other-${context.interval}` };
     expect(shouldHoldNativeRenderSnapshotForTransition({ ...emptied, previousBarsContext: previous })).toBe(false);
-    expect(shouldHoldNativeRenderSnapshotForTransition({ ...emptied, previousBarsContext: context })).toBe(true);
+    // A source switch keeps the symbol and the interval (AGT-136).
+    expect(shouldHoldNativeRenderSnapshotForTransition({ ...emptied, previousBarsContext: context })).toBe(false);
     // A switch that is still loading has not said so yet.
     expect(
       shouldHoldNativeRenderSnapshotForTransition({ ...emptied, barsContext: previous, previousBarsContext: previous }),

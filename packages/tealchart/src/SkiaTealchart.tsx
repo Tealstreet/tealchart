@@ -1377,7 +1377,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const nativeMarketKnownEmpty = isNativeMarketKnownEmpty({ barsContext, barsLength: bars.length, interval, symbol });
   useEffect(() => {
     // Candles once cleared for this market must not come back at the next switch either.
-    if (nativeMarketKnownEmpty && !shouldHoldNativeRenderSnapshot) {
+    if (nativeMarketKnownEmpty) {
       nativeRenderSnapshotRef.current = liveNativeRenderSnapshot;
       return;
     }

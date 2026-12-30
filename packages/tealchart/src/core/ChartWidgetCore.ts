@@ -149,6 +149,8 @@ export class ChartWidgetCore {
   protected _symbolInfoSource: string | undefined;
   protected _bars: Bar[] = [];
   private _barsDataContext?: ChartWidgetDataContext;
+  /** The source of bars painted from the cache, before the symbol info names one. */
+  private _cachedBarsSource: string | undefined;
   protected _viewport: Viewport | null = null;
   protected _plots: PlotOutput[] = [];
 
@@ -288,6 +290,7 @@ export class ChartWidgetCore {
     if (!normalizedBars.length) return;
 
     this._bars = normalizedBars;
+    this._cachedBarsSource = this._datafeed.getSourceIdentity?.();
     this._plots = [];
     this._emitBarsChanged('history');
     this._scheduleRender();
@@ -305,6 +308,7 @@ export class ChartWidgetCore {
   protected _resolveSymbolAndLoad(symbol: string, resubscribeOnError = false): void {
     const resolveRequestId = ++this._resolveSymbolRequestId;
     const source = this._datafeed.getSourceIdentity?.();
+    const interval = this._interval;
 
     this._datafeed.resolveSymbol(
       symbol,
@@ -318,6 +322,8 @@ export class ChartWidgetCore {
       (error) => {
         if (this._disposed || resolveRequestId !== this._resolveSymbolRequestId) return;
         console.error('[ChartWidgetCore] Failed to resolve symbol:', error);
+        // An interval picked meanwhile loads on the info in hand, and speaks for itself.
+        if (this._interval !== interval && this._symbolInfo && this._symbolInfoSymbol === symbol) return;
         this._setLoading(false);
         this._onLoadFailed?.(this._getDataContext());
         // A reset ended the subscription, so it owes the chart a new one, as below for a
@@ -979,6 +985,9 @@ export class ChartWidgetCore {
     }
     this._clearPendingRealtimeUpdate();
     this._clearLiveGapBackfill();
+    // A load or page of the previous venue that is still running must not land here.
+    this._loadBarsRequestId += 1;
+    this._warmupBackfillPending = false;
     this._symbolInfo = null;
     this._symbolInfoSymbol = null;
     this._symbolInfoSource = undefined;
@@ -1004,12 +1013,15 @@ export class ChartWidgetCore {
   resetData(): void {
     if (this._disposed) return;
     const source = this._datafeed.getSourceIdentity?.();
-    if (this._symbolInfo && source !== undefined && source !== this._symbolInfoSource) {
+    const loadedSource = this._symbolInfo ? this._symbolInfoSource : this._cachedBarsSource;
+    if (source !== undefined && source !== loadedSource && (this._symbolInfo || this._bars.length > 0)) {
       this._switchSource();
       return;
     }
     // Loads and pages still running are of the connection being given up.
     this._loadBarsRequestId += 1;
+    if (this._barsAreForCurrentMarket()) this._finishWarmupBackfill();
+    this._warmupBackfillPending = false;
     if (this._barSubscriptionGuid) {
       this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
       this._barSubscriptionGuid = null;

@@ -1282,8 +1282,9 @@ failed reset of the same market keeps its bars, as the section above requires.
 `TealchartApi.resetData()` works on native as on web: it resolves the market and loads
 it again. A host calls it to retry a failed load, because the chart never does by
 itself. Bars that a failed switch left behind are another market's, so the core drops
-them first, and the render lets go of another interval's snapshot once the core has no
-bars for this one. Kept, they came back faded under the new interval on every retry.
+them first, and the render lets go of its held snapshot once the core has no bars for
+the market. Kept, they came back faded under the new interval on every retry, and a
+source switch left the previous venue's candles on screen.
 Like web, a reset that fails subscribes anyway, also when only the resolve failed: live
 bars then start an empty chart. Under a new source identity it is a `_switchSource`.
 No history is paged for bars of another interval, for the same reason as for a symbol's.

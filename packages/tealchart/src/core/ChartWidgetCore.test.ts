@@ -1,4 +1,5 @@
 import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, PeriodParams, ResolutionString } from '../types';
+import type { IIndicatorManager } from './ChartWidgetCore';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -1069,6 +1070,77 @@ describe('ChartWidgetCore resetData', () => {
     subscriptions.at(-1)!.onTick(makeBars(9_000_000, 15 * 60_000, 1)[0]!);
     expect(next.getBars()).toHaveLength(1);
     next.dispose();
+  });
+
+  it.each(['its first load', 'a history page', 'its cached bars'])(
+    "adds nothing of the old source's to the new one's, though %s was under way",
+    (running) => {
+      const { datafeed, historyRequests, subscriptions } = createControlledDatafeed();
+      const source = { current: 'one' };
+      datafeed.getSourceIdentity = () => source.current;
+      const { resolveSymbol } = datafeed;
+      const held: Array<() => void> = [];
+      const holdResolves = () => {
+        datafeed.resolveSymbol = (...args) => void held.push(() => resolveSymbol(...args));
+      };
+      if (running === 'its cached bars') {
+        datafeed.getCachedBars = () => (source.current === 'one' ? makeBars(1_000_000, 15 * 60_000, 3) : []);
+        holdResolves();
+      }
+      const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15' });
+      core.initialize();
+      if (running === 'a history page') {
+        historyRequests[0]!.onResult(makeBars(1_700_000_000_000, 15 * 60_000, 3));
+        core.requestMoreBars('left');
+      }
+      const old = historyRequests.at(-1);
+
+      source.current = 'two';
+      holdResolves();
+      core.resetData();
+      old?.onResult(makeBars(1_000_000, 15 * 60_000, 3));
+      expect(core.getBars()).toEqual([]);
+
+      held.at(-1)!();
+      historyRequests.at(-1)!.onError('offline');
+      subscriptions.at(-1)!.onTick(makeBars(1_800_000_000_000, 15 * 60_000, 1)[0]!);
+      expect(core.getBars().map((bar) => bar.time)).toEqual([1_800_000_000_000]);
+      core.dispose();
+    },
+  );
+
+  it('hands studies the whole history when it cuts their warm-up short', () => {
+    const { datafeed, historyRequests } = createControlledDatafeed();
+    const setBars = vi.fn();
+    const indicatorManager = { setBars, getHistoryRequirementBars: () => 0 } as unknown as IIndicatorManager;
+    const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15', indicatorManager });
+    core.initialize();
+    const interval = 15 * 60_000;
+    historyRequests[0]!.onResult(makeBars(2_000_000 * interval, interval, 300));
+    indicatorManager.getHistoryRequirementBars = () => 2_000;
+    core.setIndicatorManager(indicatorManager);
+    historyRequests.at(-1)!.onResult(makeBars(1_999_700 * interval, interval, 300));
+    expect(core.getBars()).toHaveLength(600);
+    core.resetData();
+    expect(setBars.mock.lastCall?.[0]).toHaveLength(600);
+    core.dispose();
+  });
+
+  it('reports no failure for an interval picked meanwhile, whose own load is running', () => {
+    const onLoadFailed = vi.fn();
+    const { datafeed, historyRequests } = createControlledDatafeed();
+    const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15', onLoadFailed });
+    core.initialize();
+    historyRequests[0]!.onResult(makeBars(1_000_000, 15 * 60_000, 3));
+    let fail = (): void => {};
+    datafeed.resolveSymbol = (_symbol, _onResolve, onError) => (fail = () => onError('market list is not ready'));
+    core.resetData();
+    core.setInterval('5');
+    fail();
+    expect(onLoadFailed).not.toHaveBeenCalled();
+    historyRequests.at(-1)!.onResult(makeBars(2_000_000, 5 * 60_000, 4));
+    expect(core.getBars()).toHaveLength(4);
+    core.dispose();
   });
 
   it('supersedes a load that is still running', () => {

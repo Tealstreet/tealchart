@@ -214,3 +214,38 @@ it('does not bring cleared candles back at the switch after a failed retry', asy
   await waitFor(() => expect(pending).toHaveLength(3));
   expect(drewOkx()).toBe(false);
 });
+
+it("draws nothing of the previous source's candles once the host resets under a new one", async () => {
+  const source = { current: 'one' };
+  const pending: Array<{ onError: (reason: string) => void }> = [];
+  const datafeed: IBasicDataFeed = {
+    ...switchingFeed().datafeed,
+    getSourceIdentity: () => source.current,
+    getBars(_info, _interval, _period, onResult, onError) {
+      if (source.current === 'one') onResult(okxBars());
+      else pending.push({ onError });
+    },
+  };
+  const handle = React.createRef<SkiaTealchartHandle>();
+  render(
+    <SkiaTealchart
+      ref={handle}
+      chartKey="reset-source"
+      symbol="BTCUSD"
+      interval="1"
+      width={800}
+      height={500}
+      hideLegend
+      showTopBar={false}
+      datafeed={datafeed}
+    />,
+  );
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  drawn.frames.length = 0;
+  source.current = 'two';
+  act(() => handle.current!.activeChart().resetData());
+  await waitFor(() => expect(pending).toHaveLength(1));
+  act(() => pending[0]!.onError('offline'));
+  expect(drewOkx()).toBe(false);
+  expect(screen.getByText('Chart data unavailable')).toBeTruthy();
+});
