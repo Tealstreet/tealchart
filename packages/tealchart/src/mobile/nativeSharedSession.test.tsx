@@ -46,7 +46,11 @@ const line = (id: string, price = 100): UserDrawing => ({
   style: DEFAULT_USER_DRAWING_STYLE,
   price,
 });
-const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+/** Several turns, because each hop to the room and back waits for the renders before it. */
+const settle = () =>
+  act(async () => {
+    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+  });
 
 describe('native chart in a shared session', () => {
   const mountHook = (own: UserDrawing[], market = 'TEST:BTCUSDT') => {
