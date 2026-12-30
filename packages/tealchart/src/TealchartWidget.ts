@@ -343,6 +343,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _bars: Bar[] = [];
   private _viewport: Viewport | null = null;
   private readonly _viewPublisher = new ChartViewPublisher((change) => this._chartApi.emitViewChanged(change));
+  /** Nobody listens to most charts, so those do no work for it per frame. */
+  private _reportsView = false;
   /** `_viewport` as last reported: another object there is a program change still to report. */
   private _reportedViewport: Viewport | null = null;
   private _isReady = false;
@@ -626,6 +628,13 @@ export class TealchartWidget implements ITealchartWebWidget {
       isUserMoving: () => this._isUserMovingView(),
       placeView: (target) => this._placeView(target),
       releasePrice: () => this._releaseHeldPrice(),
+      onListenersChange: (active) => {
+        if (active && !this._reportsView) {
+          this._reportedViewport = this._viewport;
+          this._viewPublisher.startFrom(this._getView());
+        }
+        this._reportsView = active;
+      },
     });
     this._chartApi.setAnalysisContextReader(() => {
       if (this._disposed) return { status: 'unavailable', reason: 'disposed' };
@@ -1676,13 +1685,14 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _publishView(origin: ChartViewOrigin): void {
+    if (!this._reportsView) return;
     this._reportedViewport = this._viewport;
     if (this._viewport) this._viewPublisher.publish(this._viewport, origin);
   }
 
   /** Moves the chart made itself (live edge, a load, a layout) are reported from the frame that shows them. */
   private _publishProgramView(): void {
-    if (this._viewport === this._reportedViewport || this._ui?.isViewportGestureActive()) return;
+    if (!this._reportsView || this._viewport === this._reportedViewport || this._ui?.isViewportGestureActive()) return;
     this._publishView('program');
   }
 
@@ -2187,7 +2197,9 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
       },
       onViewInsetsChange: () => this._chartApi.handleViewInsetsChange(),
-      onViewportMove: (viewport) => this._viewPublisher.publish(viewport, 'user'),
+      onViewportMove: (viewport) => {
+        if (this._reportsView) this._viewPublisher.publish(viewport, 'user');
+      },
       onViewportChange: (viewport) => {
         // A press that moved nothing is released here too, over the view it found.
         const moved =

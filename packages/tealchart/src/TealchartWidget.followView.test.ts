@@ -16,6 +16,16 @@ afterEach(teardownWebChartEnvironment);
 
 const at = (from: number, to: number) => ({ startTime: START + from * MINUTE, endTime: START + to * MINUTE });
 const VIEW = { ...at(100, 160), priceMin: 150, priceMax: 400 };
+const BAD_VIEWS = [
+  { startTime: -1e308, endTime: 1e308 },
+  { startTime: 0, endTime: 1e300 },
+  { startTime: Number.NaN, endTime: 1 },
+  { ...at(5, 1) },
+  // Valid itself, but not with the part under the price axis added.
+  { startTime: 8.64e15 - MINUTE, endTime: 8.64e15 },
+  { ...at(1, 60), priceMin: 0, priceMax: Number.POSITIVE_INFINITY },
+  { ...at(1, 60), priceMin: 0, priceMax: 1e16 },
+];
 const settle = () => vi.advanceTimersByTimeAsync(2_000);
 
 async function openFollower(...args: Parameters<typeof openWebChart>) {
@@ -176,6 +186,24 @@ describe('follow mode on web', () => {
     expect(ended).toEqual([]);
     expect(chart.getVisibleView()!.startTime).toBeCloseTo(next.startTime, 1);
     expect(chart.getVisibleView()!.priceMax).toBeCloseTo(500, 6);
+    widget.remove();
+  });
+
+  it('ignores a view that cannot be drawn, and goes on to the last good one', async () => {
+    const { chart, ended, widget } = await openFollower({ options: { showTopBar: true } });
+    for (const bad of BAD_VIEWS) expect(chart.followView(bad)).toBe(false);
+    expect(chart.isFollowingView()).toBe(false);
+
+    chart.followView(VIEW);
+    for (const bad of BAD_VIEWS) {
+      expect(chart.followView(bad)).toBe(false);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(Object.values(chart.getView()!).every(Number.isFinite)).toBe(true);
+    }
+    await settle();
+    expect(ended).toEqual([]);
+    expect(chart.getVisibleView()!.startTime).toBe(VIEW.startTime);
+    expect(chart.getVisibleView()!.priceMax).toBeCloseTo(VIEW.priceMax, 6);
     widget.remove();
   });
 

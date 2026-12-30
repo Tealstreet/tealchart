@@ -299,6 +299,26 @@ describe('the chart view on native', () => {
       expect(runtime().viewport.startTime).toBe(at(70, 0).startTime);
     });
 
+    it('ignores a view that cannot be drawn, and goes on to the last good one', async () => {
+      const { chart, ended, input, run } = await follow('native-follow-invalid');
+      act(() => void chart.followView(VIEW));
+      for (const bad of [
+        { startTime: -1e308, endTime: 1e308 },
+        { startTime: 0, endTime: 1e300 },
+        { startTime: 8.64e15 - MINUTE, endTime: 8.64e15 },
+        { ...at(1, 60), priceMin: 0, priceMax: 1e16 },
+      ]) {
+        act(() => {
+          expect(chart.followView(bad)).toBe(false);
+        });
+        run(32);
+        expect(Number.isFinite(input().sharedViewport.endTime.value)).toBe(true);
+      }
+      run(2_000);
+      expect(ended).toEqual([]);
+      expect(chart.getVisibleView()!.startTime).toBe(VIEW.startTime);
+    });
+
     it('ends on the finger, which keeps the chart from where it took it', async () => {
       const { chart, ended, input, react, run, runtime } = await follow('native-follow-pan');
       act(() => void chart.followView(VIEW));
@@ -345,5 +365,26 @@ describe('the chart view on native', () => {
       expect(chart.getVisibleView()!.endTime).toBeCloseTo(next.endTime, 1);
       expect(chart.getView()).toMatchObject({ priceMin: 1_000, priceMax: 1_300 });
     });
+  });
+
+  it.each([
+    ['now', undefined],
+    ['on a timeframe that is still to load', '5'],
+  ])('refuses a view that cannot be drawn, %s', async (_name, resolution) => {
+    const { changes, chart } = await openNativeChart(`native-view-invalid-${resolution}`);
+    act(() => {
+      if (resolution) chart.setResolution(resolution);
+      for (const target of [
+        { startTime: -1e308, endTime: 1e308 },
+        { startTime: 0, endTime: 1e300 },
+        { ...at(1, 5), priceMin: 0, priceMax: 1e16 },
+      ]) {
+        expect(chart.setView(target)).toBe(false);
+      }
+    });
+    const view = chart.getView()!;
+    expect(Object.values(view).every(Number.isFinite)).toBe(true);
+    expect(view.endTime).toBeGreaterThan(view.startTime);
+    expect(changes.every((change) => Number.isFinite(change.view.endTime))).toBe(true);
   });
 });
