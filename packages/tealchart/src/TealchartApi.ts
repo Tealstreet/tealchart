@@ -15,6 +15,7 @@ import type {
 import type { FillMarkerData } from './fills/fillGrouping';
 import type { BracketScaleConfig } from './interaction/bracketScale';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
+import type { ChartCursor } from './interaction/ownCursor';
 import type { PeerCursor, PeerCursorTrack } from './rendering/peerCursors';
 import type { ResolutionInput } from './utils/normalizeResolution';
 import type {
@@ -77,6 +78,7 @@ import {
 } from './types';
 import { pickReadableTextColor } from './utils/colorAlpha';
 import { normalizeResolution } from './utils/normalizeResolution';
+import { OwnCursorReporter } from './interaction/ownCursor';
 import { updatePeerCursorTracks } from './rendering/peerCursors';
 import { createSyncPromise } from './utils/syncPromise';
 import { intervalToMs } from './utils/intervalMs';
@@ -486,6 +488,12 @@ export class TealchartApi {
   private readonly _viewChangedSubscription = new Subscription<(change: ChartViewChange) => void>(() =>
     this._updateViewListening(),
   );
+  private _onOwnCursorWanted?: (wanted: boolean) => void;
+  private readonly _ownCursorSubscription = new Subscription<(cursor: ChartCursor) => void>(() => {
+    if (!this.isOwnCursorWanted()) this._ownCursorReporter.reset();
+    this._onOwnCursorWanted?.(this.isOwnCursorWanted());
+  });
+  private readonly _ownCursorReporter = new OwnCursorReporter((cursor) => this._ownCursorSubscription.emit(cursor));
   private _peerCursorTracks: readonly PeerCursorTrack[] = [];
   private readonly _peerCursorListeners = new Set<() => void>();
   private readonly _viewFollowEndedSubscription = new Subscription<(origin: ChartViewOrigin) => void>();
@@ -782,6 +790,33 @@ export class TealchartApi {
   /** Following ended: `user` moved the chart, or the `program` stopped it or set a view. */
   viewFollowEnded(): ISubscription<(origin: ChartViewOrigin) => void> {
     return this._viewFollowEndedSubscription;
+  }
+
+  /**
+   * This chart's own cursor, for others to see: where it is over the price pane, at most 20 times a
+   * second and always where it stops, and `left` once when it goes. On touch it is the crosshair.
+   */
+  ownCursorChanged(): ISubscription<(cursor: ChartCursor) => void> {
+    return this._ownCursorSubscription;
+  }
+
+  /** @internal */
+  isOwnCursorWanted(): boolean {
+    return this._ownCursorSubscription.hasListeners();
+  }
+
+  /** @internal Told now, and again whenever it changes. */
+  onOwnCursorWanted(listener: (wanted: boolean) => void): () => void {
+    this._onOwnCursorWanted = listener;
+    listener(this.isOwnCursorWanted());
+    return () => {
+      if (this._onOwnCursorWanted === listener) this._onOwnCursorWanted = undefined;
+    };
+  }
+
+  /** @internal Null when the cursor is not over the price pane. */
+  reportOwnCursor(place: { time: number; price: number } | null): void {
+    if (this.isOwnCursorWanted()) this._ownCursorReporter.report(place);
   }
 
   /**
@@ -2562,6 +2597,8 @@ export class TealchartApi {
     this._symbolChangedSubscription.clear();
     this._intervalChangedSubscription.clear();
     this._viewFollower.dispose();
+    this._ownCursorSubscription.clear();
+    this._ownCursorReporter.reset();
     this._peerCursorListeners.clear();
     this._peerCursorTracks = [];
     this._viewFollowEndedSubscription.clear();

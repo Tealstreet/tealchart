@@ -177,6 +177,9 @@ export interface ChartCoreOptions {
   onViewportChange?: (viewport: Viewport) => void;
   /** Every frame of a drag or pinch, which reaches `onViewportChange` only on its release. */
   onViewportMove?: (viewport: Viewport) => void;
+  /** The own cursor's place on the price pane, null when it has none. Asked for only when `isOwnCursorWanted`. */
+  onOwnCursor?: (place: { time: number; price: number } | null) => void;
+  isOwnCursorWanted?: () => boolean;
   /** The price axis grew over the plot. */
   onViewInsetsChange?: () => void;
   /** Callback when more historical bars needed */
@@ -425,6 +428,7 @@ export class ChartCore {
    */
   private labelPressTap: PlotTap | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;
+  private ownCursor: { x: number; y: number } | null = null;
   private peerCursors: readonly PeerCursorTrack[] = [];
   private peerCursorFrame: number | null = null;
   private peerCursorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -815,6 +819,10 @@ export class ChartCore {
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
       onPlotLeave: () => this.hideResetButtonFn(),
+      onOwnCursor: (point) => {
+        this.ownCursor = point && { x: point.x, y: point.y };
+        this.reportOwnCursor();
+      },
       holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       resolvePlotHover: (x, y) => this.resolvePlotHoverAt(x, y),
       isOverCrosshairChrome: (x, y) => this.isOverCrosshairPlusButton(x, y),
@@ -2704,6 +2712,7 @@ export class ChartCore {
       this.renderMainCanvas();
       this.renderCrosshairOverlay();
       this.updateInteractiveLines();
+      this.reportOwnCursor();
     });
   }
 
@@ -2729,6 +2738,7 @@ export class ChartCore {
     if (needsCanvasRepaint) {
       this.renderMainCanvas();
     }
+    if (dirty & (DIRTY.VIEWPORT | DIRTY.DATA_LOAD | DIRTY.LAYOUT)) this.reportOwnCursor();
 
     // Crosshair overlay — repaint if crosshair moved OR canvas changed (crosshair position is viewport-relative)
     if (
@@ -3166,6 +3176,20 @@ export class ChartCore {
     // Draw jailbreak indicator tooltips
     this._drawJailbreakTooltips(ctx, x, y);
     this.renderer.renderTealScriptDrawingTooltip(new WebCanvasContext(ctx), x, y);
+  }
+
+  /** Also after the chart moved under a still pointer, which is then at another time and price. */
+  private reportOwnCursor(): void {
+    if (!this.options.isOwnCursorWanted?.()) return;
+    const point = this.ownCursor;
+    if (!point || !this.viewport || this.bars.length === 0 || this.getPaneAtY(point.y)?.paneId !== 'main') {
+      this.options.onOwnCursor?.(null);
+      return;
+    }
+    this.options.onOwnCursor?.({
+      time: this.renderer.publicXToTime(point.x, this.viewport),
+      price: this.renderer.publicYToPriceWithLayout(point.y, this.viewport, this.getUnifiedLayout()),
+    });
   }
 
   /** Everyone else's cursors. Only the overlay canvas is painted for them, never the candles. */

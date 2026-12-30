@@ -147,6 +147,7 @@ import {
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
 import { NativePeerCursorOverlay } from './mobile/render/NativePeerCursorOverlay';
 import { useNativeChartView } from './mobile/useNativeChartView';
+import { useNativeOwnCursor } from './mobile/useNativeOwnCursor';
 import { ChartViewPublisher } from './viewport/chartView';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
 import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
@@ -2637,6 +2638,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     (time: number, price: number) => chartApi.emitCrossHairMoved({ time, price }),
     [chartApi],
   );
+  useNativeOwnCursor({ chartApi, crosshair, frame: hasDataViewport ? frame : null, sharedViewport });
   useNativeCrossHairEvents({
     crosshair,
     frame: hasDataViewport ? frame : null,
