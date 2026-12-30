@@ -467,17 +467,15 @@ export function useNativeUserDrawingRuntime({
 
   const selectNativeUserDrawingTool = useCallback(
     (tool: UserDrawingTool) => {
+      const command: UserDrawingCommand = { type: 'setActiveTool', tool, meta: { source: 'toolbar' } };
+      const isRefused = sharedSessionRef.current?.isViewOnly && !isUserDrawingCommandAllowedInViewOnly(command);
       const category = getUserDrawingToolCategoryDescriptorForTool(tool);
-      if (category) {
+      if (category && !isRefused) {
         setUserDrawingRecentToolsByCategory((current) =>
           current[category.id] === tool ? current : { ...current, [category.id]: tool },
         );
       }
-      return dispatchNativeUserDrawingCommand({
-        type: 'setActiveTool',
-        tool,
-        meta: { source: 'toolbar' },
-      });
+      return dispatchNativeUserDrawingCommand(command);
     },
     [dispatchNativeUserDrawingCommand],
   );

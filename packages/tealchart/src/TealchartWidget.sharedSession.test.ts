@@ -242,6 +242,43 @@ describe('web chart in a shared session', () => {
     expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'x']);
   });
 
+  it('ends a drag when its user becomes a viewer, and puts the drawing back', async () => {
+    const { room, ann, bob, bobLink, session } = await startPair();
+    const inner = bob as unknown as {
+      _ui: {
+        chartCore: {
+          getUserDrawingSpacesForCurrentViewport(): Map<string, unknown>;
+          userDrawingsClaimTapAt(...args: unknown[]): boolean;
+        };
+      };
+      _userDrawingEditDrag: unknown;
+      _handleUserDrawingEditStart(...args: unknown[]): boolean;
+      _handleUserDrawingEditMove(point: object): boolean;
+    };
+    const { chartCore } = inner._ui;
+    let y = 0;
+    while (y < 600 && !chartCore.userDrawingsClaimTapAt(300, y, {})) y++;
+    const refused = vi.fn();
+    session.subscribe((event) => event.type === 'rejected' && refused(event));
+    const agreed = room.drawings[0];
+    const priceOf = (widget: TealchartWidget) => (widget.getUserDrawingState().drawings[0] as { price: number }).price;
+
+    const spaces = chartCore.getUserDrawingSpacesForCurrentViewport();
+    expect(inner._handleUserDrawingEditStart({ x: 300, y }, spaces)).toBe(true);
+    expect(inner._handleUserDrawingEditMove({ x: 300, y: y + 40 })).toBe(true);
+    await settle();
+    expect(priceOf(bob)).not.toBe(50_000);
+    room.setRole(bobLink, 'viewer');
+    await settle();
+    expect(inner._userDrawingEditDrag).toBeNull();
+    expect([priceOf(bob), priceOf(ann)]).toEqual([50_000, 50_000]);
+    expect(inner._handleUserDrawingEditMove({ x: 300, y: y + 80 })).toBe(false);
+    await settle();
+    expect(room.drawings).toEqual([agreed]);
+    expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(1);
+    expect(refused).not.toHaveBeenCalled();
+  });
+
   it('loads a layout into the own drawings, not into the room', async () => {
     const { room, bob, session } = await startPair();
     bob.importUserDrawingStateFromLayout(createUserDrawingState({ drawings: [line('loaded')] }));

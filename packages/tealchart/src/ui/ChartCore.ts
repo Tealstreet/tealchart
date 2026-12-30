@@ -1139,14 +1139,15 @@ export class ChartCore {
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
-  /**
-   * Set user drawing state
-   * Reference equality check - skip if same object
-   */
+  /** Lets presses go through the user drawings to the chart. */
   setUserDrawingsViewOnly(viewOnly: boolean): void {
     this.userDrawingsViewOnly = viewOnly;
   }
 
+  /**
+   * Set user drawing state
+   * Reference equality check - skip if same object
+   */
   setUserDrawingState(state: UserDrawingState): void {
     if (state === this.userDrawingState) return;
     this.userDrawingState = state;
