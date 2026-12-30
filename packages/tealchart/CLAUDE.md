@@ -850,7 +850,9 @@ src/
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
 ├── collab/
-│   └── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   ├── SharedDrawingSession.ts # One chart in a session, web and native
+│   └── sharedDrawingOrder.ts   # Array order to order keys
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -3044,3 +3046,27 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
 - `z` orders drawings back to front (`createOrderKeyBetween`), equal keys by drawing id. Two equal keys
   have nothing between them, so moving a drawing there must also give one neighbour a new key.
 - The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.
+
+## Shared chart sessions: the chart's side (`collab/SharedDrawingSession.ts`)
+
+`startSharedSession(options)` on the web widget and on the native chart's handle joins a session and returns it.
+One class serves both; each platform supplies a `SharedDrawingChart`. The session compares the chart's drawings with
+what it last put there, by reference, after every change. It never reads commands or their affected ids.
+
+- **The room's drawings replace the user's own on the chart, not in the layout.** Saving, market maps and dirtiness
+  read `_getOwnUserDrawingState` (web) or `ownUserDrawingState` (native). Anything that replaces a market's drawings
+  runs inside `runWithOwnDrawings`; without it, a layout load would delete everyone's work. A host that saves from
+  `onUserDrawingStateChange` gets the room's drawings, so it must use `exportUserDrawingStateForLayout`.
+- Drawings on indicator panes, and new ones the protocol refuses, stay on this chart and in its own layout.
+- **A held drawing** (an edit drag, or a web label without its text) is not sent until it is let go. Others see
+  a drag as a preview. Its end is merged field by field onto the newest version (`mergeDrawingEdit`). If someone
+  deletes it meanwhile, the drag ends.
+- **One change is in flight at a time.** A change sent again could otherwise land on top of a later one. Without an
+  answer in 10 s, or when a `seq` is skipped, the session says `hello` again on the same connection and gets
+  the whole room. A `rateLimited` change is tried again; any other rejection is dropped and reported.
+- Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
+- Undo and redo are off in a session: their snapshots hold the whole chart and would erase other people's work.
+- Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
+
+`SharedDrawingSession.test.ts` drives several charts through random work, delays, duplicates and broken
+connections against `test/fakeSharedRoom.ts`, and expects every chart to end the same as the room.

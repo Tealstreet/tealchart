@@ -11,6 +11,7 @@ import type {
 } from '@tealstreet/tealscript';
 import type { FillTooltipOptions } from './fills/fillMarkerTooltip';
 import type { AnalysisRequestIntent } from './analysis/analysisSelection';
+import type { SharedSessionOptions } from './collab/SharedDrawingSession';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from './core/historyBackfill';
 import type {
   DrawingCoordinateSpace,
@@ -93,6 +94,7 @@ import {
   resolveWarmupHistoryStartTime,
   trimBarsToHistoryAnchor,
 } from './core/historyWarmup';
+import { SharedDrawingSession, replaceShownDrawings } from './collab/SharedDrawingSession';
 import { ResolutionResampler, resolveOfferedResolutions } from './core/ResolutionResampler';
 import {
   isTealchartIndicatorAuditEnabled,
@@ -135,6 +137,8 @@ import {
 } from './drawings';
 import { createUserDrawingId } from './drawings/drawingId';
 import {
+  getSourceMarketSymbol,
+  getSourceVenue,
   addMarketDrawings,
   getDrawingKey,
   mergeDrawings,
@@ -244,19 +248,6 @@ const getCleanSymbol = (symbol: unknown): string | null => {
   }
   const parts = symbol.split(':');
   return parts.length > 1 ? parts[1] : symbol;
-};
-
-const getSourceVenue = (source: string | undefined): string | undefined =>
-  source?.trim()
-    .replace(/:live$/i, '')
-    .replace(/:testnet$/i, '-TESTNET')
-    .replaceAll(':', '%3A')
-    .toUpperCase() || undefined;
-
-const getSourceMarketSymbol = (request: string, source: string | undefined): string | undefined => {
-  if (request.includes(':') || !isNonEmptyString(request)) return undefined;
-  const venue = getSourceVenue(source);
-  return venue ? `${venue}:${request}` : undefined;
 };
 
 const getSymbolInfoValue = (
@@ -438,6 +429,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _userDrawingEditDragTransactionCounter = 0;
   private _userDrawingPlacementCounter = 0;
   private _textPlacement: TextPlacement | null = null;
+  private _sharedSession: SharedDrawingSession | null = null;
   private _textPlacementPressed = false;
   private _userDrawingDuplicateEditDragEnabled = false;
   private _userDrawingTextMeasureCtx: CanvasRenderingContext2D | null = null;
@@ -1092,12 +1084,17 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (resolved === previousMarket) return;
     this._settleUserDrawingText();
     this._resolvedSymbolNames.set(this._requestedSymbol, resolved);
+    this._sharedSession?.handleMarketChange(resolved);
     if (previousMarket.includes(':')) {
       this._switchMarketDrawings(previousMarket);
       return;
     }
     // The first venue identity promotes the provisional bare slot, with anything drawn on it.
     if (this._barsMarketKey === `${previousMarket}\n${this._interval}`) this._barsMarketKey = this._currentMarketKey();
+    this._runWithOwnDrawings(() => this._claimMarketDrawings());
+  }
+
+  private _claimMarketDrawings(): void {
     const stored = this._takeMarketDrawings();
     const early = this._renewTakenIds(this._userDrawingState, [stored, ...this._marketDrawings.values()].flat());
     const state = stored.length > 0 ? { ...early, drawings: mergeDrawings(stored, early.drawings) } : early;
@@ -3728,6 +3725,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    */
   remove(): void {
     this._settleUserDrawingText();
+    this._sharedSession?.leave();
     this._endTextPlacement();
     this._cancelBarGapRepair();
     if (this._chartStore?.settings.get().symbol === this._currentMarketSymbol()) {
@@ -3854,13 +3852,68 @@ export class TealchartWidget implements ITealchartWebWidget {
   exportUserDrawingStateForLayout(): UserDrawingState | undefined {
     // A label still waiting for its text is not saved: reloaded, it would be an empty box.
     const pendingId = this._findTextPlacement()?.id;
-    const state = this._userDrawingState;
+    const state = this._getOwnUserDrawingState();
     return serializeUserDrawingStateForLayout(
       pendingId ? { ...state, drawings: state.drawings.filter(({ id }) => id !== pendingId) } : state,
     );
   }
 
+  /** The state a layout keeps: in a shared session the user's own drawings, never the room's. */
+  private _getOwnUserDrawingState(): UserDrawingState {
+    const session = this._sharedSession;
+    return session?.isActive ? { ...this._userDrawingState, drawings: session.ownDrawings } : this._userDrawingState;
+  }
+
+  /** Replaces this market's own drawings, also while a shared session shows the room's. */
+  private _runWithOwnDrawings<T>(update: () => T): T {
+    return this._sharedSession ? this._sharedSession.runWithOwnDrawings(update) : update();
+  }
+
+  /** Joins a shared session. It replaces one that is still running. */
+  startSharedSession(options: SharedSessionOptions): SharedDrawingSession {
+    this._settleUserDrawingText();
+    this._sharedSession?.leave();
+    const session = new SharedDrawingSession(
+      {
+        getMarket: () => this._currentMarketSymbol(),
+        getDrawings: () => this._userDrawingState.drawings,
+        getHeldDrawingIds: () => this._getHeldUserDrawingIds(),
+        showDrawings: (drawings) => this._showSharedDrawings(drawings),
+        onActiveChange: () => {
+          this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
+          this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());
+        },
+        onOwnDrawingsChange: () => this._markDirty(),
+      },
+      options,
+    );
+    this._sharedSession = session;
+    return session.connect();
+  }
+
+  private _getHeldUserDrawingIds(): string[] {
+    const drag = this._userDrawingEditDrag;
+    const dragged = drag ? [drag.startDrawing, ...(drag.startDrawings ?? [])].map(({ id }) => id) : [];
+    const placed = this._findTextPlacement();
+    return placed ? [...dragged, placed.id] : dragged;
+  }
+
+  private _showSharedDrawings(drawings: readonly UserDrawing[]): void {
+    const ids = new Set(drawings.map(({ id }) => id));
+    if (this._userDrawingEditDrag && this._getHeldUserDrawingIds().some((id) => !ids.has(id))) {
+      this._handleUserDrawingEditEnd();
+    }
+    this.setUserDrawingState(replaceShownDrawings(this._userDrawingState, drawings), {
+      markLayoutDirty: false,
+      preserveHistory: true,
+    });
+  }
+
   importUserDrawingStateFromLayout(state?: UserDrawingState | null): boolean {
+    return this._runWithOwnDrawings(() => this._importUserDrawingState(state));
+  }
+
+  private _importUserDrawingState(state?: UserDrawingState | null): boolean {
     this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
     const previousState = this._userDrawingState;
     const nextState = deserializeUserDrawingStateFromLayout(state) ?? createUserDrawingState();
@@ -3897,13 +3950,17 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (state.textEdit && state.textEdit.drawingId !== previousState.textEdit?.drawingId) {
       this._ui?.setUserDrawingState(this._userDrawingState);
     }
-    if (options.markLayoutDirty !== false && !isUserDrawingLayoutStateEqual(previousState, state)) {
+    // In a shared session the drawings are the room's, so only the user's preferences are theirs to save.
+    const saved = (candidate: UserDrawingState) =>
+      this._sharedSession?.isActive ? { ...candidate, drawings: [] } : candidate;
+    if (options.markLayoutDirty !== false && !isUserDrawingLayoutStateEqual(saved(previousState), saved(state))) {
       this._markDirty();
     }
     const shouldNotifyReplacement = options.notifyCommand ?? !options.preserveHistory;
     if (shouldNotifyReplacement && !isUserDrawingLayoutStateEqual(previousState, state)) {
       this._emitUserDrawingReplaceStateCommandEvent(previousState, state, options.source ?? 'api');
     }
+    this._sharedSession?.handleChartChange();
     return true;
   }
 
@@ -3989,11 +4046,11 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   canUndoUserDrawingCommand(): boolean {
-    return canUndoUserDrawingCommandHistory(this._userDrawingHistory);
+    return !this._sharedSession?.isActive && canUndoUserDrawingCommandHistory(this._userDrawingHistory);
   }
 
   canRedoUserDrawingCommand(): boolean {
-    return canRedoUserDrawingCommandHistory(this._userDrawingHistory);
+    return !this._sharedSession?.isActive && canRedoUserDrawingCommandHistory(this._userDrawingHistory);
   }
 
   private _getUserDrawingCommandAvailability() {
@@ -4010,6 +4067,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _undoUserDrawingCommand(source: UserDrawingCommandSource): boolean {
     if (this._isTextPlacementEmpty()) return this._removeTextPlacement();
     this._settleUserDrawingText();
+    if (!this.canUndoUserDrawingCommand()) return false;
     const previousState = this._userDrawingState;
     const result = undoUserDrawingCommandHistory(previousState, this._userDrawingHistory);
     this._userDrawingHistory = result.history;
@@ -4029,6 +4087,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _redoUserDrawingCommand(source: UserDrawingCommandSource): boolean {
     this._settleUserDrawingText();
+    if (!this.canRedoUserDrawingCommand()) return false;
     const previousState = this._userDrawingState;
     const result = redoUserDrawingCommandHistory(previousState, this._userDrawingHistory);
     this._userDrawingHistory = result.history;
@@ -4948,6 +5007,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleUserDrawingEditEnd(): void {
     this._userDrawingEditDrag = null;
     this._userDrawingEditDragTransactionKey = 'edit-drag';
+    this._sharedSession?.handleChartChange();
   }
 
   private _handlePaneDoubleClick(
@@ -5394,7 +5454,8 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _switchMarketDrawings(previousMarket: string): void {
     if (previousMarket === this._currentMarketSymbol()) return;
-    addMarketDrawings(this._marketDrawings, previousMarket, this._userDrawingState.drawings);
+    this._sharedSession?.handleMarketChange(this._currentMarketSymbol());
+    addMarketDrawings(this._marketDrawings, previousMarket, this._getOwnUserDrawingState().drawings);
     this._replaceMarketDrawings(this._userDrawingState, { notifyCommand: false });
   }
 
@@ -5419,7 +5480,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _drawingsAddedSinceStartup(): Array<[string, UserDrawing[]]> {
-    return [...this._marketDrawings, [this._currentMarketSymbol(), this._userDrawingState.drawings] as const]
+    return [...this._marketDrawings, [this._currentMarketSymbol(), this._getOwnUserDrawingState().drawings] as const]
       .map(([market, drawings]): [string, UserDrawing[]] => [
         market,
         drawings.filter((drawing) => !this._startupDrawingKeys.has(getDrawingKey(drawing))),
@@ -5449,8 +5510,10 @@ export class TealchartWidget implements ITealchartWebWidget {
       measure: null,
     });
     this._storeMarketDrawings(state);
-    this._handleUserDrawingEditEnd();
-    this.setUserDrawingState(state, { markLayoutDirty: false, notifyCommand, source: 'layout' });
+    this._runWithOwnDrawings(() => {
+      this._handleUserDrawingEditEnd();
+      this.setUserDrawingState(state, { markLayoutDirty: false, notifyCommand, source: 'layout' });
+    });
   }
 
   /**

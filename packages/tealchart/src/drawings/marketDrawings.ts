@@ -11,6 +11,20 @@ export const normalizeMarketSymbol = (symbol: string): string => {
   return separator === -1 ? symbol : `${symbol.slice(0, separator).toUpperCase()}${symbol.slice(separator)}`;
 };
 
+export const getSourceVenue = (source: string | undefined): string | undefined =>
+  source?.trim()
+    .replace(/:live$/i, '')
+    .replace(/:testnet$/i, '-TESTNET')
+    .replaceAll(':', '%3A')
+    .toUpperCase() || undefined;
+
+/** A bare symbol under the venue its feed reports; undefined when either is unknown. */
+export const getSourceMarketSymbol = (request: string, source: string | undefined): string | undefined => {
+  if (request.includes(':') || !request.trim()) return undefined;
+  const venue = getSourceVenue(source);
+  return venue ? `${venue}:${request}` : undefined;
+};
+
 const getBareSymbol = (market: string): string | undefined => market.split(':')[1] || undefined;
 
 /** A bare symbol is that ticker on any venue. Two symbols with different venues are two markets. */

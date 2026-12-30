@@ -1,0 +1,505 @@
+// @vitest-environment node
+import type { DrawingCoordinateSpace, UserDrawing, UserDrawingCommand, UserDrawingEditDrag } from '../drawings';
+import type { FakeConnection, FakeNetwork } from '../test/fakeSharedRoom';
+import type { SharedSessionEvent, SharedSessionOptions } from './SharedDrawingSession';
+
+import { createUserDrawingState, dispatchUserDrawingCommand } from '../drawings';
+import { DEFAULT_USER_DRAWING_STYLE } from '../drawings/types';
+import { FakeSharedRoom } from '../test/fakeSharedRoom';
+import { mergeDrawingEdit, replaceShownDrawings, SharedDrawingSession } from './SharedDrawingSession';
+
+const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const space: DrawingCoordinateSpace = {
+  viewport: { startTime: 0, endTime: 1_000, priceMin: 0, priceMax: 1_000 },
+  pane: { id: 'main', top: 0, bottom: 1_000, height: 1_000, yMin: 0, yMax: 1_000 },
+  chartLeft: 0,
+  chartRight: 1_000,
+};
+const trend = (id: string, price = 100, paneId = 'main'): UserDrawing => ({
+  id,
+  kind: 'trendLine',
+  paneId,
+  visible: true,
+  locked: false,
+  createdAt: 1,
+  updatedAt: 1,
+  style: DEFAULT_USER_DRAWING_STYLE,
+  points: [
+    { time: 100, price },
+    { time: 200, price },
+  ],
+  extend: 'none',
+});
+
+/** A chart as the session sees it, on the real drawing commands. */
+class Chart {
+  state;
+  drag: UserDrawingEditDrag | null = null;
+  placedId: string | null = null;
+  market = 'TEST:BTCUSDT';
+  ownChanges = 0;
+  readonly events: SharedSessionEvent[] = [];
+  readonly session: SharedDrawingSession;
+
+  constructor(
+    readonly connection: FakeConnection,
+    own: UserDrawing[] = [],
+    options: Partial<SharedSessionOptions> = {},
+  ) {
+    this.state = createUserDrawingState({ drawings: own });
+    const held = () => [
+      ...(this.drag ? [this.drag.startDrawing, ...(this.drag.startDrawings ?? [])].map(({ id }) => id) : []),
+      ...(this.placedId ? [this.placedId] : []),
+    ];
+    this.session = new SharedDrawingSession(
+      {
+        getMarket: () => this.market,
+        getDrawings: () => this.state.drawings,
+        getHeldDrawingIds: held,
+        showDrawings: (drawings) => {
+          const ids = new Set(drawings.map(({ id }) => id));
+          if (held().some((id) => !ids.has(id))) this.endDrag();
+          this.state = replaceShownDrawings(this.state, drawings);
+          this.session.handleChartChange();
+        },
+        onActiveChange: () => {},
+        onOwnDrawingsChange: () => this.ownChanges++,
+      },
+      { transport: connection, onEvent: (event) => this.events.push(event), ...options },
+    ).connect();
+  }
+
+  do(command: UserDrawingCommand): void {
+    this.state = dispatchUserDrawingCommand(this.state, command).state;
+    this.session.handleChartChange();
+  }
+  add(drawing: UserDrawing): void {
+    this.do({ type: 'add', drawing });
+  }
+  color(id: string, lineColor: string): void {
+    this.do({ type: 'updateStyle', style: { lineColor }, options: { drawingId: id } });
+  }
+  remove(id: string): void {
+    this.do({ type: 'delete', options: { drawingId: id } });
+  }
+  startDrag(id: string): void {
+    const startDrawing = this.get(id)!;
+    this.drag = {
+      startDrawing,
+      startPoint: { x: 0, y: 0 },
+      selection: { drawingId: id },
+      space,
+    } as UserDrawingEditDrag;
+    this.session.handleChartChange();
+  }
+  moveDrag(dx: number, dy: number): void {
+    if (this.drag) this.do({ type: 'applyEditDrag', drag: this.drag, point: { x: dx, y: dy } });
+  }
+  endDrag(): void {
+    this.drag = null;
+    this.session.handleChartChange();
+  }
+  get(id: string): UserDrawing | undefined {
+    return this.state.drawings.find((drawing) => drawing.id === id);
+  }
+  price(id: string): number | undefined {
+    const drawing = this.get(id);
+    return drawing?.kind === 'trendLine' ? drawing.points[0].price : undefined;
+  }
+  get ids(): string[] {
+    return this.state.drawings.map(({ id }) => id);
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_700_000_000_000);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+const settle = (ms = 1_000) => vi.advanceTimersByTime(ms);
+
+/** Ann and Bob on one chart, with drawings `a` and `b` in the room. */
+const startPair = (room = new FakeSharedRoom()) => {
+  const ann = new Chart(room.join('ann', 'owner'), [trend('a'), trend('b', 300)], { shareOwnDrawings: true });
+  ann.connection.open();
+  settle();
+  const bob = new Chart(room.join('bob'), [trend('mine', 5)]);
+  bob.connection.open();
+  settle();
+  return { room, ann, bob };
+};
+
+describe('a shared drawing session', () => {
+  it('shows the room, keeps the own drawings aside, and gives them back', () => {
+    const { ann, bob } = startPair();
+    expect(bob.ids).toEqual(['a', 'b']);
+    expect(bob.session.ownDrawings.map(({ id }) => id)).toEqual(['mine']);
+    bob.add(trend('c'));
+    settle();
+    expect(ann.ids).toEqual(['a', 'b', 'c']);
+    bob.session.leave();
+    expect(bob.ids).toEqual(['mine']);
+    expect(bob.connection.isClosed).toBe(true);
+    expect(bob.events.at(-1)).toEqual({ type: 'ended', reason: 'left' });
+    expect([ann.ownChanges, bob.ownChanges]).toEqual([0, 0]);
+  });
+
+  it('takes remote edits without touching the tool, draft, selection or text edit', () => {
+    const { ann, bob } = startPair();
+    bob.do({ type: 'select', drawingId: 'b' });
+    bob.do({ type: 'setActiveTool', tool: 'trendLine' });
+    bob.do({
+      type: 'handleInput',
+      point: { paneId: 'main', anchor: { time: 1, price: 1 } },
+      options: { createId: () => 'x' },
+    });
+    const textEdit = { drawingId: 'b', value: 'half', originalValue: '', startedAt: 1 };
+    bob.state = { ...bob.state, textEdit, selection: { drawingId: 'b' } };
+    const before = bob.state;
+    expect(before.draft).not.toBeNull();
+    ann.color('a', '#123456');
+    settle();
+    expect(bob.get('a')?.style.lineColor).toBe('#123456');
+    expect({ ...bob.state, drawings: [] }).toEqual({ ...before, drawings: [] });
+    ann.remove('b');
+    settle();
+    expect(bob.state).toMatchObject({ selection: null, textEdit: null, draft: before.draft });
+  });
+
+  it('keeps the objects of drawings that did not change', () => {
+    const { ann, bob } = startPair();
+    const [annB, bobB] = [ann.get('b'), bob.get('b')];
+    ann.color('a', '#123456');
+    const annA = ann.get('a');
+    settle();
+    expect([ann.get('a'), ann.get('b'), bob.get('b')]).toEqual([annA, annB, bobB]);
+    expect(ann.get('a')).toBe(annA);
+    expect(ann.get('b')).toBe(annB);
+    expect(bob.get('b')).toBe(bobB);
+  });
+
+  it('lets a drag go on through a remote edit and puts its end on top of the newest version', () => {
+    const { room, ann, bob } = startPair();
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    ann.color('a', '#123456');
+    settle();
+    expect(bob.price('a')).toBe(150);
+    bob.moveDrag(0, -60);
+    bob.endDrag();
+    settle();
+    for (const chart of [ann, bob]) {
+      expect(chart.price('a')).toBe(160);
+      expect(chart.get('a')?.style.lineColor).toBe('#123456');
+    }
+    expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(3);
+  });
+
+  it('shows a drag to the others while it lasts, and nothing of one that was given up', () => {
+    const { room, ann, bob } = startPair();
+    const { seq } = room.state;
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    settle(10);
+    expect(ann.price('a')).toBe(150);
+    expect(room.state.seq).toBe(seq);
+    bob.moveDrag(0, -70);
+    bob.connection.break();
+    room.broadcast({ type: 'member', event: 'left', memberId: 'bob' }, 'bob');
+    settle(10);
+    expect(ann.price('a')).toBe(100);
+  });
+
+  it('sends previews within their rate', () => {
+    const { room, bob } = startPair();
+    bob.startDrag('a');
+    for (let index = 0; index < 100; index++) {
+      bob.moveDrag(0, -index);
+      settle(10);
+    }
+    const count = room.received.filter(({ type }) => type === 'preview').length;
+    expect(count).toBeGreaterThan(5);
+    expect(count).toBeLessThanOrEqual(10);
+  });
+
+  it('ends a drag calmly when someone deletes the drawing', () => {
+    const { room, ann, bob } = startPair();
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    ann.remove('a');
+    settle();
+    expect(bob.drag).toBeNull();
+    bob.moveDrag(0, -60);
+    bob.endDrag();
+    settle();
+    expect([room.drawings.length, ann.ids, bob.ids]).toEqual([1, ['b'], ['b']]);
+  });
+
+  it('shares a placed label only once its text is saved', () => {
+    const { room, ann, bob } = startPair();
+    bob.placedId = 'label';
+    bob.add({
+      ...trend('label'),
+      kind: 'textLabel',
+      point: { time: 1, price: 1 },
+      text: '',
+      textAlign: 'center',
+    } as never);
+    ann.color('a', '#123456');
+    settle();
+    expect([room.drawings.length, bob.ids]).toEqual([2, ['a', 'b', 'label']]);
+  });
+
+  it('keeps edits made without a connection and sends them once after it', () => {
+    const { room, ann, bob } = startPair();
+    bob.color('a', '#111111');
+    bob.connection.break();
+    bob.add(trend('offline'));
+    bob.remove('b');
+    ann.color('b', '#222222');
+    settle();
+    expect(bob.ids).toEqual(['a', 'offline']);
+    bob.connection.open();
+    settle();
+    expect(ann.ids).toEqual(['a', 'offline']);
+    expect(wire(ann.state.drawings)).toEqual(wire(bob.state.drawings));
+    expect(wire(room.drawings)).toEqual(wire(bob.state.drawings));
+    expect(bob.session.isSynced).toBe(true);
+  });
+
+  it('sends a change again when no answer comes', () => {
+    const { room, bob } = startPair();
+    const receive = vi.spyOn(room, 'receive').mockImplementationOnce(() => {});
+    bob.add(trend('c'));
+    settle(9_000);
+    expect(room.drawings).toHaveLength(2);
+    settle(2_000);
+    expect(room.drawings).toHaveLength(3);
+    receive.mockRestore();
+  });
+
+  it('asks for the whole room when a change went missing', () => {
+    const { room, ann, bob } = startPair();
+    const deliver = vi.spyOn(bob.connection, 'deliver').mockImplementationOnce(() => {});
+    ann.color('a', '#111111');
+    settle();
+    expect(bob.get('a')?.style.lineColor).not.toBe('#111111');
+    deliver.mockRestore();
+    ann.color('b', '#222222');
+    settle();
+    expect(wire(bob.state.drawings)).toEqual(wire(room.drawings));
+  });
+
+  it('shows the room again and says why when a change is rejected', () => {
+    const { room, ann, bob } = startPair();
+    room.setRole(bob.connection, 'viewer');
+    bob.color('a', '#111111');
+    settle();
+    expect(bob.events).toContainEqual({ type: 'rejected', reason: 'readOnly', drawingIds: ['a'] });
+    expect(bob.get('a')?.style.lineColor).toBe(ann.get('a')?.style.lineColor);
+    bob.color('a', '#222222');
+    settle();
+    expect(bob.get('a')?.style.lineColor).toBe(ann.get('a')?.style.lineColor);
+  });
+
+  it('waits and tries again when the room says it is too fast', () => {
+    const { room, bob } = startPair();
+    const receive = vi.spyOn(room, 'receive').mockImplementationOnce((client, text) => {
+      const { opId } = JSON.parse(text) as { opId: string };
+      client.deliver({ type: 'rejected', opId, reason: 'rateLimited', current: [] });
+    });
+    bob.color('a', '#111111');
+    bob.color('a', '#222222');
+    settle(3_000);
+    expect(room.drawings[0]?.style.lineColor).toBe('#222222');
+    receive.mockRestore();
+  });
+
+  it('keeps the order everyone sees the same, and only sends what moved', () => {
+    const { room, ann, bob } = startPair();
+    bob.add(trend('c'));
+    settle();
+    const before = room.received.length;
+    bob.do({ type: 'reorder', action: 'sendToBack', options: { drawingId: 'c' } });
+    settle();
+    expect([ann.ids, bob.ids]).toEqual([
+      ['c', 'a', 'b'],
+      ['c', 'a', 'b'],
+    ]);
+    expect(room.received.slice(before)).toMatchObject([
+      { type: 'change', upserts: [{ drawing: { id: 'c' } }], deletes: [] },
+    ]);
+  });
+
+  it('leaves drawings on indicator panes and drawings that cannot be shared with their owner', () => {
+    const { room, ann } = startPair();
+    const cara = new Chart(room.join('cara'), [trend('one'), trend('rsi', 50, 'rsi-pane'), trend('two')]);
+    cara.connection.open();
+    settle();
+    expect(cara.ids).toEqual(['a', 'b', 'rsi']);
+    cara.color('rsi', '#111111');
+    cara.add({ ...trend('linked'), kind: 'image', src: 'https://example.test/a.png', alt: '' } as never);
+    settle();
+    expect([room.drawings.length, ann.ids]).toEqual([2, ['a', 'b']]);
+    expect(cara.events).toContainEqual(expect.objectContaining({ type: 'notShared', drawingId: 'linked' }));
+    expect(cara.ownChanges).toBe(2);
+    cara.session.leave();
+    expect(cara.ids).toEqual(['one', 'rsi', 'two', 'linked']);
+    expect(cara.get('rsi')?.style.lineColor).toBe('#111111');
+  });
+
+  it('splits a share that is larger than one message', () => {
+    const room = new FakeSharedRoom();
+    const own = Array.from({ length: 600 }, (_, index) => trend(`d${index}`));
+    const ann = new Chart(room.join('ann', 'owner'), own, { shareOwnDrawings: true });
+    ann.connection.open();
+    settle();
+    expect(room.received.filter(({ type }) => type === 'change').length).toBeGreaterThan(1);
+    expect(room.drawings.map(({ id }) => id)).toEqual(own.map(({ id }) => id));
+  });
+
+  it('never puts own drawings in a room that is not empty, or without being asked', () => {
+    const { room } = startPair();
+    const late = new Chart(room.join('late', 'owner'), [trend('late')], { shareOwnDrawings: true });
+    late.connection.open();
+    const quiet = new FakeSharedRoom();
+    new Chart(quiet.join('ann', 'owner'), [trend('x')]).connection.open();
+    settle();
+    expect([room.drawings.length, quiet.drawings.length]).toEqual([2, 0]);
+  });
+
+  it('ends on another market, and replaces own drawings without touching the room', () => {
+    const { room, bob } = startPair();
+    bob.session.runWithOwnDrawings(() => {
+      bob.state = { ...bob.state, drawings: [trend('layout')] };
+      bob.session.handleChartChange();
+    });
+    settle();
+    expect([bob.ids, room.drawings.length]).toEqual([['a', 'b'], 2]);
+    bob.session.handleMarketChange('BTCUSDT');
+    expect(bob.session.isActive).toBe(true);
+    bob.session.handleMarketChange('OTHER:BTCUSDT');
+    expect(bob.ids).toEqual(['layout']);
+    expect(bob.events.at(-1)).toEqual({ type: 'ended', reason: 'marketChanged' });
+    const lost = new Chart(room.join('lost'), [trend('x')]);
+    lost.market = 'TEST:ETHUSDT';
+    lost.connection.open();
+    settle();
+    expect([lost.ids, lost.events.at(-1)]).toEqual([['x'], { type: 'ended', reason: 'marketMismatch' }]);
+  });
+
+  it('passes on presence, requests to follow and members, and repeats presence after a reconnect', () => {
+    const { room, ann, bob } = startPair();
+    const presence = {
+      cursor: { time: 1, price: 2 },
+      view: { startTime: 1, endTime: 2, priceMin: 1, priceMax: 2 },
+      interval: '15',
+    };
+    for (let index = 0; index < 50; index++) {
+      bob.session.sendPresence({ ...presence, cursor: { time: index, price: 2 } });
+      settle(20);
+    }
+    settle();
+    expect(room.received.filter(({ type }) => type === 'presence').length).toBeLessThanOrEqual(15);
+    expect(ann.session.presences.get('bob')?.cursor?.time).toBe(49);
+    ann.session.bringEveryone();
+    settle();
+    expect(bob.events).toContainEqual({ type: 'bring', memberId: 'ann' });
+    ann.connection.break();
+    expect(ann.session.presences.size).toBe(0);
+    bob.connection.break();
+    ann.connection.open();
+    settle();
+    bob.connection.open();
+    settle();
+    expect(ann.session.presences.get('bob')?.cursor?.time).toBe(49);
+    expect(ann.session.members.map(({ memberId }) => memberId)).toEqual(['ann', 'bob']);
+  });
+
+  it('reports a message it cannot read and carries on', () => {
+    const { ann, bob } = startPair();
+    bob.connection.push({ type: 'changes', seq: 3 });
+    expect(bob.events.at(-1)).toMatchObject({ type: 'invalidMessage' });
+    ann.color('a', '#111111');
+    settle();
+    expect(bob.get('a')?.style.lineColor).toBe('#111111');
+  });
+});
+
+describe('mergeDrawingEdit', () => {
+  it('keeps the other side of an edit, field by field', () => {
+    const original = trend('a');
+    const edited = { ...original, locked: true, style: { ...original.style, lineWidth: 4 } };
+    const newest = { ...original, name: 'Support', style: { ...original.style, lineColor: '#111111' } };
+    expect(mergeDrawingEdit(original, edited, newest)).toEqual({
+      ...original,
+      name: 'Support',
+      locked: true,
+      style: { ...original.style, lineWidth: 4, lineColor: '#111111' },
+    });
+  });
+});
+
+describe('random work by several people', () => {
+  const createRandom = (seed: number) => {
+    let value = seed;
+    return () => (value = (value * 48_271) % 2_147_483_647) / 2_147_483_647;
+  };
+
+  it.each(Array.from({ length: 40 }, (_, index) => [index + 1]))('ends the same for everyone (seed %i)', (seed) => {
+    const random = createRandom(seed * 7_919);
+    const pick = <T>(items: readonly T[]): T | undefined => items[Math.floor(random() * items.length)];
+    const network: FakeNetwork = {
+      delay: () => 5 + random() * 400,
+      isDuplicated: () => random() < 0.1,
+      isLateAfterBreak: () => random() < 0.5,
+    };
+    const room = new FakeSharedRoom('TEST:BTCUSDT', network);
+    const charts = Array.from({ length: 2 + (seed % 3) }, (_, index) => {
+      const own = [trend(`own-${index}`, index)];
+      return new Chart(room.join(`m${index}`, index === 0 ? 'owner' : 'editor'), own, { shareOwnDrawings: true });
+    });
+    const online = new Set<Chart>();
+    let counter = 0;
+    for (let step = 0; step < 250; step++) {
+      const chart = pick(charts)!;
+      const target = pick(chart.ids);
+      const roll = random();
+      if (!online.has(chart)) {
+        if (roll < 0.3) {
+          online.add(chart);
+          chart.connection.open();
+        }
+      } else if (roll < 0.04) {
+        online.delete(chart);
+        chart.connection.break();
+      }
+      const action = chart.session.isActive ? random() : 1;
+      if (action < 0.2) chart.add(trend(`d${seed}-${++counter}`, Math.floor(random() * 900)));
+      else if (action < 0.35 && target) chart.color(target, pick(['#111111', '#222222', '#333333'])!);
+      else if (action < 0.42 && target) chart.remove(target);
+      else if (action < 0.52 && target) {
+        const order = pick(['bringForward', 'sendBackward', 'bringToFront', 'sendToBack'] as const)!;
+        chart.do({ type: 'reorder', action: order, options: { drawingId: target } });
+      } else if (action < 0.62 && target && !chart.drag) chart.startDrag(target);
+      else if (action < 0.8) chart.moveDrag(Math.floor(random() * 90), Math.floor(random() * 90));
+      else if (action < 0.88) chart.endDrag();
+      else if (action < 0.885) chart.do({ type: 'clear' });
+      settle(Math.floor(random() * 250));
+    }
+    for (const chart of charts) {
+      chart.endDrag();
+      if (!online.has(chart)) chart.connection.open();
+    }
+    settle(200_000);
+    const expected = wire(room.drawings);
+    for (const chart of charts) {
+      expect(chart.session.isSynced).toBe(true);
+      expect(wire(chart.state.drawings)).toEqual(expected);
+      expect(chart.events.filter(({ type }) => type === 'rejected' || type === 'invalidMessage')).toEqual([]);
+    }
+    expect(room.state.seq).toBeGreaterThan(20);
+  });
+});
