@@ -1,5 +1,7 @@
 import type { OrderLineRenderData } from '../types';
 
+import { resolveTradeLabelPaint } from './tradeLabelPaint';
+
 /**
  * Edge markers for order lines priced outside the visible range (TEAL-632). A stop 97% away
  * draws nowhere on the plot, so the host opts the line in with `setEdgeMarkerText` and the chart
@@ -28,7 +30,10 @@ export interface TradeLineEdgeMarkerSource {
 }
 
 /** The order lines that asked for an edge marker, in line order. */
-export function collectTradeLineEdgeMarkers(orderLines: readonly OrderLineRenderData[]): TradeLineEdgeMarkerSource[] {
+export function collectTradeLineEdgeMarkers(
+  orderLines: readonly OrderLineRenderData[],
+  chartBackgroundColor?: string,
+): TradeLineEdgeMarkerSource[] {
   const markers: TradeLineEdgeMarkerSource[] = [];
   for (const line of orderLines) {
     if (!line.edgeMarkerText || !Number.isFinite(line.price)) continue;
@@ -37,8 +42,11 @@ export function collectTradeLineEdgeMarkers(orderLines: readonly OrderLineRender
       price: line.price,
       text: line.edgeMarkerText,
       lineColor: line.lineColor,
-      backgroundColor: line.bodyBackgroundColor,
-      textColor: line.bodyTextColor,
+      ...resolveTradeLabelPaint({
+        backgroundColor: line.bodyBackgroundColor,
+        textColor: line.bodyTextColor,
+        chartBackgroundColor,
+      }),
     });
   }
   return markers;
