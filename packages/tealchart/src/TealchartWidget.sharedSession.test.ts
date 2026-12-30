@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { SharedUnsentEdits } from './collab/SharedDrawingSession';
 import type { UserDrawing } from './drawings';
 import type { Bar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from './types';
 
@@ -296,6 +297,38 @@ describe('web chart in a shared session', () => {
     bob.activeChart().setSymbol('TEST:BTCUSDT');
     await settle();
     expect(ids(bob)).toEqual(['mine']);
+  });
+
+  it('hands edits made during an outage to the chart that replaces a removed one', async () => {
+    const { room, ann, bob } = await startPair();
+    let unsentEdits: SharedUnsentEdits | undefined;
+    const link = room.join('bob');
+    bob.startSharedSession({
+      transport: link,
+      onEvent: (event) => {
+        if (event.type === 'ended') unsentEdits = event.unsent;
+      },
+    });
+    link.open();
+    await settle();
+    link.break();
+    bob.addUserDrawing(line('b'));
+    bob.addUserDrawing(line('c'));
+    bob.remove();
+    widgets.splice(widgets.indexOf(bob), 1);
+    expect(unsentEdits?.changes).toHaveLength(2);
+
+    const rebuilt = mount('bob', []);
+    await settle();
+    const nextLink = room.join('bob');
+    rebuilt.startSharedSession({ transport: nextLink, unsentEdits });
+    nextLink.open();
+    await settle();
+    await settle();
+    expect([ids(ann), ids(rebuilt)]).toEqual([
+      ['a', 'b', 'c'],
+      ['a', 'b', 'c'],
+    ]);
   });
 
   it('gives the own drawings back when the chart is removed', async () => {

@@ -1,3 +1,4 @@
+import type { SharedSessionEvent, SharedUnsentEdits } from '../collab/SharedDrawingSession';
 import type { UserDrawing } from '../drawings';
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
 import type { IBasicDataFeed, LibrarySymbolInfo } from '../types';
@@ -162,6 +163,33 @@ describe('native chart in a shared session', () => {
     ann.unmount();
     await settle();
     expect(room.drawings).toHaveLength(1);
+  });
+
+  it('hands edits made during an outage to the chart that replaces an unmounted one', async () => {
+    const { room, ann } = await startPair();
+    const cara = mountHook([]);
+    const link = room.join('cara');
+    let unsentEdits: SharedUnsentEdits | undefined;
+    const onEvent = (event: SharedSessionEvent) => {
+      if (event.type === 'ended') unsentEdits = event.unsent;
+    };
+    act(() => void cara.result.current.startNativeSharedSession({ transport: link, onEvent }));
+    act(() => link.open());
+    await settle();
+    act(() => link.break());
+    act(() => void cara.result.current.dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('b') }));
+    cara.unmount();
+    expect(unsentEdits?.changes).toHaveLength(1);
+
+    const rebuilt = mountHook([]);
+    const nextLink = room.join('cara');
+    act(() => void rebuilt.result.current.startNativeSharedSession({ transport: nextLink, unsentEdits }));
+    act(() => nextLink.open());
+    await settle();
+    expect([ids(ann), ids(rebuilt)]).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
   });
 
   it('starts from the chart handle and never sends trade lines', async () => {

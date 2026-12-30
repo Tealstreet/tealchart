@@ -3196,6 +3196,10 @@ what it last put there, by reference, after every change. It never reads command
   editor. The tool, selection and drawing panels are put away, a drag ends and its drawing goes back, the tool rail is
   hidden, and presses go through the drawings to the chart. Every command that could change a drawing is refused where
   commands are dispatched, so a new control needs no check of its own. A drawing changed in any other way is put back.
+- **A rebuilt chart loses no edits.** `ended` hands the host the unconfirmed ones (`unsent`), in order and with their
+  `opId`s, and the next session of the same person takes them as `unsentEdits`. One that was already sent goes again exactly as
+  it was, so the room applies it once. They pass the same checks as any edit. An edit of a drawing someone deleted
+  meanwhile is left out and reported as `editSkipped`, in every session.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
 - **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
   chart and would erase other people's work. One history holds all the user does, shared and private, in order. A step is
