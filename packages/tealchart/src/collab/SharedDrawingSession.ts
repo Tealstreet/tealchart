@@ -39,6 +39,8 @@ const PRESENCE_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.presencesPerSecond;
 const RATE_LIMIT_RETRY_MS = 1_000;
 /** A change, or a hello, without an answer for this long is sent again. */
 const ANSWER_LIMIT_MS = 10_000;
+/** Another member's drag is no longer shown once this long passed without a sign of it. Its end can get lost. */
+const PREVIEW_LIMIT_MS = 10_000;
 
 /** What the session needs from a chart. */
 export interface SharedDrawingChart {
@@ -200,7 +202,7 @@ export class SharedDrawingSession {
   private _goneRevs = new Map<string, number>();
   /** Own changes the room has not confirmed, oldest first. Only the first one is in flight. */
   private _pending: PendingChange[] = [];
-  private _previews = new Map<string, UserDrawing>();
+  private _previews = new Map<string, { drawing: UserDrawing; timer: ReturnType<typeof setTimeout> }>();
 
   /** The room with the pending changes on top. */
   private _base = new Map<string, ShownRecord>();
@@ -353,7 +355,7 @@ export class SharedDrawingSession {
   }
 
   private _clearOthers(): void {
-    this._previews.clear();
+    for (const memberId of [...this._previews.keys()]) this._setPreview(memberId, null);
     const memberIds = [...this._presences.keys()];
     this._presences.clear();
     for (const memberId of memberIds) this._emit({ type: 'presence', memberId, presence: null });
@@ -412,8 +414,7 @@ export class SharedDrawingSession {
         return;
       case 'preview':
         if (message.memberId === this._memberId) return;
-        if (message.drawing) this._previews.set(message.memberId, message.drawing);
-        else this._previews.delete(message.memberId);
+        this._setPreview(message.memberId, message.drawing);
         this._show();
         return;
       case 'presence': {
@@ -429,6 +430,17 @@ export class SharedDrawingSession {
       case 'member':
         this._handleMember(message);
     }
+  }
+
+  private _setPreview(memberId: string, drawing: UserDrawing | null): void {
+    clearTimeout(this._previews.get(memberId)?.timer);
+    this._previews.delete(memberId);
+    if (!drawing) return;
+    const timer = setTimeout(() => {
+      this._previews.delete(memberId);
+      this._show();
+    }, PREVIEW_LIMIT_MS);
+    this._previews.set(memberId, { drawing, timer });
   }
 
   private _handleInvalidMessage(raw: unknown, error: string): void {
@@ -511,8 +523,8 @@ export class SharedDrawingSession {
     const own = isOwn ? this._pending.shift() : undefined;
     if (result.type === 'applied') {
       this._takeCopy(result.copy!, own);
-      const previewed = this._previews.get(by)?.id;
-      if (upserts.some(({ drawing }) => drawing.id === previewed)) this._previews.delete(by);
+      const previewed = this._previews.get(by)?.drawing.id;
+      if (upserts.some(({ drawing }) => drawing.id === previewed)) this._setPreview(by, null);
     }
     this._rebuildBase();
     this._show();
@@ -567,10 +579,16 @@ export class SharedDrawingSession {
 
   private _handleMember(message: Extract<ReturnType<typeof parseSharedServerMessage>, { ok: true }>['value']): void {
     if (message.type !== 'member') return;
+    // Whoever left, came back or became a viewer is not dragging any more.
+    const memberId = message.event === 'joined' ? message.member.memberId : message.memberId;
+    const isDragging = message.event === 'renamed' || (message.event === 'role' && message.role !== 'viewer');
+    if (!isDragging && this._previews.has(memberId)) {
+      this._setPreview(memberId, null);
+      this._show();
+    }
     if (message.event === 'joined') this._members.set(message.member.memberId, message.member);
     else if (message.event === 'left') {
       this._members.delete(message.memberId);
-      if (this._previews.delete(message.memberId)) this._show();
       if (this._presences.delete(message.memberId)) {
         this._emit({ type: 'presence', memberId: message.memberId, presence: null });
       }
@@ -597,6 +615,7 @@ export class SharedDrawingSession {
     this._stopWaiting();
     this._previewSender.stop();
     this._presenceSender.stop();
+    for (const memberId of [...this._previews.keys()]) this._setPreview(memberId, null);
     this._presences.clear();
     this._members.clear();
     for (const unsubscribe of this._unsubscribe) unsubscribe();
@@ -780,8 +799,8 @@ export class SharedDrawingSession {
     const heldDrawings = new Map(current.filter(({ id }) => held.has(id)).map((drawing) => [drawing.id, drawing]));
     const previews = new Map(
       [...this._previews.values()]
-        .filter(({ id }) => !this._isEditedLocally(id))
-        .map((drawing) => [drawing.id, drawing]),
+        .filter(({ drawing }) => !this._isEditedLocally(drawing.id))
+        .map(({ drawing }) => [drawing.id, drawing]),
     );
     const shown = new Map<string, UserDrawing>();
     const drawings: UserDrawing[] = [];
