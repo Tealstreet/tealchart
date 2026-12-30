@@ -24,6 +24,7 @@ import {
   applyToSharedCopy,
   canSendSharedMessage,
   compareSharedDrawings,
+  decodeSharedClientMessage,
   getUtf8Size,
   isSameSharedValue,
   parseSharedDrawing,
@@ -75,6 +76,14 @@ export type SharedSessionEndCause =
   | 'limitExceeded'
   | 'unknownMember';
 
+/** A drawing somebody else changed or deleted. */
+export interface SkippedDrawing {
+  id: string;
+  kind: UserDrawing['kind'];
+  memberId: string | null;
+  name: string | null;
+}
+
 export type SharedSessionEvent =
   | { type: 'status'; status: SharedSessionStatus }
   /** The room is on the chart, for the first time or again after a reconnect. */
@@ -92,7 +101,7 @@ export type SharedSessionEvent =
   | {
       type: 'undoSkipped';
       action: 'undo' | 'redo';
-      drawings: readonly { id: string; kind: UserDrawing['kind']; memberId: string | null; name: string | null }[];
+      drawings: readonly SkippedDrawing[];
     }
   /**
    * Someone else deleted or changed drawings this user made in the session or has selected. A new order is not a
@@ -108,13 +117,23 @@ export type SharedSessionEvent =
     }
   /** This drawing cannot be shared, as an image. It stays on this chart only; an edit of a shared one is undone. */
   | { type: 'notShared'; drawingId: string; error: string }
-  /** `detail` is for a log, not for the user. */
-  | { type: 'ended'; reason: SharedSessionEndCause; detail?: string };
+  /**
+   * Someone deleted these drawings before the user's edits of them reached the room, so those edits are lost. Also
+   * for all of `unsentEdits` that belong to another person or market. Who did it is null as in `changedByOther`.
+   */
+  | { type: 'editSkipped'; drawings: readonly SkippedDrawing[] }
+  /**
+   * `detail` is for a log, not for the user. `unsent` holds the edits the room has not confirmed. A host that
+   * rebuilds the chart gives them to the next session of the same room.
+   */
+  | { type: 'ended'; reason: SharedSessionEndCause; detail?: string; unsent?: SharedUnsentEdits };
 
 export interface SharedSessionOptions {
   transport: SharedSessionTransport;
   /** An owner who opens an empty room puts their own drawings of this market in it, without the hidden ones. */
   shareOwnDrawings?: boolean;
+  /** What the session before this one could not send, from its `ended` event. It goes out after the first `welcome`. */
+  unsentEdits?: SharedUnsentEdits;
   onEvent?: (event: SharedSessionEvent) => void;
 }
 
@@ -126,6 +145,8 @@ const onNextFrame = (callback: () => void): void => {
 
 /** An own change on its way. */
 interface PendingChange {
+  /** Stays the same through a rebuild of the chart, so the room applies the change once. */
+  opId: string;
   upserts: PendingUpsert[];
   deletes: string[];
   /** What was sent, so it can be sent again as it was. Null until then. */
@@ -135,6 +156,17 @@ interface PendingChange {
 interface PendingUpsert extends ShownRecord {
   /** `edit` needs the drawing to be in the room, `create` needs it never to have been. */
   kind: 'create' | 'edit' | 'restore';
+}
+
+/** Plain data, in the order the edits were made. A host keeps it as it is. */
+export interface SharedUnsentEdits {
+  /** Whose edits they are. Another person's session does not take them. */
+  memberId: string;
+  market: string;
+  changes: readonly (Readonly<PendingChange> & {
+    /** The last `rev` of drawings this change brings back. */
+    goneRevs: Readonly<Record<string, number>>;
+  })[];
 }
 
 interface ShownRecord {
@@ -166,6 +198,27 @@ const toWire = (drawing: UserDrawing, maxBytes: number): ReturnType<typeof parse
   const text = JSON.stringify(drawing);
   if (getUtf8Size(text) > maxBytes) return { ok: false, error: 'drawing too large' };
   return parseSharedDrawing(JSON.parse(text));
+};
+
+/** A change from an earlier session, checked by the limits of any other. A text says what is wrong with it. */
+const checkUnsentChange = (change: SharedUnsentEdits['changes'][number]): PendingChange | string => {
+  const { opId, message } = change;
+  const upserts = change.upserts.map(({ kind, drawing, z }) => ({ drawing, z, baseRev: kind === 'create' ? 0 : 1 }));
+  const deletes = change.deletes.map((id) => ({ id, baseRev: 1 }));
+  // The way it would be sent, so the room's own check applies.
+  const edits = decodeSharedClientMessage(JSON.stringify({ type: 'change', opId, upserts, deletes }));
+  if (!edits.ok) return edits.error;
+  const sent = message && decodeSharedClientMessage(JSON.stringify(message));
+  if (sent && !sent.ok) return sent.error;
+  if (edits.value.type !== 'change' || (sent && (sent.value.type !== 'change' || sent.value.opId !== opId))) {
+    return 'not a change';
+  }
+  return {
+    opId,
+    upserts: edits.value.upserts.map(({ drawing, z }, index) => ({ kind: change.upserts[index]!.kind, drawing, z })),
+    deletes: [...change.deletes],
+    message: sent?.value.type === 'change' ? sent.value : null,
+  };
 };
 
 /** Puts what `edited` changed on `original` onto `newest`, field by field and style by style. */
@@ -647,6 +700,8 @@ export class SharedDrawingSession {
       this._writing = false;
     }
     this._keepImages();
+    // Drawings that were still to be shared are among them, so they are not shared a second time.
+    if (this._takeUnsentEdits()) return;
     if (!this._options.shareOwnDrawings || role !== 'owner' || seq > 0 || drawings.length > 0) return;
     const shared = this._own.filter((drawing) => drawing.visible && !this._isOwnOnly(drawing));
     const keys = assignOrderKeys(shared.map(({ id }) => ({ id, z: null })));
@@ -657,6 +712,55 @@ export class SharedDrawingSession {
       else this._notShared.add(drawing.id);
     }
     this._queueChange(upserts, []);
+  }
+
+  /** Queues what an earlier session of this person could not send. False when there is nothing to take. */
+  private _takeUnsentEdits(): boolean {
+    const unsent = this._options.unsentEdits;
+    if (!unsent || unsent.changes.length === 0) return false;
+    if (unsent.memberId !== this._memberId || !isSameMarket(unsent.market, this._market!)) {
+      this._emitSkipped(unsent.changes.flatMap(({ upserts }) => upserts));
+      return false;
+    }
+    for (const change of unsent.changes) {
+      const checked = checkUnsentChange(change);
+      if (typeof checked === 'string') {
+        for (const { drawing } of change.upserts)
+          this._emit({ type: 'notShared', drawingId: drawing.id, error: checked });
+        continue;
+      }
+      this._pending.push(checked);
+      for (const { kind, drawing } of checked.upserts) {
+        if (kind === 'create') this._made.add(drawing.id);
+        const rev = change.goneRevs[drawing.id];
+        if (kind === 'restore' && rev !== undefined) this._gone.set(drawing.id, { rev, isOwn: true });
+      }
+    }
+    return this._pending.length > 0;
+  }
+
+  /** What the room has not confirmed. What this session was given and could not take yet goes on to the next. */
+  private _getUnsentEdits(): SharedUnsentEdits | undefined {
+    if (!this._active) return this._options.unsentEdits;
+    if (this._pending.length === 0) return undefined;
+    const changes = this._pending.map((change) => {
+      const goneRevs: Record<string, number> = {};
+      for (const { kind, drawing } of change.upserts) {
+        const gone = this._gone.get(drawing.id);
+        if (kind === 'restore' && gone?.isOwn) goneRevs[drawing.id] = gone.rev;
+      }
+      return { ...change, goneRevs };
+    });
+    return { memberId: this._memberId!, market: this._market!, changes };
+  }
+
+  private _emitSkipped(upserts: readonly PendingUpsert[]): void {
+    if (upserts.length === 0) return;
+    const drawings = upserts.map(({ drawing: { id, kind } }) => {
+      const memberId = this._changedBy.get(id) ?? null;
+      return { id, kind, memberId, name: this._getName(memberId) };
+    });
+    this._emit({ type: 'editSkipped', drawings });
   }
 
   /** Images are not shared, so the own ones stay in sight, and the host hears that nobody else sees them. */
@@ -773,8 +877,10 @@ export class SharedDrawingSession {
     this._stopWaiting();
     const drawingIds = [...change.upserts.map(({ drawing }) => drawing.id), ...change.deletes];
     const isSettled = reason === 'gone' ? this._dropGone(change, current) : reason === 'idTaken' && this._renew(change);
-    if (isSettled) change.message = null;
-    else this._pending.shift();
+    if (isSettled) {
+      change.message = null;
+      change.opId = createRandomId('op');
+    } else this._pending.shift();
     this._rebuildBase();
     this._show();
     this._sendNextChange();
@@ -791,10 +897,11 @@ export class SharedDrawingSession {
   /** Leaves out the edits of drawings someone deleted, so the rest can go again. False when there were none. */
   private _dropGone(change: PendingChange, current: readonly SharedDrawingRecord[]): boolean {
     const known = new Set(current.map(({ drawing }) => drawing.id));
-    const left = change.upserts.filter(({ kind, drawing }) => kind !== 'edit' || known.has(drawing.id));
-    if (left.length === change.upserts.length) return false;
-    change.upserts = left;
-    return true;
+    const isGone = ({ kind, drawing }: PendingUpsert) => kind === 'edit' && !known.has(drawing.id);
+    const gone = change.upserts.filter(isGone);
+    change.upserts = change.upserts.filter((upsert) => !isGone(upsert));
+    this._emitSkipped(gone);
+    return gone.length > 0;
   }
 
   /** Gives the change's new drawings new ids, here and in the changes after it. False when it has none. */
@@ -880,6 +987,7 @@ export class SharedDrawingSession {
 
   private _end(reason: SharedSessionEndCause, detail?: string): void {
     if (this._ended) return;
+    const unsent = this._getUnsentEdits();
     this._ended = true;
     this._ready = false;
     this._status = 'closed';
@@ -906,7 +1014,7 @@ export class SharedDrawingSession {
       this._writing = false;
     }
     this._options.transport.close();
-    this._emit({ type: 'ended', reason, ...(detail !== undefined && { detail }) });
+    this._emit({ type: 'ended', reason, ...(detail !== undefined && { detail }), ...(unsent && { unsent }) });
   }
 
   // -- Own edits --------------------------------------------------------------------------------
@@ -1119,7 +1227,7 @@ export class SharedDrawingSession {
     const open = (item: unknown): PendingChange => {
       const itemSize = getUtf8Size(JSON.stringify(item)) + 50;
       if (!change || size + itemSize > SHARED_SESSION_LIMITS.messageBytes) {
-        change = { upserts: [], deletes: [], message: null };
+        change = { opId: createRandomId('op'), upserts: [], deletes: [], message: null };
         this._pending.push(change);
         size = 200;
       }
@@ -1131,11 +1239,11 @@ export class SharedDrawingSession {
   }
 
   /** The change as the room can take it now, or null when someone deleted all it was about. */
-  private _createMessage({ upserts, deletes }: PendingChange): ChangeMessage | null {
+  private _createMessage({ opId, upserts, deletes }: PendingChange): ChangeMessage | null {
     const room = this._copy!.drawings;
     const message: ChangeMessage = {
       type: 'change',
-      opId: createRandomId('op'),
+      opId,
       upserts: upserts.flatMap(({ kind, drawing, z }) => {
         if (kind === 'create') return { drawing, z, baseRev: 0 };
         const baseRev = room.get(drawing.id)?.rev;
@@ -1154,15 +1262,22 @@ export class SharedDrawingSession {
   /** One at a time: a change that has to be sent again can then never land on top of a later one. */
   private _sendNextChange(): void {
     if (!this._ready || this._answerTimer !== null) return;
+    const skipped: PendingUpsert[] = [];
     for (let change = this._pending[0]; change; change = this._pending[0]) {
-      change.message ??= this._createMessage(change);
+      if (!change.message) {
+        change.message = this._createMessage(change);
+        const sent = new Set(change.message?.upserts.map(({ drawing }) => drawing.id));
+        skipped.push(...change.upserts.filter(({ drawing }) => !sent.has(drawing.id)));
+        change.upserts = change.upserts.filter(({ drawing }) => sent.has(drawing.id));
+      }
       if (change.message) {
         this._waitForAnswer(ANSWER_LIMIT_MS);
         this._options.transport.send(change.message);
-        return;
+        break;
       }
       this._pending.shift();
     }
+    this._emitSkipped(skipped);
   }
 
   // -- The chart --------------------------------------------------------------------------------

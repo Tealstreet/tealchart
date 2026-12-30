@@ -638,6 +638,161 @@ describe('a shared drawing session', () => {
   });
 });
 
+/** Takes a chart away and builds it again, as a host does for a new theme, with the unsent edits as plain data. */
+const rebuild = (room: FakeSharedRoom, chart: Chart, options: Partial<SharedSessionOptions> = {}): Chart => {
+  chart.session.leave();
+  const ended = chart.events.at(-1);
+  if (ended?.type !== 'ended') throw new Error('The session did not end');
+  const { memberId, role } = chart.connection.member;
+  const own = [...chart.state.drawings];
+  return new Chart(room.join(memberId, role), own, { unsentEdits: wire(ended).unsent, ...options });
+};
+
+describe('a chart that is rebuilt in a session', () => {
+  const colors = (room: FakeSharedRoom) => room.drawings.map(({ id, style }) => [id, style.lineColor]);
+  const plain = DEFAULT_USER_DRAWING_STYLE.lineColor;
+
+  it('sends what was done during an outage after the next welcome, in order and once', () => {
+    const { room, ann, bob } = startPair();
+    bob.connection.break();
+    bob.add(trend('c'));
+    bob.color('c', '#111111');
+    bob.color('a', '#222222');
+    bob.remove('b');
+    ann.color('a', '#333333');
+    settle();
+    // Rebuilt twice before the connection is back.
+    const next = rebuild(room, rebuild(room, bob));
+    expect(next.ids).toEqual(['mine']);
+    next.color('mine', '#444444');
+    const before = room.received.length;
+    next.connection.open();
+    settle();
+    const changes = room.received.slice(before).filter(({ type }) => type === 'change');
+    expect(changes).toMatchObject([
+      { upserts: [{ drawing: { id: 'c' }, baseRev: 0 }] },
+      { upserts: [{ drawing: { id: 'c', style: { lineColor: '#111111' } } }] },
+      { upserts: [{ drawing: { id: 'a' } }] },
+      { upserts: [], deletes: [{ id: 'b' }] },
+    ]);
+    expect(colors(room)).toEqual([
+      ['a', '#222222'],
+      ['c', '#111111'],
+    ]);
+    for (const chart of [ann, next]) expect(wire(chart.state.drawings)).toEqual(wire(room.drawings));
+    next.session.leave();
+    expect(next.events.at(-1)).toEqual({ type: 'ended', reason: 'left' });
+  });
+
+  it.each(['reached the room', 'was lost'])('does not apply an edit twice when the one on its way %s', (what) => {
+    const { room, ann, bob } = startPair();
+    const receive = vi.spyOn(room, 'receive');
+    if (what === 'was lost') receive.mockImplementationOnce(() => {});
+    bob.color('a', '#111111');
+    bob.color('b', '#111111');
+    const next = rebuild(room, bob);
+    settle();
+    if (what === 'reached the room') expect(colors(room)[0]).toEqual(['a', '#111111']);
+    // Someone builds on it before the new session is there.
+    ann.color('a', '#222222');
+    settle();
+    const { seq } = room.state;
+    next.connection.open();
+    settle();
+    const isLost = what === 'was lost';
+    expect(colors(room)).toEqual([
+      ['a', isLost ? '#111111' : '#222222'],
+      ['b', '#111111'],
+    ]);
+    expect(room.state.seq).toBe(seq + (isLost ? 2 : 1));
+    const opIds = room.received.flatMap((message) => (message.type === 'change' ? message.opId : []));
+    expect(opIds.length - new Set(opIds).size).toBe(isLost ? 0 : 1);
+    expect(next.session.isSynced).toBe(true);
+    expect(wire(next.state.drawings)).toEqual(wire(room.drawings));
+  });
+
+  it('skips an edit of a drawing someone deleted meanwhile and says so, and sends the rest', () => {
+    const { room, ann, bob } = startPair();
+    bob.connection.break();
+    bob.do({ type: 'selectMany', drawingIds: ['a', 'b'] });
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    ann.remove('a');
+    settle();
+    const next = rebuild(room, bob);
+    next.connection.open();
+    settle();
+    expect(colors(room)).toEqual([['b', '#111111']]);
+    expect(next.events.filter(({ type }) => type === 'editSkipped')).toEqual([
+      { type: 'editSkipped', drawings: [{ id: 'a', kind: 'trendLine', memberId: null, name: null }] },
+    ]);
+  });
+
+  it('names who deleted a drawing under an edit when the session itself saw it', () => {
+    const { ann, bob } = startPair();
+    ann.remove('a');
+    bob.color('a', '#111111');
+    settle();
+    const [event, ...more] = bob.events.filter(({ type }) => type === 'editSkipped');
+    expect(event).toMatchObject({ drawings: [{ id: 'a', memberId: 'ann', name: 'ann' }] });
+    expect(more).toEqual([]);
+  });
+
+  it('brings a drawing back whose undo was still waiting', () => {
+    const { room, ann, bob } = startPair();
+    bob.remove('a');
+    settle();
+    bob.connection.break();
+    bob.session.undo();
+    const next = rebuild(room, bob);
+    next.connection.open();
+    settle();
+    expect([ann.ids, next.ids]).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+  });
+
+  it('shares the own drawings of an owner once', () => {
+    const room = new FakeSharedRoom();
+    const own = [trend('a'), trend('b')];
+    const ann = new Chart(room.join('ann', 'owner'), own, { shareOwnDrawings: true });
+    const receive = vi.spyOn(room, 'receive');
+    receive.mockImplementationOnce(FakeSharedRoom.prototype.receive.bind(room)).mockImplementationOnce(() => {});
+    ann.connection.open();
+    settle();
+    expect(room.drawings).toEqual([]);
+    const next = rebuild(room, ann, { shareOwnDrawings: true });
+    next.connection.open();
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+  });
+
+  it("does not send another person's edits, or ones over a limit", () => {
+    const { room, bob } = startPair();
+    bob.connection.break();
+    bob.color('a', '#111111');
+    bob.session.leave();
+    const ended = bob.events.at(-1);
+    if (ended?.type !== 'ended' || !ended.unsent) throw new Error('Nothing was handed over');
+    const { unsent } = ended;
+    const eve = new Chart(room.join('eve'), [], { unsentEdits: unsent });
+    eve.connection.open();
+    settle();
+    expect(eve.events).toContainEqual(expect.objectContaining({ type: 'editSkipped' }));
+
+    const [change] = unsent.changes;
+    const upserts = change!.upserts.map((upsert) => ({
+      ...upsert,
+      drawing: { ...upsert.drawing, name: 'x'.repeat(101) },
+    }));
+    const next = new Chart(room.join('bob'), [], { unsentEdits: { ...unsent, changes: [{ ...change!, upserts }] } });
+    next.connection.open();
+    settle();
+    expect(next.events).toContainEqual({ type: 'notShared', drawingId: 'a', error: 'bad field "upserts" in change' });
+    expect(colors(room)[0]).toEqual(['a', plain]);
+  });
+});
+
 describe('a viewer', () => {
   it('lets go of a drag when the role changes, and may edit again when it changes back', () => {
     const { room, ann, bob } = startPair();
@@ -1053,7 +1208,13 @@ describe('random work by several people', () => {
       settle(Math.floor(random() * 250));
     };
     for (let step = 0; step < 250; step++) {
-      const chart = pick(charts)!;
+      let chart = pick(charts)!;
+      if (chart.session.isActive && random() < 0.03) {
+        const next = rebuild(room, chart);
+        charts[charts.indexOf(chart)] = next;
+        online.delete(chart);
+        chart = next;
+      }
       const roll = random();
       if (!online.has(chart)) {
         if (roll < 0.3) {
