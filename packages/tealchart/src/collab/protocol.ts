@@ -51,7 +51,7 @@ export const SHARED_SESSION_LIMITS = {
   viewPriceShare: 1e-12,
   /**
    * What a room remembers, of each person and in all. A person's oldest go first. When the room is full, the
-   * oldest of people who left go first, and then the oldest of whoever has the most. Everyone's newest change stays,
+   * oldest of people who left go first, and then the oldest of whoever has the most (the oldest of all decides a tie). Everyone's newest change stays,
    * even over the limit, so a change is still recognised when someone reconnects.
    */
   rememberedDeletes: 2_000,

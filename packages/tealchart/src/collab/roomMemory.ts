@@ -15,17 +15,80 @@ export interface RoomMemoryLimits {
   kept: number;
 }
 
+interface Holder {
+  person: string;
+  count: number;
+  /** The `seq` of their oldest entry. No two people share one, as each `seq` is one person's change. */
+  oldest: number;
+}
+
+/** People in order, the first at hand. A change moves one of them a few places, however many there are. */
+class HolderQueue {
+  private readonly _heap: Holder[] = [];
+  private readonly _placeOf = new Map<string, number>();
+
+  constructor(private readonly _isBefore: (a: Holder, b: Holder) => boolean) {}
+
+  get first(): Holder | undefined {
+    return this._heap[0];
+  }
+
+  set(holder: Holder): void {
+    const place = this._placeOf.get(holder.person) ?? this._heap.length;
+    this._put(holder, place);
+    this._settle(place);
+  }
+
+  delete(person: string): void {
+    const place = this._placeOf.get(person);
+    if (place === undefined) return;
+    this._placeOf.delete(person);
+    const last = this._heap.pop()!;
+    if (last.person === person) return;
+    this._put(last, place);
+    this._settle(place);
+  }
+
+  private _put(holder: Holder, place: number): void {
+    this._heap[place] = holder;
+    this._placeOf.set(holder.person, place);
+  }
+
+  private _settle(start: number): void {
+    const holder = this._heap[start]!;
+    let place = start;
+    for (let parent = (place - 1) >> 1; place > 0 && this._isBefore(holder, this._heap[parent]!);) {
+      this._put(this._heap[parent]!, place);
+      place = parent;
+      parent = (place - 1) >> 1;
+    }
+    for (;;) {
+      const [left, right] = [2 * place + 1, 2 * place + 2];
+      if (left >= this._heap.length) break;
+      const isRight = right < this._heap.length && this._isBefore(this._heap[right]!, this._heap[left]!);
+      const child = isRight ? right : left;
+      if (!this._isBefore(this._heap[child]!, holder)) break;
+      this._put(this._heap[child]!, place);
+      place = child;
+    }
+    this._put(holder, place);
+  }
+}
+
 /** The newest version's entries. Every step on it is a few map operations, however much it holds. */
 class LiveEntries<T extends RememberedEntry> {
   /** Oldest first. */
   readonly byKey = new Map<string, T>();
   /** Each person's keys, oldest first. */
   private readonly _keysOf = new Map<string, Set<string>>();
-  /** People by how many entries they have. */
-  private readonly _peopleWith = new Map<number, Set<string>>();
-  private _most = 0;
-  /** People who left and have entries to give up, whoever left first in front. */
-  private readonly _left = new Set<string>();
+  // Both orders can be read from the entries alone, so a room read back from storage forgets the same ones.
+  /** Whoever has the most first, and of those whoever has the oldest entry. */
+  private readonly _holders = new HolderQueue(
+    (a, b) => a.count > b.count || (a.count === b.count && a.oldest < b.oldest),
+  );
+  /** People who left and have entries to give up, whoever has the oldest entry first. */
+  private readonly _left = new HolderQueue((a, b) => a.oldest < b.oldest);
+  private readonly _leftPeople = new Set<string>();
 
   constructor(private readonly _limits: RoomMemoryLimits) {}
 
@@ -35,13 +98,11 @@ class LiveEntries<T extends RememberedEntry> {
     this.byKey.set(key, entry);
     const keys = this._keysOf.get(entry.by) ?? new Set();
     this._keysOf.set(entry.by, keys.add(key));
-    this._recount(entry.by, keys.size - 1, keys.size);
+    this._place(entry.by);
     if (keys.size > this._limits.perPerson) removed.push(...this._removeOldestOf(entry.by));
     if (this.byKey.size > this._limits.total) {
-      const [gone] = this._left;
-      const [holder] = this._most > this._limits.kept ? this._peopleWith.get(this._most)! : [];
-      const person = gone ?? holder;
-      if (person !== undefined) removed.push(...this._removeOldestOf(person));
+      const holder = this._left.first ?? this._holders.first!;
+      if (holder.count > this._limits.kept) removed.push(...this._removeOldestOf(holder.person));
     }
     return removed;
   }
@@ -52,15 +113,15 @@ class LiveEntries<T extends RememberedEntry> {
     this.byKey.delete(key);
     const keys = this._keysOf.get(entry.by)!;
     keys.delete(key);
-    this._recount(entry.by, keys.size + 1, keys.size);
     if (keys.size === 0) this._keysOf.delete(entry.by);
-    if (keys.size <= this._limits.kept) this._left.delete(entry.by);
+    this._place(entry.by);
     return [[key, entry]];
   }
 
   notePresence(person: string, isPresent: boolean): void {
-    if (isPresent) this._left.delete(person);
-    else if ((this._keysOf.get(person)?.size ?? 0) > this._limits.kept) this._left.add(person);
+    if (isPresent) this._leftPeople.delete(person);
+    else if (this._keysOf.has(person)) this._leftPeople.add(person);
+    this._place(person);
   }
 
   private _removeOldestOf(person: string): [key: string, entry: T][] {
@@ -68,17 +129,20 @@ class LiveEntries<T extends RememberedEntry> {
     return this.remove(oldest!);
   }
 
-  private _recount(person: string, before: number, after: number): void {
-    const old = this._peopleWith.get(before);
-    old?.delete(person);
-    if (old?.size === 0) this._peopleWith.delete(before);
-    if (after > 0) {
-      const people = this._peopleWith.get(after) ?? new Set();
-      this._peopleWith.set(after, people.add(person));
+  /** Puts a person where they now belong in both orders. */
+  private _place(person: string): void {
+    const keys = this._keysOf.get(person);
+    if (!keys) {
+      this._holders.delete(person);
+      this._left.delete(person);
+      this._leftPeople.delete(person);
+      return;
     }
-    // A count changes by one, so the most does too.
-    if (after > this._most) this._most = after;
-    else if (before === this._most && !this._peopleWith.has(before)) this._most = after;
+    const [oldest] = keys;
+    const holder = { person, count: keys.size, oldest: this.byKey.get(oldest!)!.seq };
+    this._holders.set(holder);
+    if (this._leftPeople.has(person) && keys.size > this._limits.kept) this._left.set(holder);
+    else this._left.delete(person);
   }
 }
 
