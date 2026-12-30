@@ -1,3 +1,4 @@
+import type { PeerCursorTrack } from '../rendering/peerCursors';
 import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, InputDefinition, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisRequestIntent } from '../analysis/analysisSelection';
@@ -759,6 +760,10 @@ export class TealchartWidgetUI {
 
   isViewportGestureActive(): boolean {
     return this.chartCore?.isViewportGestureActive() ?? false;
+  }
+
+  setPeerCursors(tracks: readonly PeerCursorTrack[]): void {
+    this.chartCore?.setPeerCursors(tracks);
   }
 
   getViewInsets(): ChartViewInsets | null {

@@ -121,6 +121,26 @@ export const Skia = {
       dispose: vi.fn(),
     };
   }),
+  ParagraphBuilder: {
+    Make: () => {
+      let text = '';
+      const builder = {
+        pushStyle: () => builder,
+        addText: (value: string) => {
+          text += value;
+          return builder;
+        },
+        build: () => ({
+          text,
+          getHeight: () => 14,
+          getLongestLine: () => text.length * 7,
+          layout: () => {},
+          paint: () => {},
+        }),
+      };
+      return builder;
+    },
+  },
   PathEffect: { MakeDash: vi.fn((segments: number[], phase: number) => ({ phase, segments })) },
   Path: {
     Make: vi.fn(() => createPath()),

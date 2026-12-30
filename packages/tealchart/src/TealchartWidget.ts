@@ -887,6 +887,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // because _ensureUI() was deferred until first _render() call.
     // This prevents blank canvas on HMR, theme switch, or any widget recreation.
     this._ensureUI();
+    this._chartApi.onPeerCursorsChange(() => this._ui?.setPeerCursors(this._chartApi.getPeerCursorTracks()));
 
     // Initialize (async: onReady → resolveSymbol → loadBars)
     this._initialize();
