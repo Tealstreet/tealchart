@@ -41,6 +41,12 @@ describe('buildLastTradePriceLine', () => {
     expect(line?.countdownThenTime).toBe(1710000120000);
   });
 
+  it("moves both countdown targets by how far the host's clock is ahead", () => {
+    const line = buildLastTradePriceLine({ latestBar, interval: '1', clockOffsetMs: 45_000 });
+    expect(line?.countdownToTime).toBe(1710000015000);
+    expect(line?.countdownThenTime).toBe(1710000075000);
+  });
+
   it('formats the last-trade label by magnitude when market precision is absent', () => {
     const line = buildLastTradePriceLine({
       latestBar: { ...latestBar, close: 12345.67 },

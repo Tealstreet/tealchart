@@ -47,6 +47,7 @@ const setSymbolCalls: { symbol: string; exchangeName?: string }[] = [];
 const setBarsCalls: Bar[][] = [];
 const dataUnavailableCalls: (string | null)[] = [];
 const setPriceLinesCalls: PriceLine[][] = [];
+const setDataLiveCalls: boolean[] = [];
 const setIntervalCalls: [ResolutionString, ResolutionString][] = [];
 const setPlotsCalls: PlotOutput[][] = [];
 const setDrawingsCalls: DrawingOutput[][] = [];
@@ -126,6 +127,9 @@ vi.mock('./ui/TealchartWidgetUI', () => ({
       setUserDrawingStateCalls.push(state);
     }
     setUserDrawingCommandAvailability() {}
+    setDataLive(live: boolean) {
+      setDataLiveCalls.push(live);
+    }
     setLoading() {}
     setOrderLines() {}
     setPositionLines() {}
@@ -466,6 +470,7 @@ describe('TealchartWidget', () => {
     setBarsCalls.length = 0;
     dataUnavailableCalls.length = 0;
     setPriceLinesCalls.length = 0;
+    setDataLiveCalls.length = 0;
     setIntervalCalls.length = 0;
     setPlotsCalls.length = 0;
     setDrawingsCalls.length = 0;
@@ -3328,6 +3333,37 @@ describe('TealchartWidget', () => {
       }
     },
   );
+
+  it("counts a bar down by the host's clock where it gives one", () => {
+    let ahead = 0;
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed, { interval: '60', clockOffsetMs: () => ahead });
+    const open = Date.UTC(2026, 0, 5, 12);
+    const bar = { time: open, open: 100, high: 105, low: 99, close: 104, volume: 1 };
+    try {
+      completeInit(datafeed, [bar]);
+      expect(setPriceLinesCalls.at(-1)?.[0]?.countdownToTime).toBe(open + 3_600_000);
+      // The computer turns out to be 50 minutes slow: the bar closes that much sooner by it.
+      ahead = 50 * 60_000;
+      datafeed._subscribeCb?.({ ...bar, close: 103 });
+      expect(setPriceLinesCalls.at(-1)?.[0]).toMatchObject({
+        countdownToTime: open + 10 * 60_000,
+        countdownThenTime: open + 70 * 60_000,
+      });
+    } finally {
+      widget.remove();
+    }
+  });
+
+  it('passes on whether the data is live, also before the first bars', () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed);
+    widget.setDataLive(false);
+    completeInit(datafeed, makeBars(3));
+    widget.setDataLive(true);
+    expect(setDataLiveCalls).toEqual([false, true]);
+    widget.remove();
+  });
 
   it('uses the feed bar open and duration for a native multi-week interval', () => {
     const datafeed = createMockDatafeed();

@@ -281,6 +281,11 @@ export interface SkiaTealchartProps {
   width?: number;
   height?: number;
   datafeed?: IBasicDataFeed;
+  /**
+   * How far the host's time is ahead of the device's clock, in ms. Bar countdowns go by it, so they
+   * stay right where that clock is wrong. Asked again whenever the last bar changes.
+   */
+  clockOffsetMs?: () => number;
   symbol: string;
   interval?: string;
   renderOptions?: Partial<RenderOptions>;
@@ -354,6 +359,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     width: propWidth,
     height: propHeight,
     datafeed,
+    clockOffsetMs,
     symbol: propSymbol,
     interval: propInterval = '15',
     renderOptions,
@@ -2105,6 +2111,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     volumeHeight,
   } = useNativeSkiaRenderModel({
     bars: nativeRenderBars,
+    clockOffsetMs,
     frame,
     interval: nativeRenderInterval,
     indicatorsEnabled: true,

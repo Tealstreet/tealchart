@@ -114,6 +114,7 @@ function measureNativePriceLineAxisTagWidth(
 
 export interface NativeSkiaRenderModelInput {
   bars: readonly Bar[];
+  clockOffsetMs?: () => number;
   frame: NativeChartFrame | null;
   interval: string;
   leftToolRailCollapsed?: boolean;
@@ -180,6 +181,7 @@ export interface NativeSkiaRenderModel {
 
 export function useNativeSkiaRenderModel({
   bars,
+  clockOffsetMs,
   frame,
   interval,
   indicatorsEnabled,
@@ -376,6 +378,7 @@ export function useNativeSkiaRenderModel({
     const line = buildLastTradePriceLine({
       latestBar: lastBar,
       interval,
+      clockOffsetMs: clockOffsetMs?.(),
       pricePrecision: priceTickSize,
       upColor: options.upColor,
       downColor: options.downColor,
@@ -383,7 +386,7 @@ export function useNativeSkiaRenderModel({
       showAxisTag: true,
     });
     return line && lastBar && liveMarket ? { ...line, nativeLive: { market: liveMarket, time: lastBar.time } } : line;
-  }, [interval, lastBar, liveMarket, options.downColor, options.upColor, priceTickSize]);
+  }, [clockOffsetMs, interval, lastBar, liveMarket, options.downColor, options.upColor, priceTickSize]);
   const setLiveTailFormat = liveTail?.setFormat;
   useLayoutEffect(() => {
     setLiveTailFormat?.({

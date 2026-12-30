@@ -172,7 +172,6 @@ const styles = {
     width: '6px',
     height: '6px',
     borderRadius: '50%',
-    backgroundColor: 'var(--tc-buy-color, #0ECB81)',
     marginLeft: '4px',
   } as Partial<CSSStyleDeclaration>,
 
@@ -299,6 +298,8 @@ export class ChartLegend extends Component<ChartLegendState> {
   private volumeRow: HTMLElement | null = null;
   private volumeActions: HTMLElement | null = null;
   private volumeEyeBtn: HTMLElement | null = null;
+  private statusDot: HTMLElement | null = null;
+  private dataLive = true;
 
   constructor(options: ChartLegendOptions) {
     super('div', {
@@ -366,6 +367,16 @@ export class ChartLegend extends Component<ChartLegendState> {
     if (chromeMetrics === this.options.chromeMetrics) return;
     this.options.chromeMetrics = chromeMetrics;
     this.applyPosition();
+  }
+
+  setDataLive(live: boolean): void {
+    this.dataLive = live;
+    this.paintStatusDot();
+  }
+
+  private paintStatusDot(): void {
+    if (!this.statusDot) return;
+    this.statusDot.style.backgroundColor = this.dataLive ? 'var(--tc-buy-color, #0ECB81)' : 'var(--tc-text2, #787b86)';
   }
 
   setDataUnavailable(reason: ChartLoadFailureReason | null, loading: boolean): void {
@@ -615,7 +626,9 @@ export class ChartLegend extends Component<ChartLegendState> {
     }
 
     // Status dot
-    symbolSection.appendChild(div({ style: styles.dot }));
+    this.statusDot = div({ style: styles.dot });
+    this.paintStatusDot();
+    symbolSection.appendChild(this.statusDot);
     mainRow.appendChild(symbolSection);
 
     // OHLC values

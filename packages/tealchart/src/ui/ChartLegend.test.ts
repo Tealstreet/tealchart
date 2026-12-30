@@ -291,3 +291,19 @@ describe('ChartLegend layout', () => {
     legend.unmount();
   });
 });
+
+it('greys its status dot while the host says the data is not live', () => {
+  const legend = new ChartLegend({ symbol: 'BTCUSDT', interval: '60' });
+  legend.setDataLive(false);
+  legend.mount(document.body);
+  const colour = () =>
+    (legend.getElement().firstElementChild!.firstElementChild!.lastElementChild as HTMLElement).style.backgroundColor;
+  expect(colour()).toBe('var(--tc-text2, #787b86)');
+  legend.setDataLive(true);
+  expect(colour()).toBe('var(--tc-buy-color, #0ECB81)');
+  legend.setDataLive(false);
+  // A redraw keeps it.
+  legend.setInterval('15' as never);
+  expect(colour()).toBe('var(--tc-text2, #787b86)');
+  legend.unmount();
+});

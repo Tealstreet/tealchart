@@ -600,6 +600,11 @@ Mobile removal callbacks also clean dependent indicator entries, panes and cache
 Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
 
+**What only the host knows.** `clockOffsetMs` (web option and native prop) says how far the host's time is
+ahead of the device's clock; `buildLastTradePriceLine` moves the bar countdown's targets by it, so every
+renderer keeps counting by `Date.now()`. `setDataLive(false)` on the web widget greys the legend's status
+dot. The native legend has no dot.
+
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
 saved one means by leaving an input out: CCI reads `hlc3`, but one saved before it had a Source
