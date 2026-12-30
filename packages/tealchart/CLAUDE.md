@@ -1462,6 +1462,25 @@ platforms; the owner only places its frames (`placeView`), refuses them under th
   (`glideNativeSharedViewport`). React gets a commit when the move settles or leaves the drawn candidate window, never
   per frame. `glideViewRef` is where the chart is in between; anything else that places the view clears it.
 
+## Other people's cursors, web + native (`rendering/peerCursors.ts`)
+
+`TealchartApi.setPeerCursors(list)` takes everyone else's cursors, the whole list each time. The tracks (from, to and
+when) and all layout and shapes are shared; each platform only runs the frames and draws the names.
+
+- **Never the candles.** Web paints them in `renderCrosshairOverlay`, native on a transparent canvas of its own
+  (`NativePeerCursorOverlay`), mounted only while someone is there. `TealchartWidget.peerCursors.test.ts` and the
+  overlay's test move 20 cursors and fail if the main canvas is painted or the chart renders.
+- Frames run only while a cursor moves or fades (`nextPeerCursorFrameIn`); in between there is one timer.
+- Sending an unchanged place is not a move, so an idle cursor still fades.
+- **The list comes from other people.** The first 50 (`PEER_CURSOR_LIMIT`, a session's member limit) with an id and a
+  possible place count, and the first of two with one id. A colour is `#` and 3 or 6 hex digits or it becomes grey:
+  of anything else canvas would keep the last person's colour and Skia make black.
+- **Names** are plain text of at most 24 visible characters (`utils/visibleCharacters.ts`), without control or direction
+  marks. The tag is at most 160 px wide and a longer name ends in an ellipsis. Native names are Skia paragraphs, which
+  fall back to system fonts for scripts and emoji the axis font lacks.
+- Pointer, arrow and tag stay on the price pane, clear of both axes: the pointer turns round beside an edge, and a plot
+  too narrow for the tag shows none.
+
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
 Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every

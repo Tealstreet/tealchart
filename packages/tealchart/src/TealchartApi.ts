@@ -15,6 +15,7 @@ import type {
 import type { FillMarkerData } from './fills/fillGrouping';
 import type { BracketScaleConfig } from './interaction/bracketScale';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
+import type { PeerCursor, PeerCursorTrack } from './rendering/peerCursors';
 import type { ResolutionInput } from './utils/normalizeResolution';
 import type {
   ChartView,
@@ -77,6 +78,7 @@ import {
 } from './types';
 import { pickReadableTextColor } from './utils/colorAlpha';
 import { normalizeResolution } from './utils/normalizeResolution';
+import { updatePeerCursorTracks } from './rendering/peerCursors';
 import { createSyncPromise } from './utils/syncPromise';
 import { intervalToMs } from './utils/intervalMs';
 import { normalizeChartViewTarget } from './viewport/chartView';
@@ -485,6 +487,8 @@ export class TealchartApi {
   private readonly _viewChangedSubscription = new Subscription<(change: ChartViewChange) => void>(() =>
     this._updateViewListening(),
   );
+  private _peerCursorTracks: readonly PeerCursorTrack[] = [];
+  private readonly _peerCursorListeners = new Set<() => void>();
   private readonly _viewFollowEndedSubscription = new Subscription<(reason: ChartViewFollowEnd) => void>();
   private readonly _viewFollower = new ViewFollower({
     getInsets: () => this._viewController?.getInsets() ?? NO_CHART_VIEW_INSETS,
@@ -784,6 +788,26 @@ export class TealchartApi {
   /** Following ended: `user` moved or scaled the chart, the `program` stopped it, or the `market` changed. */
   viewFollowEnded(): ISubscription<(reason: ChartViewFollowEnd) => void> {
     return this._viewFollowEndedSubscription;
+  }
+
+  /**
+   * Everyone else's cursors on this chart, the whole list each time; one left out is gone. They glide
+   * between updates, fade when they rest, and point from the edge when they are outside the view.
+   */
+  setPeerCursors(cursors: readonly PeerCursor[]): void {
+    this._peerCursorTracks = updatePeerCursorTracks(this._peerCursorTracks, cursors, Date.now());
+    for (const listener of [...this._peerCursorListeners]) listener();
+  }
+
+  /** @internal */
+  getPeerCursorTracks(): readonly PeerCursorTrack[] {
+    return this._peerCursorTracks;
+  }
+
+  /** @internal */
+  onPeerCursorsChange(listener: () => void): () => void {
+    this._peerCursorListeners.add(listener);
+    return () => this._peerCursorListeners.delete(listener);
   }
 
   private _isShowingMarket({ interval, symbol }: ChartViewMarket): boolean {
@@ -2561,6 +2585,8 @@ export class TealchartApi {
     this._symbolChangedSubscription.clear();
     this._intervalChangedSubscription.clear();
     this._viewFollower.dispose();
+    this._peerCursorListeners.clear();
+    this._peerCursorTracks = [];
     this._viewFollowEndedSubscription.clear();
     this._viewChangedSubscription.clear();
     this._viewController = undefined;

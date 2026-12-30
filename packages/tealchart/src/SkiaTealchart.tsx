@@ -145,6 +145,7 @@ import {
   useNativeUserDrawingRuntime,
 } from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
+import { NativePeerCursorOverlay } from './mobile/render/NativePeerCursorOverlay';
 import { useNativeChartView } from './mobile/useNativeChartView';
 import { ChartViewPublisher } from './viewport/chartView';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
@@ -2941,6 +2942,14 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
               volumeHeight={volumeHeight}
             />
           </NativeStableGestureDetector>
+          {hasDataViewport ? (
+            <NativePeerCursorOverlay
+              chartApi={chartApi}
+              frame={frame}
+              outlineColor={backgroundColor}
+              sharedViewport={sharedViewport}
+            />
+          ) : null}
         </View>
       ) : null}
       {frame && nativeLoaderPhase !== 'hidden' ? (

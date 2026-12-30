@@ -722,6 +722,7 @@ export type {
   ChartViewOrigin,
   ChartViewTarget,
 } from './viewport/chartView';
+export type { PeerCursor } from './rendering/peerCursors';
 export { DEFAULT_RENDER_OPTIONS, DEFAULT_MARGINS } from './types';
 
 // Cross-platform chart themes

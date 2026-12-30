@@ -84,14 +84,18 @@ const MIN_TIME_RANGE_MS = 1;
 /** As a share of the price itself: below it, neighbouring pixels round to the same number. */
 const MIN_PRICE_RANGE_SHARE = 1e-12;
 
+/** A place on the chart that has a date and a price worth drawing. False for NaN and Infinity too. */
+export function isValidChartPoint(time: number, price: number): boolean {
+  return Math.abs(time) <= MAX_CHART_TIME_MS && Math.abs(price) <= MAX_CHART_PRICE;
+}
+
 /** A view may come from anyone. True when every number in it can be drawn. */
 export function isValidChartViewTarget({ startTime, endTime, priceMin, priceMax }: ChartViewTarget): boolean {
-  // Comparisons that NaN and Infinity fail too.
-  if (!(Math.abs(startTime) <= MAX_CHART_TIME_MS && Math.abs(endTime) <= MAX_CHART_TIME_MS)) return false;
+  if (!isValidChartPoint(startTime, 0) || !isValidChartPoint(endTime, 0)) return false;
   if (!(endTime - startTime >= MIN_TIME_RANGE_MS)) return false;
   if (priceMin === undefined && priceMax === undefined) return true;
   if (priceMin === undefined || priceMax === undefined) return false;
-  if (!(Math.abs(priceMin) <= MAX_CHART_PRICE && Math.abs(priceMax) <= MAX_CHART_PRICE)) return false;
+  if (!isValidChartPoint(startTime, priceMin) || !isValidChartPoint(startTime, priceMax)) return false;
   const smallest = Math.max(Math.abs(priceMin), Math.abs(priceMax)) * MIN_PRICE_RANGE_SHARE;
   return priceMax > priceMin && priceMax - priceMin >= smallest;
 }

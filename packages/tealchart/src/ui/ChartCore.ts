@@ -10,6 +10,7 @@
  * This is the vanilla equivalent of Tealchart.tsx
  */
 
+import type { PeerCursorTrack } from '../rendering/peerCursors';
 import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisSelectionFrame } from '../analysis/analysisSelection';
@@ -119,6 +120,15 @@ import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, paintOutlinePriceTag, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { defaultViewport, resolvePriceAxisClearShare } from '../viewport/liveEdge';
+import {
+  fitPeerCursorName,
+  layoutPeerCursor,
+  nextPeerCursorFrameIn,
+  paintPeerCursorShape,
+  PEER_CURSOR_FONT_SIZE,
+  peerCursorOpacity,
+  peerCursorPlace,
+} from '../rendering/peerCursors';
 import { createChartViewInsets } from '../viewport/viewFollower';
 import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
@@ -417,6 +427,11 @@ export class ChartCore {
    */
   private labelPressTap: PlotTap | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;
+  private peerCursors: readonly PeerCursorTrack[] = [];
+  /** By font and name, for the people here now: measuring and cutting a name every frame adds up. */
+  private peerCursorNames = new Map<string, { text: string; width: number }>();
+  private peerCursorFrame: number | null = null;
+  private peerCursorTimer: ReturnType<typeof setTimeout> | null = null;
   private crosshairCtx: CanvasRenderingContext2D | null = null;
   private resetButton: HTMLButtonElement | null = null;
   private contextMenu: HTMLDivElement | null = null;
@@ -1746,6 +1761,7 @@ export class ChartCore {
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
     this.priceAxisContextMenu?.close();
+    this.stopPeerCursors();
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
     this.bracketScale?.dispose();
@@ -2964,6 +2980,9 @@ export class ChartCore {
     // Clear the overlay
     ctx.clearRect(0, 0, width, height);
 
+    // Under this chart's own crosshair, and there also while that is hidden.
+    this.drawPeerCursors(ctx);
+
     // Highlight the hovered pane divider (resize affordance). Drawn on the overlay
     // so it tracks the cursor without repainting the main canvas. The crosshair is
     // suppressed over a divider, so this must run before the visibility early-return.
@@ -3160,6 +3179,83 @@ export class ChartCore {
     // Draw jailbreak indicator tooltips
     this._drawJailbreakTooltips(ctx, x, y);
     this.renderer.renderTealScriptDrawingTooltip(new WebCanvasContext(ctx), x, y);
+  }
+
+  /** Everyone else's cursors. Only the overlay canvas is painted for them, never the candles. */
+  setPeerCursors(tracks: readonly PeerCursorTrack[]): void {
+    if (tracks.some(({ name }, index) => name !== this.peerCursors[index]?.name)) this.peerCursorNames.clear();
+    this.peerCursors = tracks;
+    if (this.peerCursorTimer !== null) clearTimeout(this.peerCursorTimer);
+    this.peerCursorTimer = null;
+    this.requestPeerCursorFrame();
+  }
+
+  private requestPeerCursorFrame(): void {
+    if (this.peerCursorFrame !== null) return;
+    this.peerCursorFrame = requestAnimationFrame(() => {
+      this.peerCursorFrame = null;
+      const wait = nextPeerCursorFrameIn(this.peerCursors, Date.now());
+      this.renderCrosshairOverlay();
+      if (wait === 0) this.requestPeerCursorFrame();
+      else if (wait !== null) this.peerCursorTimer = setTimeout(() => this.requestPeerCursorFrame(), wait);
+    });
+  }
+
+  private stopPeerCursors(): void {
+    this.peerCursors = [];
+    if (this.peerCursorFrame !== null) cancelAnimationFrame(this.peerCursorFrame);
+    if (this.peerCursorTimer !== null) clearTimeout(this.peerCursorTimer);
+    this.peerCursorFrame = null;
+    this.peerCursorTimer = null;
+  }
+
+  private drawPeerCursors(ctx: CanvasRenderingContext2D): void {
+    if (this.peerCursors.length === 0 || !this.viewport) return;
+    const layout = this.getUnifiedLayout();
+    const mainPane = computePaneGeometry({
+      paneLayout: layout,
+      height: this.options.height,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
+    }).find((pane) => pane.type === 'main');
+    if (!mainPane || mainPane.height <= 0) return;
+    const bounds = {
+      left: this.margins.left,
+      right: this.options.width - this.margins.right,
+      top: Math.max(mainPane.top, this.options.margins?.top ?? 0),
+      bottom: mainPane.bottom,
+    };
+    const now = Date.now();
+    const outline = this.options.renderOptions?.backgroundColor || '#131722';
+    const canvas = new WebCanvasContext(ctx);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = `${PEER_CURSOR_FONT_SIZE}px ${this.renderer.getFont()}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const track of this.peerCursors) {
+      const opacity = peerCursorOpacity(track, now);
+      if (opacity <= 0) continue;
+      const nameKey = `${ctx.font} ${track.name}`;
+      let name = this.peerCursorNames.get(nameKey);
+      if (!name) {
+        name = fitPeerCursorName(track.name, (text) => ctx.measureText(text).width);
+        this.peerCursorNames.set(nameKey, name);
+      }
+      const place = peerCursorPlace(track, now);
+      const shape = layoutPeerCursor(
+        this.renderer.publicTimeToX(place.time, this.viewport),
+        this.renderer.publicPriceToYWithLayout(place.price, this.viewport, layout),
+        name.width,
+        bounds,
+      );
+      if (!shape) break;
+      const { textX, textMiddleY } = paintPeerCursorShape(canvas, shape, track.color, outline, opacity);
+      if (shape.tag.width === 0) continue;
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = track.textColor;
+      ctx.fillText(name.text, textX, textMiddleY);
+    }
+    ctx.restore();
   }
 
   private getJailbreakTooltipBarsInSeconds(bars: Bar[]): Bar[] {
