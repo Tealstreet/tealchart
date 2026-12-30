@@ -10,6 +10,7 @@ import { resolveTradeLabelPaint } from '../../utils/tradeLabelPaint';
 import { measureTradeLineEdgeMarkerWidth } from '../../utils/tradeLineEdgeMarker';
 import {
   orderTradeLineButtonsForDisplay,
+  resolveBracketDragColor,
   resolveOrderTradeLineLabel,
   resolvePositionTradeLineLabel,
 } from '../../utils/tradeLineLabel';
@@ -566,7 +567,6 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
   const label = isOrderLineRenderData(line)
     ? resolveOrderTradeLineLabel(line, positiveColor, input.chartBackgroundColor)
     : resolvePositionTradeLineLabel(line, positiveColor, negativeColor, input.chartBackgroundColor);
-  const tagPaint = resolveTradeLabelPaint(line.bodyBackgroundColor, input.chartBackgroundColor);
   const measuredPriceLabelWidth = measureNativeTradeLinePriceLabelWidth(priceLabelText, priceTextWidth);
   const priceLabelWidth =
     input.priceAxisTagWidthCache?.resolve(`${objectType}:${objectId}`, measuredPriceLabelWidth) ??
@@ -703,11 +703,11 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
           if (price === undefined || !(price > 0) || !moveEnd) return [];
           if (line.actionState?.removedBrackets?.includes(bracketType)) return [];
           const chip = buttons.find((button) => button.type === bracketType);
-          const color =
-            chip?.backgroundColor ??
-            (bracketType === 'tp'
+          const color = chip?.accentColor
+            ? resolveBracketDragColor(bracketType, line.bodyBackgroundColor, chip.accentColor)
+            : bracketType === 'tp'
               ? (line.brackets?.takeProfitColor ?? positiveColor)
-              : (line.brackets?.stopLossColor ?? negativeColor));
+              : (line.brackets?.stopLossColor ?? negativeColor);
           return [
             {
               objectType,
@@ -743,7 +743,10 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
       ...(bracketScaleText && (button.type === 'tp' || button.type === 'sl') ? { bracketScaleText } : null),
       positionNotional: positionData?.notional ?? 0,
       positionIsLong: positionData?.isLong ?? true,
-      color: button.type === 'tp' || button.type === 'sl' ? button.backgroundColor : line.lineColor,
+      color:
+        (button.type === 'tp' || button.type === 'sl') && button.accentColor
+          ? resolveBracketDragColor(button.type, line.bodyBackgroundColor, button.accentColor)
+          : line.lineColor,
       lineColor: button.accentColor ?? line.lineColor,
       x1: button.x - TRADE_LABEL_HIT_SLOP,
       x2: button.x + button.width + TRADE_LABEL_HIT_SLOP,
@@ -783,7 +786,11 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
             width: measureTradeLineEdgeMarkerWidth(textWidth(line.edgeMarkerText)),
           }
         : null,
-    tagColors: { backgroundColor: tagPaint.backgroundColor, textColor: tagPaint.ink(line.bodyTextColor) },
+    tagColors: resolveTradeLabelPaint({
+      backgroundColor: line.bodyBackgroundColor,
+      textColor: line.bodyTextColor,
+      chartBackgroundColor: input.chartBackgroundColor,
+    }),
     labelX: layout.labelX,
     labelWidth: renderedLabelWidth,
     leftLineStartX: layout.lineStartX,

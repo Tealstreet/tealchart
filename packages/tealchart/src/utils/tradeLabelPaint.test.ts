@@ -15,6 +15,12 @@ const light = LIGHT_CHART_THEME.renderOptions;
 const dark = DARK_CHART_THEME.renderOptions;
 const seenOn = (box: string, chart: string) => tintOver(withColorAlpha(chart, 1), box, parseColorChannels(box)!.alpha);
 
+const onDefaultBox = (
+  textColor: string,
+  chartBackgroundColor: string | undefined,
+  tint?: { color: string; ratio: number },
+) => resolveTradeLabelPaint({ backgroundColor: DEFAULT_TRADE_LINE_LABEL_COLOR, textColor, chartBackgroundColor, tint });
+
 describe('resolveTradeLabelPaint', () => {
   it.each([
     ['buy', light.upColor!],
@@ -24,37 +30,50 @@ describe('resolveTradeLabelPaint', () => {
     ['white', '#ffffff'],
   ])('makes %s text readable on a light chart, plain and tinted', (_name, color) => {
     for (const tint of [undefined, { color, ratio: 0.18 }]) {
-      const paint = resolveTradeLabelPaint(DEFAULT_TRADE_LINE_LABEL_COLOR, light.backgroundColor, tint);
+      const paint = onDefaultBox(color, light.backgroundColor, tint);
       const box = seenOn(paint.backgroundColor, light.backgroundColor!);
-      expect(getContrastRatio(paint.ink(color), box)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(paint.textColor, box)).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it('darkens text no further than it needs', () => {
-    const paint = resolveTradeLabelPaint(DEFAULT_TRADE_LINE_LABEL_COLOR, '#ffffff');
-    expect(paint.ink('#8b0000')).toBe('#8b0000');
-    expect(getContrastRatio(paint.ink(light.upColor!), '#ffffff')).toBeLessThan(4.8);
+  it('darkens text no further than it needs, and keeps its fade', () => {
+    expect(onDefaultBox('#8b0000', '#ffffff').textColor).toBe('#8b0000');
+    expect(getContrastRatio(onDefaultBox(light.upColor!, '#ffffff').textColor, '#ffffff')).toBeLessThan(4.8);
+    expect(parseColorChannels(onDefaultBox('rgba(15, 157, 107, 0.4)', '#ffffff').textColor)?.alpha).toBe(0.4);
   });
 
-  it.each([dark.backgroundColor, '#000000', '#5a5a5a', undefined, 'var(--host-background)'])(
-    'paints exactly as before on %s',
-    (background) => {
-      const paint = resolveTradeLabelPaint(DEFAULT_TRADE_LINE_LABEL_COLOR, background);
-      expect(paint.backgroundColor).toBe(DEFAULT_TRADE_LINE_LABEL_COLOR);
-      expect(paint.ink('#0f9d6b')).toBe('#0f9d6b');
-      const tinted = resolveTradeLabelPaint(DEFAULT_TRADE_LINE_LABEL_COLOR, background, {
-        color: '#f6465d',
-        ratio: 0.18,
-      });
-      expect(tinted.backgroundColor).toBe(tintOver(DEFAULT_TRADE_LINE_LABEL_COLOR, '#f6465d', 0.18));
-    },
-  );
+  it.each([
+    ['the dark theme', dark.backgroundColor],
+    ['black', '#000000'],
+    ['mid grey', '#5a5a5a'],
+    ['no background', undefined],
+    ['a CSS variable', 'var(--host-background)'],
+    ['a see-through white over a dark page', 'rgba(255, 255, 255, 0.05)'],
+  ])('paints exactly as before on %s', (_name, background) => {
+    expect(onDefaultBox('#0f9d6b', background)).toEqual({
+      backgroundColor: DEFAULT_TRADE_LINE_LABEL_COLOR,
+      textColor: '#0f9d6b',
+    });
+    expect(onDefaultBox('#f6465d', background, { color: '#f6465d', ratio: 0.18 })).toEqual({
+      backgroundColor: tintOver(DEFAULT_TRADE_LINE_LABEL_COLOR, '#f6465d', 0.18),
+      textColor: '#f6465d',
+    });
+  });
 
   it('leaves a box the host chose, and its text, alone', () => {
-    const paint = resolveTradeLabelPaint('#102030', '#ffffff');
-    expect(paint.backgroundColor).toBe('#102030');
-    expect(paint.ink('#f0f0f0')).toBe('#f0f0f0');
+    const host = { backgroundColor: '#102030', textColor: '#f0f0f0' };
+    expect(resolveTradeLabelPaint({ ...host, chartBackgroundColor: '#ffffff' })).toEqual(host);
   });
+
+  it.each(['white', 'hsl(0 0% 100%)', 'rgb(255 255 255)'])(
+    'keeps the dark box for text it cannot read: %s',
+    (color) => {
+      expect(onDefaultBox(color, '#ffffff')).toEqual({
+        backgroundColor: DEFAULT_TRADE_LINE_LABEL_COLOR,
+        textColor: color,
+      });
+    },
+  );
 });
 
 describe('order, position and last-price labels as the chart paints them', () => {
@@ -141,5 +160,26 @@ describe('order, position and last-price labels as the chart paints them', () =>
 
   it('is unchanged on the dark theme', async () => {
     expect(await painted(dark, dark.backgroundColor)).toEqual(await painted(dark, undefined));
+  });
+
+  it('draws a native TP or SL drag in the same colours on a light chart as on a dark one', async () => {
+    const snapshot = await lines((side) => (side === 'buy' ? light.upColor! : light.downColor!));
+    const dragColors = (chartBackgroundColor: string) =>
+      [snapshot.orderLines[0], snapshot.positionLines[0]].flatMap((line) =>
+        buildNativeTradeLineGeometry({
+          line,
+          chartBackgroundColor,
+          dimensions: { width: 800, height: 400, margins: { top: 0, right: 80, bottom: 20, left: 0 } },
+          pricePrecision: 0.01,
+          textWidth: (text) => text.length * 7,
+          smallTextWidth: (text) => text.length * 6,
+          positiveColor: light.upColor!,
+          negativeColor: light.downColor!,
+        }).actionZones.map(({ actionType, color, lineColor }) => ({ actionType, color, lineColor })),
+      );
+    expect(
+      dragColors('#ffffff').filter(({ actionType }) => actionType === 'tp' || actionType === 'sl').length,
+    ).toBeGreaterThan(3);
+    expect(dragColors('#ffffff')).toEqual(dragColors('#16171a'));
   });
 });

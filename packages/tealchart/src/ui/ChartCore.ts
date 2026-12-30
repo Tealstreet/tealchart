@@ -2813,7 +2813,7 @@ export class ChartCore {
         .sort()
         .join(',') +
       `|${safeToFixed(vp.priceMin, 4, 'collisionKey.priceMin')},${safeToFixed(vp.priceMax, 4, 'collisionKey.priceMax')}`;
-    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}`;
+    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}|bg:${chartBackgroundColor}`;
     const now = Date.now();
     const collisionKeyChanged = collisionKeyWithAxis !== this.lastCollisionKey;
     const isDragging = this.eventManager.getIsDragging();

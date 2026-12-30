@@ -37,14 +37,16 @@ export function collectTradeLineEdgeMarkers(
   const markers: TradeLineEdgeMarkerSource[] = [];
   for (const line of orderLines) {
     if (!line.edgeMarkerText || !Number.isFinite(line.price)) continue;
-    const paint = resolveTradeLabelPaint(line.bodyBackgroundColor, chartBackgroundColor);
     markers.push({
       id: line.id,
       price: line.price,
       text: line.edgeMarkerText,
       lineColor: line.lineColor,
-      backgroundColor: paint.backgroundColor,
-      textColor: paint.ink(line.bodyTextColor),
+      ...resolveTradeLabelPaint({
+        backgroundColor: line.bodyBackgroundColor,
+        textColor: line.bodyTextColor,
+        chartBackgroundColor,
+      }),
     });
   }
   return markers;

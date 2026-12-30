@@ -7,6 +7,7 @@ import type {
 } from '../types';
 
 import { STOP_LOSS_COLOR, TRADE_LINE_SEGMENT_TINT_ALPHA, TRADE_LINE_WARM_SEGMENT_TINT_ALPHA } from '../constants';
+import { tintOver } from './colorAlpha';
 import { resolveTradeLabelPaint } from './tradeLabelPaint';
 import { resolveOrderLineButtonAction, TRADE_LINE_ACTION_ICONS } from './tradeLineButtonIcon';
 
@@ -120,13 +121,17 @@ export function resolvePositionTradeLineLabel(
   const takeProfitTextColor = position.brackets?.takeProfitTextColor ?? takeProfitColor;
   const stopLossColor = position.brackets?.stopLossColor ?? STOP_LOSS_COLOR;
   const stopLossTextColor = position.brackets?.stopLossTextColor ?? stopLossColor;
-  const pnlPaint = resolveTradeLabelPaint(position.bodyBackgroundColor, chartBackgroundColor, {
-    color: pnlStateColor ?? position.lineColor,
-    ratio: TRADE_LINE_SEGMENT_TINT_ALPHA,
+  const pnlPaint = resolveTradeLabelPaint({
+    backgroundColor: position.bodyBackgroundColor,
+    textColor: pnlStateColor ?? position.bodyTextColor,
+    chartBackgroundColor,
+    tint: { color: pnlStateColor ?? position.lineColor, ratio: TRADE_LINE_SEGMENT_TINT_ALPHA },
   });
-  const stopPaint = resolveTradeLabelPaint(position.bodyBackgroundColor, chartBackgroundColor, {
-    color: stopLossColor,
-    ratio: TRADE_LINE_WARM_SEGMENT_TINT_ALPHA,
+  const stopPaint = resolveTradeLabelPaint({
+    backgroundColor: position.bodyBackgroundColor,
+    textColor: stopLossTextColor,
+    chartBackgroundColor,
+    tint: { color: stopLossColor, ratio: TRADE_LINE_WARM_SEGMENT_TINT_ALPHA },
   });
 
   return {
@@ -156,8 +161,7 @@ export function resolvePositionTradeLineLabel(
               {
                 text: position.pnl,
                 textShort: position.pnlShort || undefined,
-                backgroundColor: pnlPaint.backgroundColor,
-                textColor: pnlPaint.ink(pnlStateColor ?? position.bodyTextColor),
+                ...pnlPaint,
                 // Same outline as the segments beside it: a hairline here broke
                 // the pill's top and bottom edge, which read as the neighbouring
                 // segments being brighter rather than as PnL being quieter.
@@ -171,8 +175,7 @@ export function resolvePositionTradeLineLabel(
           ? [
               {
                 text: position.stopLossText,
-                backgroundColor: stopPaint.backgroundColor,
-                textColor: stopPaint.ink(stopLossTextColor),
+                ...stopPaint,
                 borderColor: stopLossColor,
                 font: position.bodyFont,
               },
@@ -231,22 +234,34 @@ function buildBodySegments(
   chartBackgroundColor: string | undefined,
 ): ChartLabelSegment[] {
   if (!text) return [];
-  const paint = resolveTradeLabelPaint(backgroundColor, chartBackgroundColor);
   return [
     {
       text,
       textShort: textShort || undefined,
-      backgroundColor: paint.backgroundColor,
-      textColor: paint.ink(textColor),
+      ...resolveTradeLabelPaint({ backgroundColor, textColor, chartBackgroundColor }),
       borderColor,
       font,
     },
   ];
 }
 
+const BRACKET_CHIP_TINT_ALPHA = { tp: TRADE_LINE_SEGMENT_TINT_ALPHA, sl: TRADE_LINE_WARM_SEGMENT_TINT_ALPHA };
+
+/**
+ * The colour a TP or SL drag draws its guides and zone in: the chip's box on a dark chart, on every
+ * chart. The box a light chart paints is nearly its background, and the guides would vanish on it.
+ */
+export function resolveBracketDragColor(
+  bracketType: 'tp' | 'sl',
+  labelBackgroundColor: string,
+  chipColor: string,
+): string {
+  return tintOver(labelBackgroundColor, chipColor, BRACKET_CHIP_TINT_ALPHA[bracketType]);
+}
+
 function paintButton(backgroundColor: string, iconColor: string, chartBackgroundColor: string | undefined) {
-  const paint = resolveTradeLabelPaint(backgroundColor, chartBackgroundColor);
-  return { backgroundColor: paint.backgroundColor, iconColor: paint.ink(iconColor) };
+  const paint = resolveTradeLabelPaint({ backgroundColor, textColor: iconColor, chartBackgroundColor });
+  return { backgroundColor: paint.backgroundColor, iconColor: paint.textColor };
 }
 
 function buildBracketButtons(
@@ -259,13 +274,17 @@ function buildBracketButtons(
   chartBackgroundColor: string | undefined,
 ): ChartLabelButton[] {
   if (!enabled) return [];
-  const takeProfit = resolveTradeLabelPaint(labelBackgroundColor, chartBackgroundColor, {
-    color: takeProfitColor,
-    ratio: TRADE_LINE_SEGMENT_TINT_ALPHA,
+  const takeProfit = resolveTradeLabelPaint({
+    backgroundColor: labelBackgroundColor,
+    textColor: takeProfitTextColor,
+    chartBackgroundColor,
+    tint: { color: takeProfitColor, ratio: BRACKET_CHIP_TINT_ALPHA.tp },
   });
-  const stopLoss = resolveTradeLabelPaint(labelBackgroundColor, chartBackgroundColor, {
-    color: stopLossColor,
-    ratio: TRADE_LINE_WARM_SEGMENT_TINT_ALPHA,
+  const stopLoss = resolveTradeLabelPaint({
+    backgroundColor: labelBackgroundColor,
+    textColor: stopLossTextColor,
+    chartBackgroundColor,
+    tint: { color: stopLossColor, ratio: BRACKET_CHIP_TINT_ALPHA.sl },
   });
   return [
     {
@@ -273,10 +292,10 @@ function buildBracketButtons(
       icon: TRADE_LINE_ACTION_ICONS.tp,
       backgroundColor: takeProfit.backgroundColor,
       accentColor: takeProfitColor,
-      iconColor: takeProfit.ink(takeProfitTextColor),
+      iconColor: takeProfit.textColor,
       // Outlined in its own ink rather than a hairline, so the bracket pair
       // reads as two coloured chips instead of one grey block.
-      borderColor: takeProfit.ink(takeProfitTextColor),
+      borderColor: takeProfit.textColor,
       tooltip: 'Drag to set Take Profit',
     },
     {
@@ -284,8 +303,8 @@ function buildBracketButtons(
       icon: TRADE_LINE_ACTION_ICONS.sl,
       backgroundColor: stopLoss.backgroundColor,
       accentColor: stopLossColor,
-      iconColor: stopLoss.ink(stopLossTextColor),
-      borderColor: stopLoss.ink(stopLossTextColor),
+      iconColor: stopLoss.textColor,
+      borderColor: stopLoss.textColor,
       tooltip: 'Drag to set Stop Loss',
     },
   ];
