@@ -1,4 +1,9 @@
-import { createOrderKeyBetween, SHARED_SESSION_LIMITS } from './protocol';
+/** Turns the order of a chart's drawings into order keys. */
+
+import { createOrderKeyBetween } from './protocol';
+
+/** Keys longer than this come from a gap that got too tight, long before the room's limit on a key. */
+const COMFORTABLE_KEY_LENGTH = 24;
 
 export interface OrderedDrawing {
   id: string;
@@ -45,9 +50,8 @@ const createKeys = (before: string | null, after: string | null, count: number):
   return keys;
 };
 
-/** The fewest new keys that make the room's order match the given one, back to front. */
-export const assignOrderKeys = (drawings: readonly OrderedDrawing[]): Map<string, string> => {
-  const kept = findOrderedRun(drawings);
+/** New keys for every drawing that is not kept. A kept one whose key leaves no room gets a new key too. */
+const createMissingKeys = (drawings: readonly OrderedDrawing[], kept: ReadonlySet<number>): Map<string, string> => {
   const assigned = new Map<string, string>();
   let before: string | null = null;
   let waiting: string[] = [];
@@ -65,6 +69,25 @@ export const assignOrderKeys = (drawings: readonly OrderedDrawing[]): Map<string
     before = z;
   });
   place(null);
-  if ([...assigned.values()].every((key) => key.length <= SHARED_SESSION_LIMITS.orderKeyLength)) return assigned;
-  return new Map(createKeys(null, null, drawings.length).map((key, index) => [drawings[index]!.id, key]));
+  return assigned;
+};
+
+/**
+ * The fewest new keys that make the room's order match the given one, back to front. Where a gap got too tight,
+ * the neighbours get new keys as well, more of them until there is room.
+ */
+export const assignOrderKeys = (drawings: readonly OrderedDrawing[]): Map<string, string> => {
+  const kept = findOrderedRun(drawings);
+  let assigned = createMissingKeys(drawings, kept);
+  for (let reach = 4; kept.size > 0; reach *= 2) {
+    const tight = drawings.flatMap(({ id }, index) =>
+      (assigned.get(id)?.length ?? 0) > COMFORTABLE_KEY_LENGTH ? index : [],
+    );
+    if (tight.length === 0) break;
+    for (const index of tight) {
+      for (let near = index - reach; near <= index + reach; near++) kept.delete(near);
+    }
+    assigned = createMissingKeys(drawings, kept);
+  }
+  return assigned;
 };

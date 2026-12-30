@@ -27,12 +27,23 @@ export const SHARED_SESSION_LIMITS = {
   members: 50,
   previewsPerSecond: 10,
   presencesPerSecond: 15,
+  /** Changes of one person: this many a second over time, and this many at once. The server enforces it. */
+  changesPerSecond: 20,
+  changesAtOnce: 60,
   idLength: 128,
   nameLength: 100,
   marketLength: 128,
   intervalLength: 16,
   orderKeyLength: 256,
   lineWidth: 100,
+  /** Lengths are in UTF-16 units, as `String.length` counts them. */
+  textLength: 2_000,
+  altTextLength: 500,
+  tableCellLength: 500,
+  pathPoints: 5_000,
+  /** The range of a JavaScript date, in milliseconds either way of 1970. */
+  time: 8.64e15,
+  price: 1e15,
   /** How many deleted ids, and how many applied changes, a room remembers. The oldest go first. */
   rememberedDeletes: 5_000,
   rememberedChanges: 5_000,
@@ -41,7 +52,21 @@ export const SHARED_SESSION_LIMITS = {
 export const SHARED_SESSION_ROLES = ['owner', 'editor', 'viewer'] as const;
 export type SharedSessionRole = (typeof SHARED_SESSION_ROLES)[number];
 
-export const SHARED_CHANGE_REJECTIONS = ['readOnly', 'tooManyDrawings', 'roomFull', 'invalid', 'rateLimited'] as const;
+/**
+ * Why a room refuses a change. It then applies no part of it.
+ * - `gone`: it edits a drawing the room does not have. `current` lacks those; the rest can be sent as a new change.
+ * - `idTaken`: it creates a drawing with an id that was used before. The client gives its new drawings new ids.
+ * - `rateLimited`: too many changes. The same change can be sent again later.
+ */
+export const SHARED_CHANGE_REJECTIONS = [
+  'readOnly',
+  'gone',
+  'idTaken',
+  'tooManyDrawings',
+  'roomFull',
+  'invalid',
+  'rateLimited',
+] as const;
 export type SharedChangeRejection = (typeof SHARED_CHANGE_REJECTIONS)[number];
 
 export const SHARED_SESSION_END_REASONS = [
@@ -55,6 +80,7 @@ export const SHARED_SESSION_END_REASONS = [
 export type SharedSessionEndReason = (typeof SHARED_SESSION_END_REASONS)[number];
 
 export interface SharedMember {
+  /** Stays the same when this person reconnects, as their changes are remembered under it. */
   memberId: string;
   name: string;
   role: SharedSessionRole;
@@ -74,14 +100,15 @@ export interface SharedDrawingRecord {
 export interface SharedDrawingUpsert {
   drawing: UserDrawing;
   z: string;
-  /** The `rev` this edit was made on; 0 for a new drawing. */
+  /** The `rev` this edit was made on. 0 creates a drawing, and nothing else does. */
   baseRev: number;
-  /** Brings a deleted drawing back. Without it, a delete beats the edit. */
+  /** Brings a deleted drawing back, with the last `rev` known of it. Without it, a delete beats the edit. */
   restore?: boolean;
 }
 
 export interface SharedDrawingDelete {
   id: string;
+  /** The `rev` that was deleted, so never 0. Deleting a drawing that is already gone is fine. */
   baseRev: number;
 }
 
@@ -114,7 +141,10 @@ export interface HelloMessage {
 
 export interface ChangeMessage {
   type: 'change';
-  /** Unique across the room. A change sent again keeps its id, and the room applies it once. */
+  /**
+   * Random, never a counter. It belongs to the person who made the change. A change sent again keeps its id,
+   * and the room applies it once.
+   */
   opId: string;
   upserts: readonly SharedDrawingUpsert[];
   deletes: readonly SharedDrawingDelete[];
@@ -146,12 +176,16 @@ export interface WelcomeMessage {
   members: readonly SharedMember[];
 }
 
+/**
+ * A change the room applied, for everyone. Its author also gets one as confirmation when there was nothing to
+ * apply: with the current `seq` when the change altered nothing, or the first one when it was sent before.
+ */
 export interface ChangesMessage {
   type: 'changes';
   seq: number;
   opId: string;
   by: string;
-  /** Holds only what the room applied. An edit missing here lost to a delete. */
+  /** Holds only what the change altered. */
   upserts: readonly SharedDrawingRecord[];
   deletes: readonly string[];
 }
@@ -197,6 +231,18 @@ export type SharedServerMessage =
   | MemberMessage
   | EndedMessage;
 
+/** Who may send what. The server checks it, and a client does not offer the rest. */
+const EDITORS: readonly SharedSessionRole[] = ['owner', 'editor'];
+const SENDERS: Record<SharedClientMessage['type'], readonly SharedSessionRole[]> = {
+  hello: SHARED_SESSION_ROLES,
+  presence: SHARED_SESSION_ROLES,
+  change: EDITORS,
+  preview: EDITORS,
+  bring: EDITORS,
+};
+export const canSendSharedMessage = (role: SharedSessionRole, type: SharedClientMessage['type']): boolean =>
+  SENDERS[type].includes(role);
+
 export type SharedSessionStatus = 'connecting' | 'open' | 'closed';
 
 /** The host's connection. The library never opens a socket and never sees a credential. */
@@ -236,6 +282,12 @@ const isInRange =
   (min: number, max: number): Check =>
   (value) =>
     isFiniteNumber(value) && (value as number) >= min && (value as number) <= max;
+const isTime = isInRange(-SHARED_SESSION_LIMITS.time, SHARED_SESSION_LIMITS.time);
+const isPrice = isInRange(-SHARED_SESSION_LIMITS.price, SHARED_SESSION_LIMITS.price);
+const isStringUpTo =
+  (maxLength: number): Check =>
+  (value) =>
+    typeof value === 'string' && value.length <= maxLength;
 const isListOf =
   (check: Check, min = 0, max = Infinity): Check =>
   (value) =>
@@ -312,21 +364,27 @@ const STYLE_OPTIONAL: Record<Exclude<keyof UserDrawingStyle, 'lineColor' | 'line
 const isStyleShape = isShape(STYLE_REQUIRED, STYLE_OPTIONAL);
 const isStyle: Check = (value) => isStyleShape(value) && normalizeUserDrawingStyle(value as UserDrawingStyle) === value;
 
-const isAnchor = isShape({ time: isFiniteNumber, price: isFiniteNumber }, { pressure: isInRange(0, 1) });
+const isAnchor = isShape({ time: isTime, price: isPrice }, { pressure: isInRange(0, 1) });
 const isBar = isShape({
-  time: isFiniteNumber,
-  open: isFiniteNumber,
-  high: isFiniteNumber,
-  low: isFiniteNumber,
-  close: isFiniteNumber,
+  time: isTime,
+  open: isPrice,
+  high: isPrice,
+  low: isPrice,
+  close: isPrice,
 });
 const isTable: Check = (value) =>
-  isListOf(isListOf(isString, 1, MAX_USER_DRAWING_TABLE_COLUMNS), 1, MAX_USER_DRAWING_TABLE_ROWS)(value) &&
-  (value as string[][]).every((row) => row.length === (value as string[][])[0]!.length);
+  isListOf(
+    isListOf(isStringUpTo(SHARED_SESSION_LIMITS.tableCellLength), 1, MAX_USER_DRAWING_TABLE_COLUMNS),
+    1,
+    MAX_USER_DRAWING_TABLE_ROWS,
+  )(value) && (value as string[][]).every((row) => row.length === (value as string[][])[0]!.length);
 
 type DrawingGeometry = 'points' | 'path' | 'point' | 'position' | 'price' | 'time';
 
-const TEXT_FIELDS: Fields = { text: isString, textAlign: isOneOf(['left', 'center', 'right']) };
+const TEXT_FIELDS: Fields = {
+  text: isStringUpTo(SHARED_SESSION_LIMITS.textLength),
+  textAlign: isOneOf(['left', 'center', 'right']),
+};
 
 /** Every kind that can be shared. The type makes a new kind fail to compile until it is listed. */
 const DRAWING_SHAPES: Record<UserDrawingKind, readonly [DrawingGeometry, Fields?]> = {
@@ -357,7 +415,7 @@ const DRAWING_SHAPES: Record<UserDrawingKind, readonly [DrawingGeometry, Fields?
   forecast: ['points'],
   projection: ['points'],
   sector: ['points'],
-  barsPattern: ['points', { bars: isListOf(isBar, 1) }],
+  barsPattern: ['points', { bars: isListOf(isBar, 1, SHARED_SESSION_LIMITS.pathPoints) }],
   trianglePattern: ['points'],
   abcdPattern: ['points'],
   xabcdPattern: ['points'],
@@ -419,7 +477,7 @@ const DRAWING_SHAPES: Record<UserDrawingKind, readonly [DrawingGeometry, Fields?
   pin: ['point'],
   icon: ['point', { iconName: isOneOf(USER_DRAWING_ICON_NAMES) }],
   flagMark: ['point'],
-  image: ['points', { src: isImageSource, alt: isString }],
+  image: ['points', { src: isImageSource, alt: isStringUpTo(SHARED_SESSION_LIMITS.altTextLength) }],
   emoji: ['point', TEXT_FIELDS],
   sticker: ['point', TEXT_FIELDS],
   balloon: ['point', TEXT_FIELDS],
@@ -436,15 +494,15 @@ const geometryFields = (kind: UserDrawingKind, geometry: DrawingGeometry): Field
       return { points: isListOf(isAnchor, count, count) };
     }
     case 'path':
-      return { points: isListOf(isAnchor, 2) };
+      return { points: isListOf(isAnchor, 2, SHARED_SESSION_LIMITS.pathPoints) };
     case 'point':
       return { point: isAnchor };
     case 'position':
       return { position: isShape({ x: isInRange(0, 1), y: isInRange(0, 1) }) };
     case 'price':
-      return { price: isFiniteNumber };
+      return { price: isPrice };
     case 'time':
-      return { time: isFiniteNumber };
+      return { time: isTime };
   }
 };
 
@@ -457,8 +515,8 @@ const DRAWING_FIELDS = new Map<unknown, Fields>(
       paneId: isOneOf([SHARED_SESSION_PANE_ID]),
       visible: isBoolean,
       locked: isBoolean,
-      createdAt: isFiniteNumber,
-      updatedAt: isFiniteNumber,
+      createdAt: isTime,
+      updatedAt: isTime,
       style: isStyle,
       ...geometryFields(kind, geometry),
       ...extra,
@@ -466,7 +524,7 @@ const DRAWING_FIELDS = new Map<unknown, Fields>(
     return [kind, fields];
   }),
 );
-const DRAWING_OPTIONAL: Fields = { name: isString };
+const DRAWING_OPTIONAL: Fields = { name: isStringUpTo(SHARED_SESSION_LIMITS.nameLength) };
 
 /**
  * Checks one drawing. A chart checks what it sends here too, on a JSON copy: in memory a drawing can
@@ -487,7 +545,7 @@ const isRecordOfDrawing = isShape({ drawing: isDrawing, z: isOrderKey, rev: isCo
 const isMember = isShape({ memberId: isId, name: isName, role: isRole });
 
 const PRESENCE_FIELDS: Fields = {
-  cursor: isNullOr(isShape({ time: isFiniteNumber, price: isFiniteNumber })),
+  cursor: isNullOr(isShape({ time: isTime, price: isPrice })),
   view: (value) => {
     if (
       !isShape({
@@ -565,9 +623,11 @@ const checkMessage = <T>(
     : { ok: false, error: `bad field "${bad.slice(0, 64)}" in ${String(value.type)}` };
 };
 
-/** Each drawing once per change, so the order inside a change never matters. */
+/** Each drawing once per change, so the order inside a change never matters. Only creating has no `baseRev`. */
 const checkChange = ({ upserts, deletes }: ChangeMessage): string | null => {
   if (upserts.length + deletes.length === 0) return 'empty change';
+  if (deletes.some(({ baseRev }) => baseRev === 0)) return 'a delete needs its baseRev';
+  if (upserts.some(({ baseRev, restore }) => restore && baseRev === 0)) return 'a restore needs its baseRev';
   const ids = [...upserts.map(({ drawing }) => drawing.id), ...deletes.map(({ id }) => id)];
   return new Set(ids).size === ids.length ? null : 'a drawing appears twice in one change';
 };
@@ -679,13 +739,21 @@ export const compareSharedDrawings = (
 // The room.
 // ---------------------------------------------------------------------------------------------
 
+export interface SharedAppliedChange {
+  opId: string;
+  /** The person who made it. */
+  by: string;
+  /** The room's `seq` once it was applied. */
+  seq: number;
+}
+
 export interface SharedRoomState {
   readonly seq: number;
   readonly drawings: ReadonlyMap<string, SharedDrawingRecord>;
   /** Deleted ids and the `seq` that deleted them, oldest first. */
   readonly deleted: ReadonlyMap<string, number>;
-  /** Applied change ids and their `seq`, oldest first. */
-  readonly applied: ReadonlyMap<string, number>;
+  /** Changes that were accepted, each under its author and id, oldest first. */
+  readonly applied: ReadonlyMap<string, SharedAppliedChange>;
   /** Kept in step with `drawings`, for the room limit. */
   readonly bytes: number;
 }
@@ -693,10 +761,12 @@ export interface SharedRoomState {
 export interface SharedRoomSnapshot {
   seq: number;
   drawings: readonly SharedDrawingRecord[];
-  /** Both oldest first, as a room's `deleted` and `applied` maps list them. */
+  /** Both oldest first: a room's `deleted` entries and its `applied` values. */
   deleted?: Iterable<readonly [id: string, seq: number]>;
-  applied?: Iterable<readonly [opId: string, seq: number]>;
+  applied?: Iterable<SharedAppliedChange>;
 }
+
+const getAppliedKey = (by: string, opId: string): string => JSON.stringify([by, opId]);
 
 const getRecordBytes = ({ drawing, z }: Pick<SharedDrawingRecord, 'drawing' | 'z'>): number =>
   getUtf8Size(JSON.stringify(drawing)) + z.length;
@@ -706,19 +776,34 @@ export const createSharedRoom = (snapshot: SharedRoomSnapshot = { seq: 0, drawin
   seq: snapshot.seq,
   drawings: new Map(snapshot.drawings.map((record) => [record.drawing.id, record])),
   deleted: new Map(snapshot.deleted),
-  applied: new Map(snapshot.applied),
+  applied: new Map([...(snapshot.applied ?? [])].map((change) => [getAppliedKey(change.by, change.opId), change])),
   bytes: snapshot.drawings.reduce((bytes, record) => bytes + getRecordBytes(record), 0),
 });
 
 export type SharedChangeResult =
-  /** Send `message` to everyone, the author too. */
+  /** Store `state` and send `message` to everyone, the author too. */
   | { type: 'applied'; state: SharedRoomState; message: ChangesMessage }
-  /** The room has this change already. Send `message` to the author only. */
+  /** It altered nothing. Store `state`, which remembers the change, and send `message` to the author only. */
+  | { type: 'unchanged'; state: SharedRoomState; message: ChangesMessage }
+  /** This person's change was accepted before. Send `message` to them only. */
   | { type: 'duplicate'; state: SharedRoomState; message: ChangesMessage }
-  /** Nothing changed. Send `message` to the author only. */
+  /** No part of it was applied. Send `message` to the author only. */
   | { type: 'rejected'; state: SharedRoomState; message: RejectedMessage };
 
-const dropOldest = (entries: Map<string, number>, limit: number): void => {
+/** Compares JSON values, whatever the order of their fields. */
+export const isSameSharedValue = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => isSameSharedValue(item, b[index]));
+  }
+  if (!isRecord(a) || !isRecord(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every((key) => hasOwn(b, key) && isSameSharedValue(a[key], b[key]))
+  );
+};
+
+const dropOldest = (entries: Map<string, unknown>, limit: number): void => {
   for (const key of entries.keys()) {
     if (entries.size <= limit) return;
     entries.delete(key);
@@ -726,8 +811,8 @@ const dropOldest = (entries: Map<string, number>, limit: number): void => {
 };
 
 /**
- * Applies one validated change. Either all of it fits the room or none of it is applied, but an edit
- * of a deleted drawing is left out without failing the rest.
+ * Applies one validated change, all of it or nothing. The last change to a drawing wins, whatever its `baseRev`,
+ * but an edit never brings back a drawing the room does not have. The server checks the rate before it calls this.
  */
 export const applyChange = (
   state: SharedRoomState,
@@ -736,20 +821,27 @@ export const applyChange = (
 ): SharedChangeResult => {
   const { opId } = change;
   const by = author.memberId;
-  const appliedSeq = state.applied.get(opId);
-  if (appliedSeq !== undefined) {
-    const message: ChangesMessage = { type: 'changes', seq: appliedSeq, opId, by, upserts: [], deletes: [] };
-    return { type: 'duplicate', state, message };
-  }
-
   const reject = (reason: SharedChangeRejection): SharedChangeResult => {
     const ids = [...change.upserts.map(({ drawing }) => drawing.id), ...change.deletes.map(({ id }) => id)];
     const current = ids.flatMap((id) => state.drawings.get(id) ?? []);
     return { type: 'rejected', state, message: { type: 'rejected', opId, reason, current } };
   };
-  if (author.role === 'viewer') return reject('readOnly');
+  if (!canSendSharedMessage(author.role, 'change')) return reject('readOnly');
 
-  const seq = state.seq + 1;
+  const key = getAppliedKey(by, opId);
+  const before = state.applied.get(key);
+  if (before) {
+    const message: ChangesMessage = { type: 'changes', ...before, upserts: [], deletes: [] };
+    return { type: 'duplicate', state, message };
+  }
+
+  for (const { drawing, baseRev, restore } of change.upserts) {
+    const isKnown = state.drawings.has(drawing.id);
+    if (baseRev === 0 && (isKnown || state.deleted.has(drawing.id))) return reject('idTaken');
+    if (baseRev > 0 && !isKnown && !restore) return reject('gone');
+  }
+
+  const next = state.seq + 1;
   const drawings = new Map(state.drawings);
   const deleted = new Map(state.deleted);
   let { bytes } = state;
@@ -759,20 +851,17 @@ export const applyChange = (
     if (!existing) continue;
     bytes -= getRecordBytes(existing);
     drawings.delete(id);
-    deleted.set(id, seq);
+    deleted.set(id, next);
     deletes.push(id);
   }
-
   const upserts: SharedDrawingRecord[] = [];
-  for (const { drawing, z, baseRev, restore } of change.upserts) {
-    const { id } = drawing;
-    const existing = drawings.get(id);
-    // A known revision of a drawing the room lacks was deleted too, even if the delete is forgotten.
-    if (!existing && !restore && (baseRev > 0 || deleted.has(id))) continue;
-    const record: SharedDrawingRecord = { drawing, z, rev: seq, by };
+  for (const { drawing, z } of change.upserts) {
+    const existing = drawings.get(drawing.id);
+    if (existing && existing.z === z && isSameSharedValue(existing.drawing, drawing)) continue;
+    const record: SharedDrawingRecord = { drawing, z, rev: next, by };
     bytes += getRecordBytes(record) - (existing ? getRecordBytes(existing) : 0);
-    drawings.set(id, record);
-    deleted.delete(id);
+    drawings.set(drawing.id, record);
+    deleted.delete(drawing.id);
     upserts.push(record);
   }
 
@@ -780,16 +869,54 @@ export const applyChange = (
   if (drawings.size > maxDrawings && drawings.size > state.drawings.size) return reject('tooManyDrawings');
   if (bytes > roomBytes && bytes > state.bytes) return reject('roomFull');
 
-  dropOldest(deleted, rememberedDeletes);
-  const applied = new Map(state.applied).set(opId, seq);
+  const isUnchanged = upserts.length + deletes.length === 0;
+  const seq = isUnchanged ? state.seq : next;
+  // Remembered also when it altered nothing: sent again later, it might.
+  const applied = new Map(state.applied).set(key, { opId, by, seq });
   dropOldest(applied, rememberedChanges);
-  return {
-    type: 'applied',
-    state: { seq, drawings, deleted, applied, bytes },
-    message: { type: 'changes', seq, opId, by, upserts, deletes },
-  };
+  const message: ChangesMessage = { type: 'changes', seq, opId, by, upserts, deletes };
+  if (isUnchanged) return { type: 'unchanged', state: { ...state, applied }, message };
+  dropOldest(deleted, rememberedDeletes);
+  return { type: 'applied', state: { seq, drawings, deleted, applied, bytes }, message };
 };
 
 /** The room as a `welcome` lists it, back to front. */
 export const listSharedDrawings = (state: SharedRoomState): SharedDrawingRecord[] =>
   [...state.drawings.values()].sort(compareSharedDrawings);
+
+// ---------------------------------------------------------------------------------------------
+// A client's copy of the room.
+// ---------------------------------------------------------------------------------------------
+
+/** What a client holds of the room. Its own unconfirmed changes are not in it. */
+export interface SharedRoomCopy {
+  readonly seq: number;
+  readonly drawings: ReadonlyMap<string, SharedDrawingRecord>;
+}
+
+export interface SharedCopyResult {
+  /**
+   * - `applied`: use `copy` from now on.
+   * - `ignored`: the client has this already. It can still confirm one of its own changes.
+   * - `gap`: a change is missing. The client sends `hello` with its `lastSeq` and waits for the `welcome`.
+   */
+  type: 'applied' | 'ignored' | 'gap';
+  copy: SharedRoomCopy | null;
+}
+
+/** Puts a `welcome` or `changes` on a client's copy, which is null before the first `welcome`. */
+export const applyToSharedCopy = (
+  copy: SharedRoomCopy | null,
+  message: WelcomeMessage | ChangesMessage,
+): SharedCopyResult => {
+  if (message.type === 'welcome') {
+    const drawings = new Map(message.drawings.map((record) => [record.drawing.id, record]));
+    return { type: 'applied', copy: { seq: message.seq, drawings } };
+  }
+  if (!copy || message.seq > copy.seq + 1) return { type: 'gap', copy };
+  if (message.seq <= copy.seq) return { type: 'ignored', copy };
+  const drawings = new Map(copy.drawings);
+  for (const id of message.deletes) drawings.delete(id);
+  for (const record of message.upserts) drawings.set(record.drawing.id, record);
+  return { type: 'applied', copy: { seq: message.seq, drawings } };
+};

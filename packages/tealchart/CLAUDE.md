@@ -852,7 +852,7 @@ src/
 ├── collab/
 │   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
 │   ├── SharedDrawingSession.ts # One chart in a session, web and native
-│   └── sharedDrawingOrder.ts   # Array order to order keys
+│   └── sharedDrawingOrder.ts   # A chart's drawing order as order keys
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -3040,11 +3040,17 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values and image sources are embedded `data:` images. Anything that could make
   another member's browser fetch an address is refused.
-- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its
-  `baseRev`. An edit of a deleted drawing is left out of the `changes` that confirms it, unless it has `restore`.
-- A change is applied once per `opId`. Sent again, only its author gets a confirmation, with empty lists.
-- `z` orders drawings back to front (`createOrderKeyBetween`), equal keys by drawing id. Two equal keys
-  have nothing between them, so moving a drawing there must also give one neighbour a new key.
+- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
+  `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
+  have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
+- A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
+  `memberId` must survive a reconnect. The room remembers the last 5,000. One that is sent again is confirmed, not applied.
+- A change that alters nothing takes no `seq` and is confirmed to its author only.
+- `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the
+  client sends `hello` with `lastSeq` on the same connection, and the room answers with a `welcome`.
+- `canSendSharedMessage` says which role may send what, for both sides. The server enforces the rates; `applyChange` has no clock.
+- `z` orders drawings back to front, equal keys by drawing id. `assignOrderKeys` turns a chart's order into the fewest
+  new keys, and gives neighbours new ones where a gap got too tight.
 - The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.
 
 ## Shared chart sessions: the chart's side (`collab/SharedDrawingSession.ts`)
@@ -3063,7 +3069,10 @@ what it last put there, by reference, after every change. It never reads command
   deletes it meanwhile, the drag ends.
 - **One change is in flight at a time.** A change sent again could otherwise land on top of a later one. Without an
   answer in 10 s, or when a `seq` is skipped, the session says `hello` again on the same connection and gets
-  the whole room. A `rateLimited` change is tried again; any other rejection is dropped and reported.
+  the whole room. A `rateLimited` change is tried again. After `gone` the rest of the change goes as a new one, and
+  after `idTaken` its new drawings get new ids. Any other rejection is dropped and reported.
+- An own change gets its `opId` and `baseRev`s when it is first sent, by when the room has numbered the changes before
+  it. From then on it is sent again as it was.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
 - Undo and redo are off in a session: their snapshots hold the whole chart and would erase other people's work.
 - Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
