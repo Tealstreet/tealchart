@@ -117,7 +117,7 @@ import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, paintOutlinePriceTag, positionLineToPriceLine } from '../utils/tradingPriceLines';
-import { defaultViewport } from '../viewport/liveEdge';
+import { defaultViewport, resolvePriceAxisClearShare } from '../viewport/liveEdge';
 import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
@@ -247,6 +247,7 @@ export interface ChartCoreOptions {
   onIndicatorReadoutTimeChange?: (time?: number) => void;
   /** Fires when measured labels widen the price axis, so overlays can keep clear of it. */
   onPriceAxisWidthChange?: (priceAxisWidth: number) => void;
+  keepNewestCandleClearOfPriceAxis?: boolean;
   /** Called when pane heights change via divider drag */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
@@ -976,7 +977,11 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
+      this.viewport = defaultViewport(
+        this.bars,
+        this.options.interval ? intervalToMs(this.options.interval) : 0,
+        this.getPriceAxisClearShare(),
+      );
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -1630,7 +1635,11 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
+    this.viewport = defaultViewport(
+      this.bars,
+      this.options.interval ? intervalToMs(this.options.interval) : 0,
+      this.getPriceAxisClearShare(),
+    );
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);
@@ -3469,6 +3478,13 @@ export class ChartCore {
 
   getPriceAxisWidth(): number {
     return this.margins.right;
+  }
+
+  /** The share of the view under the price axis plus a small gap, or undefined where the host leaves the usual one. */
+  getPriceAxisClearShare(): number | undefined {
+    return this.options.keepNewestCandleClearOfPriceAxis
+      ? resolvePriceAxisClearShare(this.margins.right, this.options.width - this.margins.left)
+      : undefined;
   }
 
   private growPriceAxisWidthFromMeasuredLabels(): void {
