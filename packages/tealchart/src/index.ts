@@ -714,7 +714,14 @@ export type {
 } from './types';
 
 // Default values
-export type { ChartView, ChartViewChange, ChartViewOrigin, ChartViewTarget } from './viewport/chartView';
+export type {
+  ChartView,
+  ChartViewChange,
+  ChartViewFollowEnd,
+  ChartViewMarket,
+  ChartViewOrigin,
+  ChartViewTarget,
+} from './viewport/chartView';
 export { DEFAULT_RENDER_OPTIONS, DEFAULT_MARGINS } from './types';
 
 // Cross-platform chart themes

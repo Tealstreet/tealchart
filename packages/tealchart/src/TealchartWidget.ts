@@ -2223,12 +2223,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       onAutoScaleDisabled: (paneId: string) => {
         this._viewportController.disableAutoScale(paneId);
         if (this._syncAutoScaleSetting()) this._markDirty();
+        if (paneId === 'main') this._chartApi.handleUserScaleChange();
       },
       onAutoScaleEnabled: (paneId: string) => {
         this._viewportController.enableAutoScale(paneId);
         // Indicator pane ranges are refitted only on a viewport-dirty frame.
         this._scheduler.markDirty(DIRTY.VIEWPORT);
         if (this._syncAutoScaleSetting()) this._markDirty();
+        if (paneId === 'main') this._chartApi.handleUserScaleChange();
       },
       onResetViewport: () => {
         this._viewportController.handleReset(this._bars, intervalToMs(this._interval));
@@ -3589,6 +3591,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._clearQueuedLeftHistoryBackfill();
 
     const source = this._datafeed.getSourceIdentity?.();
+    // The same symbol on another venue reaches the chart only as a reset.
+    if (this._symbolInfo && source !== this._symbolInfoSource) this._chartApi.handleMarketChange();
     const previousMarket = this._currentMarketSymbol();
     const request = options.resolveSymbolName ?? options.newSymbol ?? this._requestedSymbol;
     const sourceMarket = getSourceMarketSymbol(request, source);

@@ -1418,19 +1418,25 @@ through `setViewController`. TradingView's own time-scale setters stay as they a
 
 ## Follow mode, web + native (`viewport/viewFollower.ts`)
 
-`TealchartApi.followView(view)` moves the chart along a stream of views, until the user's own pan, zoom or scale ends
-it (`viewFollowEnded`, `user`). `stopFollowingView()` and a host `setView` end it as `program`. One `ViewFollower`
-serves both platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands
-the axis back (`releasePrice`).
+`TealchartApi.followView(view, market?)` moves the chart along a stream of views. One `ViewFollower` serves both
+platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands the axis back
+(`releasePrice`). `viewFollowEnded` says what ended it:
 
+- `user`: their own pan, zoom, scale or reset, or auto scale switched on or off (`handleUserScaleChange`), which may
+  leave the view as it is.
+- `market`: another symbol, timeframe or venue (`handleMarketChange`). The chart cannot tell who switched, so a host
+  whose leader switched calls `followView` again. Pass the `market` of the `viewChanged` event along with its view:
+  one of another market is refused, so a view still on its way cannot land on the new one.
+- `program`: `stopFollowingView()`, a host `setView`, or a native chart that unmounts. Unmounting never disposes the
+  native `TealchartApi`, it only takes the controller away. `dispose()` itself reports nothing.
 - **Covered plot.** Candles run on under the price axis (web and native) and the web top bar. The followed range goes
   into the part that nothing covers, so a narrow chart loses none of it. Send `visible` from `viewChanged`, not
   `view`: sending `view` would zoom out a little each time the lead passes from one chart to the other.
-- **Every value is checked.** A followed view goes through `normalizeChartViewTarget`, then once more with the covered
-  part added (`ViewFollower.follow`). A bad one is refused and the chart goes on to the last good one.
+- **Every value is checked.** A followed view goes through `normalizeChartViewTarget`, then its range once more with the
+  covered part added (`ViewFollower.follow`), which may take the window past the 3000-bar cap by that share. A bad one
+  is refused and the chart goes on to the last good one.
 - A press that has not moved the chart pauses the frames and does not end following.
-- A move the chart makes itself (a load, a layout) is put right. A symbol or timeframe change drops the last view and
-  waits for the next, so change the market first and then call `followView`.
+- A move the chart makes itself (a load, a layout) is put right.
 - **Native** writes frames to the shared viewport on the UI thread, which checks the gesture flags itself
   (`glideNativeSharedViewport`). React gets a commit when the move settles or leaves the drawn candidate window, never
   per frame. `glideViewRef` is where the chart is in between; anything else that places the view clears it.

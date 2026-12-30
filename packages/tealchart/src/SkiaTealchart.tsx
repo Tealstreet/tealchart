@@ -1353,6 +1353,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     [bracketDragActive, orderDragState],
   );
   const { cancelPendingMove: cancelPendingNativeViewMove } = useNativeChartView({
+    autoScaleEnabled: nativeAutoScaleEnabled,
     chartApi,
     frame,
     gestures: nativeViewGestures,
@@ -1361,6 +1362,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     publisher: nativeViewPublisher,
     runtime: nativeViewRuntime,
     sharedViewport,
+    sourceIdentity,
     symbol,
   });
   cancelPendingNativeViewMoveRef.current = cancelPendingNativeViewMove;
