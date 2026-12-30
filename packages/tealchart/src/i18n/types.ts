@@ -51,6 +51,8 @@ export interface ChartTranslations {
   chartDataUnavailable?: string;
   symbolResolutionFailed?: string;
   candleHistoryLoadFailed?: string;
+  dataLive?: string;
+  dataNotLive?: string;
   retry?: string;
 
   // Indicator categories
@@ -88,4 +90,7 @@ export type PartialChartTranslations = Partial<ChartTranslations>;
 
 export type ChartLoadFailureReason = 'symbolResolutionFailed' | 'candleHistoryLoadFailed';
 
-export type ChartFailureNoticeTranslations = Pick<ChartTranslations, 'chartDataUnavailable' | ChartLoadFailureReason | 'retry'>;
+export type ChartFailureNoticeTranslations = Pick<
+  ChartTranslations,
+  'chartDataUnavailable' | ChartLoadFailureReason | 'retry' | 'dataLive' | 'dataNotLive'
+>;

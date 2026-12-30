@@ -1,33 +1,33 @@
-export interface NativeCrossHairThrottle {
-  push(time: number, price: number): void;
+export interface LatestThrottle<Args extends unknown[]> {
+  push(...args: Args): void;
   cancel(): void;
 }
 
 /**
- * Leading and trailing: the first move emits at once, and the last move of a
- * burst still lands, so a crosshair that stops mid-window reports where it stopped.
+ * Leading and trailing: the first call emits at once, and the last one of a burst still
+ * lands, so a crosshair that stops mid-window reports where it stopped.
  */
-export function createNativeCrossHairThrottle(
-  emit: (time: number, price: number) => void,
+export function createLatestThrottle<Args extends unknown[]>(
+  emit: (...args: Args) => void,
   intervalMs: number,
   now: () => number = Date.now,
-): NativeCrossHairThrottle {
+): LatestThrottle<Args> {
   let lastEmitAt = -Infinity;
-  let pending: { time: number; price: number } | null = null;
+  let pending: Args | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const flush = () => {
     timer = null;
     if (!pending) return;
-    const { time, price } = pending;
+    const args = pending;
     pending = null;
     lastEmitAt = now();
-    emit(time, price);
+    emit(...args);
   };
 
   return {
-    push(time, price) {
-      pending = { time, price };
+    push(...args) {
+      pending = args;
       const wait = intervalMs - (now() - lastEmitAt);
       if (wait <= 0) {
         if (timer) clearTimeout(timer);

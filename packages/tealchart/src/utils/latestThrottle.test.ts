@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createNativeCrossHairThrottle } from './nativeCrossHairThrottle';
+import { createLatestThrottle } from './latestThrottle';
 
-describe('createNativeCrossHairThrottle', () => {
+describe('createLatestThrottle', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -13,7 +13,7 @@ describe('createNativeCrossHairThrottle', () => {
 
   it('emits the first move immediately', () => {
     const emit = vi.fn();
-    const throttle = createNativeCrossHairThrottle(emit, 50);
+    const throttle = createLatestThrottle(emit, 50);
 
     throttle.push(1, 100);
 
@@ -22,7 +22,7 @@ describe('createNativeCrossHairThrottle', () => {
 
   it('coalesces a burst and emits its last move when the window closes', () => {
     const emit = vi.fn();
-    const throttle = createNativeCrossHairThrottle(emit, 50);
+    const throttle = createLatestThrottle(emit, 50);
 
     throttle.push(1, 100);
     throttle.push(2, 101);
@@ -37,7 +37,7 @@ describe('createNativeCrossHairThrottle', () => {
 
   it('drops the pending move on cancel', () => {
     const emit = vi.fn();
-    const throttle = createNativeCrossHairThrottle(emit, 50);
+    const throttle = createLatestThrottle(emit, 50);
 
     throttle.push(1, 100);
     throttle.push(2, 101);

@@ -32,6 +32,19 @@ export function syncNativeSharedViewportIfChanged(
   return true;
 }
 
+/** One frame of a glide, checked on the UI thread, where a finger that just landed is already known. */
+export function glideNativeSharedViewport(
+  sharedViewport: NativeViewportSharedValues,
+  blockers: readonly SharedValue<boolean>[],
+  viewport: Viewport,
+): void {
+  'worklet';
+  for (let index = 0; index < blockers.length; index += 1) {
+    if (blockers[index].value) return;
+  }
+  syncNativeSharedViewport(sharedViewport, viewport);
+}
+
 export function getNativeSharedViewport(sharedViewport: NativeViewportSharedValues): Viewport {
   'worklet';
   return {
