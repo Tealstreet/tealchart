@@ -286,6 +286,8 @@ export interface SkiaTealchartProps {
    * stay right where that clock is wrong. Asked again every second, so pass one stable function.
    */
   clockOffsetMs?: () => number;
+  /** Whether the host's data is live, shown as a dot in the legend (web: `setDataLive`). Without it there is none. */
+  dataLive?: boolean;
   symbol: string;
   interval?: string;
   renderOptions?: Partial<RenderOptions>;
@@ -360,6 +362,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     height: propHeight,
     datafeed,
     clockOffsetMs,
+    dataLive,
     symbol: propSymbol,
     interval: propInterval = '15',
     renderOptions,
@@ -2946,6 +2949,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       {frame && !hideLegend && (
         <NativeChartLegendOverlay
           bars={nativeRenderBars}
+          dataLive={dataLive}
           liveMarket={nativeRenderLiveMarket}
           subscribeLivePlots={subscribeNativeIndicatorTail}
           subscribeLiveTail={nativeLiveTail.subscribe}

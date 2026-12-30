@@ -171,6 +171,7 @@ const styles = {
   dot: {
     width: '6px',
     height: '6px',
+    boxSizing: 'border-box',
     borderRadius: '50%',
     marginLeft: '4px',
   } as Partial<CSSStyleDeclaration>,
@@ -299,7 +300,8 @@ export class ChartLegend extends Component<ChartLegendState> {
   private volumeActions: HTMLElement | null = null;
   private volumeEyeBtn: HTMLElement | null = null;
   private statusDot: HTMLElement | null = null;
-  private dataLive = true;
+  /** Null until the host says: the plain green dot then claims nothing. */
+  private dataLive: boolean | null = null;
 
   constructor(options: ChartLegendOptions) {
     super('div', {
@@ -376,7 +378,13 @@ export class ChartLegend extends Component<ChartLegendState> {
 
   private paintStatusDot(): void {
     if (!this.statusDot) return;
-    this.statusDot.style.backgroundColor = this.dataLive ? 'var(--tc-buy-color, #0ECB81)' : 'var(--tc-text2, #787b86)';
+    const notLive = this.dataLive === false;
+    this.statusDot.style.backgroundColor = notLive ? 'transparent' : 'var(--tc-buy-color, #0ECB81)';
+    this.statusDot.style.border = notLive ? '1px solid var(--tc-text2, #787b86)' : '';
+    if (this.dataLive === null) return;
+    const label = getTranslation(this.options.translations, notLive ? 'dataNotLive' : 'dataLive');
+    this.statusDot.setAttribute('role', 'img');
+    this.statusDot.setAttribute('aria-label', label);
   }
 
   setDataUnavailable(reason: ChartLoadFailureReason | null, loading: boolean): void {

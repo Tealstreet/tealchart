@@ -603,8 +603,9 @@ inputs, styles and pane placement; replacement must not cascade-remove dependent
 **What only the host knows.** `clockOffsetMs` (web option and native prop) says how far the host's time is
 ahead of the device's clock; `buildLastTradePriceLine` moves the bar countdown's targets by it, so every
 renderer keeps counting by `Date.now()`. Native asks for it every second (`useNativeClockOffset`), because a
-live tick skips React; web asks with each new price. `setDataLive(false)` on the web widget greys the legend's status
-dot. The native legend has no dot.
+live tick skips React; web asks with each new price. `setDataLive` on the web widget and `dataLive` on
+native say whether the data is live: a filled or hollow dot in the legend, with a label for screen readers. Untold, web
+keeps its plain green dot and native has none.
 
 **Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
 description, and the title the script gives itself (`indicator("RSI")`), usually the short name traders know.

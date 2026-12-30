@@ -51,6 +51,27 @@ describe("the host's clock offset", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('drops a small offset too once the host has none to give', () => {
+    let offsetMs = 500;
+    const read = () => offsetMs;
+    const { result, rerender } = renderHook(({ reader }) => useNativeClockOffset(reader), {
+      initialProps: { reader: read as (() => number) | undefined },
+    });
+    expect(result.current).toBe(500);
+    offsetMs = Number.NaN;
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current).toBe(0);
+
+    offsetMs = 500;
+    act(() => vi.advanceTimersByTime(1_000));
+    offsetMs = 2_000;
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current).toBe(2_000);
+    rerender({ reader: undefined });
+    expect(result.current).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('asks nothing and keeps no timer where the host gives no clock', () => {
     const { result } = renderHook(() => useNativeClockOffset(undefined));
     expect(result.current).toBe(0);

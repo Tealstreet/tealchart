@@ -16,23 +16,27 @@ export function getNativeCountdownNextTickDelay(nowMs: number, tickMs = NATIVE_C
 
 /**
  * The host's clock offset, asked for every second: it can be learnt after the first draw, and an
- * ordinary tick skips React. A change under a second is jitter and redraws nothing.
+ * ordinary tick skips React. A change under a second is jitter and redraws nothing, but an offset
+ * the host no longer gives is dropped whatever its size.
  */
 export function useNativeClockOffset(read: (() => number) | undefined): number {
   const [offsetMs, setOffsetMs] = useState(() => readClockOffsetMs(read));
   const drawnMs = useRef(offsetMs);
 
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const refresh = () => {
+      if (read) timer = setTimeout(refresh, NATIVE_COUNTDOWN_TICK_MS);
       const next = readClockOffsetMs(read);
-      if (Math.abs(next - drawnMs.current) < NATIVE_COUNTDOWN_TICK_MS) return;
+      if (next === drawnMs.current) return;
+      if (next !== 0 && Math.abs(next - drawnMs.current) < NATIVE_COUNTDOWN_TICK_MS) return;
       drawnMs.current = next;
       setOffsetMs(next);
     };
     refresh();
-    if (!read) return undefined;
-    const timer = setInterval(refresh, NATIVE_COUNTDOWN_TICK_MS);
-    return () => clearInterval(timer);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
   }, [read]);
 
   return offsetMs;
