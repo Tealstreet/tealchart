@@ -6,6 +6,7 @@ import { getOemsOrderObjectId, getOemsPositionObjectId } from '../../interaction
 import { hasOrderLineContextMenu } from '../../interaction/orderLineContextMenu';
 import { computeTradingLineLabelMinX, MOBILE_CHART_CHROME_METRICS } from '../../layout/chartGeometry';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
+import { resolveTradeLabelPaint } from '../../utils/tradeLabelPaint';
 import { measureTradeLineEdgeMarkerWidth } from '../../utils/tradeLineEdgeMarker';
 import {
   orderTradeLineButtonsForDisplay,
@@ -135,6 +136,8 @@ export interface NativeTradeLineGeometry {
   contextMenu?: true;
   /** An order's off-range edge marker (TEAL-632): its text and measured box width. */
   edgeMarker?: { text: string; width: number } | null;
+  /** The axis tag's box and text, also the edge marker's, as painted on this chart's background. */
+  tagColors: { backgroundColor: string; textColor: string };
 }
 
 export interface NativeTradeLineBracketConnector {
@@ -161,6 +164,7 @@ export interface NativeTradeLineGeometryInput {
   priceAxisTagWidthCache?: PriceAxisTagWidthCache;
   positiveColor: string;
   negativeColor: string;
+  chartBackgroundColor?: string;
   chartLabelMinX?: number;
 }
 
@@ -560,8 +564,9 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
   const objectId = isOrderLineRenderData(line) ? getNativeOrderObjectId(line) : getNativePositionObjectId(line);
   const priceLabelText = formatNativeTradeLinePrice(line.price, pricePrecision);
   const label = isOrderLineRenderData(line)
-    ? resolveOrderTradeLineLabel(line, positiveColor)
-    : resolvePositionTradeLineLabel(line, positiveColor, negativeColor);
+    ? resolveOrderTradeLineLabel(line, positiveColor, input.chartBackgroundColor)
+    : resolvePositionTradeLineLabel(line, positiveColor, negativeColor, input.chartBackgroundColor);
+  const tagPaint = resolveTradeLabelPaint(line.bodyBackgroundColor, input.chartBackgroundColor);
   const measuredPriceLabelWidth = measureNativeTradeLinePriceLabelWidth(priceLabelText, priceTextWidth);
   const priceLabelWidth =
     input.priceAxisTagWidthCache?.resolve(`${objectType}:${objectId}`, measuredPriceLabelWidth) ??
@@ -778,6 +783,7 @@ export function buildNativeTradeLineGeometry(input: NativeTradeLineGeometryInput
             width: measureTradeLineEdgeMarkerWidth(textWidth(line.edgeMarkerText)),
           }
         : null,
+    tagColors: { backgroundColor: tagPaint.backgroundColor, textColor: tagPaint.ink(line.bodyTextColor) },
     labelX: layout.labelX,
     labelWidth: renderedLabelWidth,
     leftLineStartX: layout.lineStartX,

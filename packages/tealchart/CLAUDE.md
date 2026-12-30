@@ -2554,6 +2554,10 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
+- **A label's box and text go through `resolveTradeLabelPaint`** (`utils/tradeLabelPaint.ts`), web and native, with the
+  chart's background. The default box is dark. On a light chart (relative luminance over 0.5) it takes the chart's
+  background, and its text is darkened only until it reads at 4.5:1. A dark or unknown background, and any box colour
+  the host set itself, are painted exactly as given. Lines, borders and filled tags keep their colours.
 - **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
   label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
   them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed

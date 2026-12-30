@@ -7,7 +7,7 @@ import type {
 } from '../types';
 
 import { STOP_LOSS_COLOR, TRADE_LINE_SEGMENT_TINT_ALPHA, TRADE_LINE_WARM_SEGMENT_TINT_ALPHA } from '../constants';
-import { tintOver } from './colorAlpha';
+import { resolveTradeLabelPaint } from './tradeLabelPaint';
 import { resolveOrderLineButtonAction, TRADE_LINE_ACTION_ICONS } from './tradeLineButtonIcon';
 
 /**
@@ -47,7 +47,11 @@ export function orderTradeLineButtonsForDisplay<T extends ChartLabelButton>(butt
   return splitTradeLineButtonsForDisplay(buttons).orderedButtons;
 }
 
-export function resolveOrderTradeLineLabel(order: OrderLineRenderData, positiveColor: string): ChartLineLabel {
+export function resolveOrderTradeLineLabel(
+  order: OrderLineRenderData,
+  positiveColor: string,
+  chartBackgroundColor?: string,
+): ChartLineLabel {
   const takeProfitColor = order.brackets?.takeProfitColor ?? positiveColor;
   const takeProfitTextColor = order.brackets?.takeProfitTextColor ?? takeProfitColor;
   const stopLossColor = order.brackets?.stopLossColor ?? STOP_LOSS_COLOR;
@@ -63,6 +67,7 @@ export function resolveOrderTradeLineLabel(order: OrderLineRenderData, positiveC
         order.bodyTextColor,
         order.bodyBorderColor,
         order.bodyFont,
+        chartBackgroundColor,
       ),
       ...buildBodySegments(
         order.quantity,
@@ -71,6 +76,7 @@ export function resolveOrderTradeLineLabel(order: OrderLineRenderData, positiveC
         order.quantityTextColor,
         order.quantityBorderColor,
         order.quantityFont,
+        chartBackgroundColor,
       ),
     ],
     buttons: [
@@ -81,14 +87,14 @@ export function resolveOrderTradeLineLabel(order: OrderLineRenderData, positiveC
         takeProfitTextColor,
         stopLossColor,
         stopLossTextColor,
+        chartBackgroundColor,
       ),
       ...(order.cancellable
         ? [
             {
               type: 'cancel' as const,
               icon: TRADE_LINE_ACTION_ICONS[resolveOrderLineButtonAction(order)],
-              backgroundColor: order.cancelButtonBackgroundColor,
-              iconColor: order.cancelButtonIconColor,
+              ...paintButton(order.cancelButtonBackgroundColor, order.cancelButtonIconColor, chartBackgroundColor),
               borderColor: order.cancelButtonBorderColor,
               tooltip: order.cancelTooltip,
             },
@@ -102,6 +108,7 @@ export function resolvePositionTradeLineLabel(
   position: PositionLineRenderData,
   positiveColor: string,
   negativeColor: string,
+  chartBackgroundColor?: string,
 ): ChartLineLabel {
   const pnlStateColor =
     position.profitState === 'positive'
@@ -113,6 +120,14 @@ export function resolvePositionTradeLineLabel(
   const takeProfitTextColor = position.brackets?.takeProfitTextColor ?? takeProfitColor;
   const stopLossColor = position.brackets?.stopLossColor ?? STOP_LOSS_COLOR;
   const stopLossTextColor = position.brackets?.stopLossTextColor ?? stopLossColor;
+  const pnlPaint = resolveTradeLabelPaint(position.bodyBackgroundColor, chartBackgroundColor, {
+    color: pnlStateColor ?? position.lineColor,
+    ratio: TRADE_LINE_SEGMENT_TINT_ALPHA,
+  });
+  const stopPaint = resolveTradeLabelPaint(position.bodyBackgroundColor, chartBackgroundColor, {
+    color: stopLossColor,
+    ratio: TRADE_LINE_WARM_SEGMENT_TINT_ALPHA,
+  });
 
   return {
     offsetPercent: position.lineLength,
@@ -125,6 +140,7 @@ export function resolvePositionTradeLineLabel(
           position.bodyTextColor,
           position.bodyBorderColor,
           position.bodyFont,
+          chartBackgroundColor,
         ),
         ...buildBodySegments(
           position.quantity,
@@ -133,18 +149,15 @@ export function resolvePositionTradeLineLabel(
           position.quantityTextColor,
           position.quantityBorderColor,
           position.quantityFont,
+          chartBackgroundColor,
         ),
         ...(position.pnl
           ? [
               {
                 text: position.pnl,
                 textShort: position.pnlShort || undefined,
-                backgroundColor: tintOver(
-                  position.bodyBackgroundColor,
-                  pnlStateColor ?? position.lineColor,
-                  TRADE_LINE_SEGMENT_TINT_ALPHA,
-                ),
-                textColor: pnlStateColor ?? position.bodyTextColor,
+                backgroundColor: pnlPaint.backgroundColor,
+                textColor: pnlPaint.ink(pnlStateColor ?? position.bodyTextColor),
                 // Same outline as the segments beside it: a hairline here broke
                 // the pill's top and bottom edge, which read as the neighbouring
                 // segments being brighter rather than as PnL being quieter.
@@ -158,12 +171,8 @@ export function resolvePositionTradeLineLabel(
           ? [
               {
                 text: position.stopLossText,
-                backgroundColor: tintOver(
-                  position.bodyBackgroundColor,
-                  stopLossColor,
-                  TRADE_LINE_WARM_SEGMENT_TINT_ALPHA,
-                ),
-                textColor: stopLossTextColor,
+                backgroundColor: stopPaint.backgroundColor,
+                textColor: stopPaint.ink(stopLossTextColor),
                 borderColor: stopLossColor,
                 font: position.bodyFont,
               },
@@ -178,8 +187,11 @@ export function resolvePositionTradeLineLabel(
             {
               type: 'reverse' as const,
               icon: TRADE_LINE_ACTION_ICONS.reverse,
-              backgroundColor: position.reverseButtonBackgroundColor,
-              iconColor: position.reverseButtonIconColor,
+              ...paintButton(
+                position.reverseButtonBackgroundColor,
+                position.reverseButtonIconColor,
+                chartBackgroundColor,
+              ),
               borderColor: position.reverseButtonBorderColor,
               tooltip: position.reverseTooltip,
             },
@@ -190,8 +202,7 @@ export function resolvePositionTradeLineLabel(
             {
               type: 'close' as const,
               icon: TRADE_LINE_ACTION_ICONS.close,
-              backgroundColor: position.closeButtonBackgroundColor,
-              iconColor: position.closeButtonIconColor,
+              ...paintButton(position.closeButtonBackgroundColor, position.closeButtonIconColor, chartBackgroundColor),
               borderColor: position.closeButtonBorderColor,
               tooltip: position.closeTooltip,
             },
@@ -204,6 +215,7 @@ export function resolvePositionTradeLineLabel(
         takeProfitTextColor,
         stopLossColor,
         stopLossTextColor,
+        chartBackgroundColor,
       ),
     ],
   };
@@ -216,18 +228,25 @@ function buildBodySegments(
   textColor: string,
   borderColor: string,
   font: string,
+  chartBackgroundColor: string | undefined,
 ): ChartLabelSegment[] {
   if (!text) return [];
+  const paint = resolveTradeLabelPaint(backgroundColor, chartBackgroundColor);
   return [
     {
       text,
       textShort: textShort || undefined,
-      backgroundColor,
-      textColor,
+      backgroundColor: paint.backgroundColor,
+      textColor: paint.ink(textColor),
       borderColor,
       font,
     },
   ];
+}
+
+function paintButton(backgroundColor: string, iconColor: string, chartBackgroundColor: string | undefined) {
+  const paint = resolveTradeLabelPaint(backgroundColor, chartBackgroundColor);
+  return { backgroundColor: paint.backgroundColor, iconColor: paint.ink(iconColor) };
 }
 
 function buildBracketButtons(
@@ -237,27 +256,36 @@ function buildBracketButtons(
   takeProfitTextColor: string,
   stopLossColor: string,
   stopLossTextColor: string,
+  chartBackgroundColor: string | undefined,
 ): ChartLabelButton[] {
   if (!enabled) return [];
+  const takeProfit = resolveTradeLabelPaint(labelBackgroundColor, chartBackgroundColor, {
+    color: takeProfitColor,
+    ratio: TRADE_LINE_SEGMENT_TINT_ALPHA,
+  });
+  const stopLoss = resolveTradeLabelPaint(labelBackgroundColor, chartBackgroundColor, {
+    color: stopLossColor,
+    ratio: TRADE_LINE_WARM_SEGMENT_TINT_ALPHA,
+  });
   return [
     {
       type: 'tp',
       icon: TRADE_LINE_ACTION_ICONS.tp,
-      backgroundColor: tintOver(labelBackgroundColor, takeProfitColor, TRADE_LINE_SEGMENT_TINT_ALPHA),
+      backgroundColor: takeProfit.backgroundColor,
       accentColor: takeProfitColor,
-      iconColor: takeProfitTextColor,
+      iconColor: takeProfit.ink(takeProfitTextColor),
       // Outlined in its own ink rather than a hairline, so the bracket pair
       // reads as two coloured chips instead of one grey block.
-      borderColor: takeProfitTextColor,
+      borderColor: takeProfit.ink(takeProfitTextColor),
       tooltip: 'Drag to set Take Profit',
     },
     {
       type: 'sl',
       icon: TRADE_LINE_ACTION_ICONS.sl,
-      backgroundColor: tintOver(labelBackgroundColor, stopLossColor, TRADE_LINE_WARM_SEGMENT_TINT_ALPHA),
+      backgroundColor: stopLoss.backgroundColor,
       accentColor: stopLossColor,
-      iconColor: stopLossTextColor,
-      borderColor: stopLossTextColor,
+      iconColor: stopLoss.ink(stopLossTextColor),
+      borderColor: stopLoss.ink(stopLossTextColor),
       tooltip: 'Drag to set Stop Loss',
     },
   ];
