@@ -3,7 +3,7 @@ import type { DrawingCoordinateSpace, UserDrawing, UserDrawingCommand, UserDrawi
 import type { FakeConnection, FakeNetwork } from '../test/fakeSharedRoom';
 import type { SharedSessionEvent, SharedSessionOptions } from './SharedDrawingSession';
 
-import { createUserDrawingState, dispatchUserDrawingCommand } from '../drawings';
+import { createUserDrawingState, dispatchUserDrawingCommand, getUserDrawingSelectionIds } from '../drawings';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings/types';
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
 import { mergeDrawingEdit, replaceShownDrawings, SharedDrawingSession } from './SharedDrawingSession';
@@ -58,6 +58,7 @@ class Chart {
         getMarket: () => this.market,
         getDrawings: () => this.state.drawings,
         getHeldDrawingIds: held,
+        getSelectedDrawingIds: () => getUserDrawingSelectionIds(this.state.selection),
         showDrawings: (drawings) => {
           this.shows += 1;
           const ids = new Set(drawings.map(({ id }) => id));
@@ -287,6 +288,46 @@ describe('a shared drawing session', () => {
     expect(wire(ann.state.drawings)).toEqual(wire(bob.state.drawings));
     expect(wire(room.drawings)).toEqual(wire(bob.state.drawings));
     expect(bob.session.isSynced).toBe(true);
+  });
+
+  it('tells the host who changed or deleted a drawing the user made or has selected', () => {
+    const { ann, bob } = startPair();
+    const told = (chart: Chart) => chart.events.filter(({ type }) => type === 'changedByOther');
+    const event = (action: string, id: string, by: string | null) => {
+      const drawings = [{ id, kind: 'trendLine' }];
+      return { type: 'changedByOther', action, memberId: by, name: by, drawings };
+    };
+    // Ann made `a` and `b` by sharing them. Bob has made nothing and selected nothing.
+    bob.color('a', '#111111');
+    ann.color('b', '#222222');
+    settle();
+    expect(told(ann)).toEqual([event('changed', 'a', 'bob')]);
+    expect(told(bob)).toEqual([]);
+
+    bob.do({ type: 'select', drawingId: 'b' });
+    ann.do({ type: 'reorder', action: 'bringToFront', options: { drawingId: 'a' } });
+    settle();
+    expect(told(bob)).toEqual([]);
+    ann.remove('b');
+    settle();
+    expect(told(bob)).toEqual([event('deleted', 'b', 'ann')]);
+    expect(told(ann)).toHaveLength(1);
+
+    ann.connection.break();
+    bob.remove('a');
+    settle();
+    ann.connection.open();
+    settle();
+    expect(told(ann).slice(1)).toEqual([event('deleted', 'a', null)]);
+  });
+
+  it('puts what someone did in one change in one event', () => {
+    const { ann, bob } = startPair();
+    bob.do({ type: 'clear' });
+    settle();
+    const [event, ...more] = ann.events.filter(({ type }) => type === 'changedByOther');
+    expect(more).toEqual([]);
+    expect(event).toMatchObject({ action: 'deleted', memberId: 'bob', drawings: [{ id: 'a' }, { id: 'b' }] });
   });
 
   it('sends a change again when no answer comes', () => {
@@ -675,7 +716,8 @@ describe('undo in a shared session', () => {
     settle();
     expect(bob.session.undo()).toBe(false);
     settle();
-    expect(skips(bob)).toEqual([{ type: 'undoSkipped', action: 'undo', drawingIds: ['a'] }]);
+    const drawings = [{ id: 'a', kind: 'trendLine', memberId: 'ann', name: 'ann' }];
+    expect(skips(bob)).toEqual([{ type: 'undoSkipped', action: 'undo', drawings }]);
     expect(ann.state.drawings.map(({ style }) => style.lineColor)).toEqual(['#222222', '#111111']);
     expect([bob.session.canUndo, bob.session.undo()]).toEqual([true, true]);
     settle();
@@ -700,6 +742,22 @@ describe('undo in a shared session', () => {
       ['a', 'b'],
       ['a', 'b'],
     ]);
+  });
+
+  it('names whoever changed the drawing, also after an own edit on top of theirs was undone', () => {
+    const { room, ann, bob } = startPair();
+    bob.do({ type: 'selectMany', drawingIds: ['a', 'b'] });
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    settle();
+    ann.color('a', '#222222');
+    settle();
+    bob.color('a', '#333333');
+    settle();
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(room.drawings[0]?.style.lineColor).toBe('#222222');
+    expect(bob.session.undo()).toBe(false);
+    expect(skips(bob)).toMatchObject([{ drawings: [{ id: 'a', memberId: 'ann' }] }]);
   });
 
   it('does not bring back what someone else deleted when the undo was already waiting', () => {
