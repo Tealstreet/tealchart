@@ -6,11 +6,10 @@ import type {
   ChangesMessage,
   RejectedMessage,
   SharedChangeRejection,
-  SharedDrawingDelete,
   SharedDrawingRecord,
-  SharedDrawingUpsert,
   SharedMember,
   SharedPresence,
+  SharedRoomCopy,
   SharedSessionEndReason,
   SharedSessionRole,
   SharedSessionStatus,
@@ -19,8 +18,11 @@ import type {
 } from './protocol';
 import type { OrderedDrawing } from './sharedDrawingOrder';
 
+import { createUserDrawingId } from '../drawings/drawingId';
 import { isSameMarket } from '../drawings/marketDrawings';
 import {
+  applyToSharedCopy,
+  canSendSharedMessage,
   compareSharedDrawings,
   getUtf8Size,
   parseSharedDrawing,
@@ -81,6 +83,19 @@ export interface SharedSessionOptions {
   onEvent?: (event: SharedSessionEvent) => void;
 }
 
+/** An own change on its way. */
+interface PendingChange {
+  upserts: PendingUpsert[];
+  deletes: string[];
+  /** What was sent, so it can be sent again as it was. Null until then. */
+  message: ChangeMessage | null;
+}
+
+interface PendingUpsert extends ShownRecord {
+  /** `edit` needs the drawing to be in the room, `create` needs it never to have been. */
+  kind: 'create' | 'edit' | 'restore';
+}
+
 interface ShownRecord {
   drawing: UserDrawing;
   z: string;
@@ -88,6 +103,9 @@ interface ShownRecord {
 
 /** One own edit, as it can be taken back. Null is a drawing that is not there. */
 type UndoStep = readonly { id: string; before: ShownRecord | null; after: ShownRecord | null }[];
+
+const createRandomId = (prefix: string): string =>
+  `${prefix}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}`;
 
 const isSameJson = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -101,7 +119,7 @@ const toWire = (drawing: UserDrawing): ReturnType<typeof parseSharedDrawing> => 
 
 /** Puts what `edited` changed on `original` onto `newest`, field by field and style by style. */
 export const mergeDrawingEdit = (original: UserDrawing, edited: UserDrawing, newest: UserDrawing): UserDrawing => {
-  if (edited.kind !== newest.kind || original === newest) return edited;
+  if (edited.kind !== newest.kind || isSameJson(original, newest)) return edited;
   const merge = <T extends object>(from: T, mine: T, theirs: T): T => {
     const result = { ...theirs };
     for (const key of new Set([...Object.keys(from), ...Object.keys(mine)]) as Set<keyof T>) {
@@ -167,7 +185,7 @@ class LatestSender<T> {
 }
 
 export class SharedDrawingSession {
-  private readonly _clientId = `client_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+  private readonly _clientId = createRandomId('client');
   private _status: SharedSessionStatus = 'connecting';
   private _ended = false;
   /** The room's drawings are on the chart. Stays true while the connection is away. */
@@ -183,13 +201,11 @@ export class SharedDrawingSession {
   private _members = new Map<string, SharedMember>();
   private _presences = new Map<string, SharedPresence>();
 
-  private _seq: number | null = null;
-  private _room = new Map<string, SharedDrawingRecord>();
-  /** Drawings deleted since the last welcome: an edit still waiting must not bring them back. */
-  private _deletedIds = new Set<string>();
+  private _copy: SharedRoomCopy | null = null;
+  /** The last `rev` of drawings that left the room, which bringing one back needs. */
+  private _goneRevs = new Map<string, number>();
   /** Own changes the room has not confirmed, oldest first. Only the first one is in flight. */
-  private _pending: ChangeMessage[] = [];
-  private _changeCounter = 0;
+  private _pending: PendingChange[] = [];
   private _previews = new Map<string, UserDrawing>();
 
   /** The room with the pending changes on top. */
@@ -218,7 +234,7 @@ export class SharedDrawingSession {
   private readonly _listeners = new Set<(event: SharedSessionEvent) => void>();
   private readonly _previewSender = new LatestSender<UserDrawing | null>(PREVIEW_INTERVAL_MS, (drawing) => {
     const wire = drawing && toWire(drawing);
-    if (this._ready && (!wire || wire.ok)) {
+    if (this._ready && canSendSharedMessage(this._role, 'preview') && (!wire || wire.ok)) {
       this._options.transport.send({ type: 'preview', drawing: wire ? wire.value : null });
     }
   });
@@ -301,9 +317,9 @@ export class SharedDrawingSession {
     if (this._ready) this._presenceSender.push(presence);
   }
 
-  /** Asks everyone to come to this member's view. False when there is no connection to ask over. */
+  /** Asks everyone to come to this member's view. False for a viewer, and without a connection. */
   bringEveryone(): boolean {
-    if (!this._ready) return false;
+    if (!this._ready || !canSendSharedMessage(this._role, 'bring')) return false;
     this._options.transport.send({ type: 'bring' });
     return true;
   }
@@ -391,7 +407,7 @@ export class SharedDrawingSession {
       type: 'hello',
       v: SHARED_SESSION_VERSION,
       clientId: this._clientId,
-      ...(this._seq !== null && { lastSeq: this._seq }),
+      ...(this._copy && { lastSeq: this._copy.seq }),
     });
   }
 
@@ -464,7 +480,7 @@ export class SharedDrawingSession {
 
   private _handleWelcome(message: WelcomeMessage): void {
     // One that was asked for on an earlier connection can come late.
-    if (this._ready && this._seq !== null && message.seq < this._seq) return;
+    if (this._ready && this._copy && message.seq < this._copy.seq) return;
     if (!isSameMarket(message.market, this._chart.getMarket())) {
       this._end('marketMismatch');
       return;
@@ -472,16 +488,9 @@ export class SharedDrawingSession {
     this._stopWaiting();
     this._memberId = message.memberId;
     this._market = message.market;
-    this._seq = message.seq;
     this._members = new Map(message.members.map((member) => [member.memberId, member]));
     this._clearOthers();
-    this._deletedIds.clear();
-    this._room = new Map(
-      message.drawings.map((record) => {
-        const known = this._room.get(record.drawing.id);
-        return [record.drawing.id, known?.rev === record.rev && isSameJson(known, record) ? known : record];
-      }),
-    );
+    this._takeCopy(applyToSharedCopy(this._copy, message).copy!);
     this._ready = true;
     const previousRole = this._role;
     this._role = message.role;
@@ -507,57 +516,102 @@ export class SharedDrawingSession {
     if (!this._options.shareOwnDrawings || role !== 'owner' || seq > 0 || drawings.length > 0) return;
     const shared = this._own.filter(({ paneId }) => paneId === SHARED_SESSION_PANE_ID);
     const keys = assignOrderKeys(shared.map(({ id }) => ({ id, z: null })));
-    const upserts: SharedDrawingUpsert[] = [];
+    const upserts: PendingUpsert[] = [];
     for (const drawing of shared) {
       const wire = this._toWire(drawing);
-      if (wire) upserts.push({ drawing: wire, z: keys.get(drawing.id)!, baseRev: 0 });
+      if (wire) upserts.push({ kind: 'create', drawing: wire, z: keys.get(drawing.id)! });
       else this._notShared.add(drawing.id);
     }
     this._queueChange(upserts, []);
   }
 
-  private _handleChanges({ seq, opId, by, upserts, deletes }: ChangesMessage): void {
-    const isOwn = this._pending[0]?.opId === opId;
-    const own = isOwn ? this._pending.shift()! : null;
-    if (own) this._stopWaiting();
-    if (seq > this._seq! + 1) {
-      if (own) this._pending.unshift(own);
+  /** Takes over the room's new version. Drawings that did not change keep the chart's own objects. */
+  private _takeCopy(copy: SharedRoomCopy, own?: PendingChange): void {
+    const previous = this._copy?.drawings;
+    this._copy = copy;
+    for (const [id, record] of copy.drawings) {
+      const known = previous?.get(id);
+      if (known === record) continue;
+      const sent = own?.upserts.find(({ drawing }) => drawing.id === id)?.drawing ?? known?.drawing;
+      const shown = sent && (this._chartCopies.get(sent) ?? sent);
+      if (shown && isSameJson(shown, record.drawing)) this._chartCopies.set(record.drawing, shown);
+      this._goneRevs.delete(id);
+    }
+    for (const [id, { rev }] of previous ?? []) if (!copy.drawings.has(id)) this._goneRevs.set(id, rev);
+  }
+
+  private _handleChanges(message: ChangesMessage): void {
+    const { opId, by, upserts } = message;
+    const result = applyToSharedCopy(this._copy, message);
+    if (result.type === 'gap') {
       this._sayHello();
       return;
     }
-    if (seq === this._seq! + 1) {
-      this._seq = seq;
-      const preview = this._previews.get(by);
-      for (const record of upserts) {
-        const { id } = record.drawing;
-        const sent = own?.upserts.find(({ drawing }) => drawing.id === id)?.drawing;
-        this._room.set(id, sent && isSameJson(sent, record.drawing) ? { ...record, drawing: sent } : record);
-        this._deletedIds.delete(id);
-        if (preview?.id === id) this._previews.delete(by);
-      }
-      for (const id of deletes) {
-        this._room.delete(id);
-        this._deletedIds.add(id);
-      }
+    const isOwn = by === this._memberId && this._pending[0]?.message?.opId === opId;
+    const own = isOwn ? this._pending.shift() : undefined;
+    if (result.type === 'applied') {
+      this._takeCopy(result.copy!, own);
+      const previewed = this._previews.get(by)?.id;
+      if (upserts.some(({ drawing }) => drawing.id === previewed)) this._previews.delete(by);
     }
     this._rebuildBase();
     this._show();
-    if (own) this._sendNextChange();
+    if (!own) return;
+    this._stopWaiting();
+    this._sendNextChange();
   }
 
-  private _handleRejected({ opId, reason }: RejectedMessage): void {
-    if (this._pending[0]?.opId !== opId) return;
+  private _handleRejected({ opId, reason, current }: RejectedMessage): void {
+    const change = this._pending[0];
+    if (!change?.message || change.message.opId !== opId) return;
     if (reason === 'rateLimited') {
       this._waitForAnswer(RATE_LIMIT_RETRY_MS, () => this._sendNextChange());
       return;
     }
     this._stopWaiting();
-    const { upserts, deletes } = this._pending.shift()!;
+    const drawingIds = [...change.upserts.map(({ drawing }) => drawing.id), ...change.deletes];
+    const isSettled = reason === 'gone' ? this._dropGone(change, current) : reason === 'idTaken' && this._renew(change);
+    if (isSettled) change.message = null;
+    else this._pending.shift();
     this._rebuildBase();
     this._show();
     this._sendNextChange();
-    const drawingIds = [...upserts.map(({ drawing }) => drawing.id), ...deletes.map(({ id }) => id)];
-    this._emit({ type: 'rejected', reason, drawingIds });
+    if (!isSettled) this._emit({ type: 'rejected', reason, drawingIds });
+  }
+
+  /** Leaves out the edits of drawings someone deleted, so the rest can go again. False when there were none. */
+  private _dropGone(change: PendingChange, current: readonly SharedDrawingRecord[]): boolean {
+    const known = new Set(current.map(({ drawing }) => drawing.id));
+    const left = change.upserts.filter(({ kind, drawing }) => kind !== 'edit' || known.has(drawing.id));
+    if (left.length === change.upserts.length) return false;
+    change.upserts = left;
+    return true;
+  }
+
+  /** Gives the change's new drawings new ids, here and in the changes after it. False when it has none. */
+  private _renew(change: PendingChange): boolean {
+    const created = change.upserts.filter(({ kind }) => kind === 'create').map(({ drawing }) => drawing.id);
+    const ids = new Map(created.map((id) => [id, createUserDrawingId()]));
+    const renew = <T extends ShownRecord>(record: T): T => {
+      const id = ids.get(record.drawing.id);
+      if (id === undefined) return record;
+      const drawing = { ...record.drawing, id };
+      this._chartCopies.set(drawing, { ...(this._chartCopies.get(record.drawing) ?? record.drawing), id });
+      return { ...record, drawing };
+    };
+    for (const pending of this._pending) {
+      pending.upserts = pending.upserts.map(renew);
+      pending.deletes = pending.deletes.map((id) => ids.get(id) ?? id);
+    }
+    const renewStep = (step: UndoStep): UndoStep =>
+      step.map(({ id, before, after }) => ({
+        id: ids.get(id) ?? id,
+        before: before && renew(before),
+        after: after && renew(after),
+      }));
+    this._undoSteps = this._undoSteps.map(renewStep);
+    this._redoSteps = this._redoSteps.map(renewStep);
+    return ids.size > 0;
   }
 
   private _handleMember(message: Extract<ReturnType<typeof parseSharedServerMessage>, { ok: true }>['value']): void {
@@ -664,19 +718,16 @@ export class SharedDrawingSession {
       else this._notShared.add(id);
     }
 
-    const deletes: SharedDrawingDelete[] = [];
-    for (const id of this._shown.keys()) {
-      if (!present.has(id) && this._base.has(id)) deletes.push({ id, baseRev: this._room.get(id)?.rev ?? 0 });
-    }
+    const deletes = [...this._shown.keys()].filter((id) => !present.has(id) && this._base.has(id));
     const keys = assignOrderKeys(order);
-    const upserts = [...new Set([...edits.keys(), ...keys.keys()])].map((id): SharedDrawingUpsert => {
+    const upserts = [...new Set([...edits.keys(), ...keys.keys()])].map((id): PendingUpsert => {
       const known = this._base.get(id);
       const drawing = edits.get(id) ?? known!.drawing;
-      return { drawing, z: keys.get(id) ?? known!.z, baseRev: this._room.get(id)?.rev ?? 0 };
+      return { kind: known ? 'edit' : 'create', drawing, z: keys.get(id) ?? known!.z };
     });
     if (upserts.length + deletes.length > 0) {
       const edited = upserts.map(({ drawing, z }) => ({ id: drawing.id, after: { drawing, z } }));
-      const removed = deletes.map(({ id }) => ({ id, after: null }));
+      const removed = deletes.map((id) => ({ id, after: null }));
       this._undoSteps.push(
         [...edited, ...removed].map((item) => ({ ...item, before: this._base.get(item.id) ?? null })),
       );
@@ -709,17 +760,16 @@ export class SharedDrawingSession {
     while (from.length > 0) {
       const step = from.pop()!;
       if (!this._isUntouched(step, side)) continue;
-      const upserts: SharedDrawingUpsert[] = [];
-      const deletes: SharedDrawingDelete[] = [];
+      const upserts: PendingUpsert[] = [];
+      const deletes: string[] = [];
       for (const { id, before, after } of step) {
         const [target, left] = side === 'before' ? [before, after] : [after, before];
         const now = this._base.get(id);
-        const baseRev = this._room.get(id)?.rev ?? 0;
-        if (!target) deletes.push({ id, baseRev });
+        if (!target) deletes.push(id);
         else {
           // Someone else may have moved it in the order since, which is theirs to keep.
           const z = now && left?.z === target.z ? now.z : target.z;
-          upserts.push({ drawing: target.drawing, z, baseRev, ...(!now && { restore: true }) });
+          upserts.push({ kind: now ? 'edit' : 'restore', drawing: target.drawing, z });
         }
       }
       to.push(step);
@@ -762,42 +812,67 @@ export class SharedDrawingSession {
   }
 
   /** Splits a change that is too large for one message. */
-  private _queueChange(upserts: readonly SharedDrawingUpsert[], deletes: readonly SharedDrawingDelete[]): void {
-    const limit = SHARED_SESSION_LIMITS.messageBytes;
-    let change: { upserts: SharedDrawingUpsert[]; deletes: SharedDrawingDelete[] } | null = null;
+  private _queueChange(upserts: readonly PendingUpsert[], deletes: readonly string[]): void {
+    let change: PendingChange | undefined;
     let size = 0;
-    const open = (itemSize: number) => {
-      if (!change || size + itemSize > limit) {
-        change = { upserts: [], deletes: [] };
-        const opId = `${this._clientId}:${++this._changeCounter}`;
-        this._pending.push({ type: 'change', opId, ...change });
+    const open = (item: unknown): PendingChange => {
+      const itemSize = getUtf8Size(JSON.stringify(item)) + 50;
+      if (!change || size + itemSize > SHARED_SESSION_LIMITS.messageBytes) {
+        change = { upserts: [], deletes: [], message: null };
+        this._pending.push(change);
         size = 200;
       }
       size += itemSize;
       return change;
     };
-    for (const item of deletes) open(getUtf8Size(JSON.stringify(item)) + 1).deletes.push(item);
-    for (const item of upserts) open(getUtf8Size(JSON.stringify(item)) + 1).upserts.push(item);
+    for (const id of deletes) open(id).deletes.push(id);
+    for (const upsert of upserts) open(upsert).upserts.push(upsert);
+  }
+
+  /** The change as the room can take it now, or null when someone deleted all it was about. */
+  private _createMessage({ upserts, deletes }: PendingChange): ChangeMessage | null {
+    const room = this._copy!.drawings;
+    const message: ChangeMessage = {
+      type: 'change',
+      opId: createRandomId('op'),
+      upserts: upserts.flatMap(({ kind, drawing, z }) => {
+        if (kind === 'create') return { drawing, z, baseRev: 0 };
+        const baseRev = room.get(drawing.id)?.rev;
+        if (baseRev !== undefined) return { drawing, z, baseRev };
+        const goneRev = this._goneRevs.get(drawing.id);
+        return kind === 'restore' && goneRev !== undefined ? { drawing, z, baseRev: goneRev, restore: true } : [];
+      }),
+      deletes: deletes.flatMap((id) => {
+        const baseRev = room.get(id)?.rev;
+        return baseRev === undefined ? [] : { id, baseRev };
+      }),
+    };
+    return message.upserts.length + message.deletes.length > 0 ? message : null;
   }
 
   /** One at a time: a change that has to be sent again can then never land on top of a later one. */
   private _sendNextChange(): void {
-    const change = this._pending[0];
-    if (!this._ready || !change || this._answerTimer !== null) return;
-    this._waitForAnswer(ANSWER_LIMIT_MS);
-    this._options.transport.send(change);
+    if (!this._ready || this._answerTimer !== null) return;
+    for (let change = this._pending[0]; change; change = this._pending[0]) {
+      change.message ??= this._createMessage(change);
+      if (change.message) {
+        this._waitForAnswer(ANSWER_LIMIT_MS);
+        this._options.transport.send(change.message);
+        return;
+      }
+      this._pending.shift();
+    }
   }
 
   // -- The chart --------------------------------------------------------------------------------
 
   private _rebuildBase(): void {
-    const base = new Map<string, ShownRecord>(this._room);
+    const base = new Map<string, ShownRecord>(this._copy?.drawings);
     for (const { upserts, deletes } of this._pending) {
-      for (const { id } of deletes) base.delete(id);
-      for (const { drawing, z, baseRev, restore } of upserts) {
-        // The room's own rule: a delete beats an older edit.
-        if (!base.has(drawing.id) && !restore && (baseRev > 0 || this._deletedIds.has(drawing.id))) continue;
-        base.set(drawing.id, { drawing, z });
+      for (const id of deletes) base.delete(id);
+      for (const { kind, drawing, z } of upserts) {
+        // The room's own rule: an edit never brings back a drawing someone deleted.
+        if (kind !== 'edit' || base.has(drawing.id)) base.set(drawing.id, { drawing, z });
       }
     }
     this._base = new Map([...base.values()].sort(compareSharedDrawings).map((record) => [record.drawing.id, record]));

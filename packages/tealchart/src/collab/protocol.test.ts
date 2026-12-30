@@ -1,12 +1,20 @@
 // @vitest-environment node
 import type { UserDrawing, UserDrawingKind } from '../drawings/types';
-import type { ChangeMessage, SharedClientMessage, SharedDrawingRecord, SharedRoomState } from './protocol';
+import type {
+  ChangeMessage,
+  ChangesMessage,
+  SharedClientMessage,
+  SharedDrawingRecord,
+  SharedRoomState,
+} from './protocol';
 
 import { readFileSync } from 'node:fs';
 
 import { createUserDrawingFromDraft, DEFAULT_USER_DRAWING_STYLE, getRequiredAnchorCount } from '../drawings/types';
 import {
   applyChange,
+  applyToSharedCopy,
+  canSendSharedMessage,
   compareSharedDrawings,
   createOrderKeyBetween,
   createSharedRoom,
@@ -19,6 +27,7 @@ import {
   SHARED_DRAWING_KINDS,
   SHARED_SESSION_LIMITS,
 } from './protocol';
+import { assignOrderKeys } from './sharedDrawingOrder';
 
 const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -122,6 +131,41 @@ describe('drawings on the wire', () => {
     expect(parseSharedDrawing(drawing).ok).toBe(false);
   });
 
+  it('holds the bounds inside a drawing', () => {
+    const { textLength, nameLength, altTextLength, tableCellLength, pathPoints, time, price } = SHARED_SESSION_LIMITS;
+    const text = (length: number) => 'x'.repeat(length);
+    const at = (point: { time: number; price: number }) => ({ ...makeDrawing('pin'), point });
+    const points = (length: number) => Array.from({ length }, (_, index) => ({ time: index, price: 1 }));
+    const pairs: [unknown, unknown][] = [
+      [
+        { ...makeDrawing('note'), text: text(textLength) },
+        { ...makeDrawing('note'), text: text(textLength + 1) },
+      ],
+      [
+        { ...trend, name: text(nameLength) },
+        { ...trend, name: text(nameLength + 1) },
+      ],
+      [
+        { ...image, alt: text(altTextLength) },
+        { ...image, alt: text(altTextLength + 1) },
+      ],
+      [
+        { ...makeDrawing('table'), cells: [[text(tableCellLength)]] },
+        { ...makeDrawing('table'), cells: [[text(tableCellLength + 1)]] },
+      ],
+      [
+        { ...makeDrawing('brush'), points: points(pathPoints) },
+        { ...makeDrawing('brush'), points: points(pathPoints + 1) },
+      ],
+      [at({ time, price }), at({ time: time + 2, price })],
+      [at({ time: -time, price: -price }), at({ time, price: -price * 1.01 })],
+    ];
+    for (const [allowed, refused] of pairs) {
+      expect(parseSharedDrawing(allowed).ok).toBe(true);
+      expect(parseSharedDrawing(refused).ok, JSON.stringify(refused).slice(0, 300)).toBe(false);
+    }
+  });
+
   it('accepts names, embedded images and the colors a chart writes', () => {
     expect(parseSharedDrawing({ ...trend, name: 'Support' }).ok).toBe(true);
     expect(parseSharedDrawing({ ...image, src: 'data:image/png;base64,iVBORw0KGgo=' }).ok).toBe(true);
@@ -191,6 +235,8 @@ describe('messages', () => {
       'a drawing both changed and deleted',
       change('o', { upserts: [upsert(line('a'))], deletes: [{ id: 'a', baseRev: 0 }] }),
     ],
+    ['a delete without its revision', change('o', { deletes: [{ id: 'a', baseRev: 0 }] })],
+    ['a restore without its revision', change('o', { upserts: [upsert(line('a'), 0, true)] })],
     ['a negative revision', change('o', { deletes: [{ id: 'a', baseRev: -1 }] })],
     ['an order key with no room before it', change('o', { upserts: [{ ...upsert(line('a')), z: 'V0' }] })],
     [
@@ -205,22 +251,31 @@ describe('messages', () => {
     const decode = (text: string) => decodeSharedClientMessage(text);
     expect(decode('{"type":"bring"}')).toEqual({ ok: true, value: { type: 'bring' } });
     expect(decode('{')).toEqual({ ok: false, error: 'message is not JSON' });
-    const withText = (text: string): string => {
-      const message: SharedClientMessage = {
-        type: 'preview',
-        drawing: { ...makeDrawing('note'), text } as UserDrawing,
-      };
+    const withImage = (size: number, alt = ''): string => {
+      const src = `data:image/png;base64,${'A'.repeat(size)}`;
+      const message: SharedClientMessage = { type: 'preview', drawing: { ...makeDrawing('image'), src, alt } as never };
       return JSON.stringify(message);
     };
-    const room = SHARED_SESSION_LIMITS.messageBytes - withText('').length;
-    expect(decode(withText('a'.repeat(room))).ok).toBe(true);
-    expect(decode(withText('a'.repeat(room + 1)))).toEqual({ ok: false, error: 'message too large' });
-    expect(decode(withText('é'.repeat(room / 2 + 1)))).toEqual({ ok: false, error: 'message too large' });
+    const room = SHARED_SESSION_LIMITS.messageBytes - withImage(0).length;
+    expect(decode(withImage(room)).ok).toBe(true);
+    expect(decode(withImage(room + 1))).toEqual({ ok: false, error: 'message too large' });
+    expect(decode(withImage(room - 200, 'é'.repeat(100))).ok).toBe(true);
+    expect(decode(withImage(room - 199, 'é'.repeat(100)))).toEqual({ ok: false, error: 'message too large' });
   });
 
   it('counts UTF-8 bytes as an encoder does', () => {
     for (const text of ['', 'abc', 'é', '€', '😀', 'a😀é€', '\ud800', '\ud800a', '\udc00\ud800'])
       expect(getUtf8Size(text), JSON.stringify(text)).toBe(new TextEncoder().encode(text).length);
+  });
+});
+
+describe('who may send what', () => {
+  it('lets a viewer say hello and show presence only', () => {
+    const types = ['hello', 'presence', 'change', 'preview', 'bring'] as const;
+    const allowed = (role: 'owner' | 'editor' | 'viewer') => types.filter((type) => canSendSharedMessage(role, type));
+    expect(allowed('owner')).toEqual(types);
+    expect(allowed('editor')).toEqual(types);
+    expect(allowed('viewer')).toEqual(['hello', 'presence']);
   });
 });
 
@@ -280,6 +335,57 @@ describe('order keys', () => {
   });
 });
 
+describe('order keys of a whole chart', () => {
+  type Item = { id: string; z: string | null };
+  const isInOrder = (items: readonly Item[]) =>
+    items.every((item, index) => {
+      const next = items[index + 1];
+      return !next || item.z! < next.z! || (item.z === next.z && item.id < next.id);
+    });
+  const reorder = (items: Item[]): { items: Item[]; count: number } => {
+    const keys = assignOrderKeys(items);
+    return { items: items.map((item) => ({ ...item, z: keys.get(item.id) ?? item.z })), count: keys.size };
+  };
+
+  it('take 5,000 inserts into one gap, giving a few neighbours new keys now and then', () => {
+    for (const side of [1, 2]) {
+      let items = reorder(['a', 'b', 'c', 'd'].map((id) => ({ id, z: null }))).items;
+      let count = 0;
+      let longest = 0;
+      let most = 0;
+      for (let index = 0; index < 5_000; index++) {
+        // Always beside the same drawing, before or after the last one put there.
+        const at = side === 1 ? 2 : items.length - 2;
+        const result = reorder([...items.slice(0, at), { id: `n${index}`, z: null }, ...items.slice(at)]);
+        items = result.items;
+        count += result.count;
+        most = Math.max(most, result.count);
+        longest = Math.max(longest, ...items.slice(Math.max(0, at - 40), at + 40).map(({ z }) => z!.length));
+      }
+      expect(isInOrder(items)).toBe(true);
+      expect(longest).toBeLessThanOrEqual(24);
+      expect(most).toBeLessThan(200);
+      expect(count).toBeLessThan(10_000);
+    }
+  }, 60_000);
+
+  it('change only what moved', () => {
+    const items = reorder(['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, z: null }))).items;
+    expect(reorder(items).count).toBe(0);
+    expect([...assignOrderKeys([items[4]!, ...items.slice(0, 4)]).keys()]).toEqual(['e']);
+  });
+
+  it('make room between equal keys', () => {
+    const items = [
+      { id: 'a', z: 'V' },
+      { id: 'new', z: null },
+      { id: 'b', z: 'V' },
+      { id: 'c', z: 'V' },
+    ];
+    expect(isInOrder(reorder(items).items)).toBe(true);
+  });
+});
+
 describe('applyChange', () => {
   const withLine = apply(createSharedRoom(), change('o1', { upserts: [upsert(line('a'))] })).state;
 
@@ -306,36 +412,81 @@ describe('applyChange', () => {
   it('applies a change once, and confirms it again to its author', () => {
     const newer = apply(withLine, change('o2', { upserts: [upsert(line('a', 2), 1)] }), other).state;
     const again = apply(newer, change('o1', { upserts: [upsert(line('a'))] }));
-    expect(again).toMatchObject({ type: 'duplicate', message: { seq: 1, opId: 'o1', upserts: [], deletes: [] } });
+    expect(again).toMatchObject({
+      type: 'duplicate',
+      message: { seq: 1, opId: 'o1', by: 'ann', upserts: [], deletes: [] },
+    });
     expect(again.state).toBe(newer);
   });
 
-  it('lets a delete beat an older edit without failing the rest of the change', () => {
+  it('keeps two people with the same change id apart', () => {
+    const both = apply(withLine, change('o1', { upserts: [upsert(line('b'))] }), other);
+    expect(both).toMatchObject({ type: 'applied', message: { seq: 2, opId: 'o1', by: 'bob' } });
+    expect([...both.state.drawings.keys()]).toEqual(['a', 'b']);
+    expect(apply(both.state, change('o1', { deletes: [{ id: 'a', baseRev: 1 }] }), other).message).toMatchObject({
+      by: 'bob',
+      seq: 2,
+    });
+    expect(apply(both.state, change('o1', { deletes: [{ id: 'a', baseRev: 1 }] })).message).toMatchObject({
+      by: 'ann',
+      seq: 1,
+    });
+  });
+
+  it('asks for the role first, also for a change it has already', () => {
+    const viewer = { memberId: 'ann', role: 'viewer' } as const;
+    const again = applyChange(withLine, viewer, change('o1', { upserts: [upsert(line('a'))] }));
+    expect(again).toMatchObject({ type: 'rejected', message: { reason: 'readOnly' } });
+  });
+
+  it('refuses an edit of a deleted drawing as gone, with everything else in the change', () => {
     const gone = apply(withLine, change('o2', { deletes: [{ id: 'a', baseRev: 1 }] }), other);
     expect(gone.message).toMatchObject({ seq: 2, deletes: ['a'] });
-    for (const baseRev of [0, 1]) {
-      const late = apply(gone.state, change('o3', { upserts: [upsert(line('a', 9), baseRev), upsert(line('b'))] }));
-      expect(late).toMatchObject({ type: 'applied', message: { seq: 3, upserts: [{ drawing: { id: 'b' } }] } });
-      expect([...late.state.drawings.keys()]).toEqual(['b']);
-    }
+    const late = apply(gone.state, change('o3', { upserts: [upsert(line('a', 9), 1), upsert(line('b'))] }));
+    expect(late).toMatchObject({ type: 'rejected', message: { reason: 'gone', current: [] } });
+    expect(late.state).toBe(gone.state);
   });
 
-  it('still refuses an edit of a deleted drawing once the delete is forgotten', () => {
+  it('refuses an edit of a drawing it has forgotten', () => {
     const forgotten = createSharedRoom({ seq: 9, drawings: [] });
-    expect(apply(forgotten, change('o', { upserts: [upsert(line('a'), 4)] })).state.drawings.size).toBe(0);
+    const result = apply(forgotten, change('o', { upserts: [upsert(line('a'), 4)] }));
+    expect(result).toMatchObject({ type: 'rejected', message: { reason: 'gone' } });
   });
 
-  it('brings a deleted drawing back with restore', () => {
+  it('creates a drawing only under an id nobody used before', () => {
+    const create = change('o9', { upserts: [upsert(line('a', 9))] });
+    expect(apply(withLine, create, other).message).toMatchObject({
+      reason: 'idTaken',
+      current: [{ drawing: { id: 'a' }, rev: 1 }],
+    });
     const gone = apply(withLine, change('o2', { deletes: [{ id: 'a', baseRev: 1 }] })).state;
-    const back = apply(gone, change('o3', { upserts: [upsert(line('a'), 1, true)] })).state;
+    expect(apply(gone, create, other).message).toMatchObject({ reason: 'idTaken', current: [] });
+  });
+
+  it('brings a deleted drawing back with restore, also once the delete is forgotten', () => {
+    const gone = apply(withLine, change('o2', { deletes: [{ id: 'a', baseRev: 1 }] })).state;
+    const back = apply(gone, change('o3', { upserts: [upsert(line('a'), 2, true)] })).state;
     expect(back.drawings.get('a')?.rev).toBe(3);
     expect(back.deleted.size).toBe(0);
     expect(apply(back, change('o4', { upserts: [upsert(line('a', 5), 3)] })).state.drawings.get('a')?.rev).toBe(4);
+    const forgotten = createSharedRoom({ seq: 9, drawings: [] });
+    expect(apply(forgotten, change('o', { upserts: [upsert(line('a'), 4, true)] })).type).toBe('applied');
   });
 
-  it('confirms a delete of a drawing that is already gone', () => {
-    const result = apply(createSharedRoom(), change('o', { deletes: [{ id: 'a', baseRev: 1 }] }));
-    expect(result).toMatchObject({ type: 'applied', message: { seq: 1, deletes: [] } });
+  it('gives a change that alters nothing no number, but remembers it', () => {
+    const same = change('o2', { upserts: [upsert(line('a'), 1)], deletes: [{ id: 'x', baseRev: 1 }] });
+    const result = apply(withLine, same, other);
+    expect(result).toMatchObject({ type: 'unchanged', message: { seq: 1, by: 'bob', upserts: [], deletes: [] } });
+    expect([result.state.seq, result.state.drawings]).toEqual([1, withLine.drawings]);
+    const newer = apply(result.state, change('o3', { upserts: [upsert(line('a', 2), 1)] })).state;
+    expect(apply(newer, same, other).type).toBe('duplicate');
+  });
+
+  it('leaves out the part of a change that alters nothing', () => {
+    const { a, ...reordered } = { a: 1, ...Object.fromEntries(Object.entries(line('a')).reverse()) };
+    expect(a).toBe(1);
+    const mixed = change('o2', { upserts: [upsert(reordered as never, 1), upsert(line('b'))] });
+    expect(apply(withLine, mixed).message).toMatchObject({ seq: 2, upserts: [{ drawing: { id: 'b' } }] });
   });
 
   it('rejects a viewer with the current version of what they changed', () => {
@@ -366,20 +517,20 @@ describe('applyChange', () => {
   });
 
   it('holds the size limit and keeps the size in step', () => {
-    const note = (id: string, size: number) =>
-      ({ ...makeDrawing('note', id), text: 'é'.repeat(size / 2) }) as UserDrawing;
+    const picture = (id: string, size: number) =>
+      ({ ...makeDrawing('image', id), src: `data:image/png;base64,${'A'.repeat(size)}` }) as UserDrawing;
     let state = createSharedRoom();
-    let result = apply(state, change('n0', { upserts: [upsert(note('n0', 60_000))] }));
+    let result = apply(state, change('n0', { upserts: [upsert(picture('n0', 60_000))] }));
     for (let index = 1; result.type === 'applied'; index++) {
       state = result.state;
-      result = apply(state, change(`n${index}`, { upserts: [upsert(note(`n${index}`, 60_000))] }));
+      result = apply(state, change(`n${index}`, { upserts: [upsert(picture(`n${index}`, 60_000))] }));
     }
     expect(result.message).toMatchObject({ reason: 'roomFull' });
     expect(state.bytes).toBeLessThanOrEqual(SHARED_SESSION_LIMITS.roomBytes);
     expect(state.bytes).toBeGreaterThan(SHARED_SESSION_LIMITS.roomBytes - 62_000);
     const smaller = apply(
       state,
-      change('s', { upserts: [upsert(note('n0', 10), 1)], deletes: [{ id: 'n1', baseRev: 2 }] }),
+      change('s', { upserts: [upsert(picture('n0', 10), 1)], deletes: [{ id: 'n1', baseRev: 2 }] }),
     ).state;
     expect(smaller.bytes).toBe(createSharedRoom({ seq: 0, drawings: [...smaller.drawings.values()] }).bytes);
   });
@@ -390,7 +541,7 @@ describe('applyChange', () => {
       seq: 9_000,
       drawings: [record],
       deleted: Array.from({ length: rememberedDeletes }, (_, index) => [`x${index}`, index] as const),
-      applied: Array.from({ length: rememberedChanges }, (_, index) => [`p${index}`, index] as const),
+      applied: Array.from({ length: rememberedChanges }, (_, index) => ({ opId: `p${index}`, by: 'ann', seq: index })),
     });
     const { state } = apply(room, change('o', { deletes: [{ id: 'a', baseRev: 1 }] }));
     expect([state.deleted.size, state.deleted.has('x0'), state.deleted.has('a')]).toEqual([
@@ -398,11 +549,8 @@ describe('applyChange', () => {
       false,
       true,
     ]);
-    expect([state.applied.size, state.applied.has('p0'), state.applied.has('o')]).toEqual([
-      rememberedChanges,
-      false,
-      true,
-    ]);
+    const opIds = [...state.applied.values()].map(({ opId }) => opId);
+    expect([opIds.length, opIds[0], opIds.at(-1)]).toEqual([rememberedChanges, 'p1', 'o']);
   });
 
   it('comes back from storage the same', () => {
@@ -412,7 +560,65 @@ describe('applyChange', () => {
     );
     const { seq, drawings, deleted, applied } = state;
     expect(
-      createSharedRoom(wire({ seq, drawings: [...drawings.values()], deleted: [...deleted], applied: [...applied] })),
+      createSharedRoom(
+        wire({ seq, drawings: [...drawings.values()], deleted: [...deleted], applied: [...applied.values()] }),
+      ),
     ).toEqual(state);
+  });
+});
+
+describe("a client's copy", () => {
+  const welcome = (state: SharedRoomState) => ({
+    type: 'welcome' as const,
+    memberId: 'ann',
+    role: 'editor' as const,
+    seq: state.seq,
+    market: 'X:BTCUSD',
+    drawings: listSharedDrawings(state),
+    members: [],
+  });
+
+  it('starts from a welcome, ignores a repeat and reports a gap', () => {
+    const room = createSharedRoom();
+    const first = apply(room, change('o1', { upserts: [upsert(line('a'))] }));
+    const second = apply(first.state, change('o2', { upserts: [upsert(line('b'))] }));
+    const third = apply(second.state, change('o3', { deletes: [{ id: 'a', baseRev: 1 }] }));
+    const messages = [first, second, third].map(({ message }) => message as ChangesMessage);
+    expect(applyToSharedCopy(null, messages[0]!)).toEqual({ type: 'gap', copy: null });
+    const copy = applyToSharedCopy(null, welcome(room)).copy!;
+    expect(applyToSharedCopy(copy, messages[1]!)).toEqual({ type: 'gap', copy });
+    const one = applyToSharedCopy(copy, messages[0]!);
+    expect(one).toMatchObject({ type: 'applied', copy: { seq: 1 } });
+    expect(applyToSharedCopy(one.copy, messages[0]!)).toEqual({ type: 'ignored', copy: one.copy });
+    const three = applyToSharedCopy(applyToSharedCopy(one.copy, messages[1]!).copy, messages[2]!).copy!;
+    expect([three.seq, [...three.drawings.keys()]]).toEqual([3, ['b']]);
+    expect(applyToSharedCopy(copy, welcome(third.state)).copy).toEqual(three);
+  });
+
+  it('ends the same as the room through random changes, repeats and losses', () => {
+    let seed = 11;
+    const random = (limit: number): number => (seed = (seed * 48_271) % 2_147_483_647) % limit;
+    let state = createSharedRoom();
+    let copy = applyToSharedCopy(null, welcome(state)).copy;
+    const counts: Record<string, number> = {};
+    for (let index = 0; index < 4_000; index++) {
+      const id = `d${random(40)}`;
+      const baseRev = state.drawings.get(id)?.rev ?? random(3);
+      const isDelete = random(4) === 0 && baseRev > 0;
+      const upserts = [upsert(line(id, random(3)), baseRev, baseRev > 0 && random(3) === 0)];
+      const message = change(`o${random(2_000)}`, isDelete ? { deletes: [{ id, baseRev }] } : { upserts });
+      const result = apply(state, message, random(2) ? editor : other);
+      state = result.state;
+      counts[result.type] = (counts[result.type] ?? 0) + 1;
+      if (result.message.type !== 'changes' || random(10) === 0) continue;
+      for (let times = random(5) === 0 ? 2 : 1; times > 0; times--) {
+        const next = applyToSharedCopy(copy, result.message);
+        copy = next.type === 'gap' ? applyToSharedCopy(copy, wire(welcome(state))).copy : next.copy;
+      }
+    }
+    expect(Object.keys(counts).sort()).toEqual(['applied', 'duplicate', 'rejected', 'unchanged']);
+    copy = applyToSharedCopy(copy, welcome(state)).copy;
+    expect(copy!.drawings).toEqual(new Map(listSharedDrawings(state).map((held) => [held.drawing.id, held])));
+    expect(state.bytes).toBe(createSharedRoom({ seq: 0, drawings: [...state.drawings.values()] }).bytes);
   });
 });
