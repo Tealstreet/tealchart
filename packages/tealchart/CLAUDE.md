@@ -850,6 +850,7 @@ src/
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
 ├── collab/
+│   ├── roomMemory.ts           # What a room remembers of past changes and deletes
 │   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
 │   ├── SharedDrawingSession.ts # One chart in a session, web and native
 │   └── sharedDrawingOrder.ts   # A chart's drawing order as order keys
@@ -3030,7 +3031,7 @@ drives the real widget, rail and `EventManager`.
 
 Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
 `applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
-`drawings/types.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+`drawings/types.ts` and `roomMemory.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
 The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
 
 - Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
@@ -3047,7 +3048,11 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
 - A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
   `memberId` must survive a reconnect. One that is sent again is confirmed, not applied. Each person's changes are
-  remembered separately, the last 500 of each, and so are their last 2,000 deletes.
+  remembered separately, the last 500 of each, and so are their last 2,000 deletes. The whole room remembers at most
+  5,000 changes and 20,000 deletes: people who left (`noteSharedPresence`) lose their oldest first, then whoever has the most.
+- That memory (`roomMemory.ts`) is never copied or walked by `applyChange`, so an old room costs no more than a new one.
+  Keep it so. An older state stays readable, but it is rebuilt once, so a server should only go on from the newest.
+- `visible` is part of a drawing, so hiding a shared drawing hides it for everybody, as moving it does. Undo brings it back.
 - A change that alters nothing takes no `seq`, is confirmed to its author only and is not remembered.
 - A confirmation without content never moves a copy's `seq`. One that is ahead of the copy is a gap.
 - `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the

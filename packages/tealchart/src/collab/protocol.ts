@@ -13,6 +13,7 @@ import {
   USER_DRAWING_ICON_NAMES,
   USER_DRAWING_TREND_LINE_EXTENDS,
 } from '../drawings/types';
+import { RoomMemory } from './roomMemory';
 
 export const SHARED_SESSION_VERSION = 1;
 /** The only pane whose drawings are shared. */
@@ -48,9 +49,14 @@ export const SHARED_SESSION_LIMITS = {
   /** A view's smallest time range in milliseconds, and its smallest price range as a share of the price. */
   viewTimeRange: 1,
   viewPriceShare: 1e-12,
-  /** What a room remembers of each person separately. Their oldest go first. */
+  /**
+   * What a room remembers, of each person and in all. A person's oldest go first. When the room is full, the
+   * oldest of people who left go first, and then the oldest of whoever has the most.
+   */
   rememberedDeletes: 2_000,
   rememberedChanges: 500,
+  roomRememberedDeletes: 20_000,
+  roomRememberedChanges: 5_000,
 } as const;
 
 export const SHARED_SESSION_ROLES = ['owner', 'editor', 'viewer'] as const;
@@ -77,6 +83,8 @@ export const SHARED_SESSION_END_REASONS = [
   'closed',
   'removed',
   'expired',
+  /** Temporarily off, or a limit was reached. It can work again later. */
+  'paused',
   'full',
   'unsupportedVersion',
   'error',
@@ -88,6 +96,8 @@ export interface SharedMember {
   memberId: string;
   name: string;
   role: SharedSessionRole;
+  /** Set by the server only. Nothing a client sends has it. */
+  guest: boolean;
 }
 
 /** A drawing as the room holds it. */
@@ -169,7 +179,7 @@ export interface BringMessage {
 
 export type SharedClientMessage = HelloMessage | ChangeMessage | PreviewMessage | PresenceMessage | BringMessage;
 
-/** The whole room. It replaces what the client held, also after a reconnect. */
+/** The whole room. It replaces what the client held, also after a reconnect. `members` includes the receiver. */
 export interface WelcomeMessage {
   type: 'welcome';
   memberId: string;
@@ -544,7 +554,9 @@ export const parseSharedDrawing = (value: unknown): SharedParseResult<UserDrawin
 const isDrawing: Check = (value) => parseSharedDrawing(value).ok;
 
 const isRecordOfDrawing = isShape({ drawing: isDrawing, z: isOrderKey, rev: isCount, by: isId });
-const isMember = isShape({ memberId: isId, name: isName, role: isRole });
+const isMember = isShape({ memberId: isId, name: isName, role: isRole, guest: isBoolean });
+/** No honest list is longer than a full room. */
+const isRoomListOf = (check: Check): Check => isListOf(check, 0, SHARED_SESSION_LIMITS.drawings);
 
 const isViewShape = isShape({ startTime: isTime, endTime: isTime, priceMin: isPrice, priceMax: isPrice });
 /** The same bounds as for a view a chart is told to show, so what arrives can always be followed. */
@@ -590,13 +602,16 @@ const SERVER_MESSAGES = new Map<unknown, MessageShape>([
         role: isRole,
         seq: isCount,
         market: isText(SHARED_SESSION_LIMITS.marketLength),
-        drawings: isListOf(isRecordOfDrawing, 0, SHARED_SESSION_LIMITS.drawings),
+        drawings: isRoomListOf(isRecordOfDrawing),
         members: isListOf(isMember, 0, SHARED_SESSION_LIMITS.members),
       },
     ],
   ],
-  ['changes', [{ seq: isCount, opId: isId, by: isId, upserts: isListOf(isRecordOfDrawing), deletes: isListOf(isId) }]],
-  ['rejected', [{ opId: isId, reason: isOneOf(SHARED_CHANGE_REJECTIONS), current: isListOf(isRecordOfDrawing) }]],
+  [
+    'changes',
+    [{ seq: isCount, opId: isId, by: isId, upserts: isRoomListOf(isRecordOfDrawing), deletes: isRoomListOf(isId) }],
+  ],
+  ['rejected', [{ opId: isId, reason: isOneOf(SHARED_CHANGE_REJECTIONS), current: isRoomListOf(isRecordOfDrawing) }]],
   ['preview', [{ memberId: isId, drawing: isNullOr(isDrawing) }]],
   ['presence', [{ memberId: isId, ...PRESENCE_FIELDS }, { following: isId }]],
   ['bring', [{ memberId: isId }]],
@@ -645,13 +660,31 @@ export const parseSharedClientMessage = (value: unknown): SharedParseResult<Shar
   return error === null ? result : { ok: false, error };
 };
 
+const checkServerMessage = (message: SharedServerMessage): string | null => {
+  switch (message.type) {
+    case 'preview':
+      return isPreviewTooLarge(message) ? 'preview too large' : null;
+    case 'changes': {
+      const ids = [...message.upserts.map(({ drawing }) => drawing.id), ...message.deletes];
+      return new Set(ids).size === ids.length ? null : 'a drawing appears twice in one change';
+    }
+    case 'welcome':
+      return message.members.some(({ memberId }) => memberId === message.memberId)
+        ? null
+        : 'members lacks the receiver';
+    default:
+      return null;
+  }
+};
+
 /** Checks a server message. A client ends the session on one that fails: the limits apply on both sides. */
 export const parseSharedServerMessage = (value: unknown): SharedParseResult<SharedServerMessage> => {
   const result = checkMessage<SharedServerMessage>(value, ({ type, event }) =>
     type === 'member' ? MEMBER_EVENTS.get(event) : SERVER_MESSAGES.get(type),
   );
-  if (!result.ok || result.value.type !== 'preview' || !isPreviewTooLarge(result.value)) return result;
-  return { ok: false, error: 'preview too large' };
+  if (!result.ok) return result;
+  const error = checkServerMessage(result.value);
+  return error === null ? result : { ok: false, error };
 };
 
 /** Size in UTF-8, counted by hand because TextEncoder is not in every runtime this file runs in. */
@@ -769,9 +802,9 @@ export interface SharedRoomState {
   readonly seq: number;
   readonly drawings: ReadonlyMap<string, SharedDrawingRecord>;
   /** Deleted drawings by id, oldest first. */
-  readonly deleted: ReadonlyMap<string, SharedDeletedDrawing>;
+  readonly deleted: RoomMemory<SharedDeletedDrawing>;
   /** Changes that altered the room, each under its author and id, oldest first. */
-  readonly applied: ReadonlyMap<string, SharedAppliedChange>;
+  readonly applied: RoomMemory<SharedAppliedChange>;
   /** Kept in step with `drawings`, for the room limit. */
   readonly bytes: number;
 }
@@ -793,10 +826,33 @@ const getRecordBytes = ({ drawing, z }: Pick<SharedDrawingRecord, 'drawing' | 'z
 export const createSharedRoom = (snapshot: SharedRoomSnapshot = { seq: 0, drawings: [] }): SharedRoomState => ({
   seq: snapshot.seq,
   drawings: new Map(snapshot.drawings.map((record) => [record.drawing.id, record])),
-  deleted: new Map([...(snapshot.deleted ?? [])].map((entry) => [entry.id, entry])),
-  applied: new Map([...(snapshot.applied ?? [])].map((change) => [getAppliedKey(change.by, change.opId), change])),
+  deleted: RoomMemory.from(snapshot.deleted ?? [], ({ id }) => id, {
+    perPerson: SHARED_SESSION_LIMITS.rememberedDeletes,
+    total: SHARED_SESSION_LIMITS.roomRememberedDeletes,
+  }),
+  applied: RoomMemory.from(snapshot.applied ?? [], ({ by, opId }) => getAppliedKey(by, opId), {
+    perPerson: SHARED_SESSION_LIMITS.rememberedChanges,
+    total: SHARED_SESSION_LIMITS.roomRememberedChanges,
+  }),
   bytes: snapshot.drawings.reduce((bytes, record) => bytes + getRecordBytes(record), 0),
 });
+
+/** The room as `createSharedRoom` reads it back. */
+export const createSharedSnapshot = (state: SharedRoomState): Required<SharedRoomSnapshot> => ({
+  seq: state.seq,
+  drawings: [...state.drawings.values()],
+  deleted: [...state.deleted.values()],
+  applied: [...state.applied.values()],
+});
+
+/**
+ * The server says who is there and who left. It only decides whose entries a full room forgets first. After
+ * `createSharedRoom` everyone counts as gone until they are noted or change something.
+ */
+export const noteSharedPresence = (state: SharedRoomState, memberId: string, isPresent: boolean): void => {
+  state.deleted.notePresence(memberId, isPresent);
+  state.applied.notePresence(memberId, isPresent);
+};
 
 export type SharedChangeResult =
   /** Store `state` and send `message` to everyone, the author too. */
@@ -819,15 +875,10 @@ export const isSameSharedValue = (a: unknown, b: unknown): boolean => {
   return keys!.length === others!.length && keys!.every((key) => isSameSharedValue(a[key], b[key]));
 };
 
-/** Forgets one person's oldest entries over the limit. Nobody else's are touched. */
-const forgetOldest = (entries: Map<string, { by: string }>, by: string, limit: number): void => {
-  const own = [...entries].filter(([, entry]) => entry.by === by);
-  for (const [key] of own.slice(0, Math.max(0, own.length - limit))) entries.delete(key);
-};
-
 /**
  * Applies one validated change, all of it or nothing. The last change to a drawing wins, whatever its `baseRev`,
  * but an edit never brings back a drawing the room does not have. The server checks the rate before it calls this.
+ * The cost depends on the change and the drawings in the room, never on how much the room remembers.
  */
 export const applyChange = (
   state: SharedRoomState,
@@ -858,7 +909,6 @@ export const applyChange = (
 
   const next = state.seq + 1;
   const drawings = new Map(state.drawings);
-  const deleted = new Map(state.deleted);
   let { bytes } = state;
   const deletes: string[] = [];
   for (const { id } of change.deletes) {
@@ -866,8 +916,6 @@ export const applyChange = (
     if (!existing) continue;
     bytes -= getRecordBytes(existing);
     drawings.delete(id);
-    deleted.delete(id);
-    deleted.set(id, { id, by, seq: next });
     deletes.push(id);
   }
   const upserts: SharedDrawingRecord[] = [];
@@ -877,11 +925,10 @@ export const applyChange = (
     const record: SharedDrawingRecord = { drawing, z, rev: next, by };
     bytes += getRecordBytes(record) - (existing ? getRecordBytes(existing) : 0);
     drawings.set(drawing.id, record);
-    deleted.delete(drawing.id);
     upserts.push(record);
   }
 
-  const { drawings: maxDrawings, roomBytes, rememberedDeletes, rememberedChanges } = SHARED_SESSION_LIMITS;
+  const { drawings: maxDrawings, roomBytes } = SHARED_SESSION_LIMITS;
   if (drawings.size > maxDrawings && drawings.size > state.drawings.size) return reject('tooManyDrawings');
   if (bytes > roomBytes && bytes > state.bytes) return reject('roomFull');
 
@@ -889,9 +936,11 @@ export const applyChange = (
     const message: ChangesMessage = { type: 'changes', seq: state.seq, opId, by, upserts, deletes };
     return { type: 'unchanged', state, message };
   }
-  const applied = new Map(state.applied).set(key, { opId, by, seq: next });
-  forgetOldest(applied, by, rememberedChanges);
-  forgetOldest(deleted, by, rememberedDeletes);
+  const applied = state.applied.update([{ opId, by, seq: next }]);
+  const deleted = state.deleted.update(
+    deletes.map((id) => ({ id, by, seq: next })),
+    upserts.map(({ drawing }) => drawing.id),
+  );
   const message: ChangesMessage = { type: 'changes', seq: next, opId, by, upserts, deletes };
   return { type: 'applied', state: { seq: next, drawings, deleted, applied, bytes }, message };
 };
