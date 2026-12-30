@@ -308,7 +308,7 @@ export class ChartWidgetCore {
   protected _resolveSymbolAndLoad(symbol: string, resubscribeOnError = false): void {
     const resolveRequestId = ++this._resolveSymbolRequestId;
     const source = this._datafeed.getSourceIdentity?.();
-    const interval = this._interval;
+    const loadRequestId = this._loadBarsRequestId;
 
     this._datafeed.resolveSymbol(
       symbol,
@@ -323,7 +323,7 @@ export class ChartWidgetCore {
         if (this._disposed || resolveRequestId !== this._resolveSymbolRequestId) return;
         console.error('[ChartWidgetCore] Failed to resolve symbol:', error);
         // An interval picked meanwhile loads on the info in hand, and speaks for itself.
-        if (this._interval !== interval && this._symbolInfo && this._symbolInfoSymbol === symbol) return;
+        if (loadRequestId !== this._loadBarsRequestId) return;
         this._setLoading(false);
         this._onLoadFailed?.(this._getDataContext());
         // A reset ended the subscription, so it owes the chart a new one, as below for a
@@ -333,7 +333,7 @@ export class ChartWidgetCore {
           this._symbolInfo &&
           this._symbolInfoSymbol === this._symbol &&
           this._symbolInfoSource === source &&
-          (this._bars.length === 0 || this._barsAreForCurrentMarket())
+          this._canTakeLiveBars()
         ) {
           this._subscribeToBars();
         }
@@ -418,6 +418,11 @@ export class ChartWidgetCore {
   /** A switch keeps the bars of the market before it until its own have loaded. */
   private _barsAreForCurrentMarket(): boolean {
     return this._barsDataContext?.symbol === this._symbol && this._barsDataContext.interval === this._interval;
+  }
+
+  /** Live bars are only ever added to an empty chart or to bars of the same market. */
+  private _canTakeLiveBars(): boolean {
+    return this._bars.length === 0 || this._barsAreForCurrentMarket();
   }
 
   protected _emitBarsChanged(source: ChartWidgetBarsChangedContext['source']): void {
@@ -517,8 +522,9 @@ export class ChartWidgetCore {
         // Scoped to that one caller for the same reasons as the web widget: the
         // reset callback already bailed unless its subscription is current, so
         // the symbol and interval are unchanged, while the other callers would
-        // re-subscribe under a symbol `_bars` does not belong to.
-        if (resubscribeOnError) {
+        // re-subscribe under a symbol `_bars` does not belong to. A `resetData()` can be
+        // overtaken by an interval switch while it resolves, so its bars are checked.
+        if (resubscribeOnError && this._canTakeLiveBars()) {
           this._subscribeToBars();
         }
       },

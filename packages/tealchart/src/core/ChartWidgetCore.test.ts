@@ -1126,22 +1126,39 @@ describe('ChartWidgetCore resetData', () => {
     core.dispose();
   });
 
-  it('reports no failure for an interval picked meanwhile, whose own load is running', () => {
-    const onLoadFailed = vi.fn();
-    const { datafeed, historyRequests } = createControlledDatafeed();
-    const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15', onLoadFailed });
-    core.initialize();
-    historyRequests[0]!.onResult(makeBars(1_000_000, 15 * 60_000, 3));
-    let fail = (): void => {};
-    datafeed.resolveSymbol = (_symbol, _onResolve, onError) => (fail = () => onError('market list is not ready'));
+  it('adds no live prices to the bars before an interval picked meanwhile that then fails', () => {
+    const { core, datafeed, historyRequests, subscriptions } = load('15');
+    const { resolveSymbol } = datafeed;
+    let resolved = (): void => {};
+    datafeed.resolveSymbol = (...args) => (resolved = () => resolveSymbol(...args));
     core.resetData();
     core.setInterval('5');
-    fail();
-    expect(onLoadFailed).not.toHaveBeenCalled();
-    historyRequests.at(-1)!.onResult(makeBars(2_000_000, 5 * 60_000, 4));
-    expect(core.getBars()).toHaveLength(4);
+    resolved();
+    historyRequests.at(-1)!.onError('offline');
+    expect(subscriptions).toHaveLength(1);
+    expect(core.getBars()).toHaveLength(3);
     core.dispose();
   });
+
+  it.each([['5'], ['5', '15']])(
+    'reports no failure for %s picked meanwhile, whose own load is running',
+    (...picked) => {
+      const onLoadFailed = vi.fn();
+      const { datafeed, historyRequests } = createControlledDatafeed();
+      const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15', onLoadFailed });
+      core.initialize();
+      historyRequests[0]!.onResult(makeBars(1_000_000, 15 * 60_000, 3));
+      let fail = (): void => {};
+      datafeed.resolveSymbol = (_symbol, _onResolve, onError) => (fail = () => onError('market list is not ready'));
+      core.resetData();
+      for (const interval of picked) core.setInterval(interval);
+      fail();
+      expect(onLoadFailed).not.toHaveBeenCalled();
+      historyRequests.at(-1)!.onResult(makeBars(2_000_000, 5 * 60_000, 4));
+      expect(core.getBars()).toHaveLength(4);
+      core.dispose();
+    },
+  );
 
   it('supersedes a load that is still running', () => {
     const controlled = createControlledDatafeed();

@@ -1286,7 +1286,9 @@ them first, and the render lets go of its held snapshot once the core has no bar
 the market. Kept, they came back faded under the new interval on every retry, and a
 source switch left the previous venue's candles on screen.
 Like web, a reset that fails subscribes anyway, also when only the resolve failed: live
-bars then start an empty chart. Under a new source identity it is a `_switchSource`.
+bars then start an empty chart, and are never added to another market's. Under a new
+source identity it is a `_switchSource`, which has nothing to subscribe to until a
+resolve succeeds.
 No history is paged for bars of another interval, for the same reason as for a symbol's.
 
 A venue change under an UNCHANGED symbol string (okx-t BTCUSDT -> woo-t
