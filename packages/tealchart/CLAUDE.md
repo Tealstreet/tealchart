@@ -850,7 +850,8 @@ src/
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
 ├── collab/
-│   └── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   └── sharedDrawingOrder.ts   # A chart's drawing order as order keys
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -3038,9 +3039,15 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values and image sources are embedded `data:` images. Anything that could make
   another member's browser fetch an address is refused.
-- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its
-  `baseRev`. An edit of a deleted drawing is left out of the `changes` that confirms it, unless it has `restore`.
-- A change is applied once per `opId`. Sent again, only its author gets a confirmation, with empty lists.
-- `z` orders drawings back to front (`createOrderKeyBetween`), equal keys by drawing id. Two equal keys
-  have nothing between them, so moving a drawing there must also give one neighbour a new key.
+- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
+  `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
+  have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
+- A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
+  `memberId` must survive a reconnect. The room remembers the last 5,000. One that is sent again is confirmed, not applied.
+- A change that alters nothing takes no `seq` and is confirmed to its author only.
+- `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the
+  client sends `hello` with `lastSeq` on the same connection, and the room answers with a `welcome`.
+- `canSendSharedMessage` says which role may send what, for both sides. The server enforces the rates; `applyChange` has no clock.
+- `z` orders drawings back to front, equal keys by drawing id. `assignOrderKeys` turns a chart's order into the fewest
+  new keys, and gives neighbours new ones where a gap got too tight.
 - The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.
