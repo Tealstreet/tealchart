@@ -214,6 +214,22 @@ describe('a shared drawing session', () => {
     expect(ann.price('a')).toBe(100);
   });
 
+  it('stops showing a drag it hears nothing more of', () => {
+    const { room, ann, bob } = startPair();
+    const late = { type: 'preview', memberId: 'bob', drawing: trend('a', 500) } as const;
+    room.broadcast(late, 'bob');
+    settle();
+    expect(ann.price('a')).toBe(500);
+    settle(10_000);
+    expect(ann.price('a')).toBe(100);
+    room.broadcast(late, 'bob');
+    settle();
+    bob.connection.break();
+    bob.connection.open();
+    settle();
+    expect(ann.price('a')).toBe(100);
+  });
+
   it('sends previews within their rate', () => {
     const { room, bob } = startPair();
     bob.startDrag('a');
