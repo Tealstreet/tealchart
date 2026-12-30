@@ -4659,6 +4659,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     command: Parameters<typeof dispatchUserDrawingCommand>[1],
   ): ReturnType<typeof dispatchUserDrawingCommandWithHistory> {
     if (this._userDrawingsViewOnly && !isUserDrawingCommandAllowedInViewOnly(command)) {
+      this._sharedSession?.reportViewOnly();
       return { state: this._userDrawingState, history: this._userDrawingHistory, changed: false, command };
     }
     const settledCommand = this._settleUserDrawingTextBefore(command);

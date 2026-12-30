@@ -182,7 +182,9 @@ describe('web chart in a shared session', () => {
   });
 
   it('gives a viewer a chart to look at, and the tools back when the role changes', async () => {
-    const { room, bob, bobLink } = await startPair();
+    const { room, bob, bobLink, session } = await startPair();
+    const refused = vi.fn();
+    session.subscribe((event) => event.type === 'rejected' && refused(event));
     const container = (bob as unknown as { _container: HTMLElement })._container;
     const rail = () => container.querySelector('[aria-label="Drawing tool categories"]');
     const inner = bob as unknown as {
@@ -227,6 +229,8 @@ describe('web chart in a shared session', () => {
       bob.clearUserDrawings(),
       bob.undoUserDrawingCommand(),
     ]).toEqual([false, false, false, false, false, false]);
+    expect(refused).toHaveBeenCalledTimes(5);
+    expect(refused).toHaveBeenCalledWith({ type: 'rejected', reason: 'readOnly', drawingIds: [] });
     await settle();
     expect([ids(bob), room.received.length]).toEqual([['a'], before]);
 

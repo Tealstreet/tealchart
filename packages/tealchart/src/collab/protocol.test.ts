@@ -52,6 +52,16 @@ const makeDrawing = (kind: UserDrawingKind, id = `drawing_${kind}`): UserDrawing
 };
 const line = (id: string, price = 1): UserDrawing => ({ ...makeDrawing('horizontalLine', id), price }) as UserDrawing;
 
+/** A brush stroke of an exact size on the wire. */
+const makeSized = (id: string, bytes: number): UserDrawing => {
+  const point = { time: 1_000, price: 10 };
+  const make = (count: number, name: string) =>
+    ({ ...makeDrawing('brush', id), name, points: Array.from({ length: count }, () => point) }) as UserDrawing;
+  const size = (drawing: UserDrawing) => JSON.stringify(drawing).length;
+  const count = 2 + Math.floor((bytes - size(make(2, ''))) / (JSON.stringify(point).length + 1));
+  return make(count, 'x'.repeat(bytes - size(make(count, ''))));
+};
+
 const editor = { memberId: 'ann', role: 'editor' } as const;
 const other = { memberId: 'bob', role: 'owner' } as const;
 const upsert = (drawing: UserDrawing, baseRev = 0, restore?: boolean) => ({
@@ -92,7 +102,6 @@ describe('drawings on the wire', () => {
   });
 
   const trend = makeDrawing('trendLine');
-  const image = makeDrawing('image');
   it.each<[string, unknown]>([
     ['a kind that does not exist', { ...trend, kind: 'orderLine' }],
     ['a kind named like an object method', { ...trend, kind: 'constructor' }],
@@ -122,8 +131,7 @@ describe('drawings on the wire', () => {
     ['an unknown field in the style', { ...trend, style: { ...trend.style, glow: 1 } }],
     ['a style value outside its list', { ...trend, style: { ...trend.style, fontSize: 13 } }],
     ['a color that loads an address', { ...trend, style: { ...trend.style, lineColor: 'url(https://a.test/x)' } }],
-    ['an image that loads an address', { ...image, src: 'https://a.test/x.png' }],
-    ['an SVG image', { ...image, src: 'data:image/svg+xml;base64,AAAA' }],
+    ['an image', { ...makeDrawing('image'), src: 'data:image/png;base64,AAAA' }],
     ['a ragged table', { ...makeDrawing('table'), cells: [['a', 'b'], ['c']] }],
     [
       'a bar with its high below its low',
@@ -136,7 +144,7 @@ describe('drawings on the wire', () => {
   });
 
   it('holds the bounds inside a drawing', () => {
-    const { textLength, nameLength, altTextLength, tableCellLength, pathPoints, time, price } = SHARED_SESSION_LIMITS;
+    const { textLength, nameLength, tableCellLength, pathPoints, time, price } = SHARED_SESSION_LIMITS;
     const text = (length: number) => 'x'.repeat(length);
     const at = (point: { time: number; price: number }) => ({ ...makeDrawing('pin'), point });
     const points = (length: number) => Array.from({ length }, (_, index) => ({ time: index, price: 1 }));
@@ -148,10 +156,6 @@ describe('drawings on the wire', () => {
       [
         { ...trend, name: text(nameLength) },
         { ...trend, name: text(nameLength + 1) },
-      ],
-      [
-        { ...image, alt: text(altTextLength) },
-        { ...image, alt: text(altTextLength + 1) },
       ],
       [
         { ...makeDrawing('table'), cells: [[text(tableCellLength)]] },
@@ -170,9 +174,8 @@ describe('drawings on the wire', () => {
     }
   });
 
-  it('accepts names, embedded images and the colors a chart writes', () => {
+  it('accepts names and the colors a chart writes', () => {
     expect(parseSharedDrawing({ ...trend, name: 'Support' }).ok).toBe(true);
-    expect(parseSharedDrawing({ ...image, src: 'data:image/png;base64,iVBORw0KGgo=' }).ok).toBe(true);
     for (const lineColor of ['#fff', '#11223344', 'red', 'rgba(1, 2, 3, 0.5)', 'hsl(10 20% 30% / 0.4)'])
       expect(parseSharedDrawing({ ...trend, style: { ...trend.style, lineColor } }).ok, lineColor).toBe(true);
   });
@@ -267,16 +270,31 @@ describe('messages', () => {
     const decode = (text: string) => decodeSharedClientMessage(text);
     expect(decode('{"type":"bring"}')).toEqual({ ok: true, value: { type: 'bring' } });
     expect(decode('{')).toEqual({ ok: false, error: 'message is not JSON' });
-    const withImage = (size: number, alt = ''): string => {
-      const src = `data:image/png;base64,${'A'.repeat(size)}`;
-      const message: SharedClientMessage = { type: 'preview', drawing: { ...makeDrawing('image'), src, alt } as never };
-      return JSON.stringify(message);
+    const withSize = (bytes: number, name?: string): string => {
+      const empty = JSON.stringify(change('o', { upserts: [upsert({} as UserDrawing)] })).length - 2;
+      const drawing = makeSized('a', bytes - empty);
+      const sized = name === undefined ? drawing : { ...drawing, name: name.padEnd(drawing.name!.length, 'x') };
+      return JSON.stringify(change('o', { upserts: [upsert(sized)] }));
     };
-    const room = SHARED_SESSION_LIMITS.messageBytes - withImage(0).length;
-    expect(decode(withImage(room)).ok).toBe(true);
-    expect(decode(withImage(room + 1))).toEqual({ ok: false, error: 'message too large' });
-    expect(decode(withImage(room - 200, 'é'.repeat(100))).ok).toBe(true);
-    expect(decode(withImage(room - 199, 'é'.repeat(100)))).toEqual({ ok: false, error: 'message too large' });
+    const { messageBytes, previewBytes } = SHARED_SESSION_LIMITS;
+    expect(withSize(messageBytes)).toHaveLength(messageBytes);
+    expect(decode(withSize(messageBytes)).ok).toBe(true);
+    expect(decode(withSize(messageBytes + 1))).toEqual({ ok: false, error: 'message too large' });
+    expect(decode(withSize(messageBytes - 1, 'é')).ok).toBe(true);
+    expect(decode(withSize(messageBytes, 'é'))).toEqual({ ok: false, error: 'message too large' });
+
+    const preview = (bytes: number): SharedClientMessage => ({
+      type: 'preview',
+      drawing: makeSized('a', bytes - '{"type":"preview","drawing":}'.length),
+    });
+    expect(JSON.stringify(preview(previewBytes))).toHaveLength(previewBytes);
+    for (const [bytes, ok] of [
+      [previewBytes, true],
+      [previewBytes + 1, false],
+    ] as const) {
+      expect(decode(JSON.stringify(preview(bytes))).ok).toBe(ok);
+      expect(parseSharedServerMessage({ ...preview(bytes), memberId: 'ann' }).ok).toBe(ok);
+    }
   });
 
   it('counts UTF-8 bytes as an encoder does', () => {
@@ -531,20 +549,18 @@ describe('applyChange', () => {
   });
 
   it('holds the size limit and keeps the size in step', () => {
-    const picture = (id: string, size: number) =>
-      ({ ...makeDrawing('image', id), src: `data:image/png;base64,${'A'.repeat(size)}` }) as UserDrawing;
     let state = createSharedRoom();
-    let result = apply(state, change('n0', { upserts: [upsert(picture('n0', 60_000))] }));
+    let result = apply(state, change('n0', { upserts: [upsert(makeSized('n0', 60_000))] }));
     for (let index = 1; result.type === 'applied'; index++) {
       state = result.state;
-      result = apply(state, change(`n${index}`, { upserts: [upsert(picture(`n${index}`, 60_000))] }));
+      result = apply(state, change(`n${index}`, { upserts: [upsert(makeSized(`n${index}`, 60_000))] }));
     }
     expect(result.message).toMatchObject({ reason: 'roomFull' });
     expect(state.bytes).toBeLessThanOrEqual(SHARED_SESSION_LIMITS.roomBytes);
     expect(state.bytes).toBeGreaterThan(SHARED_SESSION_LIMITS.roomBytes - 62_000);
     const smaller = apply(
       state,
-      change('s', { upserts: [upsert(picture('n0', 10), 1)], deletes: [{ id: 'n1', baseRev: 2 }] }),
+      change('s', { upserts: [upsert(line('n0'), 1)], deletes: [{ id: 'n1', baseRev: 2 }] }),
     ).state;
     expect(smaller.bytes).toBe(createSharedRoom({ seq: 0, drawings: [...smaller.drawings.values()] }).bytes);
   });
@@ -613,9 +629,20 @@ describe("a client's copy", () => {
     expect(applyToSharedCopy(copy, welcome(third.state)).copy).toEqual(three);
   });
 
+  it('holds the room limits too', () => {
+    const { drawings: most } = SHARED_SESSION_LIMITS;
+    const records = Array.from({ length: most }, (_, index) => ({ ...record, drawing: line(`d${index}`) }));
+    const { copy } = applyToSharedCopy(null, welcome(createSharedRoom({ seq: 1, drawings: records })));
+    const add = { type: 'changes', seq: 2, opId: 'o', by: 'ann', upserts: [record], deletes: [] } as const;
+    expect(applyToSharedCopy(copy, add)).toEqual({ type: 'overLimit', copy });
+    expect(applyToSharedCopy(copy, { ...add, deletes: ['d0'] }).type).toBe('applied');
+    const large = Array.from({ length: 36 }, (_, index) => ({ ...record, drawing: makeSized(`l${index}`, 60_000) }));
+    expect(applyToSharedCopy(null, welcome(createSharedRoom({ seq: 1, drawings: large }))).type).toBe('overLimit');
+  });
+
   it('takes a confirmation that is ahead as a gap, because the change itself never came', () => {
     const { state, message } = apply(createSharedRoom(), change('o1', { upserts: [upsert(line('a'))] }));
-    const copy = { seq: 0, drawings: new Map() };
+    const copy = applyToSharedCopy(null, welcome(createSharedRoom())).copy;
     const again = apply(state, change('o1', { upserts: [upsert(line('a'))] })).message as ChangesMessage;
     const unchanged = apply(state, change('o2', { deletes: [{ id: 'x', baseRev: 1 }] })).message as ChangesMessage;
     for (const confirmation of [again, unchanged]) {
@@ -656,6 +683,7 @@ describe("a client's copy", () => {
       }
       expect(whole!.seq).toBe(state.seq);
       expect(asList(whole!.drawings)).toEqual(history[state.seq]);
+      expect(whole!.bytes).toBe(state.bytes);
       if (random(10) === 0) continue;
       const next = applyToSharedCopy(lossy, wire(result.message));
       expect(asList(next.copy!.drawings)).toEqual(history[next.copy!.seq]);

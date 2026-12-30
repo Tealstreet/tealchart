@@ -41,6 +41,7 @@ class Chart {
   ownChanges = 0;
   viewOnly = false;
   readonly undoChanges: boolean[][] = [];
+  shows = 0;
   readonly events: SharedSessionEvent[] = [];
   readonly session: SharedDrawingSession;
 
@@ -60,6 +61,7 @@ class Chart {
         getDrawings: () => this.state.drawings,
         getHeldDrawingIds: held,
         showDrawings: (drawings) => {
+          this.shows += 1;
           const ids = new Set(drawings.map(({ id }) => id));
           if (held().some((id) => !ids.has(id))) this.endDrag();
           this.state = replaceShownDrawings(this.state, drawings);
@@ -212,13 +214,13 @@ describe('a shared drawing session', () => {
     const { seq } = room.state;
     bob.startDrag('a');
     bob.moveDrag(0, -50);
-    settle(10);
+    settle(30);
     expect(ann.price('a')).toBe(150);
     expect(room.state.seq).toBe(seq);
     bob.moveDrag(0, -70);
     bob.connection.break();
     room.broadcast({ type: 'member', event: 'left', memberId: 'bob' }, 'bob');
-    settle(10);
+    settle(30);
     expect(ann.price('a')).toBe(100);
   });
 
@@ -483,13 +485,102 @@ describe('a shared drawing session', () => {
     expect(ann.session.members.map(({ memberId }) => memberId)).toEqual(['ann', 'bob']);
   });
 
-  it('reports a message it cannot read and carries on', () => {
-    const { ann, bob } = startPair();
-    bob.connection.push({ type: 'changes', seq: 3 });
-    expect(bob.events.at(-1)).toMatchObject({ type: 'invalidMessage' });
-    ann.color('a', '#111111');
+  it('ends with a reason when the room sends something outside the contract', () => {
+    const presence = { cursor: null, view: { startTime: 1, endTime: 2, priceMin: 1, priceMax: 2 }, interval: '1' };
+    const member = { memberId: 'new', name: 'New', role: 'viewer' as const };
+    const cases: [unknown, string][] = [
+      [{ type: 'changes', seq: 3 }, 'invalidMessage'],
+      [{ type: 'member', event: 'joined', member: { ...member, name: 'x'.repeat(101) } }, 'invalidMessage'],
+      [{ type: 'presence', memberId: 'nobody', ...presence }, 'unknownMember'],
+      [{ type: 'preview', memberId: 'nobody', drawing: null }, 'unknownMember'],
+      [{ type: 'bring', memberId: 'nobody' }, 'unknownMember'],
+      [{ type: 'member', event: 'renamed', memberId: 'nobody', name: 'x' }, 'unknownMember'],
+    ];
+    for (const [message, reason] of cases) {
+      const { bob } = startPair();
+      bob.connection.push(message);
+      expect(bob.events.at(-1)).toMatchObject({ type: 'ended', reason });
+      expect([bob.connection.isClosed, bob.ids]).toEqual([true, ['mine']]);
+    }
+    const { bob } = startPair();
+    bob.connection.push({ type: 'member', event: 'left', memberId: 'nobody' });
+    for (let index = 0; index < 48; index++) {
+      bob.connection.push({ type: 'member', event: 'joined', member: { ...member, memberId: `m${index}` } });
+    }
+    expect([bob.session.members.length, bob.session.isEnded]).toEqual([50, false]);
+    bob.connection.push({ type: 'member', event: 'joined', member });
+    expect(bob.events.at(-1)).toEqual({ type: 'ended', reason: 'limitExceeded' });
+  });
+
+  it("keeps a viewer's private drawings, and tells the host what a viewer tried in the room", () => {
+    const { room, ann } = startPair();
+    const eve = new Chart(room.join('eve', 'viewer'), [trend('rsi', 50, 'rsi-pane')]);
+    eve.connection.open();
     settle();
-    expect(bob.get('a')?.style.lineColor).toBe('#111111');
+    eve.color('rsi', '#111111');
+    eve.add(trend('new', 60, 'rsi-pane'));
+    ann.color('a', '#222222');
+    settle();
+    expect(eve.ids).toEqual(['a', 'b', 'rsi', 'new']);
+    expect([eve.get('rsi')?.style.lineColor, eve.ownChanges]).toEqual(['#111111', 2]);
+    expect(eve.events.filter(({ type }) => type === 'rejected')).toEqual([]);
+    eve.add(trend('main'));
+    expect(eve.events.at(-1)).toEqual({ type: 'rejected', reason: 'readOnly', drawingIds: ['main'] });
+    expect(eve.ids).toEqual(['a', 'b', 'rsi', 'new']);
+    eve.startDrag('a');
+    const before = eve.events.length;
+    for (let index = 1; index < 5; index++) eve.moveDrag(0, -index);
+    expect(eve.events.length).toBe(before + 1);
+    eve.endDrag();
+    eve.session.leave();
+    expect(eve.ids).toEqual(['rsi', 'new']);
+    expect(eve.get('rsi')?.style.lineColor).toBe('#111111');
+    expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(2);
+  });
+
+  it('keeps images on their own chart and says so, and leaves hidden drawings out of a share', () => {
+    const room = new FakeSharedRoom();
+    const image = { ...trend('image'), kind: 'image', src: '', alt: '' } as never;
+    const hidden = { ...trend('hidden'), visible: false };
+    const ann = new Chart(room.join('ann', 'owner'), [image, hidden, trend('a')], { shareOwnDrawings: true });
+    ann.connection.open();
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a']);
+    expect(ann.ids).toEqual(['a', 'image']);
+    expect(ann.events.filter(({ type }) => type === 'notShared')).toEqual([
+      { type: 'notShared', drawingId: 'image', error: 'images are not shared' },
+    ]);
+    ann.session.leave();
+    expect(ann.ids).toEqual(['image', 'hidden', 'a']);
+  });
+
+  it('draws previews once per frame and leaves every other drawing alone', () => {
+    const { room, ann, bob } = startPair();
+    const [annB, show] = [ann.get('b'), vi.spyOn(ann.session as never, '_show')];
+    ann.shows = 0;
+    for (let price = 400; price < 420; price++) {
+      room.broadcast({ type: 'preview', memberId: 'bob', drawing: trend('a', price) }, 'bob');
+    }
+    settle(100);
+    expect([ann.price('a'), ann.shows]).toEqual([419, 1]);
+    expect(show).not.toHaveBeenCalled();
+    expect(ann.get('b')).toBe(annB);
+    expect(bob.price('a')).toBe(100);
+  });
+
+  it('shares a stroke too large to preview when the drag ends', () => {
+    const { room, ann, bob } = startPair();
+    const points = Array.from({ length: 900 }, (_, index) => ({ time: index, price: 100 }));
+    bob.add({ ...trend('brush'), kind: 'brush', points, extend: undefined } as never);
+    settle();
+    expect(ann.get('brush')).toBeDefined();
+    bob.startDrag('brush');
+    bob.moveDrag(0, -50);
+    settle();
+    expect(room.received.filter(({ type }) => type === 'preview')).toEqual([]);
+    bob.endDrag();
+    settle();
+    expect(wire(ann.get('brush'))).toEqual(wire(bob.get('brush')));
   });
 });
 
@@ -737,7 +828,7 @@ describe('random work by several people', () => {
     for (const chart of charts) {
       expect(chart.session.isSynced).toBe(true);
       expect(wire(chart.state.drawings)).toEqual(expected);
-      expect(chart.events.filter(({ type }) => type === 'rejected' || type === 'invalidMessage')).toEqual([]);
+      expect(chart.events.filter(({ type }) => type === 'rejected' || type === 'ended')).toEqual([]);
     }
     expect(room.state.seq).toBeGreaterThan(20);
   });

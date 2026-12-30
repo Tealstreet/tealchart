@@ -440,6 +440,7 @@ export function useNativeUserDrawingRuntime({
       const previousState = stateRef.current;
       const previousHistory = historyRef.current;
       if (sharedSessionRef.current?.isViewOnly && !isUserDrawingCommandAllowedInViewOnly(command)) {
+        sharedSessionRef.current.reportViewOnly();
         return { state: previousState, changed: false, command };
       }
       const result = dispatchUserDrawingCommandWithHistory(previousState, previousHistory, command);
