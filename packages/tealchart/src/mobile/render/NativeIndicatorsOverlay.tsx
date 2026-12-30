@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { BUILTIN_INDICATORS } from '../../indicators/builtinIndicators';
+import { BUILTIN_INDICATORS, indicatorMatchesQuery } from '../../indicators/builtinIndicators';
 import { NativeFloatingOverlay } from './NativeFloatingOverlay';
 
 type NativeIndicatorCategory = BuiltinIndicator['category'];
@@ -29,15 +29,9 @@ function isNativeAddableIndicator(indicator: BuiltinIndicator): boolean {
 }
 
 export function resolveNativeIndicatorGroups(query: string): NativeIndicatorGroup[] {
-  const normalizedQuery = query.trim().toLowerCase();
-  const filtered = BUILTIN_INDICATORS.filter((indicator) => {
-    if (!isNativeAddableIndicator(indicator)) return false;
-    if (!normalizedQuery) return true;
-    return (
-      indicator.name.toLowerCase().includes(normalizedQuery) ||
-      indicator.description?.toLowerCase().includes(normalizedQuery)
-    );
-  });
+  const filtered = BUILTIN_INDICATORS.filter(
+    (indicator) => isNativeAddableIndicator(indicator) && indicatorMatchesQuery(indicator, query),
+  );
 
   return (Object.keys(CATEGORY_LABELS) as NativeIndicatorCategory[])
     .map((category) => ({

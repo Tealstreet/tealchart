@@ -5,7 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { executeScript, parse } from '@tealstreet/tealscript';
 import { getIndicatorOutputAxisLabelSources } from '../rendering/indicatorOutputAxisLabels';
 import { getIndicatorOutputReadouts } from '../rendering/indicatorOutputReadouts';
-import { BUILTIN_INDICATORS, getIndicatorById, getNewIndicatorState, resolveSavedIndicatorInputs } from './builtinIndicators';
+import {
+  BUILTIN_INDICATORS,
+  getIndicatorById,
+  getNewIndicatorState,
+  resolveSavedIndicatorInputs,
+  searchIndicators,
+} from './builtinIndicators';
 
 function createBars(count: number): Bar[] {
   return Array.from({ length: count }, (_, index) => {
@@ -179,5 +185,22 @@ describe('signal markers in the legend and on the price axis', () => {
     const { legend, axis } = shown('//@version=6\nindicator("Own")\nplotshape(close < 0, "Mine")', createBars(10));
     expect(legend).toEqual([['Mine', 0]]);
     expect(axis).toEqual([['Mine', 0]]);
+  });
+});
+
+describe('indicator search', () => {
+  it.each([
+    ['RSI', 'rsi'],
+    ['ema', 'ema'],
+    ['SMA', 'sma'],
+    [' atr ', 'atr'],
+    ['OBV', 'obv'],
+    ['Average True', 'atr'],
+  ])('finds what %s stands for', (query, id) => {
+    expect(searchIndicators(query).map((indicator) => indicator.id)).toContain(id);
+  });
+
+  it('does not search the rest of the script', () => {
+    expect(searchIndicators('input.int')).toEqual([]);
   });
 });

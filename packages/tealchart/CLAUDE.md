@@ -600,6 +600,10 @@ Mobile removal callbacks also clean dependent indicator entries, panes and cache
 Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
 
+**Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
+description, and the title the script gives itself, which is the short name its legend shows. The settings
+dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it kept.
+
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
 saved one means by leaving an input out: CCI reads `hlc3`, but one saved before it had a Source

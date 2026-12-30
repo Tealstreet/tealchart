@@ -1621,14 +1621,20 @@ export function resolveSavedIndicatorInputs(
   return withIndicatorInputDefaults(indicator, inputs, indicator.savedInputDefaults);
 }
 
-/**
- * Search indicators by name
- */
-export function searchIndicators(query: string): BuiltinIndicator[] {
-  const lowerQuery = query.toLowerCase();
-  return BUILTIN_INDICATORS.filter(
-    (ind) => ind.name.toLowerCase().includes(lowerQuery) || ind.description?.toLowerCase().includes(lowerQuery),
+/** The title a script gives itself, which its legend shows: "RSI" for Relative Strength Index. */
+const SCRIPT_TITLE = /^\s*indicator\(\s*(["'])(.*?)\1/m;
+
+/** Whether a search finds the indicator, by its name, its script's title or its description. */
+export function indicatorMatchesQuery(indicator: BuiltinIndicator, query: string): boolean {
+  const wanted = query.trim().toLowerCase();
+  return [indicator.name, SCRIPT_TITLE.exec(indicator.code)?.[2], indicator.description].some((text) =>
+    text?.toLowerCase().includes(wanted),
   );
+}
+
+/** Search the built-in indicators */
+export function searchIndicators(query: string): BuiltinIndicator[] {
+  return BUILTIN_INDICATORS.filter((indicator) => indicatorMatchesQuery(indicator, query));
 }
 
 /**

@@ -1,5 +1,5 @@
 import { fireEvent, screen } from '@testing-library/dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { InputDefinition } from '@tealstreet/tealscript';
 
@@ -244,4 +244,32 @@ it('initializes rgba palette defaults with their RGB channels and opacity', () =
   expect(saved[0].palette_daily).toBe('#abcdeff2');
   modal.unmount();
   document.body.innerHTML = '';
+});
+
+it.each([
+  ['int', '0', '1', 1],
+  ['int', '-5', '1', 1],
+  ['int', '2.5', '2', 2],
+  ['int', '900', '500', 500],
+  ['int', '', '20', 20],
+  ['int', '30', '30', 30],
+  ['float', '0', '1', 1],
+  ['float', '2.5', '2.5', 2.5],
+] as const)('keeps a number within its %s limits: %s is shown and saved as %s', (type, typed, shown, saved) => {
+  const modal = new IndicatorSettingsModal();
+  const onSave = vi.fn();
+  modal.mount(document.body);
+  modal.openWith(
+    { id: 'study', name: 'Study', inputs: {} },
+    [{ id: 'length', type, title: 'Length', defval: 20, minval: 1, maxval: 500 }],
+    [],
+    undefined,
+    onSave,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="number"]')!;
+  fireEvent.change(input, { target: { value: typed } });
+  expect(input.value).toBe(shown);
+  fireEvent.click(screen.getByText('Apply'));
+  expect(onSave.mock.calls[0][0]).toMatchObject({ length: saved });
+  modal.unmount();
 });
