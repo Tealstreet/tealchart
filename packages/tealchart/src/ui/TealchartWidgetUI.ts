@@ -1,3 +1,4 @@
+import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, InputDefinition, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisRequestIntent } from '../analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
@@ -174,6 +175,7 @@ export interface TealchartWidgetUIOptions {
   /** Callback when viewport changes */
   onViewportChange?: (viewport: Viewport) => void;
   onViewportMove?: (viewport: Viewport) => void;
+  onViewInsetsChange?: () => void;
   /** Callback when more bars are needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved */
@@ -653,6 +655,7 @@ export class TealchartWidgetUI {
       renderOptions: this.options.renderOptions,
       onViewportChange: this.options.onViewportChange,
       onViewportMove: this.options.onViewportMove,
+      onViewInsetsChange: this.options.onViewInsetsChange,
       onRequestMoreBars: this.options.onRequestMoreBars,
       onOrderMove: this.options.onOrderMove,
       onOrderMoving: this.options.onOrderMoving,
@@ -756,6 +759,10 @@ export class TealchartWidgetUI {
 
   isViewportGestureActive(): boolean {
     return this.chartCore?.isViewportGestureActive() ?? false;
+  }
+
+  getViewInsets(): ChartViewInsets | null {
+    return this.chartCore?.getViewInsets() ?? null;
   }
 
   getViewport(): Viewport | null {

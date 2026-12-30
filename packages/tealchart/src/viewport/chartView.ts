@@ -6,6 +6,7 @@
  */
 
 import type { Viewport } from '../types';
+import type { ChartViewInsets } from './viewFollower';
 
 import { DEFAULT_MAX_VISIBLE_BARS } from './timeRangeConstraints';
 
@@ -15,9 +16,14 @@ export type ChartView = Viewport;
 /** `user`: a pan, zoom, scale or reset on this chart. `program`: everything else, `setView` included. */
 export type ChartViewOrigin = 'user' | 'program';
 
-export interface ChartViewChange {
+export interface ChartViewMove {
   origin: ChartViewOrigin;
   view: ChartView;
+}
+
+export interface ChartViewChange extends ChartViewMove {
+  /** The part of `view` that the price axis and top bar leave uncovered: what to send to a follower. */
+  visible: ChartView;
 }
 
 /**
@@ -37,6 +43,13 @@ export interface ChartViewController {
   /** Whether anyone listens, so a chart nobody follows does no work during a drag. */
   onListenersChange?: (active: boolean) => void;
   setView: (target: ChartViewTarget) => boolean;
+  getInsets: () => ChartViewInsets;
+  /** A gesture, or a held trading line. */
+  isUserMoving: () => boolean;
+  /** One frame of follow mode: `setView` past the zoom limit, which the follower applied already. */
+  placeView: (target: ChartViewTarget, settled: boolean) => boolean;
+  /** Ends a held price range: back to the auto-scale setting underneath. */
+  releasePrice: () => void;
 }
 
 export function isSameChartView(left: ChartView | null, right: ChartView | null): boolean {
@@ -76,7 +89,7 @@ export function normalizeChartViewTarget(target: ChartViewTarget, intervalMs: nu
 export class ChartViewPublisher {
   private _last: ChartView | null = null;
 
-  constructor(private readonly _emit: (change: ChartViewChange) => void) {}
+  constructor(private readonly _emit: (move: ChartViewMove) => void) {}
 
   get last(): ChartView | null {
     return this._last;

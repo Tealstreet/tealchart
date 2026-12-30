@@ -949,6 +949,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     viewportGestureOwner,
     viewportSyncEpoch,
   } = useNativeSkiaInteractionRuntime({ autoScaleEnabled: nativeAutoScaleEnabled, liveTail: nativeLiveTail.tail });
+  const nativeTradeLineActive = useMemo(
+    () => [orderDragState.active, bracketDragActive],
+    [bracketDragActive, orderDragState],
+  );
 
   // One bitmap per pane, captured when a divider drag starts. The drag stretches
   // these instead of re-laying-out the chart every frame; committing the real
@@ -1304,6 +1308,9 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     hasPendingRestorePriceFit,
     projection,
     resetNativeViewport,
+    getNativeGlideView,
+    placeNativeView,
+    releaseNativeHeldPrice,
     setNativeView,
     viewport,
     viewportGestureActive: nativeViewportGestureActive,
@@ -1328,9 +1335,14 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     sharedViewport,
     symbol: nativeViewportMarket(symbol, sourceIdentity),
     timeScaleActive,
+    tradeLineActive: nativeTradeLineActive,
     viewportGestureOwner,
     viewportSyncEpoch,
   });
+  const nativeViewRuntime = useMemo(
+    () => ({ getNativeGlideView, placeNativeView, releaseNativeHeldPrice, setNativeView }),
+    [getNativeGlideView, placeNativeView, releaseNativeHeldPrice, setNativeView],
+  );
   const nativeViewGestures = useMemo(
     () => [panActive, pinchActive, priceScaleActive, timeScaleActive],
     [panActive, pinchActive, priceScaleActive, timeScaleActive],
@@ -1342,11 +1354,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   );
   const { cancelPendingMove: cancelPendingNativeViewMove } = useNativeChartView({
     chartApi,
+    frame,
     gestures: nativeViewGestures,
     interval,
     isTradeLineHeld: isNativeTradeLineHeld,
     publisher: nativeViewPublisher,
-    setNativeView,
+    runtime: nativeViewRuntime,
     sharedViewport,
     symbol,
   });

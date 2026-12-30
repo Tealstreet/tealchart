@@ -1414,6 +1414,23 @@ through `setViewController`. TradingView's own time-scale setters stay as they a
   The time range is cut to `DEFAULT_MAX_VISIBLE_BARS` intervals.
 - **Native** streams a drag from the shared viewport only while someone listens (`useNativeChartView`).
 
+## Follow mode, web + native (`viewport/viewFollower.ts`)
+
+`TealchartApi.followView(view)` moves the chart along a stream of views, until the user's own pan, zoom or scale ends
+it (`viewFollowEnded`, `user`). `stopFollowingView()` and a host `setView` end it as `program`. One `ViewFollower`
+serves both platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands
+the axis back (`releasePrice`).
+
+- **Covered plot.** Candles run on under the price axis (web and native) and the web top bar. The followed range goes
+  into the part that nothing covers, so a narrow chart loses none of it. Send `visible` from `viewChanged`, not
+  `view`: sending `view` would zoom out a little each time the lead passes from one chart to the other.
+- A press that has not moved the chart pauses the frames and does not end following.
+- A move the chart makes itself (a load, a layout) is put right. A symbol or timeframe change drops the last view and
+  waits for the next, so change the market first and then call `followView`.
+- **Native** writes frames to the shared viewport on the UI thread, which checks the gesture flags itself
+  (`glideNativeSharedViewport`). React gets a commit when the move settles or leaves the drawn candidate window, never
+  per frame. `glideViewRef` is where the chart is in between; anything else that places the view clears it.
+
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
 Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every

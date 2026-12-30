@@ -10,6 +10,7 @@
  * This is the vanilla equivalent of Tealchart.tsx
  */
 
+import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisSelectionFrame } from '../analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
@@ -118,6 +119,7 @@ import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
 import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { defaultViewport } from '../viewport/liveEdge';
+import { createChartViewInsets } from '../viewport/viewFollower';
 import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
@@ -166,6 +168,8 @@ export interface ChartCoreOptions {
   onViewportChange?: (viewport: Viewport) => void;
   /** Every frame of a drag or pinch, which reaches `onViewportChange` only on its release. */
   onViewportMove?: (viewport: Viewport) => void;
+  /** The price axis grew over the plot. */
+  onViewInsetsChange?: () => void;
   /** Callback when more historical bars needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved via drag */
@@ -2116,6 +2120,15 @@ export class ChartCore {
     return mainPane ? { paneHeight: mainPane.height, coveredTop: (this.options.margins?.top ?? 0) - mainPane.top } : null;
   }
 
+  /** Candles run on under the price axis and the top bar. */
+  getViewInsets(): ChartViewInsets {
+    const cover = this.getMainPaneCover();
+    return createChartViewInsets(
+      this.margins.right / (this.options.width - this.margins.left),
+      cover ? cover.coveredTop / cover.paneHeight : 0,
+    );
+  }
+
   /** Auto-scale back on for every pane; unlike `resetViewport`, the time range stays. */
   private resetPriceScale(): void {
     this.paneYOverrides.clear();
@@ -3495,6 +3508,7 @@ export class ChartCore {
 
     this.margins = { ...this.margins, right: nextRight };
     this.options.onPriceAxisWidthChange?.(nextRight);
+    this.options.onViewInsetsChange?.();
     const chartLabelMinX = this.getChartLabelMinX();
     this.renderer.setOptions({ chartLabelMinX, margins: this.margins });
     this.priceLineManager?.setDimensions(this.options.width, this.options.height, this.margins);

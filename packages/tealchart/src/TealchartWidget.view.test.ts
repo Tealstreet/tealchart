@@ -48,7 +48,7 @@ describe('the chart view on web', () => {
 
     expect(core().getViewport()).toEqual(view);
     expect(chart.getView()).toEqual(view);
-    expect(changes).toEqual([{ origin: 'program', view }]);
+    expect(changes).toEqual([{ origin: 'program', view, visible: chart.getVisibleView() }]);
     widget.remove();
   });
 

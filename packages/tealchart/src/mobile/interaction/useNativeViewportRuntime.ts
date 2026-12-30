@@ -18,7 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { AppState } from 'react-native';
 import { useAnimatedReaction, useSharedValue } from 'react-native-reanimated';
-import { runOnJS } from 'react-native-worklets';
+import { runOnJS, runOnUI } from 'react-native-worklets';
 
 import {
   resolveHistoryBackfillRequiredStartTime,
@@ -54,6 +54,7 @@ import {
   commitNativeViewportOwnership,
   createNativeViewportOwnershipState,
   getNativeSharedViewport,
+  glideNativeSharedViewport,
   nativeSharedViewportsMatch,
   nativeViewportsMatch,
   requestNativeSharedViewportSync,
@@ -84,6 +85,8 @@ export interface NativeViewportRuntimeInput {
   sharedViewport: NativeViewportSharedValues;
   symbol: string;
   timeScaleActive: SharedValue<boolean>;
+  /** An order or TP/SL line is held, so nothing may move the axis under it. */
+  tradeLineActive?: readonly SharedValue<boolean>[];
   viewportGestureOwner: NativeViewportGestureOwnerState;
   viewportSyncEpoch: SharedValue<number>;
 }
@@ -133,6 +136,11 @@ export interface NativeViewportRuntime {
   hasPendingRestorePriceFit: () => boolean;
   projection: NativeChartProjection | null;
   resetNativeViewport: () => void;
+  /** Where a follow-mode glide has the chart, while React still holds an earlier window. */
+  getNativeGlideView: () => Viewport | null;
+  /** One frame of follow mode. Only a settled frame, or one past the drawn bars, commits to React. */
+  placeNativeView: (target: ChartViewTarget, settled: boolean) => boolean;
+  releaseNativeHeldPrice: () => void;
   /** False when the target is not a range, or while a gesture owns the view. */
   setNativeView: (target: ChartViewTarget) => boolean;
   viewport: Viewport;
@@ -357,6 +365,7 @@ export function useNativeViewportRuntime({
   sharedViewport,
   symbol,
   timeScaleActive,
+  tradeLineActive,
   viewportGestureOwner,
   viewportSyncEpoch,
 }: NativeViewportRuntimeInput): NativeViewportRuntime {
@@ -380,6 +389,7 @@ export function useNativeViewportRuntime({
   const loadedBarsRef = useRef<readonly Bar[]>(bars);
   /** While `setView` holds a price range: what the axis was doing before it. */
   const heldPriceAutoScaleRef = useRef<boolean | null>(null);
+  const glideViewRef = useRef<Viewport | null>(null);
   const loadedBarsIntervalRef = useRef(loadedBarsInterval);
   // State, not a ref. `pendingDataLoadViewport` below is derived from this, and
   // a ref cleared imperatively cannot invalidate the memo that reads it - the
@@ -464,6 +474,10 @@ export function useNativeViewportRuntime({
     () => resolveNativeRenderViewport({ autoViewport: firstLoadViewport, settledViewport }),
     [firstLoadViewport, settledViewport],
   );
+  const shownViewportRef = useRef(viewport);
+  useLayoutEffect(() => {
+    shownViewportRef.current = viewport;
+  }, [viewport]);
   const projectionViewport = candidateViewport ?? viewport;
   const projection = useMemo(
     () => (frame ? createNativeChartProjection({ frame, viewport: projectionViewport }) : null),
@@ -541,6 +555,7 @@ export function useNativeViewportRuntime({
     // so either change gets a clean slate and auto-scale back. Keeping it across an
     // interval switch carried a dragged axis to a range no candle trades in (AGT-147).
     if (symbolChanged || intervalChanged) {
+      glideViewRef.current = null;
       heldPriceAutoScaleRef.current = null;
       setViewportOwnership(createNativeViewportOwnershipState());
       priceAutoScale.active.value = autoScaleEnabled;
@@ -864,6 +879,8 @@ export function useNativeViewportRuntime({
 
   const commitPanViewport = useCallback(
     (nextViewport: Viewport) => {
+      glideViewRef.current = null;
+      shownViewportRef.current = nextViewport;
       const candidateBefore = candidateViewportRef.current ?? viewport;
       const shouldRebase = shouldRebaseNativeCandidateViewport(candidateBefore, nextViewport);
       const hint = resolveNativeHistoryBackfillHint(nextViewport);
@@ -904,11 +921,13 @@ export function useNativeViewportRuntime({
 
   const resetNativeViewport = useCallback(() => {
     if (!autoViewport) return;
+    glideViewRef.current = null;
     heldPriceAutoScaleRef.current = null;
     priceAutoScale.active.value = true;
     setViewportOwnership(createNativeViewportOwnershipState());
     candidateViewportRef.current = autoViewport;
     setCandidateViewport(autoViewport);
+    shownViewportRef.current = autoViewport;
     setSettledViewport(autoViewport);
     syncNativeSharedViewportIfChanged(sharedViewport, autoViewport);
     syncNativeSharedViewportIfChanged(panStartViewport, autoViewport);
@@ -936,6 +955,7 @@ export function useNativeViewportRuntime({
   const applyNativeViewport = useCallback(
     (nextViewport?: Viewport | null, options: NativeApplyViewportOptions = {}): boolean => {
       if (!nextViewport) return false;
+      glideViewRef.current = null;
       // Anything placing the view (a layout restore, the recentre itself) settles
       // where it goes.
       refocusRecentreRef.current = null;
@@ -1056,6 +1076,7 @@ export function useNativeViewportRuntime({
       setViewportOwnership(commitNativeViewportOwnership(viewportOwnershipRef.current, viewportToApply));
       candidateViewportRef.current = viewportToApply;
       setCandidateViewport(viewportToApply);
+      shownViewportRef.current = viewportToApply;
       setSettledViewport(viewportToApply);
       syncNativeSharedViewportIfChanged(sharedViewport, viewportToApply);
       syncNativeSharedViewportIfChanged(panStartViewport, viewportToApply);
@@ -1092,12 +1113,39 @@ export function useNativeViewportRuntime({
     ],
   );
 
-  const setNativeView = useCallback(
-    (target: ChartViewTarget): boolean => {
-      if (panActive.value || pinchActive.value || priceScaleActive.value || timeScaleActive.value) return false;
+  const glideBlockers = useMemo(
+    () => [panActive, pinchActive, priceScaleActive, timeScaleActive, ...(tradeLineActive ?? [])],
+    [panActive, pinchActive, priceScaleActive, timeScaleActive, tradeLineActive],
+  );
+  const placeNativeView = useCallback(
+    (next: ChartViewTarget, settled: boolean): boolean => {
       const intervalMs = intervalToMs(interval);
-      const next = normalizeChartViewTarget(target, intervalMs);
-      if (!next) return false;
+      const glideFrom = glideViewRef.current ?? shownViewportRef.current;
+      const candidate = candidateViewportRef.current ?? glideFrom;
+      const canGlide =
+        !settled &&
+        viewportBars.length > 0 &&
+        hasChartViewPrice(next) === (heldPriceAutoScaleRef.current !== null) &&
+        nativeViewportCoversCandidateTimeWindow(candidate, { ...glideFrom, ...next });
+      if (!canGlide && glideBlockers.some((blocker) => blocker.value)) {
+        if (glideViewRef.current) glideViewRef.current = getNativeSharedViewport(sharedViewport);
+        return false;
+      }
+
+      if (canGlide) {
+        const moved = { ...glideFrom, ...next };
+        const view =
+          !hasChartViewPrice(next) && priceAutoScale.active.value
+            ? applyNativePriceAutoScale(moved, autoScaleBars)
+            : moved;
+        glideViewRef.current = view;
+        const ownership = viewportOwnershipRef.current;
+        if (!ownership.nativeViewportOwned || ownership.viewportReleaseHold) {
+          setViewportOwnership(beginNativeViewportOwnership(cancelNativeViewportOwnership(ownership)));
+        }
+        runOnUI(glideNativeSharedViewport)(sharedViewport, glideBlockers, view);
+        return true;
+      }
 
       const holdsPrice = hasChartViewPrice(next);
       if (holdsPrice) {
@@ -1125,7 +1173,7 @@ export function useNativeViewportRuntime({
         return true;
       }
 
-      const placed = { ...viewport, ...next };
+      const placed = { ...glideFrom, ...next };
       // No bars in the window leaves the price where it is until its history arrives.
       return applyNativeViewport(
         priceAutoScale.active.value ? applyNativePriceAutoScale(placed, autoScaleBars) : placed,
@@ -1136,16 +1184,46 @@ export function useNativeViewportRuntime({
       applyNativeViewport,
       autoScaleBars,
       dataKey,
+      glideBlockers,
       interval,
-      panActive,
-      pinchActive,
       priceAutoScale,
-      priceScaleActive,
-      timeScaleActive,
-      viewport,
+      sharedViewport,
       viewportBars,
     ],
   );
+
+  const setNativeView = useCallback(
+    (target: ChartViewTarget): boolean => {
+      const next = normalizeChartViewTarget(target, intervalToMs(interval));
+      return next !== null && placeNativeView(next, true);
+    },
+    [interval, placeNativeView],
+  );
+
+  const releaseNativeHeldPrice = useCallback(() => {
+    const autoScale = heldPriceAutoScaleRef.current;
+    if (autoScale !== null) {
+      heldPriceAutoScaleRef.current = null;
+      priceAutoScale.active.value = autoScale;
+    }
+    // A gesture running now carries on from here, and its release commits.
+    if (panActive.value || pinchActive.value || priceScaleActive.value || timeScaleActive.value) return;
+    const shown = glideViewRef.current ?? shownViewportRef.current;
+    if (!hasDataViewport || (!glideViewRef.current && !autoScale)) return;
+    applyNativeViewport(priceAutoScale.active.value ? applyNativePriceAutoScale(shown, autoScaleBars) : shown, {
+      fromSetView: true,
+    });
+  }, [
+    applyNativeViewport,
+    autoScaleBars,
+    hasDataViewport,
+    panActive,
+    pinchActive,
+    priceAutoScale,
+    priceScaleActive,
+    timeScaleActive,
+  ]);
+  const getNativeGlideView = useCallback(() => glideViewRef.current, []);
 
   useLayoutEffect(() => {
     dataKeyRef.current = dataKey;
@@ -1244,6 +1322,9 @@ export function useNativeViewportRuntime({
     hasDataViewport,
     projection,
     resetNativeViewport,
+    getNativeGlideView,
+    placeNativeView,
+    releaseNativeHeldPrice,
     setNativeView,
     viewport,
     viewportGestureActive,

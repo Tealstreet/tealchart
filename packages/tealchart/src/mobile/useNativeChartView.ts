@@ -1,6 +1,9 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { TealchartApi } from '../TealchartApi';
 import type { ChartView, ChartViewPublisher, ChartViewTarget } from '../viewport/chartView';
+import type { ChartViewInsets } from '../viewport/viewFollower';
+import type { NativeViewportRuntime } from './interaction/useNativeViewportRuntime';
+import type { NativeChartFrame } from './render/nativeChartFrame';
 import type { NativeViewportSharedValues } from './render/nativeSharedViewport';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
@@ -10,6 +13,7 @@ import { runOnJS } from 'react-native-worklets';
 
 import { createLatestThrottle } from '../utils/latestThrottle';
 import { normalizeChartViewTarget } from '../viewport/chartView';
+import { createChartViewInsets, NO_CHART_VIEW_INSETS } from '../viewport/viewFollower';
 import { intervalToMs } from '../viewport/viewScale';
 import { useNativeCallback } from './interaction/useNativeCallback';
 import { getNativeSharedViewport } from './interaction/nativeViewportSync';
@@ -19,23 +23,34 @@ const NATIVE_VIEW_EMIT_MS = 50;
 
 export interface NativeChartViewInput {
   chartApi: TealchartApi;
+  frame: NativeChartFrame | null;
   gestures: readonly SharedValue<boolean>[];
   interval: string;
   isTradeLineHeld: () => boolean;
   publisher: ChartViewPublisher;
-  setNativeView: (target: ChartViewTarget) => boolean;
+  runtime: Pick<
+    NativeViewportRuntime,
+    'getNativeGlideView' | 'placeNativeView' | 'releaseNativeHeldPrice' | 'setNativeView'
+  >;
   sharedViewport: NativeViewportSharedValues;
   symbol: string;
+}
+
+/** Candles run on under the price axis. Nothing covers the top of the native price pane. */
+function getNativeViewInsets(frame: NativeChartFrame | null): ChartViewInsets {
+  if (!frame || frame.contentWidth <= 0) return NO_CHART_VIEW_INSETS;
+  return createChartViewInsets((frame.contentRight - frame.priceAxisLeft) / frame.contentWidth, 0);
 }
 
 /** The public view API (`TealchartApi.getView`, `setView`, `viewChanged`) on the native chart. */
 export function useNativeChartView({
   chartApi,
+  frame,
   gestures,
   interval,
   isTradeLineHeld,
   publisher,
-  setNativeView,
+  runtime,
   sharedViewport,
   symbol,
 }: NativeChartViewInput): { cancelPendingMove: () => void } {
@@ -65,9 +80,9 @@ export function useNativeChartView({
     [gestures, hasListeners, pushMove, sharedViewport],
   );
 
-  const stateRef = useRef({ interval, isTradeLineHeld, setNativeView, symbol });
+  const stateRef = useRef({ frame, interval, isTradeLineHeld, runtime, symbol });
   useLayoutEffect(() => {
-    stateRef.current = { interval, isTradeLineHeld, setNativeView, symbol };
+    stateRef.current = { frame, interval, isTradeLineHeld, runtime, symbol };
   });
 
   const isRequestedMarket = useCallback(
@@ -78,7 +93,18 @@ export function useNativeChartView({
   useLayoutEffect(() => {
     chartApi.setViewController({
       getView: () =>
-        gestures.some((gesture) => gesture.value) ? getNativeSharedViewport(sharedViewport) : publisher.last,
+        gestures.some((gesture) => gesture.value)
+          ? getNativeSharedViewport(sharedViewport)
+          : (stateRef.current.runtime.getNativeGlideView() ?? publisher.last),
+      getInsets: () => getNativeViewInsets(stateRef.current.frame),
+      isUserMoving: () => gestures.some((gesture) => gesture.value) || stateRef.current.isTradeLineHeld(),
+      placeView: (target, settled) => {
+        if (settled && stateRef.current.isTradeLineHeld()) return false;
+        if (isRequestedMarket()) return stateRef.current.runtime.placeNativeView(target, settled);
+        nextMarketViewRef.current = target;
+        return true;
+      },
+      releasePrice: () => stateRef.current.runtime.releaseNativeHeldPrice(),
       onListenersChange: (active) => {
         hasListeners.value = active;
       },
@@ -86,10 +112,11 @@ export function useNativeChartView({
         if (stateRef.current.isTradeLineHeld()) return false;
         if (isRequestedMarket()) {
           nextMarketViewRef.current = null;
-          return stateRef.current.setNativeView(target);
+          return stateRef.current.runtime.setNativeView(target);
         }
-        if (!normalizeChartViewTarget(target, intervalToMs(chartApi.resolution()))) return false;
-        nextMarketViewRef.current = target;
+        const next = normalizeChartViewTarget(target, intervalToMs(chartApi.resolution()));
+        if (!next) return false;
+        nextMarketViewRef.current = next;
         return true;
       },
     });
@@ -101,8 +128,13 @@ export function useNativeChartView({
     const target = nextMarketViewRef.current;
     if (!target || !isRequestedMarket()) return;
     nextMarketViewRef.current = null;
-    setNativeView(target);
-  }, [interval, isRequestedMarket, setNativeView, symbol]);
+    runtime.placeNativeView(target, true);
+  }, [interval, isRequestedMarket, runtime, symbol]);
+
+  const insets = getNativeViewInsets(frame);
+  useEffect(() => {
+    chartApi.handleViewInsetsChange();
+  }, [chartApi, insets.right, insets.top]);
 
   return { cancelPendingMove };
 }
