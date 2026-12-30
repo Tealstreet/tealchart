@@ -83,9 +83,7 @@ export class ViewportController {
       if (pending.layout || pending.rightEdge.kind !== 'newest') this._atDefaultPlacement = false;
       this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
-      if (!cachedPreview) {
-        this.clearPendingPlacement();
-      }
+      if (!cachedPreview) this._dropPendingSwitch();
     }
     if (withoutHistory && this._viewScale && !pending?.layout) {
       const { rightOffsetBars, visibleBarCount } = this._viewScale;
@@ -123,7 +121,7 @@ export class ViewportController {
    * lands at the newest bar with the fresh-load right padding and a fitted axis.
    */
   restoreAtLiveEdge(visibleBarCount: number): void {
-    this.clearPendingPlacement();
+    this._dropPendingSwitch();
     this._viewScale = createLiveEdgeViewScale(visibleBarCount, this._clearShare());
     this._atDefaultPlacement = true;
   }
@@ -168,7 +166,7 @@ export class ViewportController {
    * the screen. The queued window still lands if its own load does.
    */
   handleUserPlacement(): void {
-    if (this._pendingSwitchShown) this.clearPendingPlacement();
+    if (this._pendingSwitchShown) this._dropPendingSwitch();
     // A reset, or auto scale turned back on, reports the window it was already on.
     if (this._windowMoved) this._atDefaultPlacement = false;
     this._pendingSwitchPinned = false;
@@ -189,6 +187,7 @@ export class ViewportController {
   placeViewOnNextLoad(placement: MarketSwitchPlacement, shown: boolean): void {
     this.placeNextLoad(placement);
     this._pendingSwitchShown = shown;
+    if (shown) this._atDefaultPlacement = false;
   }
 
   /** A switch or a picked layout is still waiting for its bars. */
@@ -199,6 +198,11 @@ export class ViewportController {
   /** A window applied to the bars on screen now replaces any queued placement. */
   clearPendingPlacement(): void {
     this._atDefaultPlacement = false;
+    this._dropPendingSwitch();
+  }
+
+  /** Says nothing about who placed the view: a switch that landed at the live edge is still the chart's own. */
+  private _dropPendingSwitch(): void {
     this._pendingSwitch = null;
     this._pendingSwitchPinned = false;
     this._pendingSwitchShown = false;
