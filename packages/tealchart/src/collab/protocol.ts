@@ -21,6 +21,8 @@ export const SHARED_SESSION_PANE_ID = 'main';
 export const SHARED_SESSION_LIMITS = {
   /** UTF-8 size of one client message. A `welcome` holds the whole room, so server messages can be larger. */
   messageBytes: 64 * 1024,
+  /** UTF-8 size of one preview, without the `memberId` the server adds. */
+  previewBytes: 16 * 1024,
   drawings: 2_000,
   /** UTF-8 size of every drawing in the room, each with its order key. */
   roomBytes: 2 * 1024 * 1024,
@@ -38,7 +40,6 @@ export const SHARED_SESSION_LIMITS = {
   lineWidth: 100,
   /** Lengths are in UTF-16 units, as `String.length` counts them. */
   textLength: 2_000,
-  altTextLength: 500,
   tableCellLength: 500,
   pathPoints: 5_000,
   /** The range of a JavaScript date, in milliseconds either way of 1970. */
@@ -323,13 +324,9 @@ const ORDER_KEY = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
 const isOrderKey: Check = (value) =>
   typeof value === 'string' && value.length <= SHARED_SESSION_LIMITS.orderKeyLength && ORDER_KEY.test(value);
 
-/** Plain color values only: a `url()` would make every other member's browser fetch it. */
+/** Plain color values only, so that showing a drawing never loads anything from an address. */
 const COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{1,32}|(?:rgb|hsl)a?\([0-9a-z.,%/+\s-]{1,64}\))$/i;
 const isColor: Check = (value) => typeof value === 'string' && COLOR.test(value);
-/** Embedded images only, for the same reason. Empty is the placeholder. */
-const isImageSource: Check = (value) =>
-  typeof value === 'string' && /^(?:data:image\/(?:png|jpeg|gif|webp);base64,[0-9a-z+/=]*)?$/i.test(value);
-
 const STYLE_REQUIRED: Fields = {
   lineColor: isColor,
   lineWidth: isInRange(0, SHARED_SESSION_LIMITS.lineWidth),
@@ -388,8 +385,11 @@ const TEXT_FIELDS: Fields = {
   textAlign: isOneOf(['left', 'center', 'right']),
 };
 
+/** Images stay on their owner's chart in this version. */
+export type SharedDrawingKind = Exclude<UserDrawingKind, 'image'>;
+
 /** Every kind that can be shared. The type makes a new kind fail to compile until it is listed. */
-const DRAWING_SHAPES: Record<UserDrawingKind, readonly [DrawingGeometry, Fields?]> = {
+const DRAWING_SHAPES: Record<SharedDrawingKind, readonly [DrawingGeometry, Fields?]> = {
   trendLine: ['points', { extend: isOneOf(USER_DRAWING_TREND_LINE_EXTENDS) }],
   trendAngle: ['points'],
   extendedLine: ['points'],
@@ -479,7 +479,6 @@ const DRAWING_SHAPES: Record<UserDrawingKind, readonly [DrawingGeometry, Fields?
   pin: ['point'],
   icon: ['point', { iconName: isOneOf(USER_DRAWING_ICON_NAMES) }],
   flagMark: ['point'],
-  image: ['points', { src: isImageSource, alt: isStringUpTo(SHARED_SESSION_LIMITS.altTextLength) }],
   emoji: ['point', TEXT_FIELDS],
   sticker: ['point', TEXT_FIELDS],
   balloon: ['point', TEXT_FIELDS],
@@ -487,7 +486,7 @@ const DRAWING_SHAPES: Record<UserDrawingKind, readonly [DrawingGeometry, Fields?
   table: ['point', { cells: isTable, textAlign: TEXT_FIELDS.textAlign! }],
   textLabel: ['point', TEXT_FIELDS],
 };
-export const SHARED_DRAWING_KINDS = Object.keys(DRAWING_SHAPES) as readonly UserDrawingKind[];
+export const SHARED_DRAWING_KINDS = Object.keys(DRAWING_SHAPES) as readonly SharedDrawingKind[];
 
 const geometryFields = (kind: UserDrawingKind, geometry: DrawingGeometry): Fields => {
   switch (geometry) {
@@ -535,6 +534,7 @@ const DRAWING_OPTIONAL: Fields = { name: isStringUpTo(SHARED_SESSION_LIMITS.name
 export const parseSharedDrawing = (value: unknown): SharedParseResult<UserDrawing> => {
   if (!isRecord(value)) return { ok: false, error: 'drawing is not an object' };
   const fields = DRAWING_FIELDS.get(value.kind);
+  if (value.kind === 'image') return { ok: false, error: 'images are not shared' };
   if (!fields) return { ok: false, error: 'unknown drawing kind' };
   const bad = findBadField(value, fields, DRAWING_OPTIONAL);
   return bad === null
@@ -632,16 +632,27 @@ const checkChange = ({ upserts, deletes }: ChangeMessage): string | null => {
   return new Set(ids).size === ids.length ? null : 'a drawing appears twice in one change';
 };
 
+const isPreviewTooLarge = ({ drawing }: PreviewMessage): boolean =>
+  drawing !== null && getUtf8Size(JSON.stringify({ type: 'preview', drawing })) > SHARED_SESSION_LIMITS.previewBytes;
+
 /** Checks a client message that is already an object. The server uses `decodeSharedClientMessage`. */
 export const parseSharedClientMessage = (value: unknown): SharedParseResult<SharedClientMessage> => {
   const result = checkMessage<SharedClientMessage>(value, ({ type }) => CLIENT_MESSAGES.get(type));
-  if (!result.ok || result.value.type !== 'change') return result;
-  const error = checkChange(result.value);
+  if (!result.ok) return result;
+  const message = result.value;
+  if (message.type === 'preview' && isPreviewTooLarge(message)) return { ok: false, error: 'preview too large' };
+  const error = message.type === 'change' ? checkChange(message) : null;
   return error === null ? result : { ok: false, error };
 };
 
-export const parseSharedServerMessage = (value: unknown): SharedParseResult<SharedServerMessage> =>
-  checkMessage(value, ({ type, event }) => (type === 'member' ? MEMBER_EVENTS.get(event) : SERVER_MESSAGES.get(type)));
+/** Checks a server message. A client ends the session on one that fails: the limits apply on both sides. */
+export const parseSharedServerMessage = (value: unknown): SharedParseResult<SharedServerMessage> => {
+  const result = checkMessage<SharedServerMessage>(value, ({ type, event }) =>
+    type === 'member' ? MEMBER_EVENTS.get(event) : SERVER_MESSAGES.get(type),
+  );
+  if (!result.ok || result.value.type !== 'preview' || !isPreviewTooLarge(result.value)) return result;
+  return { ok: false, error: 'preview too large' };
+};
 
 /** Size in UTF-8, counted by hand because TextEncoder is not in every runtime this file runs in. */
 export const getUtf8Size = (text: string): number => {
@@ -797,17 +808,15 @@ export type SharedChangeResult =
   /** No part of it was applied. Send `message` to the author only. */
   | { type: 'rejected'; state: SharedRoomState; message: RejectedMessage };
 
-/** Compares JSON values, whatever the order of their fields. */
+/** Compares JSON values, whatever the order of their fields. An undefined field is one that is not there. */
 export const isSameSharedValue = (a: unknown, b: unknown): boolean => {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, index) => isSameSharedValue(item, b[index]));
   }
   if (!isRecord(a) || !isRecord(b)) return false;
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length && keys.every((key) => hasOwn(b, key) && isSameSharedValue(a[key], b[key]))
-  );
+  const [keys, others] = [a, b].map((value) => Object.keys(value).filter((key) => value[key] !== undefined));
+  return keys!.length === others!.length && keys!.every((key) => isSameSharedValue(a[key], b[key]));
 };
 
 /** Forgets one person's oldest entries over the limit. Nobody else's are touched. */
@@ -899,6 +908,8 @@ export const listSharedDrawings = (state: SharedRoomState): SharedDrawingRecord[
 export interface SharedRoomCopy {
   readonly seq: number;
   readonly drawings: ReadonlyMap<string, SharedDrawingRecord>;
+  /** Kept in step with `drawings`, for the room limit. */
+  readonly bytes: number;
 }
 
 export interface SharedCopyResult {
@@ -906,10 +917,18 @@ export interface SharedCopyResult {
    * - `applied`: use `copy` from now on.
    * - `ignored`: the client has this already. It can still confirm one of its own changes.
    * - `gap`: a change is missing. The client sends `hello` with its `lastSeq` and waits for the `welcome`.
+   * - `overLimit`: more than a room may hold. The client ends the session.
    */
-  type: 'applied' | 'ignored' | 'gap';
+  type: 'applied' | 'ignored' | 'gap' | 'overLimit';
   copy: SharedRoomCopy | null;
 }
+
+const takeWithinLimits = (copy: SharedRoomCopy | null, next: SharedRoomCopy): SharedCopyResult => {
+  const { drawings, roomBytes } = SHARED_SESSION_LIMITS;
+  return next.drawings.size > drawings || next.bytes > roomBytes
+    ? { type: 'overLimit', copy }
+    : { type: 'applied', copy: next };
+};
 
 /** Puts a `welcome` or `changes` on a client's copy, which is null before the first `welcome`. */
 export const applyToSharedCopy = (
@@ -918,14 +937,27 @@ export const applyToSharedCopy = (
 ): SharedCopyResult => {
   if (message.type === 'welcome') {
     const drawings = new Map(message.drawings.map((record) => [record.drawing.id, record]));
-    return { type: 'applied', copy: { seq: message.seq, drawings } };
+    const bytes = message.drawings.reduce((sum, record) => sum + getRecordBytes(record), 0);
+    return takeWithinLimits(copy, { seq: message.seq, drawings, bytes });
   }
   if (copy && message.seq <= copy.seq) return { type: 'ignored', copy };
   // A confirmation has no content, so one that is ahead tells of a change that never arrived.
   const isConfirmation = message.upserts.length + message.deletes.length === 0;
   if (!copy || isConfirmation || message.seq > copy.seq + 1) return { type: 'gap', copy };
   const drawings = new Map(copy.drawings);
-  for (const id of message.deletes) drawings.delete(id);
-  for (const record of message.upserts) drawings.set(record.drawing.id, record);
-  return { type: 'applied', copy: { seq: message.seq, drawings } };
+  let { bytes } = copy;
+  const remove = (id: string): void => {
+    const existing = drawings.get(id);
+    if (existing) bytes -= getRecordBytes(existing);
+  };
+  for (const id of message.deletes) {
+    remove(id);
+    drawings.delete(id);
+  }
+  for (const record of message.upserts) {
+    remove(record.drawing.id);
+    bytes += getRecordBytes(record);
+    drawings.set(record.drawing.id, record);
+  }
+  return takeWithinLimits(copy, { seq: message.seq, drawings, bytes });
 };
