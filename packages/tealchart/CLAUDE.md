@@ -3069,6 +3069,8 @@ what it last put there, by reference, after every change. It never reads command
   `onUserDrawingStateChange` gets the room's drawings, so it must use `exportUserDrawingStateForLayout`.
 - Drawings on indicator panes, images and other new ones the protocol refuses stay on this chart and in its own layout,
   for every role. `notShared` tells the host. `shareOwnDrawings` also leaves out hidden drawings.
+- `changedByOther` tells the host when someone else changed or deleted a drawing the user made in this session or has
+  selected, and who. One event covers all of one change.
 - A viewer's change of a shared drawing is undone and reported as `rejected` with `readOnly`.
 - Other members' drags are drawn at most once per frame (`_drawPreviews`), which swaps those drawings only.
 - **A held drawing** (an edit drag, or a web label without its text) is not sent until it is let go. Others see

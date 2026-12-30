@@ -3878,6 +3878,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         getMarket: () => this._currentMarketSymbol(),
         getDrawings: () => this._userDrawingState.drawings,
         getHeldDrawingIds: () => this._getHeldUserDrawingIds(),
+        getSelectedDrawingIds: () => getUserDrawingSelectionIds(this._userDrawingState.selection),
         showDrawings: (drawings) => this._showSharedDrawings(drawings),
         onActiveChange: () => {
           this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
