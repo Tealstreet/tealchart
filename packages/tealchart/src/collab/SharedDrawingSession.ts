@@ -59,6 +59,8 @@ export interface SharedDrawingChart {
   onActiveChange(active: boolean): void;
   /** The user edited a drawing that is not shared, so the layout has something to save. */
   onOwnDrawingsChange(): void;
+  /** The user became a viewer, or stopped being one. A viewer's chart lets go of every tool, drag and selection. */
+  onViewOnlyChange(viewOnly: boolean): void;
   /** `canUndo` or `canRedo` changed. */
   onUndoChange(): void;
 }
@@ -81,7 +83,7 @@ export type SharedSessionEvent =
   | { type: 'role'; role: SharedSessionRole }
   | { type: 'presence'; memberId: string; presence: SharedPresence | null }
   | { type: 'bring'; memberId: string }
-  /** The room refused a change, or a viewer tried one, so the chart shows the room's version again. */
+  /** The room refused a change, or a viewer tried one. The chart shows the room's version. */
   | { type: 'rejected'; reason: SharedChangeRejection; drawingIds: readonly string[] }
   /**
    * Someone else changed or deleted these drawings since, so that step is not taken back. The next one takes the
@@ -289,6 +291,7 @@ export class SharedDrawingSession {
 
   private _answerTimer: ReturnType<typeof setTimeout> | null = null;
   private _isPreviewing = false;
+  private _isViewOnly = false;
   /** The room was sent a preview and not yet its end. */
   private _isPreviewShown = false;
   /** Drawings whose preview changed since the last frame. */
@@ -328,6 +331,11 @@ export class SharedDrawingSession {
 
   get isActive(): boolean {
     return this._active;
+  }
+
+  /** The user may look at the room but not change it. */
+  get isViewOnly(): boolean {
+    return this._isViewOnly;
   }
 
   get isEnded(): boolean {
@@ -402,6 +410,11 @@ export class SharedDrawingSession {
 
   redo(): boolean {
     return this._step('redo');
+  }
+
+  /** The chart calls this when it refused a viewer's command, so the host can say why nothing happened. */
+  reportViewOnly(): void {
+    if (this._isViewOnly) this._emit({ type: 'rejected', reason: 'readOnly', drawingIds: [] });
   }
 
   /** Leaves the session and shows the user's own drawings again. */
@@ -615,6 +628,7 @@ export class SharedDrawingSession {
     const previousRole = this._role;
     this._role = message.role;
     if (!this._active) this._activate(message);
+    this._updateViewOnly();
     this._rebuildBase();
     this._show();
     this._sendNextChange();
@@ -849,11 +863,40 @@ export class SharedDrawingSession {
       }
       if (message.event === 'role' && message.memberId === this._memberId) {
         this._role = message.role;
-        this._emit({ type: 'role', role: message.role });
+        this._updateViewOnly();
         this._show();
+        this._emit({ type: 'role', role: message.role });
       }
     }
     this._emit({ type: 'members', members: this.members });
+  }
+
+  /** A drag of an own drawing shows in the own drawings while it lasts. One that is cut short goes back. */
+  private _dropOpenStep(): void {
+    const open = this._openStep;
+    this._openStep = null;
+    if (!open?.own || open !== this._undoSteps.at(-1)) return;
+    this._undoSteps.pop();
+    this._redoSteps = this._redoBeforeOpen;
+    this._own = open.own.before;
+    this._chart.onOwnDrawingsChange();
+  }
+
+  private _updateViewOnly(): void {
+    const isViewOnly = this._active && this._role === 'viewer';
+    if (isViewOnly === this._isViewOnly) return;
+    this._isViewOnly = isViewOnly;
+    const wasWriting = this._writing;
+    this._writing = true;
+    try {
+      this._previewSender.stop();
+      this._isPreviewing = false;
+      this._isPreviewShown = false;
+      if (isViewOnly) this._dropOpenStep();
+      this._chart.onViewOnlyChange(isViewOnly);
+    } finally {
+      this._writing = wasWriting;
+    }
   }
 
   private _end(reason: SharedSessionEndCause, detail?: string): void {
@@ -880,6 +923,7 @@ export class SharedDrawingSession {
       this._canUndo = false;
       this._canRedo = false;
       this._chart.onActiveChange(false);
+      this._updateViewOnly();
       this._writing = false;
     }
     this._options.transport.close();
@@ -911,8 +955,7 @@ export class SharedDrawingSession {
     if (drawings === this._seenDrawings && heldKey === this._seenHeld) return;
     this._seenDrawings = drawings;
     this._seenHeld = heldKey;
-    if (this._role === 'viewer') {
-      this._recordStep([], this._captureOwnEdits(drawings), heldKey);
+    if (this._isViewOnly) {
       this._refuseEdits(drawings, heldKey);
       return;
     }
@@ -1012,7 +1055,7 @@ export class SharedDrawingSession {
   }
 
   private _step(action: 'undo' | 'redo'): boolean {
-    if (!this._active || this._role === 'viewer' || this._chart.getHeldDrawingIds().length > 0) return false;
+    if (!this._active || this._isViewOnly || this._chart.getHeldDrawingIds().length > 0) return false;
     const [from, to] = action === 'undo' ? [this._undoSteps, this._redoSteps] : [this._redoSteps, this._undoSteps];
     const side = action === 'undo' ? 'before' : 'after';
     const step = from.pop();
@@ -1053,7 +1096,7 @@ export class SharedDrawingSession {
   }
 
   private _reportUndo(): void {
-    const canEdit = this._active && this._role !== 'viewer';
+    const canEdit = this._active && !this._isViewOnly;
     const canUndo = canEdit && this._undoSteps.length > 0;
     const canRedo = canEdit && this._redoSteps.length > 0;
     if (canUndo === this._canUndo && canRedo === this._canRedo) return;
@@ -1064,9 +1107,11 @@ export class SharedDrawingSession {
 
   /** Tells the host what a viewer tried. The chart is put back right after. */
   private _refuseEdits(drawings: readonly UserDrawing[], heldKey: string): void {
+    const own = this._own.filter((drawing) => this._isOwnOnly(drawing));
+    const given = new Map([...this._shown, ...own.map((drawing) => [drawing.id, drawing] as const)]);
     const present = new Set(drawings.map(({ id }) => id));
-    const edited = drawings.filter((drawing) => !this._isOwnOnly(drawing) && this._shown.get(drawing.id) !== drawing);
-    const removed = [...this._shown.keys()].filter((id) => !present.has(id));
+    const edited = drawings.filter((drawing) => given.get(drawing.id) !== drawing);
+    const removed = [...given.keys()].filter((id) => !present.has(id));
     if (edited.length + removed.length === 0) return;
     const isSameDrag = heldKey !== '' && heldKey === this._refusedHeld;
     this._refusedHeld = heldKey;
@@ -1165,7 +1210,7 @@ export class SharedDrawingSession {
   }
 
   private _getHeldIds(): readonly string[] {
-    return this._role === 'viewer' ? [] : this._chart.getHeldDrawingIds();
+    return this._isViewOnly ? [] : this._chart.getHeldDrawingIds();
   }
 
   /** What to show of a drawing nobody holds here: another member's drag of it, or the room's version. */

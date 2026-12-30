@@ -5,6 +5,7 @@ import type { SharedSessionEvent, SharedSessionOptions } from './SharedDrawingSe
 
 import { createUserDrawingState, dispatchUserDrawingCommand, getUserDrawingSelectionIds } from '../drawings';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings/types';
+import { clearUserDrawingInput } from '../drawings/viewOnly';
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
 import {
   applyChange,
@@ -45,6 +46,7 @@ class Chart {
   placedId: string | null = null;
   market = 'TEST:BTCUSDT';
   ownChanges = 0;
+  viewOnly = false;
   readonly undoChanges: boolean[][] = [];
   shows = 0;
   readonly events: SharedSessionEvent[] = [];
@@ -75,6 +77,12 @@ class Chart {
         },
         onActiveChange: () => {},
         onOwnDrawingsChange: () => this.ownChanges++,
+        onViewOnlyChange: (viewOnly) => {
+          this.viewOnly = viewOnly;
+          if (!viewOnly) return;
+          this.drag = null;
+          this.state = clearUserDrawingInput(this.state);
+        },
         onUndoChange: () => this.undoChanges.push([this.session.canUndo, this.session.canRedo]),
       },
       { transport: connection, onEvent: (event) => this.events.push(event), ...options },
@@ -601,30 +609,60 @@ describe('a shared drawing session', () => {
     expect(bob.events.at(-1)).toEqual({ type: 'ended', reason: 'limitExceeded' });
   });
 
-  it("keeps a viewer's private drawings, and tells the host what a viewer tried in the room", () => {
+  it("shows a viewer's private drawings but changes nothing for them, and tells the host what they tried", () => {
     const { room, ann } = startPair();
     const eve = new Chart(room.join('eve', 'viewer'), [trend('rsi', 50, 'rsi-pane')]);
     eve.connection.open();
     settle();
+    const mine = eve.get('rsi');
+    const refused = () => eve.events.filter(({ type }) => type === 'rejected');
     eve.color('rsi', '#111111');
     eve.add(trend('new', 60, 'rsi-pane'));
+    eve.remove('rsi');
+    eve.add(trend('main'));
     ann.color('a', '#222222');
     settle();
-    expect(eve.ids).toEqual(['a', 'b', 'rsi', 'new']);
-    expect([eve.get('rsi')?.style.lineColor, eve.ownChanges]).toEqual(['#111111', 2]);
-    expect(eve.events.filter(({ type }) => type === 'rejected')).toEqual([]);
-    eve.add(trend('main'));
-    expect(eve.events.at(-1)).toEqual({ type: 'rejected', reason: 'readOnly', drawingIds: ['main'] });
-    expect(eve.ids).toEqual(['a', 'b', 'rsi', 'new']);
-    eve.startDrag('a');
-    const before = eve.events.length;
-    for (let index = 1; index < 5; index++) eve.moveDrag(0, -index);
-    expect(eve.events.length).toBe(before + 1);
-    eve.endDrag();
-    eve.session.leave();
-    expect(eve.ids).toEqual(['rsi', 'new']);
+    expect(refused().map((event) => 'drawingIds' in event && event.drawingIds)).toEqual([
+      ['rsi'],
+      ['new'],
+      ['rsi'],
+      ['main'],
+    ]);
+    expect(eve.ids).toEqual(['a', 'b', 'rsi']);
+    expect(eve.get('rsi')).toBe(mine);
+    for (const id of ['a', 'rsi']) {
+      const count = refused().length;
+      eve.startDrag(id);
+      for (let index = 1; index < 5; index++) eve.moveDrag(0, -index);
+      eve.endDrag();
+      expect(refused()).toHaveLength(count + 1);
+    }
+    expect([eve.get('rsi'), eve.ownChanges, eve.session.canUndo]).toEqual([mine, 0, false]);
+    room.setRole(eve.connection, 'editor');
+    settle();
+    eve.color('rsi', '#111111');
     expect(eve.get('rsi')?.style.lineColor).toBe('#111111');
+    eve.session.leave();
+    expect(eve.ids).toEqual(['rsi']);
     expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(2);
+  });
+
+  it('puts a private drawing back when its drag is cut short by a new role', () => {
+    const { room } = startPair();
+    const eve = new Chart(room.join('eve'), [trend('rsi', 50, 'rsi-pane')]);
+    eve.connection.open();
+    settle();
+    eve.color('rsi', '#111111');
+    eve.startDrag('rsi');
+    eve.moveDrag(0, -20);
+    expect(eve.price('rsi')).toBe(70);
+    room.setRole(eve.connection, 'viewer');
+    settle();
+    expect([eve.drag, eve.price('rsi'), eve.get('rsi')?.style.lineColor]).toEqual([null, 50, '#111111']);
+    room.setRole(eve.connection, 'editor');
+    settle();
+    expect(eve.session.undo()).toBe(true);
+    expect([eve.price('rsi'), eve.get('rsi')?.style.lineColor]).toEqual([50, DEFAULT_USER_DRAWING_STYLE.lineColor]);
   });
 
   it('keeps images on their own chart and says so, and leaves hidden drawings out of a share', () => {
@@ -683,6 +721,46 @@ describe('a shared drawing session', () => {
     bob.endDrag();
     settle();
     expect(wire(ann.get('brush'))).toEqual(wire(bob.get('brush')));
+  });
+});
+
+describe('a viewer', () => {
+  it('lets go of a drag when the role changes, and may edit again when it changes back', () => {
+    const { room, ann, bob } = startPair();
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    settle();
+    expect(ann.price('a')).toBe(150);
+    room.setRole(bob.connection, 'viewer');
+    settle();
+    expect([bob.viewOnly, bob.drag, bob.price('a'), ann.price('a')]).toEqual([true, null, 100, 100]);
+    const before = room.received.length;
+    bob.color('a', '#111111');
+    bob.add(trend('c'));
+    bob.remove('b');
+    settle();
+    expect(bob.ids).toEqual(['a', 'b']);
+    expect(wire(bob.state.drawings)).toEqual(wire(room.drawings));
+    expect([bob.session.undo(), room.received.length]).toEqual([false, before]);
+    ann.color('b', '#222222');
+    settle();
+    expect(bob.get('b')?.style.lineColor).toBe('#222222');
+    room.setRole(bob.connection, 'editor');
+    settle();
+    bob.color('a', '#111111');
+    settle();
+    expect([bob.viewOnly, ann.get('a')?.style.lineColor]).toEqual([false, '#111111']);
+  });
+
+  it('starts view-only, and stops with the session', () => {
+    const { room } = startPair();
+    const eve = new Chart(room.join('eve', 'viewer'), [trend('own')]);
+    expect(eve.viewOnly).toBe(false);
+    eve.connection.open();
+    settle();
+    expect([eve.viewOnly, eve.session.isViewOnly]).toEqual([true, true]);
+    eve.session.leave();
+    expect([eve.viewOnly, eve.ids]).toEqual([false, ['own']]);
   });
 });
 

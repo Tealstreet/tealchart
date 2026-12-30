@@ -488,6 +488,7 @@ export class ChartCore {
   private codedPlots: PlotOutput[] = [];
   private drawings: DrawingOutput[] = [];
   private userDrawingState: UserDrawingState | null = null;
+  private userDrawingsViewOnly = false;
   private userDrawingDraftPreviewAnchor: UserDrawingAnchor | null = null;
   private userDrawingMeasureLastPoint: UserDrawingInputPoint | null = null;
   private paneLayout: PaneLayout | undefined;
@@ -1146,6 +1147,11 @@ export class ChartCore {
     // No scheduleRender — paint() is called by the widget after pushing state
   }
 
+  /** Lets presses go through the user drawings to the chart. */
+  setUserDrawingsViewOnly(viewOnly: boolean): void {
+    this.userDrawingsViewOnly = viewOnly;
+  }
+
   /**
    * Set user drawing state
    * Reference equality check - skip if same object
@@ -1419,7 +1425,7 @@ export class ChartCore {
   }
 
   private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {
-    const state = this.userDrawingState;
+    const state = this.userDrawingsViewOnly ? null : this.userDrawingState;
     if (!state || !this.viewport || x < this.margins.left || x >= this.options.width || !this.getPaneAtY(y)) {
       return false;
     }

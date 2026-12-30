@@ -3179,7 +3179,8 @@ what it last put there, by reference, after every change. It never reads command
   for every role. `notShared` tells the host. `shareOwnDrawings` also leaves out hidden drawings.
 - `changedByOther` tells the host when someone else changed or deleted a drawing the user made in this session or has
   selected, and who. One event covers all of one change.
-- A viewer's change of a shared drawing is undone and reported as `rejected` with `readOnly`.
+- A viewer's change of a shared drawing is undone. That, and a refused command (`reportViewOnly`), reach the host as
+  `rejected` with `readOnly`.
 - Other members' drags are drawn at most once per frame (`_drawPreviews`), which swaps those drawings only.
 - **A held drawing** (an edit drag, or a web label without its text) is not sent until it is let go. Others see
   a drag as a preview. Its end is merged field by field onto the newest version (`mergeDrawingEdit`). If someone
@@ -3190,6 +3191,11 @@ what it last put there, by reference, after every change. It never reads command
   after `idTaken` its new drawings get new ids. Any other rejection is dropped and reported.
 - An own change gets its `opId` and `baseRev`s when it is first sent, by when the room has numbered the changes before
   it. From then on it is sent again as it was.
+- **A viewer's chart is view-only** (`drawings/viewOnly.ts`), also from the moment a role changes. A viewer can draw
+  nothing, private drawings included: those stay in sight as they were and can be edited again after the session or as an
+  editor. The tool, selection and drawing panels are put away, a drag ends and its drawing goes back, the tool rail is
+  hidden, and presses go through the drawings to the chart. Every command that could change a drawing is refused where
+  commands are dispatched, so a new control needs no check of its own. A drawing changed in any other way is put back.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
 - **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
   chart and would erase other people's work. One history holds all the user does, shared and private, in order. A step is

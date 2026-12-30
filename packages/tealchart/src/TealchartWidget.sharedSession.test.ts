@@ -115,7 +115,7 @@ describe('web chart in a shared session', () => {
     const session = bob.startSharedSession({ transport: bobLink });
     bobLink.open();
     await settle();
-    return { room, ann, bob, session, layout };
+    return { room, ann, bob, bobLink, session, layout };
   };
 
   it('shares edits both ways and leaves the saved layout as it was', async () => {
@@ -179,6 +179,104 @@ describe('web chart in a shared session', () => {
     expect(room.received.slice(before).filter(({ type }) => type === 'change')).toHaveLength(1);
     expect(JSON.stringify(room.received)).not.toContain('secret');
     expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+  });
+
+  it('gives a viewer a chart to look at, and the tools back when the role changes', async () => {
+    const { room, bob, bobLink, session } = await startPair();
+    const refused = vi.fn();
+    session.subscribe((event) => event.type === 'rejected' && refused(event));
+    const container = (bob as unknown as { _container: HTMLElement })._container;
+    const rail = () => container.querySelector('[aria-label="Drawing tool categories"]');
+    const inner = bob as unknown as {
+      _ui: {
+        chartCore: {
+          getUserDrawingSpacesForCurrentViewport(): Map<string, unknown>;
+          userDrawingsClaimTapAt(...args: unknown[]): boolean;
+        };
+      };
+      _handleUserDrawingSelection(...args: unknown[]): { hit: boolean };
+      _handleUserDrawingEditStart(...args: unknown[]): boolean;
+      _handleUserDrawingContextMenu(...args: unknown[]): unknown[];
+    };
+    const spaces = inner._ui.chartCore.getUserDrawingSpacesForCurrentViewport();
+    let point = { x: 300, y: 0 };
+    for (let y = 0; y < 600 && !inner._ui.chartCore.userDrawingsClaimTapAt(point.x, point.y, {}); y++)
+      point = { x: 300, y };
+    const touches = () => [
+      inner._ui.chartCore.userDrawingsClaimTapAt(point.x, point.y, {}),
+      inner._handleUserDrawingContextMenu(point, spaces).length > 0,
+      inner._handleUserDrawingSelection(point, spaces).hit,
+      inner._handleUserDrawingEditStart(point, spaces),
+    ];
+    expect(touches()).toEqual([true, true, true, true]);
+    bob.setActiveUserDrawingTool('trendLine');
+    bob.setUserDrawingMeasureMode('on');
+    bob.openUserDrawingObjectTree();
+    expect(rail()).not.toBeNull();
+
+    room.setRole(bobLink, 'viewer');
+    await settle();
+    expect(bob.getUserDrawingState()).toMatchObject({ activeTool: 'select', measureMode: 'off', selection: null });
+    expect(rail()).toBeNull();
+    expect((bob as unknown as { _userDrawingObjectTreePanel: unknown })._userDrawingObjectTreePanel).toBeNull();
+    expect(touches()).toEqual([false, false, false, false]);
+    const before = room.received.length;
+    expect([
+      bob.setActiveUserDrawingTool('trendLine'),
+      bob.addUserDrawing(line('x')),
+      bob.deleteUserDrawing('a'),
+      bob.selectUserDrawing('a'),
+      bob.clearUserDrawings(),
+      bob.undoUserDrawingCommand(),
+    ]).toEqual([false, false, false, false, false, false]);
+    expect(refused).toHaveBeenCalledTimes(5);
+    expect(refused).toHaveBeenCalledWith({ type: 'rejected', reason: 'readOnly', drawingIds: [] });
+    await settle();
+    expect([ids(bob), room.received.length]).toEqual([['a'], before]);
+
+    room.setRole(bobLink, 'editor');
+    await settle();
+    expect(rail()).not.toBeNull();
+    expect(bob.addUserDrawing(line('x'))).toBe(true);
+    await settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'x']);
+  });
+
+  it('ends a drag when its user becomes a viewer, and puts the drawing back', async () => {
+    const { room, ann, bob, bobLink, session } = await startPair();
+    const inner = bob as unknown as {
+      _ui: {
+        chartCore: {
+          getUserDrawingSpacesForCurrentViewport(): Map<string, unknown>;
+          userDrawingsClaimTapAt(...args: unknown[]): boolean;
+        };
+      };
+      _userDrawingEditDrag: unknown;
+      _handleUserDrawingEditStart(...args: unknown[]): boolean;
+      _handleUserDrawingEditMove(point: object): boolean;
+    };
+    const { chartCore } = inner._ui;
+    let y = 0;
+    while (y < 600 && !chartCore.userDrawingsClaimTapAt(300, y, {})) y++;
+    const refused = vi.fn();
+    session.subscribe((event) => event.type === 'rejected' && refused(event));
+    const agreed = room.drawings[0];
+    const priceOf = (widget: TealchartWidget) => (widget.getUserDrawingState().drawings[0] as { price: number }).price;
+
+    const spaces = chartCore.getUserDrawingSpacesForCurrentViewport();
+    expect(inner._handleUserDrawingEditStart({ x: 300, y }, spaces)).toBe(true);
+    expect(inner._handleUserDrawingEditMove({ x: 300, y: y + 40 })).toBe(true);
+    await settle();
+    expect(priceOf(bob)).not.toBe(50_000);
+    room.setRole(bobLink, 'viewer');
+    await settle();
+    expect(inner._userDrawingEditDrag).toBeNull();
+    expect([priceOf(bob), priceOf(ann)]).toEqual([50_000, 50_000]);
+    expect(inner._handleUserDrawingEditMove({ x: 300, y: y + 80 })).toBe(false);
+    await settle();
+    expect(room.drawings).toEqual([agreed]);
+    expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(1);
+    expect(refused).not.toHaveBeenCalled();
   });
 
   it('loads a layout into the own drawings, not into the room', async () => {
