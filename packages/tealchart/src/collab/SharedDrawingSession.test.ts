@@ -492,7 +492,7 @@ describe('a shared drawing session', () => {
       ['c', 'a', 'b'],
       ['c', 'a', 'b'],
     ]);
-    expect(room.received.slice(before)).toMatchObject([
+    expect(room.received.slice(before).filter(({ type }) => type !== 'seen')).toMatchObject([
       { type: 'change', upserts: [{ drawing: { id: 'c' } }], deletes: [] },
     ]);
   });
@@ -876,6 +876,117 @@ describe('a chart that is rebuilt in a session', () => {
     settle();
     expect(next.events).toContainEqual({ type: 'notShared', drawingId: 'a', error: 'bad field "upserts" in change' });
     expect(colors(room)[0]).toEqual(['a', plain]);
+  });
+});
+
+describe('a connection that is watched', () => {
+  const seen = (room: FakeSharedRoom, from = 0) =>
+    room.received.slice(from).flatMap((message) => (message.type === 'seen' ? message.chars : []));
+
+  it('says what it has read after a welcome and at most once a second after that', () => {
+    const room = new FakeSharedRoom();
+    const bob = new Chart(room.join('bob'));
+    let length = 0;
+    const push = bob.connection.push.bind(bob.connection);
+    vi.spyOn(bob.connection, 'push').mockImplementation((text) => {
+      length += (text as string).length;
+      push(text);
+    });
+    bob.connection.open();
+    settle(5);
+    expect(seen(room)).toEqual([length]);
+    const ann = new Chart(room.join('ann'));
+    ann.connection.open();
+    const from = room.received.length;
+    for (let index = 0; index < 100; index++) {
+      ann.session.sendPresence({
+        cursor: { time: index, price: 1 },
+        view: { startTime: 1, endTime: 2, priceMin: 1, priceMax: 2 },
+        interval: '1',
+      });
+      settle(100);
+    }
+    settle(2_000);
+    expect(bob.connection.seen).toBe(length);
+    const count = room.received.slice(from).filter((message) => message.type === 'seen').length;
+    // Both charts, for twelve seconds. Ann hears next to nothing.
+    expect(count).toBeGreaterThan(6);
+    expect(count).toBeLessThanOrEqual(15);
+
+    const quiet = room.received.length;
+    settle(20_000);
+    expect(seen(room, quiet)).toEqual([]);
+    bob.connection.break();
+    length = 0;
+    bob.connection.open();
+    settle();
+    expect(bob.connection.seen).toBe(length);
+    expect(length).toBeGreaterThan(0);
+  });
+
+  it('counts the same for a host that hands over objects', () => {
+    const { ann, bob } = startPair();
+    const push = bob.connection.push.bind(bob.connection);
+    let length = bob.connection.seen;
+    vi.spyOn(bob.connection, 'push').mockImplementation((text) => {
+      length += (text as string).length;
+      push(JSON.parse(text as string));
+    });
+    ann.add({ ...trend('é'), name: 'Zeile\n"€" 😀' } as never);
+    settle(2_000);
+    expect(bob.connection.seen).toBe(length);
+  });
+
+  it('pings every 30 seconds without the room hearing it', () => {
+    const { room, bob } = startPair();
+    const send = vi.spyOn(bob.connection, 'send');
+    const before = room.received.length;
+    settle(120_000);
+    expect(send.mock.calls.map(([message]) => message)).toEqual(['ping', 'ping', 'ping', 'ping']);
+    expect(room.received).toHaveLength(before);
+    expect(bob.events.at(-1)?.type).not.toBe('unresponsive');
+    bob.session.leave();
+    settle(120_000);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it('tells the host once when nothing comes back, and starts over on a new connection', () => {
+    const { bob } = startPair();
+    const unresponsive = () => bob.events.filter(({ type }) => type === 'unresponsive').length;
+    bob.connection.answersPings = false;
+    settle(200_000);
+    expect([unresponsive(), bob.session.isEnded, bob.ids]).toEqual([1, false, ['a', 'b']]);
+    bob.connection.break();
+    bob.connection.answersPings = true;
+    bob.connection.open();
+    settle(200_000);
+    expect(unresponsive()).toBe(1);
+    bob.connection.answersPings = false;
+    settle(60_000);
+    expect(unresponsive()).toBe(2);
+  });
+
+  it('does not take a missing pong for a dead connection while messages arrive', () => {
+    const { ann, bob } = startPair();
+    bob.connection.answersPings = false;
+    for (let index = 0; index < 30; index++) {
+      ann.color('a', `#${100_000 + index}`);
+      settle(5_000);
+    }
+    expect(bob.events.filter(({ type }) => type === 'unresponsive')).toEqual([]);
+  });
+
+  it('asks again after the device slept', () => {
+    const { bob } = startPair();
+    const send = vi.spyOn(bob.connection, 'send');
+    bob.connection.answersPings = false;
+    settle(29_500);
+    expect(send).toHaveBeenCalledTimes(1);
+    // Timers stand still while a device sleeps, and the clock does not.
+    vi.setSystemTime(Date.now() + 3_600_000);
+    bob.connection.answersPings = true;
+    settle(60_000);
+    expect(bob.events.filter(({ type }) => type === 'unresponsive')).toEqual([]);
   });
 });
 

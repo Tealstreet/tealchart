@@ -239,7 +239,7 @@ describe('native chart in a shared session', () => {
       (await api.createExecutionShape()).setPrice(103).setTime(1_700_000_000).setText('secret');
     });
     await settle();
-    expect(room.received.slice(before)).toEqual([]);
+    expect(room.received.slice(before).filter(({ type }) => type !== 'seen')).toEqual([]);
 
     const rail = () => screen.queryByLabelText(/(Expand|Collapse) drawing toolbar/);
     expect(rail()).not.toBeNull();

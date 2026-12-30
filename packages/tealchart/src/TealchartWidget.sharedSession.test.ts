@@ -174,7 +174,7 @@ describe('web chart in a shared session', () => {
     await api.createMultipointShape([{ time: START / 1_000, price: 50_000 }], { shape: 'icon', icon: 0xf0d7 } as never);
     order.setPrice(50_200);
     await settle();
-    expect(room.received.slice(before)).toEqual([]);
+    expect(room.received.slice(before).filter(({ type }) => type !== 'seen')).toEqual([]);
     ann.setUserDrawingState(createUserDrawingState({ drawings: [...ann.getUserDrawingState().drawings, line('b')] }));
     await settle();
     expect(room.received.slice(before).filter(({ type }) => type === 'change')).toHaveLength(1);
@@ -233,7 +233,8 @@ describe('web chart in a shared session', () => {
     expect(refused).toHaveBeenCalledTimes(5);
     expect(refused).toHaveBeenCalledWith({ type: 'rejected', reason: 'readOnly', drawingIds: [] });
     await settle();
-    expect([ids(bob), room.received.length]).toEqual([['a'], before]);
+    expect(ids(bob)).toEqual(['a']);
+    expect(room.received.slice(before).filter(({ type }) => type !== 'seen')).toEqual([]);
 
     room.setRole(bobLink, 'editor');
     await settle();
