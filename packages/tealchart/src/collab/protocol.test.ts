@@ -18,9 +18,11 @@ import {
   compareSharedDrawings,
   createOrderKeyBetween,
   createSharedRoom,
+  createSharedSnapshot,
   decodeSharedClientMessage,
   getUtf8Size,
   listSharedDrawings,
+  noteSharedPresence,
   parseSharedClientMessage,
   parseSharedDrawing,
   parseSharedServerMessage,
@@ -87,7 +89,8 @@ describe('drawings on the wire', () => {
   it('imports nothing but the drawing types, so a server can run it', () => {
     const source = readFileSync(new URL('./protocol.ts', import.meta.url), 'utf8');
     const imports = [...source.matchAll(/from '([^']+)'/g)].map((match) => match[1]);
-    expect(new Set(imports)).toEqual(new Set(['../drawings/types']));
+    expect(new Set(imports)).toEqual(new Set(['../drawings/types', './roomMemory']));
+    expect(readFileSync(new URL('./roomMemory.ts', import.meta.url), 'utf8')).not.toMatch(/^import|from '/m);
     expect(readFileSync(new URL('../drawings/types.ts', import.meta.url), 'utf8')).not.toMatch(/^import|from '/m);
   });
 
@@ -203,14 +206,14 @@ const SERVER_MESSAGES: Record<string, unknown>[] = [
     seq: 4,
     market: 'X:BTCUSD',
     drawings: [record],
-    members: [{ memberId: 'ann', name: 'Ann', role: 'viewer' }],
+    members: [{ memberId: 'ann', name: 'Ann', role: 'viewer', guest: false }],
   },
   { type: 'changes', seq: 1, opId: 'o', by: 'ann', upserts: [record], deletes: ['b'] },
   { type: 'rejected', opId: 'o', reason: 'roomFull', current: [record] },
   { type: 'preview', memberId: 'ann', drawing: null },
   { type: 'presence', memberId: 'ann', cursor: null, view, interval: '15' },
   { type: 'bring', memberId: 'ann' },
-  { type: 'member', event: 'joined', member: { memberId: 'ann', name: 'Ann', role: 'owner' } },
+  { type: 'member', event: 'joined', member: { memberId: 'ann', name: 'Ann', role: 'owner', guest: true } },
   { type: 'member', event: 'left', memberId: 'ann' },
   { type: 'member', event: 'role', memberId: 'ann', role: 'editor' },
   { type: 'member', event: 'renamed', memberId: 'ann', name: 'Anna' },
@@ -264,6 +267,28 @@ describe('messages', () => {
     ],
   ])('refuses %s from a client', (_name, message) => {
     expect(parseSharedClientMessage(message).ok).toBe(false);
+  });
+
+  it('refuses lists longer than a full room, one drawing twice, and a welcome without its receiver', () => {
+    const { drawings: most } = SHARED_SESSION_LIMITS;
+    const records = Array.from({ length: most + 1 }, (_, index) => ({ ...record, drawing: line(`d${index}`) }));
+    const ids = records.map(({ drawing }) => drawing.id);
+    const changes = { type: 'changes', seq: 1, opId: 'o', by: 'ann', upserts: [], deletes: [] };
+    const rejected = { type: 'rejected', opId: 'o', reason: 'gone' };
+    const isOk = (message: unknown) => parseSharedServerMessage(message).ok;
+    expect([isOk({ ...changes, deletes: ids.slice(1) }), isOk({ ...changes, deletes: ids })]).toEqual([true, false]);
+    expect(isOk({ ...changes, upserts: records })).toBe(false);
+    expect(isOk({ ...rejected, current: records.slice(1) })).toBe(true);
+    expect(isOk({ ...rejected, current: records })).toBe(false);
+    for (const parts of [
+      { upserts: [record, record] },
+      { deletes: ['a', 'a'] },
+      { upserts: [record], deletes: ['a'] },
+    ]) {
+      expect(isOk({ ...changes, ...parts })).toBe(false);
+    }
+    const welcome = SERVER_MESSAGES[0]!;
+    expect(isOk({ ...welcome, memberId: 'bob' })).toBe(false);
   });
 
   it('decodes text within the size limit only, counted in bytes', () => {
@@ -434,7 +459,7 @@ describe('applyChange', () => {
       ['a', 1, 'ann'],
       ['b', 1, 'ann'],
     ]);
-    expect(before).toEqual(createSharedRoom());
+    expect(createSharedSnapshot(before)).toEqual(createSharedSnapshot(createSharedRoom()));
   });
 
   it('lets the last change win, also one made on an older version', () => {
@@ -577,7 +602,7 @@ describe('applyChange', () => {
       applied: list(rememberedChanges, (by, seq) => ({ opId: `p${seq}`, by, seq })),
     });
     const { state } = apply(room, change('o', { deletes: [{ id: 'a', baseRev: 1 }] }));
-    const of = <T extends { by: string }>(entries: ReadonlyMap<string, T>, by: string): T[] =>
+    const of = <T extends { by: string }>(entries: { values(): Iterable<T> }, by: string): T[] =>
       [...entries.values()].filter((entry) => entry.by === by);
     expect(of(state.deleted, 'bob')).toEqual(of(room.deleted, 'bob'));
     expect(of(state.applied, 'bob')).toEqual(of(room.applied, 'bob'));
@@ -587,17 +612,107 @@ describe('applyChange', () => {
     expect([applied.length, applied[0], applied.at(-1)]).toEqual([rememberedChanges, 'p1', 'o']);
   });
 
+  /** A room that remembers all it can: 40 people share the deletes evenly, and each has a share of the changes. */
+  const createFullRoom = (drawings: SharedDrawingRecord[] = [record]) => {
+    const { roomRememberedDeletes, roomRememberedChanges } = SHARED_SESSION_LIMITS;
+    const list = <T>(length: number, make: (by: string, seq: number) => T) =>
+      Array.from({ length }, (_, seq) => make(`p${seq % 40}`, seq));
+    return createSharedRoom({
+      seq: 90_000,
+      drawings,
+      deleted: list(roomRememberedDeletes, (by, seq) => ({ id: `x${seq}`, by, seq })),
+      applied: list(roomRememberedChanges, (by, seq) => ({ opId: `o${seq}`, by, seq })),
+    });
+  };
+
+  it('forgets people who left first when the room is full, then whoever has the most', () => {
+    const { roomRememberedChanges } = SHARED_SESSION_LIMITS;
+    let state = createFullRoom();
+    const countOf = (by: string) => [...state.applied.values()].filter((entry) => entry.by === by).length;
+    const work = (memberId: string, count: number) => {
+      for (let index = 0; index < count; index++) {
+        const drawing = line('a', state.seq);
+        const edit = change(`${memberId}-${state.seq}`, { upserts: [upsert(drawing, state.drawings.get('a')!.rev)] });
+        state = applyChange(state, { memberId, role: 'editor' }, edit).state;
+      }
+      expect(state.applied.size).toBe(roomRememberedChanges);
+    };
+    for (let index = 0; index < 40; index++) noteSharedPresence(state, `p${index}`, true);
+    noteSharedPresence(state, 'p7', false);
+    noteSharedPresence(state, 'p3', false);
+    work('new', 125);
+    expect([countOf('p7'), countOf('p3'), countOf('p1'), countOf('new')]).toEqual([0, 125, 125, 125]);
+    work('new', 5);
+    expect([countOf('p3'), countOf('new')]).toEqual([120, 130]);
+    noteSharedPresence(state, 'p3', true);
+    // `new` holds the most now, so their own oldest go, and nobody else loses anything.
+    work('new', 5);
+    expect([countOf('p3'), countOf('p1'), countOf('new')]).toEqual([120, 125, 130]);
+    work('other', 5);
+    expect([countOf('p3'), countOf('p1'), countOf('new'), countOf('other')]).toEqual([120, 125, 125, 5]);
+  });
+
+  it('costs the same however much the room remembers', () => {
+    // Copying or walking a map goes through these, so it would show here whatever the machine's speed.
+    const work = { steps: 0 };
+    const patched: [object, string, unknown][] = [];
+    const count = (target: object, name: string) => {
+      const original = Reflect.get(target, name) as (...args: unknown[]) => unknown;
+      patched.push([target, name, original]);
+      Reflect.set(target, name, function (this: unknown, ...args: unknown[]) {
+        work.steps += 1;
+        return original.apply(this, args);
+      });
+    };
+    const measure = (state: SharedRoomState): number => {
+      const parts = { upserts: [upsert(line('a', 9), 1), upsert(line('new'))], deletes: [{ id: 'b', baseRev: 1 }] };
+      const before = work.steps;
+      const result = applyChange(state, editor, change('fresh', parts));
+      const { steps } = work;
+      expect(result.type).toBe('applied');
+      return steps - before;
+    };
+    const records = [record, { ...record, drawing: line('b') }];
+    const [fresh, full] = [createSharedRoom({ seq: 1, drawings: records }), createFullRoom(records)];
+    try {
+      for (const target of [Map.prototype, Set.prototype]) {
+        for (const name of ['get', 'has', 'set', 'add', 'delete']) if (name in target) count(target, name);
+      }
+      count(Object.getPrototypeOf(new Map().entries()) as object, 'next');
+      count(Object.getPrototypeOf(new Set().values()) as object, 'next');
+      const [cost, fullCost] = [measure(fresh), measure(full)];
+      expect(cost).toBeGreaterThan(5);
+      // The rest is dropping one oldest entry from each full list.
+      expect(fullCost - cost).toBeLessThan(40);
+    } finally {
+      for (const [target, name, original] of patched) Reflect.set(target, name, original);
+    }
+  });
+
+  it('reads an older version of a room as it was, also after much has been forgotten since', () => {
+    const start = createFullRoom();
+    const before = createSharedSnapshot(createFullRoom());
+    let state = start;
+    for (let index = 0; index < 300; index++) {
+      const id = `n${index}`;
+      state = apply(state, change(`c${index}`, { upserts: [upsert(line(id))] })).state;
+      state = apply(state, change(`d${index}`, { deletes: [{ id, baseRev: state.seq }] })).state;
+    }
+    const after = createSharedSnapshot(state);
+    expect(createSharedSnapshot(start)).toEqual(before);
+    expect(createSharedSnapshot(state)).toEqual(after);
+    expect(apply(start, change('c0', { upserts: [upsert(line('n0'))] })).type).toBe('applied');
+    expect(apply(state, change('c299', { upserts: [upsert(line('n299'))] })).type).toBe('duplicate');
+  });
+
   it('comes back from storage the same', () => {
     const { state } = apply(
       withLine,
       change('o2', { upserts: [upsert(line('b'))], deletes: [{ id: 'a', baseRev: 1 }] }),
     );
-    const { seq, drawings, deleted, applied } = state;
-    expect(
-      createSharedRoom(
-        wire({ seq, drawings: [...drawings.values()], deleted: [...deleted.values()], applied: [...applied.values()] }),
-      ),
-    ).toEqual(state);
+    const again = createSharedRoom(wire(createSharedSnapshot(state)));
+    expect(createSharedSnapshot(again)).toEqual(createSharedSnapshot(state));
+    expect(again.bytes).toBe(state.bytes);
   });
 });
 
@@ -609,7 +724,7 @@ describe("a client's copy", () => {
     seq: state.seq,
     market: 'X:BTCUSD',
     drawings: listSharedDrawings(state),
-    members: [],
+    members: [{ memberId: 'ann', name: 'Ann', role: 'editor' as const, guest: false }],
   });
 
   it('starts from a welcome, ignores a repeat and reports a gap', () => {

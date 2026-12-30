@@ -39,7 +39,7 @@ export class FakeSharedRoom {
   ) {}
 
   join(memberId: string, role: SharedSessionRole = 'editor'): FakeConnection {
-    const connection = new FakeConnection(this, { memberId, name: memberId, role });
+    const connection = new FakeConnection(this, { memberId, name: memberId, role, guest: false });
     this._clients.set(memberId, connection);
     return connection;
   }
