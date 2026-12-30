@@ -29,6 +29,8 @@ import {
   isSameSharedValue,
   parseSharedDrawing,
   parseSharedServerMessage,
+  SHARED_PING,
+  SHARED_PONG,
   SHARED_SESSION_LIMITS,
   SHARED_SESSION_PANE_ID,
   SHARED_SESSION_VERSION,
@@ -38,6 +40,9 @@ import { assignOrderKeys } from './sharedDrawingOrder';
 /** Below the server's rates, so uneven timing never crosses them. */
 const PREVIEW_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.previewsPerSecond;
 const PRESENCE_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.presencesPerSecond;
+const SEEN_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.seenPerSecond;
+/** A connection that brings nothing for this long after a ping is dead. */
+const PONG_LIMIT_MS = 10_000;
 const RATE_LIMIT_RETRY_MS = 1_000;
 /** A change, or a hello, without an answer for this long is sent again. */
 const ANSWER_LIMIT_MS = 10_000;
@@ -86,6 +91,8 @@ export interface SkippedDrawing {
 
 export type SharedSessionEvent =
   | { type: 'status'; status: SharedSessionStatus }
+  /** The connection looks open but brings nothing any more. The host should make a new one. */
+  | { type: 'unresponsive' }
   /** The room is on the chart, for the first time or again after a reconnect. */
   | { type: 'ready' }
   | { type: 'members'; members: readonly SharedMember[] }
@@ -189,6 +196,15 @@ interface UndoStep {
 
 const isSameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((item, index) => item === b[index]);
+
+/** Undefined, which no message is, for text that is not JSON. */
+const readJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 const createRandomId = (prefix: string): string =>
   `${prefix}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}`;
@@ -343,6 +359,14 @@ export class SharedDrawingSession {
   private _canRedo = false;
 
   private _answerTimer: ReturnType<typeof setTimeout> | null = null;
+  private _pingTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Something came in since the last ping. */
+  private _isHeard = false;
+  /** Characters received on this connection. */
+  private _seenChars = 0;
+  private readonly _seenSender = new LatestSender<null>(SEEN_INTERVAL_MS, () => {
+    if (this._ready) this._options.transport.send({ type: 'seen', chars: this._seenChars });
+  });
   private _isPreviewing = false;
   private _isViewOnly = false;
   /** The room was sent a preview and not yet its end. */
@@ -532,9 +556,15 @@ export class SharedDrawingSession {
     this._status = status;
     this._ready = false;
     this._stopWaiting();
+    this._stopPinging();
+    this._seenSender.stop();
+    this._seenChars = 0;
     this._clearOthers();
     this._emit({ type: 'status', status });
-    if (status === 'open' && !this._ended) this._sayHello();
+    if (status === 'open' && !this._ended) {
+      this._sayHello();
+      this._pingAfter(SHARED_SESSION_LIMITS.pingInterval);
+    }
     this._show();
   }
 
@@ -557,6 +587,28 @@ export class SharedDrawingSession {
     });
   }
 
+  private _stopPinging(): void {
+    if (this._pingTimer !== null) clearTimeout(this._pingTimer);
+    this._pingTimer = null;
+  }
+
+  private _pingAfter(delayMs: number): void {
+    this._pingTimer = setTimeout(() => this._ping(), delayMs);
+  }
+
+  private _ping(): void {
+    this._isHeard = false;
+    this._options.transport.send(SHARED_PING);
+    const due = Date.now() + PONG_LIMIT_MS;
+    this._pingTimer = setTimeout(() => {
+      this._pingTimer = null;
+      if (this._isHeard) this._pingAfter(SHARED_SESSION_LIMITS.pingInterval - PONG_LIMIT_MS);
+      // A device that slept was not listening either, so it asks once more.
+      else if (Date.now() > due + PONG_LIMIT_MS) this._ping();
+      else this._emit({ type: 'unresponsive' });
+    }, PONG_LIMIT_MS);
+  }
+
   private _stopWaiting(): void {
     if (this._answerTimer !== null) clearTimeout(this._answerTimer);
     this._answerTimer = null;
@@ -572,14 +624,21 @@ export class SharedDrawingSession {
 
   private _handleMessage(raw: unknown): void {
     if (this._ended) return;
-    const parsed = parseSharedServerMessage(raw);
+    const isOpen = this._status === 'open';
+    this._isHeard = true;
+    if (isOpen && this._pingTimer === null) this._pingAfter(SHARED_SESSION_LIMITS.pingInterval);
+    if (raw === SHARED_PONG) return;
+    // A host that has read the JSON already loses the text, but not its length.
+    if (isOpen) this._seenChars += (typeof raw === 'string' ? raw : (JSON.stringify(raw) ?? '')).length;
+    const parsed = parseSharedServerMessage(typeof raw === 'string' ? readJson(raw) : raw);
     if (!parsed.ok) {
       this._end('invalidMessage', parsed.error);
       return;
     }
     const message = parsed.value;
     // A message of the previous connection can still arrive while there is none.
-    if (this._status !== 'open' && message.type !== 'ended') return;
+    if (!isOpen && message.type !== 'ended') return;
+    if (this._ready) this._seenSender.push(null);
     switch (message.type) {
       case 'welcome':
         this._handleWelcome(message);
@@ -685,6 +744,7 @@ export class SharedDrawingSession {
     this._rebuildBase();
     this._show();
     this._sendNextChange();
+    this._seenSender.push(null);
     if (this._presence) this._presenceSender.push(this._presence);
     this._emit({ type: 'members', members: this.members });
     if (previousRole !== message.role) this._emit({ type: 'role', role: message.role });
@@ -1015,6 +1075,8 @@ export class SharedDrawingSession {
     this._stopWaiting();
     this._previewSender.stop();
     this._presenceSender.stop();
+    this._seenSender.stop();
+    this._stopPinging();
     for (const memberId of [...this._previews.keys()]) this._setPreview(memberId, null);
     this._presences.clear();
     this._members.clear();

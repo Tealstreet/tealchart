@@ -3182,6 +3182,10 @@ what it last put there, by reference, after every change. It never reads command
   editor. The tool, selection and drawing panels are put away, a drag ends and its drawing goes back, the tool rail is
   hidden, and presses go through the drawings to the chart. Every command that could change a drawing is refused where
   commands are dispatched, so a new control needs no check of its own. A drawing changed in any other way is put back.
+- **`seen` and the ping.** `seen` tells the server how many characters this connection has read, after every `welcome` and at
+  most once a second while messages come. `SHARED_PING` goes out every 30 s as plain text, so a transport must send what
+  `encodeSharedClientMessage` returns and hand over texts as received, `SHARED_PONG` too. When nothing at all comes for 10 s
+  after a ping, the host gets `unresponsive` and should reconnect. The session itself changes nothing.
 - **A rebuilt chart loses no edits.** `ended` hands the host the unconfirmed ones (`unsent`), in order and with their
   `opId`s, and the next session of the same person takes them as `unsentEdits`. One that was already sent goes again exactly as
   it was, so the room applies it once. They pass the same checks as any edit. An edit of a drawing someone deleted

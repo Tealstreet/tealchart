@@ -13,7 +13,10 @@ import {
   canSendSharedMessage,
   createSharedRoom,
   decodeSharedClientMessage,
+  encodeSharedClientMessage,
   listSharedDrawings,
+  SHARED_PING,
+  SHARED_PONG,
 } from '../collab/protocol';
 
 export interface FakeNetwork {
@@ -83,6 +86,9 @@ export class FakeSharedRoom {
         else client.deliver(result.message);
         return;
       }
+      case 'seen':
+        client.seen = message.chars;
+        return;
       default:
         if (canSendSharedMessage(client.member.role, message.type)) this.broadcast({ ...message, memberId }, memberId);
     }
@@ -97,6 +103,9 @@ export class FakeSharedRoom {
 export class FakeConnection implements SharedSessionTransport {
   isWelcome = false;
   isClosed = false;
+  answersPings = true;
+  /** What the client last said it has read. */
+  seen = 0;
   private _epoch = 0;
   private _isOpen = false;
   private _upUntil = 0;
@@ -124,14 +133,20 @@ export class FakeConnection implements SharedSessionTransport {
     this._onStatus?.('connecting');
   }
 
-  send(message: SharedClientMessage): void {
-    if (!this._isOpen) throw new Error(`Sent ${message.type} without a connection`);
-    this._upUntil = this._travel(this._upUntil, JSON.stringify(message), (text) => this._room.receive(this, text));
+  send(message: Parameters<SharedSessionTransport['send']>[0]): void {
+    const sent = encodeSharedClientMessage(message);
+    if (!this._isOpen) throw new Error(`Sent ${sent} without a connection`);
+    this._upUntil = this._travel(this._upUntil, sent, (text) => {
+      if (text !== SHARED_PING) this._room.receive(this, text);
+      // Answered by what holds the connection: the room hears nothing of it.
+      else if (this.answersPings)
+        this._downUntil = this._travel(this._downUntil, SHARED_PONG, (pong) => this.push(pong));
+    });
   }
 
   deliver(message: SharedServerMessage): void {
     if (!this.isWelcome) return;
-    this._downUntil = this._travel(this._downUntil, JSON.stringify(message), (text) => this.push(JSON.parse(text)));
+    this._downUntil = this._travel(this._downUntil, JSON.stringify(message), (text) => this.push(text));
   }
 
   /** Hands the client a message past the network. */

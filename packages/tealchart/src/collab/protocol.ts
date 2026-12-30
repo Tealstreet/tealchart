@@ -30,6 +30,9 @@ export const SHARED_SESSION_LIMITS = {
   members: 50,
   previewsPerSecond: 10,
   presencesPerSecond: 15,
+  seenPerSecond: 1,
+  /** A client sends `SHARED_PING` this often, in milliseconds. */
+  pingInterval: 30_000,
   /** Changes of one person: this many a second over time, and this many at once. The server enforces it. */
   changesPerSecond: 20,
   changesAtOnce: 60,
@@ -59,6 +62,13 @@ export const SHARED_SESSION_LIMITS = {
   roomRememberedDeletes: 20_000,
   roomRememberedChanges: 5_000,
 } as const;
+
+/**
+ * Keeps a quiet connection open. Both are plain text, not JSON, so whatever holds the connection can answer
+ * without waking the room.
+ */
+export const SHARED_PING = 'ping';
+export const SHARED_PONG = 'pong';
 
 export const SHARED_SESSION_ROLES = ['owner', 'editor', 'viewer'] as const;
 export type SharedSessionRole = (typeof SHARED_SESSION_ROLES)[number];
@@ -178,7 +188,15 @@ export interface BringMessage {
   type: 'bring';
 }
 
-export type SharedClientMessage = HelloMessage | ChangeMessage | PreviewMessage | PresenceMessage | BringMessage;
+/** How much a client has read, so the server can tell who stopped reading. Sent after every `welcome` too. */
+export interface SeenMessage {
+  type: 'seen';
+  /** `String.length` of all messages received on this connection, added up. `SHARED_PONG` does not count. */
+  chars: number;
+}
+
+export type SharedClientMessage =
+  HelloMessage | ChangeMessage | PreviewMessage | PresenceMessage | BringMessage | SeenMessage;
 
 /** The whole room. It replaces what the client held, also after a reconnect. `members` includes the receiver. */
 export interface WelcomeMessage {
@@ -254,6 +272,7 @@ const SENDERS: Record<SharedClientMessage['type'], readonly SharedSessionRole[]>
   change: EDITORS,
   preview: EDITORS,
   bring: EDITORS,
+  seen: SHARED_SESSION_ROLES,
 };
 export const canSendSharedMessage = (role: SharedSessionRole, type: SharedClientMessage['type']): boolean =>
   SENDERS[type].includes(role);
@@ -262,8 +281,12 @@ export type SharedSessionStatus = 'connecting' | 'open' | 'closed';
 
 /** The host's connection. The library never opens a socket and never sees a credential. */
 export interface SharedSessionTransport {
-  send(message: SharedClientMessage): void;
-  /** Hands over each message as received. The session validates it. Returns the unsubscribe function. */
+  /** `encodeSharedClientMessage` gives the text to send. */
+  send(message: SharedClientMessage | typeof SHARED_PING): void;
+  /**
+   * Hands over each message, best as the text received, `SHARED_PONG` included. The session reads and validates it.
+   * Returns the unsubscribe function.
+   */
   onMessage(listener: (message: unknown) => void): () => void;
   onStatus(listener: (status: SharedSessionStatus) => void): () => void;
   close(): void;
@@ -592,6 +615,7 @@ const CLIENT_MESSAGES = new Map<unknown, MessageShape>([
   ['preview', [{ drawing: isNullOr(isDrawing) }]],
   ['presence', [PRESENCE_FIELDS, { following: isId }]],
   ['bring', [{}]],
+  ['seen', [{ chars: isCount }]],
 ]);
 
 const SERVER_MESSAGES = new Map<unknown, MessageShape>([
@@ -703,6 +727,10 @@ export const getUtf8Size = (text: string): number => {
   }
   return size;
 };
+
+/** The text of a client message. `SHARED_PING` goes as it is, without quotes. */
+export const encodeSharedClientMessage = (message: SharedClientMessage | typeof SHARED_PING): string =>
+  typeof message === 'string' ? message : JSON.stringify(message);
 
 /** Reads one raw client message: its size first, then JSON, then every field. */
 export const decodeSharedClientMessage = (text: string): SharedParseResult<SharedClientMessage> => {

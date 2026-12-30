@@ -20,6 +20,7 @@ import {
   createSharedRoom,
   createSharedSnapshot,
   decodeSharedClientMessage,
+  encodeSharedClientMessage,
   getUtf8Size,
   listSharedDrawings,
   noteSharedPresence,
@@ -27,6 +28,7 @@ import {
   parseSharedDrawing,
   parseSharedServerMessage,
   SHARED_DRAWING_KINDS,
+  SHARED_PING,
   SHARED_SESSION_LIMITS,
 } from './protocol';
 import { assignOrderKeys } from './sharedDrawingOrder';
@@ -197,6 +199,7 @@ const CLIENT_MESSAGES: Record<string, unknown>[] = [
   { type: 'presence', cursor: { time: 1, price: 1 }, view, interval: '15' },
   { type: 'presence', cursor: null, view, interval: '15', following: 'bob' },
   { type: 'bring' },
+  { type: 'seen', chars: 0 },
 ];
 const SERVER_MESSAGES: Record<string, unknown>[] = [
   {
@@ -259,6 +262,8 @@ describe('messages', () => {
       name,
       { type: 'presence', cursor: null, view: { ...view, ...part }, interval: '1' },
     ]),
+    ['a negative count of what was read', { type: 'seen', chars: -1 }],
+    ['a count that is not whole', { type: 'seen', chars: 1.5 }],
     ['a negative revision', change('o', { deletes: [{ id: 'a', baseRev: -1 }] })],
     ['an order key with no room before it', change('o', { upserts: [{ ...upsert(line('a')), z: 'V0' }] })],
     [
@@ -322,6 +327,13 @@ describe('messages', () => {
     }
   });
 
+  it('sends a ping as plain text and everything else as JSON', () => {
+    expect(encodeSharedClientMessage(SHARED_PING)).toBe('ping');
+    const seen = { type: 'seen', chars: 12 } as const;
+    expect(decodeSharedClientMessage(encodeSharedClientMessage(seen))).toEqual({ ok: true, value: seen });
+    expect(decodeSharedClientMessage(SHARED_PING).ok).toBe(false);
+  });
+
   it('counts UTF-8 bytes as an encoder does', () => {
     for (const text of ['', 'abc', 'é', '€', '😀', 'a😀é€', '\ud800', '\ud800a', '\udc00\ud800'])
       expect(getUtf8Size(text), JSON.stringify(text)).toBe(new TextEncoder().encode(text).length);
@@ -329,12 +341,12 @@ describe('messages', () => {
 });
 
 describe('who may send what', () => {
-  it('lets a viewer say hello and show presence only', () => {
-    const types = ['hello', 'presence', 'change', 'preview', 'bring'] as const;
+  it('lets a viewer say hello, show presence and say what they have read only', () => {
+    const types = ['hello', 'presence', 'seen', 'change', 'preview', 'bring'] as const;
     const allowed = (role: 'owner' | 'editor' | 'viewer') => types.filter((type) => canSendSharedMessage(role, type));
     expect(allowed('owner')).toEqual(types);
     expect(allowed('editor')).toEqual(types);
-    expect(allowed('viewer')).toEqual(['hello', 'presence']);
+    expect(allowed('viewer')).toEqual(['hello', 'presence', 'seen']);
   });
 });
 
