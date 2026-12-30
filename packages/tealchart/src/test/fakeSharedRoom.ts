@@ -8,7 +8,13 @@ import type {
   SharedSessionTransport,
 } from '../collab/protocol';
 
-import { applyChange, createSharedRoom, decodeSharedClientMessage, listSharedDrawings } from '../collab/protocol';
+import {
+  applyChange,
+  canSendSharedMessage,
+  createSharedRoom,
+  decodeSharedClientMessage,
+  listSharedDrawings,
+} from '../collab/protocol';
 
 export interface FakeNetwork {
   /** Milliseconds a message takes. Messages of one connection stay in order. */
@@ -78,7 +84,7 @@ export class FakeSharedRoom {
         return;
       }
       default:
-        this.broadcast({ ...message, memberId }, memberId);
+        if (canSendSharedMessage(client.member.role, message.type)) this.broadcast({ ...message, memberId }, memberId);
     }
   }
 

@@ -222,6 +222,22 @@ describe('a shared drawing session', () => {
     expect(ann.price('a')).toBe(100);
   });
 
+  it('stops showing a drag it hears nothing more of', () => {
+    const { room, ann, bob } = startPair();
+    const late = { type: 'preview', memberId: 'bob', drawing: trend('a', 500) } as const;
+    room.broadcast(late, 'bob');
+    settle();
+    expect(ann.price('a')).toBe(500);
+    settle(10_000);
+    expect(ann.price('a')).toBe(100);
+    room.broadcast(late, 'bob');
+    settle();
+    bob.connection.break();
+    bob.connection.open();
+    settle();
+    expect(ann.price('a')).toBe(100);
+  });
+
   it('sends previews within their rate', () => {
     const { room, bob } = startPair();
     bob.startDrag('a');
@@ -312,6 +328,45 @@ describe('a shared drawing session', () => {
     bob.color('a', '#222222');
     settle();
     expect(bob.get('a')?.style.lineColor).toBe(ann.get('a')?.style.lineColor);
+  });
+
+  it('sends the rest of a change again when part of it is about a deleted drawing', () => {
+    const { room, ann, bob } = startPair();
+    bob.do({ type: 'selectMany', drawingIds: ['a', 'b'] });
+    ann.remove('a');
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    settle();
+    expect(room.drawings.map(({ id, style }) => [id, style.lineColor])).toEqual([['b', '#111111']]);
+    expect(wire(bob.state.drawings)).toEqual(wire(room.drawings));
+    expect(bob.events.filter(({ type }) => type === 'rejected')).toEqual([]);
+  });
+
+  it('gives a new drawing another id when its own was used before', () => {
+    const { room, ann, bob } = startPair();
+    ann.remove('a');
+    settle();
+    bob.add(trend('a', 700));
+    bob.color('a', '#111111');
+    settle();
+    expect(room.drawings).toHaveLength(2);
+    const added = room.drawings[1]!;
+    expect(added.id).not.toBe('a');
+    expect(added.style.lineColor).toBe('#111111');
+    expect(wire(ann.state.drawings)).toEqual(wire(bob.state.drawings));
+    expect(bob.session.isSynced).toBe(true);
+    bob.session.undo();
+    bob.session.undo();
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['b']);
+  });
+
+  it('gives every change a random id of its own', () => {
+    const { room, bob } = startPair();
+    for (const color of ['#111111', '#222222', '#333333']) bob.color('a', color);
+    settle();
+    const opIds = room.received.flatMap((message) => (message.type === 'change' ? message.opId : []));
+    expect(new Set(opIds).size).toBe(opIds.length);
+    for (const opId of opIds) expect(opId).toMatch(/^op_[0-9a-z]{12,}$/);
   });
 
   it('waits and tries again when the room says it is too fast', () => {
