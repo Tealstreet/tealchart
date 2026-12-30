@@ -1126,6 +1126,19 @@ describe('ChartWidgetCore resetData', () => {
     core.dispose();
   });
 
+  it("puts no symbol's live prices on an empty chart that has moved on to another", () => {
+    const { datafeed, historyRequests, subscriptions } = createControlledDatafeed();
+    const core = new ChartWidgetCore({ datafeed, symbol: 'BTC', interval: '15' });
+    core.initialize();
+    historyRequests[0]!.onError('offline');
+    core.resetData();
+    datafeed.resolveSymbol = () => {};
+    core.setSymbol('ETH');
+    historyRequests.at(-1)!.onError('offline');
+    expect(subscriptions).toEqual([]);
+    core.dispose();
+  });
+
   it('adds no live prices to the bars before an interval picked meanwhile that then fails', () => {
     const { core, datafeed, historyRequests, subscriptions } = load('15');
     const { resolveSymbol } = datafeed;

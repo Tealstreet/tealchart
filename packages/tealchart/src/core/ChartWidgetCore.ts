@@ -331,7 +331,6 @@ export class ChartWidgetCore {
         if (
           resubscribeOnError &&
           this._symbolInfo &&
-          this._symbolInfoSymbol === this._symbol &&
           this._symbolInfoSource === source &&
           this._canTakeLiveBars()
         ) {
@@ -420,8 +419,9 @@ export class ChartWidgetCore {
     return this._barsDataContext?.symbol === this._symbol && this._barsDataContext.interval === this._interval;
   }
 
-  /** Live bars are only ever added to an empty chart or to bars of the same market. */
+  /** The info in hand is the current symbol's, and its live bars would join no other market's. */
   private _canTakeLiveBars(): boolean {
+    if (this._symbolInfoSymbol !== this._symbol) return false;
     return this._bars.length === 0 || this._barsAreForCurrentMarket();
   }
 
