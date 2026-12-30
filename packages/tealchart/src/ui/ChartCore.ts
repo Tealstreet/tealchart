@@ -10,6 +10,8 @@
  * This is the vanilla equivalent of Tealchart.tsx
  */
 
+import type { PeerCursorTrack } from '../rendering/peerCursors';
+import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisSelectionFrame } from '../analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
@@ -116,8 +118,18 @@ import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
-import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
-import { defaultViewport } from '../viewport/liveEdge';
+import { orderLineToPriceLine, paintOutlinePriceTag, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { defaultViewport, resolvePriceAxisClearShare } from '../viewport/liveEdge';
+import {
+  fitPeerCursorName,
+  layoutPeerCursor,
+  nextPeerCursorFrameIn,
+  paintPeerCursorShape,
+  PEER_CURSOR_FONT_SIZE,
+  peerCursorOpacity,
+  peerCursorPlace,
+} from '../rendering/peerCursors';
+import { createChartViewInsets } from '../viewport/viewFollower';
 import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
 import { ContextMenu } from './ContextMenu';
@@ -164,6 +176,10 @@ export interface ChartCoreOptions {
   margins?: Partial<ChartMargins>;
   /** Callback when viewport changes */
   onViewportChange?: (viewport: Viewport) => void;
+  /** Every frame of a drag or pinch, which reaches `onViewportChange` only on its release. */
+  onViewportMove?: (viewport: Viewport) => void;
+  /** The price axis grew over the plot. */
+  onViewInsetsChange?: () => void;
   /** Callback when more historical bars needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved via drag */
@@ -247,6 +263,7 @@ export interface ChartCoreOptions {
   onIndicatorReadoutTimeChange?: (time?: number) => void;
   /** Fires when measured labels widen the price axis, so overlays can keep clear of it. */
   onPriceAxisWidthChange?: (priceAxisWidth: number) => void;
+  keepNewestCandleClearOfPriceAxis?: boolean;
   /** Called when pane heights change via divider drag */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
   /** Called when auto-scale should be disabled (user starts price axis zoom) */
@@ -410,6 +427,11 @@ export class ChartCore {
    */
   private labelPressTap: PlotTap | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;
+  private peerCursors: readonly PeerCursorTrack[] = [];
+  /** By font and name, for the people here now: measuring and cutting a name every frame adds up. */
+  private peerCursorNames = new Map<string, { text: string; width: number }>();
+  private peerCursorFrame: number | null = null;
+  private peerCursorTimer: ReturnType<typeof setTimeout> | null = null;
   private crosshairCtx: CanvasRenderingContext2D | null = null;
   private resetButton: HTMLButtonElement | null = null;
   private contextMenu: HTMLDivElement | null = null;
@@ -819,6 +841,7 @@ export class ChartCore {
         // Internal update during drag - no external callback to avoid parent re-renders
         // Apply auto-scale during drag so price axis fits visible candles in real time
         this.viewport = this.options.isAutoScale?.('main') ? this.fitPriceAxis(vp) : vp;
+        this.options.onViewportMove?.(this.viewport);
         this.scheduleRender();
       },
       onPaneYRangeChange: (paneId, yMin, yMax) => {
@@ -976,7 +999,11 @@ export class ChartCore {
     if (this.bars.length > 0 && !this.viewport) {
       // Use the normalized bars: calculateViewport slices the trailing bars, which is
       // only the newest candles when the array is sorted.
-      this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
+      this.viewport = defaultViewport(
+        this.bars,
+        this.options.interval ? intervalToMs(this.options.interval) : 0,
+        this.getPriceAxisClearShare(),
+      );
     }
     // No scheduleRender — paint() is called by the widget after pushing state
   }
@@ -1630,7 +1657,11 @@ export class ChartCore {
    * Reset viewport to auto-scale
    */
   resetViewport(): void {
-    this.viewport = defaultViewport(this.bars, this.options.interval ? intervalToMs(this.options.interval) : 0);
+    this.viewport = defaultViewport(
+      this.bars,
+      this.options.interval ? intervalToMs(this.options.interval) : 0,
+      this.getPriceAxisClearShare(),
+    );
     this.paneYOverrides.clear();
     this.options.onResetViewport?.();
     this.options.onViewportChange?.(this.viewport);
@@ -1730,6 +1761,7 @@ export class ChartCore {
     this.closeContextMenu();
     this.closeOrderLineContextMenu();
     this.priceAxisContextMenu?.close();
+    this.stopPeerCursors();
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
     this.bracketScale?.dispose();
@@ -2111,6 +2143,15 @@ export class ChartCore {
       topOffset: RENDERED_PANE_TOP_OFFSET,
     }).find((pane) => pane.type === 'main');
     return mainPane ? { paneHeight: mainPane.height, coveredTop: (this.options.margins?.top ?? 0) - mainPane.top } : null;
+  }
+
+  /** Candles run on under the price axis and the top bar. */
+  getViewInsets(): ChartViewInsets {
+    const cover = this.getMainPaneCover();
+    return createChartViewInsets(
+      this.margins.right / (this.options.width - this.margins.left),
+      cover ? cover.coveredTop / cover.paneHeight : 0,
+    );
   }
 
   /** Auto-scale back on for every pane; unlike `resetViewport`, the time range stays. */
@@ -2562,6 +2603,10 @@ export class ChartCore {
     return this.eventManager.isViewportGestureActive();
   }
 
+  isUserMovingViewport(): boolean {
+    return this.eventManager.isUserMovingViewport();
+  }
+
   /** An order, a TP/SL or a Scale grabber is held, so auto scale leaves the price axis where it is. */
   isTradeLineDragging(): boolean {
     return Boolean(this.priceLineManager?.isDragging() || this.bracketScale?.isDragging());
@@ -2751,6 +2796,7 @@ export class ChartCore {
     const renderOptions = { ...this.renderer.getOptions(), ...this.options.renderOptions };
     const positiveTradingColor = resolvePositiveTradingColor(renderOptions);
     const negativeTradingColor = resolveNegativeTradingColor(renderOptions);
+    const chartBackgroundColor = renderOptions.backgroundColor;
 
     // Build all price lines
     const allPriceLines: PriceLine[] = [
@@ -2772,13 +2818,13 @@ export class ChartCore {
         }
         return { ...p, priority: p.priority ?? 100 };
       }),
-      ...this.orderLines.map((o) => orderLineToPriceLine(o, formatPrice, positiveTradingColor)),
+      ...this.orderLines.map((o) => orderLineToPriceLine(o, formatPrice, positiveTradingColor, chartBackgroundColor)),
       ...this.positionLines.map((p) =>
-        positionLineToPriceLine(p, formatPrice, positiveTradingColor, negativeTradingColor),
+        positionLineToPriceLine(p, formatPrice, positiveTradingColor, negativeTradingColor, chartBackgroundColor),
       ),
       ...this.orderLines.flatMap((o) => tradingLineToBracketLines(o, formatPrice, positiveTradingColor)),
       ...this.positionLines.flatMap((p) => tradingLineToBracketLines(p, formatPrice, positiveTradingColor)),
-    ];
+    ].map((line) => paintOutlinePriceTag(line, chartBackgroundColor));
 
     // Skip the line being dragged — the Konva drag line replaces it during drag.
     const dragLineId = this.priceLineManager?.getDragLineId() ?? null;
@@ -2812,7 +2858,7 @@ export class ChartCore {
         .sort()
         .join(',') +
       `|${safeToFixed(vp.priceMin, 4, 'collisionKey.priceMin')},${safeToFixed(vp.priceMax, 4, 'collisionKey.priceMax')}`;
-    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}`;
+    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}|bg:${chartBackgroundColor}`;
     const now = Date.now();
     const collisionKeyChanged = collisionKeyWithAxis !== this.lastCollisionKey;
     const isDragging = this.eventManager.getIsDragging();
@@ -2904,7 +2950,7 @@ export class ChartCore {
       this.drawings,
       {
         suppressMainSeries: !this.tradeLinesInFront,
-        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines),
+        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines, chartBackgroundColor),
       },
     );
     if (!this.tradeLinesInFront)
@@ -2933,6 +2979,9 @@ export class ChartCore {
 
     // Clear the overlay
     ctx.clearRect(0, 0, width, height);
+
+    // Under this chart's own crosshair, and there also while that is hidden.
+    this.drawPeerCursors(ctx);
 
     // Highlight the hovered pane divider (resize affordance). Drawn on the overlay
     // so it tracks the cursor without repainting the main canvas. The crosshair is
@@ -3130,6 +3179,83 @@ export class ChartCore {
     // Draw jailbreak indicator tooltips
     this._drawJailbreakTooltips(ctx, x, y);
     this.renderer.renderTealScriptDrawingTooltip(new WebCanvasContext(ctx), x, y);
+  }
+
+  /** Everyone else's cursors. Only the overlay canvas is painted for them, never the candles. */
+  setPeerCursors(tracks: readonly PeerCursorTrack[]): void {
+    if (tracks.some(({ name }, index) => name !== this.peerCursors[index]?.name)) this.peerCursorNames.clear();
+    this.peerCursors = tracks;
+    if (this.peerCursorTimer !== null) clearTimeout(this.peerCursorTimer);
+    this.peerCursorTimer = null;
+    this.requestPeerCursorFrame();
+  }
+
+  private requestPeerCursorFrame(): void {
+    if (this.peerCursorFrame !== null) return;
+    this.peerCursorFrame = requestAnimationFrame(() => {
+      this.peerCursorFrame = null;
+      const wait = nextPeerCursorFrameIn(this.peerCursors, Date.now());
+      this.renderCrosshairOverlay();
+      if (wait === 0) this.requestPeerCursorFrame();
+      else if (wait !== null) this.peerCursorTimer = setTimeout(() => this.requestPeerCursorFrame(), wait);
+    });
+  }
+
+  private stopPeerCursors(): void {
+    this.peerCursors = [];
+    if (this.peerCursorFrame !== null) cancelAnimationFrame(this.peerCursorFrame);
+    if (this.peerCursorTimer !== null) clearTimeout(this.peerCursorTimer);
+    this.peerCursorFrame = null;
+    this.peerCursorTimer = null;
+  }
+
+  private drawPeerCursors(ctx: CanvasRenderingContext2D): void {
+    if (this.peerCursors.length === 0 || !this.viewport) return;
+    const layout = this.getUnifiedLayout();
+    const mainPane = computePaneGeometry({
+      paneLayout: layout,
+      height: this.options.height,
+      topOffset: RENDERED_PANE_TOP_OFFSET,
+    }).find((pane) => pane.type === 'main');
+    if (!mainPane || mainPane.height <= 0) return;
+    const bounds = {
+      left: this.margins.left,
+      right: this.options.width - this.margins.right,
+      top: Math.max(mainPane.top, this.options.margins?.top ?? 0),
+      bottom: mainPane.bottom,
+    };
+    const now = Date.now();
+    const outline = this.options.renderOptions?.backgroundColor || '#131722';
+    const canvas = new WebCanvasContext(ctx);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = `${PEER_CURSOR_FONT_SIZE}px ${this.renderer.getFont()}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const track of this.peerCursors) {
+      const opacity = peerCursorOpacity(track, now);
+      if (opacity <= 0) continue;
+      const nameKey = `${ctx.font} ${track.name}`;
+      let name = this.peerCursorNames.get(nameKey);
+      if (!name) {
+        name = fitPeerCursorName(track.name, (text) => ctx.measureText(text).width);
+        this.peerCursorNames.set(nameKey, name);
+      }
+      const place = peerCursorPlace(track, now);
+      const shape = layoutPeerCursor(
+        this.renderer.publicTimeToX(place.time, this.viewport),
+        this.renderer.publicPriceToYWithLayout(place.price, this.viewport, layout),
+        name.width,
+        bounds,
+      );
+      if (!shape) break;
+      const { textX, textMiddleY } = paintPeerCursorShape(canvas, shape, track.color, outline, opacity);
+      if (shape.tag.width === 0) continue;
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = track.textColor;
+      ctx.fillText(name.text, textX, textMiddleY);
+    }
+    ctx.restore();
   }
 
   private getJailbreakTooltipBarsInSeconds(bars: Bar[]): Bar[] {
@@ -3470,6 +3596,13 @@ export class ChartCore {
     return this.margins.right;
   }
 
+  /** The share of the view under the price axis plus a small gap, or undefined where the host leaves the usual one. */
+  getPriceAxisClearShare(): number | undefined {
+    return this.options.keepNewestCandleClearOfPriceAxis
+      ? resolvePriceAxisClearShare(this.margins.right, this.options.width - this.margins.left)
+      : undefined;
+  }
+
   private growPriceAxisWidthFromMeasuredLabels(): void {
     const measuredValueAxisWidth = this.renderer.getMeasuredValueAxisWidth();
     const measuredLineAxisWidth =
@@ -3488,6 +3621,7 @@ export class ChartCore {
 
     this.margins = { ...this.margins, right: nextRight };
     this.options.onPriceAxisWidthChange?.(nextRight);
+    this.options.onViewInsetsChange?.();
     const chartLabelMinX = this.getChartLabelMinX();
     this.renderer.setOptions({ chartLabelMinX, margins: this.margins });
     this.priceLineManager?.setDimensions(this.options.width, this.options.height, this.margins);

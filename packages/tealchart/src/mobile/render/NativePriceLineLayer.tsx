@@ -160,7 +160,9 @@ export function AnimatedPriceLine({
   });
   // An outline tag draws its text in the line colour, so that text follows the live colour too.
   const tagTextFollowsLineColor = !tagFilled && !line.label?.textColor;
-  const liveTagColor = useDerivedValue(() => (tagTextFollowsLineColor ? lineColor.value : tagColor));
+  const liveTagColor = useDerivedValue(() =>
+    tagTextFollowsLineColor ? (live.value?.tagTextColor ?? tagColor) : tagColor,
+  );
   const y = useDerivedValue(() => sharedPriceToNativeY(linePrice.value, sharedViewport, frame));
   const labelCenterY = useDerivedValue(() =>
     resolveNativePriceLineAxisTagCenterY(resolvedPriceAxisTags.value, line.id, y.value),

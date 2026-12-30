@@ -49,6 +49,15 @@ export {
 } from './theme';
 export type { ChartTheme, ChartThemeInput, ChartThemeName, ChartThemeRenderOptions } from './theme';
 export * from './types';
+export type {
+  ChartView,
+  ChartViewChange,
+  ChartViewFollowEnd,
+  ChartViewMarket,
+  ChartViewOrigin,
+  ChartViewTarget,
+} from './viewport/chartView';
+export type { PeerCursor } from './rendering/peerCursors';
 
 // Chart settings controls (shared by the web modal and the native overlay)
 export {

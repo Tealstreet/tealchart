@@ -9,6 +9,8 @@ interface BuildLastTradePriceLineOptions {
   latestBar: Bar | null | undefined;
   interval: string;
   resampledBarCloseTime?: (barOpenMs: number) => number;
+  /** How far the host's time is ahead of the device's clock, which the countdown is drawn by. */
+  clockOffsetMs?: number;
   pricePrecision?: number;
   upColor?: string;
   downColor?: string;
@@ -28,6 +30,7 @@ export function buildLastTradePriceLine({
   latestBar,
   interval,
   resampledBarCloseTime,
+  clockOffsetMs = 0,
   pricePrecision,
   upColor = DEFAULT_BUY_CANDLE_COLOR,
   downColor = DEFAULT_SELL_CANDLE_COLOR,
@@ -53,7 +56,7 @@ export function buildLastTradePriceLine({
     type: 'price',
     renderLineOnCanvas,
     showAxisTag,
-    countdownToTime: barCloseTime,
-    countdownThenTime: getBarCloseTime(barCloseTime),
+    countdownToTime: barCloseTime - clockOffsetMs,
+    countdownThenTime: getBarCloseTime(barCloseTime) - clockOffsetMs,
   };
 }

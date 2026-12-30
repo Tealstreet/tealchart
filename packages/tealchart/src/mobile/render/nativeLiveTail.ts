@@ -8,6 +8,7 @@ import { useCallback, useRef } from 'react';
 import { useSharedValue } from 'react-native-reanimated';
 
 import { buildLastTradePriceLine } from '../../utils/buildLastTradePriceLine';
+import { paintOutlinePriceTag } from '../../utils/tradingPriceLines';
 import { getNativeVisibleBarsBoundingBox } from '../interaction/nativeAutoScale';
 import { measureNativeSkiaTextWidth } from './nativeSkiaText';
 import { getNativeViewportMaxVolume } from './nativeVisibleBars';
@@ -33,6 +34,8 @@ export interface NativeLiveLastTrade {
   time: number;
   price: number;
   color: string;
+  /** An outlined tag's text: `color`, as it can be read on this chart. */
+  tagTextColor: string;
   text: string;
   textWidth: number;
 }
@@ -121,6 +124,7 @@ export function isNativeLiveLastTradeCurrent(
 export function createNativeLiveLastTrade({
   axisFont,
   bar,
+  chartBackgroundColor,
   downColor,
   market,
   pricePrecision,
@@ -128,6 +132,7 @@ export function createNativeLiveLastTrade({
 }: {
   axisFont: ReturnType<typeof Skia.Font>;
   bar: Bar | null | undefined;
+  chartBackgroundColor?: string;
   downColor?: string;
   market: string;
   pricePrecision: number;
@@ -143,6 +148,7 @@ export function createNativeLiveLastTrade({
     time: bar.time,
     price: line.price,
     color: line.color,
+    tagTextColor: paintOutlinePriceTag(line, chartBackgroundColor).label.outlineTextColor ?? line.color,
     text,
     textWidth: measureNativeSkiaTextWidth(axisFont, text),
   };
@@ -216,6 +222,7 @@ export function routeNativeLatestBar({
 
 export interface NativeLiveTailFormat {
   axisFont: ReturnType<typeof Skia.Font>;
+  chartBackgroundColor?: string;
   downColor?: string;
   pricePrecision: number;
   upColor?: string;

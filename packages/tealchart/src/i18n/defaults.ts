@@ -53,6 +53,8 @@ export const DEFAULT_TRANSLATIONS: ChartTranslations = {
   chartDataUnavailable: 'Chart data unavailable.',
   symbolResolutionFailed: 'Could not resolve the symbol.',
   candleHistoryLoadFailed: 'Could not load candle history.',
+  dataLive: 'Data is live',
+  dataNotLive: 'Data is not live',
   retry: 'Retry',
 
   // Indicator categories

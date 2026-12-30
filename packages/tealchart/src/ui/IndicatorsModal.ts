@@ -7,7 +7,7 @@
 import type { BuiltinIndicator, BuiltinIndicatorCategoryId, IndicatorCategory } from '../indicators/builtinIndicators';
 import type { ModalOptions } from './Modal';
 
-import { BUILTIN_INDICATORS, INDICATOR_CATEGORIES } from '../indicators/builtinIndicators';
+import { BUILTIN_INDICATORS, INDICATOR_CATEGORIES, indicatorMatchesQuery } from '../indicators/builtinIndicators';
 import { Modal } from './Modal';
 
 // ============================================================================
@@ -347,11 +347,7 @@ export class IndicatorsModal extends Modal {
   }
 
   private searchIndicators(query: string): BuiltinIndicator[] {
-    const lowerQuery = query.toLowerCase();
-    return this.getAvailableIndicators().filter(
-      (indicator) =>
-        indicator.name.toLowerCase().includes(lowerQuery) || indicator.description?.toLowerCase().includes(lowerQuery),
-    );
+    return this.getAvailableIndicators().filter((indicator) => indicatorMatchesQuery(indicator, query));
   }
 
   private getTranslation(key: string, fallback: string): string {

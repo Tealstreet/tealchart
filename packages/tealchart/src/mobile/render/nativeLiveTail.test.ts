@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { buildLastTradePriceLine } from '../../utils/buildLastTradePriceLine';
+import { paintOutlinePriceTag } from '../../utils/tradingPriceLines';
 import {
   applyNativeLiveTailBar,
   canPaintNativeLiveTail,
@@ -94,6 +95,25 @@ describe('nativeLiveTail', () => {
 
     expect(live).toMatchObject({ price: line?.price, color: line?.color, text: line?.label?.primaryText });
     expect(live?.textWidth).toBe((line?.label?.primaryText ?? '').length * 6);
+  });
+
+  it('gives the live tag the text colour the committed one has on this chart', () => {
+    const axisFont = { measureText: () => ({ width: 6 }) } as never;
+    const latest = { time: 120_000, open: 100, high: 110, low: 90, close: 105, volume: 1 };
+    const line = buildLastTradePriceLine({ latestBar: latest, interval: '1', upColor: '#0f9d6b' })!;
+    const tagTextColor = (chartBackgroundColor?: string) =>
+      createNativeLiveLastTrade({
+        axisFont,
+        bar: latest,
+        chartBackgroundColor,
+        market,
+        pricePrecision: 0.1,
+        upColor: '#0f9d6b',
+      })?.tagTextColor;
+
+    expect(tagTextColor('#ffffff')).toBe(paintOutlinePriceTag(line, '#ffffff').label.outlineTextColor);
+    expect(tagTextColor('#ffffff')).not.toBe('#0f9d6b');
+    expect(tagTextColor('#16171a')).toBe('#0f9d6b');
   });
 });
 

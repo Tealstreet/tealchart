@@ -15,7 +15,17 @@ import type {
 import type { FillMarkerData } from './fills/fillGrouping';
 import type { BracketScaleConfig } from './interaction/bracketScale';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
+import type { PeerCursor, PeerCursorTrack } from './rendering/peerCursors';
 import type { ResolutionInput } from './utils/normalizeResolution';
+import type {
+  ChartView,
+  ChartViewChange,
+  ChartViewController,
+  ChartViewFollowEnd,
+  ChartViewMarket,
+  ChartViewMove,
+  ChartViewTarget,
+} from './viewport/chartView';
 
 import { getLoadedAnalysisSnapshot } from './analysis/loadedBars';
 import { findLoadedSimilarPatterns } from './analysis/similarPatterns';
@@ -68,7 +78,11 @@ import {
 } from './types';
 import { pickReadableTextColor } from './utils/colorAlpha';
 import { normalizeResolution } from './utils/normalizeResolution';
+import { updatePeerCursorTracks } from './rendering/peerCursors';
 import { createSyncPromise } from './utils/syncPromise';
+import { intervalToMs } from './utils/intervalMs';
+import { normalizeChartViewTarget } from './viewport/chartView';
+import { NO_CHART_VIEW_INSETS, ViewFollower, visiblePartOfView } from './viewport/viewFollower';
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 
@@ -470,6 +484,23 @@ export class TealchartApi {
   private _symbolChangedSubscription: Subscription<() => void>;
   private _intervalChangedSubscription: Subscription<(interval: ResolutionString) => void>;
   private _dataLoadedSubscription: Subscription<() => void>;
+  private readonly _viewChangedSubscription = new Subscription<(change: ChartViewChange) => void>(() =>
+    this._updateViewListening(),
+  );
+  private _peerCursorTracks: readonly PeerCursorTrack[] = [];
+  private readonly _peerCursorListeners = new Set<() => void>();
+  private readonly _viewFollowEndedSubscription = new Subscription<(reason: ChartViewFollowEnd) => void>();
+  private readonly _viewFollower = new ViewFollower({
+    getInsets: () => this._viewController?.getInsets() ?? NO_CHART_VIEW_INSETS,
+    getView: () => this._viewController?.getView() ?? null,
+    placeView: (view, settled) => this._viewController?.placeView(view, settled) ?? false,
+    releasePrice: () => this._viewController?.releasePrice(),
+    onEnd: (reason) => {
+      this._updateViewListening();
+      this._viewFollowEndedSubscription.emit(reason);
+    },
+  });
+  private _viewController?: ChartViewController;
   private _barSpacingChangedSubscription: Subscription<(value: number) => void>;
   private _rightOffsetChangedSubscription: Subscription<(value: number) => void>;
   private _defaultRightOffsetSubscribers = new Set<(value: number) => void>();
@@ -636,6 +667,7 @@ export class TealchartApi {
       this._analysisContextRevision++;
       this._symbol = symbol;
       this._symbolInfo = null;
+      this.handleMarketChange();
       this._symbolChangedSubscription.emit();
     }
     // The widget decides whether an identical request retries a failed load.
@@ -657,6 +689,7 @@ export class TealchartApi {
     if (this._interval !== normalizedInterval) {
       this._analysisContextRevision++;
       this._interval = normalizedInterval;
+      this.handleMarketChange();
       this._intervalChangedSubscription.emit(normalizedInterval);
       this._onIntervalChange?.(normalizedInterval);
     }
@@ -692,6 +725,132 @@ export class TealchartApi {
    */
   onDataLoaded(): ISubscription<() => void> {
     return this._dataLoadedSubscription;
+  }
+
+  // ============================================================================
+  // View (Tealchart extension; TradingView has no getter or setter for both axes)
+  // ============================================================================
+
+  /** The time and price range on screen, or null before the chart has one. */
+  getView(): ChartView | null {
+    const view = this._viewController?.getView();
+    return view ? { ...view } : null;
+  }
+
+  /**
+   * Shows a time range and, when given, a price range, which is then held. Never marks the layout
+   * edited. False for an invalid range, or while the user moves the chart or holds a trading line.
+   */
+  setView(target: ChartViewTarget): boolean {
+    const wasFollowing = this._viewFollower.isFollowing;
+    this._viewFollower.stop('program', { keepsPrice: true });
+    const placed = this._viewController?.setView(target) ?? false;
+    if (wasFollowing && !placed) this._viewController?.releasePrice();
+    return placed;
+  }
+
+  /** Every change of the view, during a drag too, with who made it. */
+  viewChanged(): ISubscription<(change: ChartViewChange) => void> {
+    return this._viewChangedSubscription;
+  }
+
+  /** The part of the view that the price axis and top bar leave uncovered. */
+  getVisibleView(): ChartView | null {
+    const view = this.getView();
+    return view && visiblePartOfView(view, this._viewController?.getInsets() ?? NO_CHART_VIEW_INSETS);
+  }
+
+  /**
+   * Follow mode: moves smoothly to `view`, all of it uncovered whatever this chart's shape. Call it for
+   * each view of a stream, `visible` of the followed chart's `viewChanged`. The user's own pan, zoom or
+   * scale ends it, as does another market. False for an invalid range, a view of another `market`, or
+   * when it would start under the user's hand.
+   */
+  followView(view: ChartViewTarget, market?: ChartViewMarket): boolean {
+    if (market && !this._isShowingMarket(market)) return false;
+    const controller = this._viewController;
+    const target = controller && normalizeChartViewTarget(view, intervalToMs(this._interval));
+    if (!controller || !target) return false;
+    if (!this._viewFollower.isFollowing && controller.isUserMoving()) return false;
+    if (!this._viewFollower.follow(target)) return false;
+    this._updateViewListening();
+    return true;
+  }
+
+  stopFollowingView(): void {
+    this._viewFollower.stop();
+  }
+
+  isFollowingView(): boolean {
+    return this._viewFollower.isFollowing;
+  }
+
+  /** Following ended: `user` moved or scaled the chart, the `program` stopped it, or the `market` changed. */
+  viewFollowEnded(): ISubscription<(reason: ChartViewFollowEnd) => void> {
+    return this._viewFollowEndedSubscription;
+  }
+
+  /**
+   * Everyone else's cursors on this chart, the whole list each time; one left out is gone. They glide
+   * between updates, fade when they rest, and point from the edge when they are outside the view.
+   */
+  setPeerCursors(cursors: readonly PeerCursor[]): void {
+    this._peerCursorTracks = updatePeerCursorTracks(this._peerCursorTracks, cursors, Date.now());
+    for (const listener of [...this._peerCursorListeners]) listener();
+  }
+
+  /** @internal */
+  getPeerCursorTracks(): readonly PeerCursorTrack[] {
+    return this._peerCursorTracks;
+  }
+
+  /** @internal */
+  onPeerCursorsChange(listener: () => void): () => void {
+    this._peerCursorListeners.add(listener);
+    return () => this._peerCursorListeners.delete(listener);
+  }
+
+  private _isShowingMarket({ interval, symbol }: ChartViewMarket): boolean {
+    return symbol === this._symbol && normalizeResolution(interval as ResolutionString, this._interval) === this._interval;
+  }
+
+  /** @internal The user turned auto scale on or off, a move of the scale that may leave the view as it is. */
+  handleUserScaleChange(): void {
+    this._viewFollower.stop('user');
+  }
+
+  /** @internal Another symbol, venue or timeframe: a view of the old one means nothing here. */
+  handleMarketChange(): void {
+    this._viewFollower.stop('market');
+  }
+
+  private _updateViewListening(): void {
+    this._viewController?.onListenersChange?.(
+      this._viewChangedSubscription.hasListeners() || this._viewFollower.isFollowing,
+    );
+  }
+
+  /** @internal The uncovered part of the plot changed size. */
+  handleViewInsetsChange(): void {
+    this._viewFollower.handleInsetsChange();
+  }
+
+  /** @internal The owner that reads and moves the view. */
+  setViewController(controller: ChartViewController | undefined): void {
+    this._viewController = controller;
+    // A native chart that unmounts takes only its controller away: nothing is left to place a frame.
+    if (!controller) this._viewFollower.stop();
+    this._updateViewListening();
+  }
+
+  /** @internal */
+  emitViewChanged({ origin, view }: ChartViewMove): void {
+    if (this._viewChangedSubscription.hasListeners()) {
+      const insets = this._viewController?.getInsets() ?? NO_CHART_VIEW_INSETS;
+      const market = { interval: this._interval, symbol: this._symbol };
+      this._viewChangedSubscription.emit({ market, origin, view, visible: visiblePartOfView(view, insets) });
+    }
+    this._viewFollower.handleViewChange(origin);
   }
 
   // ============================================================================
@@ -2425,6 +2584,12 @@ export class TealchartApi {
     this._crossHairMovedSubscription.clear();
     this._symbolChangedSubscription.clear();
     this._intervalChangedSubscription.clear();
+    this._viewFollower.dispose();
+    this._peerCursorListeners.clear();
+    this._peerCursorTracks = [];
+    this._viewFollowEndedSubscription.clear();
+    this._viewChangedSubscription.clear();
+    this._viewController = undefined;
     this._orderLines.clear();
     this._positionLines.clear();
     this._executionLines.clear();

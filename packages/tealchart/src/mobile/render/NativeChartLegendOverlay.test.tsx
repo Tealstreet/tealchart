@@ -53,9 +53,10 @@ const bars: Bar[] = [
   { time: 2, open: 106, high: 115, low: 101, close: 111, volume: 12 },
 ];
 
-function renderLegend(isLoading: boolean) {
+function renderLegend(isLoading: boolean, dataLive?: boolean) {
   return NativeChartLegendOverlayImpl({
     bars,
+    dataLive,
     downColor: '#f04465',
     frame,
     interval: '15',
@@ -378,5 +379,21 @@ describe('NativeChartLegendOverlay', () => {
 
     expect(areNativeLegendActionTargetsEqual(first, matching)).toBe(true);
     expect(areNativeLegendActionTargetsEqual(first, changed)).toBe(false);
+  });
+});
+
+describe('NativeChartLegendOverlay live status', () => {
+  const statusDot = (dataLive?: boolean) =>
+    collectElementsByType(renderLegend(false, dataLive), View).find(({ props }) => props.accessibilityRole === 'image');
+
+  it('has no dot until the host says whether its data is live', () => {
+    expect(statusDot()).toBeUndefined();
+  });
+
+  it('shows and says whether the data is live, as the web legend does', () => {
+    expect(statusDot(true)?.props.accessibilityLabel).toBe('Data is live');
+    expect(statusDot(true)?.props.style).toContainEqual({ backgroundColor: '#12c48b' });
+    expect(statusDot(false)?.props.accessibilityLabel).toBe('Data is not live');
+    expect(statusDot(false)?.props.style).toContainEqual({ borderColor: '#8a8f98', borderWidth: 1 });
   });
 });

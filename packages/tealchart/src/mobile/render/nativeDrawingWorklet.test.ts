@@ -506,3 +506,28 @@ describe('serialized time axis labels', () => {
     expect(labels).toEqual(['24 Dec', '21:30', '22:30', '23:30', '25 Dec', '1:30']);
   });
 });
+
+describe('peer cursors in the serialized native painter', () => {
+  it('moves, points from the edge and fades using only what the UI thread has', () => {
+    const adapter = loadWorklets(resolve('src/mobile/render/nativeDrawingContext.ts'));
+    const cursors = loadWorklets(resolve('src/rendering/peerCursors.ts'));
+    const canvas = { save: vi.fn(), restore: vi.fn(), drawPath: vi.fn() } as unknown as SkCanvas;
+    const makeContext = onUI(adapter.createNativeDrawingContext) as (canvas: SkCanvas, fonts: unknown) => CanvasContext;
+    const place = onUI(cursors.peerCursorPlace) as (track: unknown, now: number) => { time: number; price: number };
+    const opacity = onUI(cursors.peerCursorOpacity) as (track: unknown, now: number) => number;
+    const layout = onUI(cursors.layoutPeerCursor) as (...args: unknown[]) => { arrowAngle: number | null };
+    const paint = onUI(cursors.paintPeerCursorShape) as (...args: unknown[]) => unknown;
+
+    const track = { fromTime: 0, fromPrice: 0, toTime: 100, toPrice: 50, movedAt: 0 };
+    expect(place(track, 1_000)).toEqual({ time: 100, price: 50 });
+    expect(opacity(track, 60_000)).toBe(0);
+    const bounds = { left: 0, right: 400, top: 0, bottom: 300 };
+    const ctx = makeContext(canvas, {});
+    paint(ctx, layout(100, 100, 40, bounds), '#ff8800', '#000000', 1);
+    const outside = layout(900, 100, 40, bounds);
+    expect(outside.arrowAngle).toBe(0);
+    paint(ctx, outside, '#ff8800', '#000000', 0.5);
+    // Each cursor is a filled and outlined pointer and a name tag.
+    expect(canvas.drawPath).toHaveBeenCalledTimes(6);
+  });
+});

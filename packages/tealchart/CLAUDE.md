@@ -206,6 +206,12 @@ no price, so the drag goes on. `ChartCore` asks for the frame that draws a held-
 its own manager calls `update()` once the drag ends. A release that `acceptPointerEvent` refuses cancels.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
+**The newest candle and the price axis (web).** Candles are drawn under the axis, so the usual gap of 15% of the
+bars' span hides the newest one on a phone-width chart. `keepNewestCandleClearOfPriceAxis` (default false: every
+placement is exactly the usual one) makes a view the chart places itself keep it clear. The first load widens the
+gap; a reload keeps the saved zoom and shifts instead, or each reload would zoom out a little more. An axis that grows
+after the first paint, or a resize, shifts a view the user has not placed. Native has `liveEdgeRightMargin`.
+
 **A web release sends the price last drawn, never a fresh reading of the pointer.** The axis can move
 under a still pointer, by a refit or a new pane for one, and the same height is then another price.
 `activeDrag.drawnPrice` (a Scale grabber's `drag.price`) is set where the price is shown, and only it
@@ -599,6 +605,18 @@ Input edits during a source refresh join that queue and retain consumer visuals.
 Mobile removal callbacks also clean dependent indicator entries, panes and caches.
 Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
+
+**What only the host knows.** `clockOffsetMs` (web option and native prop) says how far the host's time is
+ahead of the device's clock; `buildLastTradePriceLine` moves the bar countdown's targets by it, so every
+renderer keeps counting by `Date.now()`. Native asks for it every second (`useNativeClockOffset`), because a
+live tick skips React; web asks with each new price. `setDataLive` on the web widget and `dataLive` on
+native say whether the data is live: a filled or hollow dot in the legend, with a label for screen readers. Untold, web
+keeps its plain green dot and native has none.
+
+**Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
+description, and the title the script gives itself (`indicator("RSI")`), usually the short name traders know.
+The settings dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it
+kept, so a built-in's `input.int` needs a `minval`.
 
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
@@ -1399,6 +1417,71 @@ bars-changing path through this rule rather than adding another shift.
   fresh-load right padding. The absolute window reopened hours behind the market,
   where the follow rule correctly never engages. A layout the user picks still
   restores its absolute window. Native's cold launch is below (centred, AGT-148).
+
+## Reading and setting the view, web + native (`viewport/chartView.ts`)
+
+`TealchartApi.getView()`, `setView(target)` and `viewChanged()` are additive extensions, installed by each owner
+through `setViewController`. TradingView's own time-scale setters stay as they are.
+
+- **Origin.** `user` is a pan, zoom, scale or reset on this chart, reported during the drag too. Everything else is
+  `program`: `setView`, the live edge, a load, a layout. So two charts that send each other only `user` changes
+  cannot loop. A press that moved nothing is not a change (web `onViewportChange` runs on its release as well).
+- **Price.** A target with prices holds that range: auto scale stands down without its setting changing
+  (web `AutoScaleManager.setMainPriceHeld`, native `heldPriceAutoScaleRef`), because the setting is what a layout
+  saves. The hold ends when the user scales or resets, on a market change or layout load, or with a `setView`
+  without prices, which hands the axis back to the setting.
+- **Layouts.** `setView` never marks a layout edited. On native, every other viewport change still does.
+- **Who wins.** `setView` returns false under a gesture, a wheel glide or a held trading line.
+- **No bars yet.** The window applies at once and its history is paged in; it does not move when that lands or when
+  there is none. While the market's own bars are loading it is queued like a picked layout, so the load lands on it.
+  The time range is cut to `DEFAULT_MAX_VISIBLE_BARS` intervals.
+- **Checked twice.** A view can come from another person's machine. `normalizeChartViewTarget` checks what comes in and
+  what the cut leaves, and a view that cannot be drawn is refused with the chart left as it is.
+- With nobody listening, neither platform does any view work per frame (web `_reportsView`, native `useNativeChartView`).
+
+## Follow mode, web + native (`viewport/viewFollower.ts`)
+
+`TealchartApi.followView(view, market?)` moves the chart along a stream of views. One `ViewFollower` serves both
+platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands the axis back
+(`releasePrice`). `viewFollowEnded` says what ended it:
+
+- `user`: their own pan, zoom, scale or reset, or auto scale switched on or off (`handleUserScaleChange`), which may
+  leave the view as it is.
+- `market`: another symbol, timeframe or venue (`handleMarketChange`). The chart cannot tell who switched, so a host
+  whose leader switched calls `followView` again. Pass the `market` of the `viewChanged` event along with its view:
+  one of another market is refused, so a view still on its way cannot land on the new one.
+- `program`: `stopFollowingView()`, a host `setView`, or a native chart that unmounts. Unmounting never disposes the
+  native `TealchartApi`, it only takes the controller away. `dispose()` itself reports nothing.
+- **Covered plot.** Candles run on under the price axis (web and native) and the web top bar. The followed range goes
+  into the part that nothing covers, so a narrow chart loses none of it. Send `visible` from `viewChanged`, not
+  `view`: sending `view` would zoom out a little each time the lead passes from one chart to the other.
+- **Every value is checked.** A followed view goes through `normalizeChartViewTarget`, then its range once more with the
+  covered part added (`ViewFollower.follow`), which may take the window past the 3000-bar cap by that share. A bad one
+  is refused and the chart goes on to the last good one.
+- A press that has not moved the chart pauses the frames and does not end following.
+- A move the chart makes itself (a load, a layout) is put right.
+- **Native** writes frames to the shared viewport on the UI thread, which checks the gesture flags itself
+  (`glideNativeSharedViewport`). React gets a commit when the move settles or leaves the drawn candidate window, never
+  per frame. `glideViewRef` is where the chart is in between; anything else that places the view clears it.
+
+## Other people's cursors, web + native (`rendering/peerCursors.ts`)
+
+`TealchartApi.setPeerCursors(list)` takes everyone else's cursors, the whole list each time. The tracks (from, to and
+when) and all layout and shapes are shared; each platform only runs the frames and draws the names.
+
+- **Never the candles.** Web paints them in `renderCrosshairOverlay`, native on a transparent canvas of its own
+  (`NativePeerCursorOverlay`), mounted only while someone is there. `TealchartWidget.peerCursors.test.ts` and the
+  overlay's test move 20 cursors and fail if the main canvas is painted or the chart renders.
+- Frames run only while a cursor moves or fades (`nextPeerCursorFrameIn`); in between there is one timer.
+- Sending an unchanged place is not a move, so an idle cursor still fades.
+- **The list comes from other people.** The first 50 (`PEER_CURSOR_LIMIT`, a session's member limit) with an id and a
+  possible place count, and the first of two with one id. A colour is `#` and 3 or 6 hex digits or it becomes grey:
+  of anything else canvas would keep the last person's colour and Skia make black.
+- **Names** are plain text of at most 24 visible characters (`utils/visibleCharacters.ts`), without control or direction
+  marks. The tag is at most 160 px wide and a longer name ends in an ellipsis. Native names are Skia paragraphs, which
+  fall back to system fonts for scripts and emoji the axis font lacks.
+- Pointer, arrow and tag stay on the price pane, clear of both axes: the pointer turns round beside an edge, and a plot
+  too narrow for the tag shows none.
 
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
@@ -2559,6 +2642,11 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
+- **A label's box and text go through `resolveTradeLabelPaint`** (`utils/tradeLabelPaint.ts`), web and native, with the
+  chart's background. The default box is dark. On a light chart (relative luminance over 0.5) it takes the chart's
+  background, and its text is darkened only until it reads at 4.5:1. A dark, see-through or unknown background, a box
+  colour the host set itself, and a text colour that cannot be parsed are painted exactly as given. Lines, borders and
+  filled tags keep their colours, and a native TP/SL drag keeps its dark-chart tint (`resolveBracketDragColor`).
 - **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
   label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
   them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed
