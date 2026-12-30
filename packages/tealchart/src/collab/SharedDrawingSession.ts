@@ -978,6 +978,17 @@ export class SharedDrawingSession {
     this._emit({ type: 'members', members: this.members });
   }
 
+  /** A drag of an own drawing shows in the own drawings while it lasts. One that is cut short goes back. */
+  private _dropOpenStep(): void {
+    const open = this._openStep;
+    this._openStep = null;
+    if (!open?.own || open !== this._undoSteps.at(-1)) return;
+    this._undoSteps.pop();
+    this._redoSteps = this._redoBeforeOpen;
+    this._own = open.own.before;
+    this._chart.onOwnDrawingsChange();
+  }
+
   private _updateViewOnly(): void {
     const isViewOnly = this._active && this._role === 'viewer';
     if (isViewOnly === this._isViewOnly) return;
@@ -988,6 +999,7 @@ export class SharedDrawingSession {
       this._previewSender.stop();
       this._isPreviewing = false;
       this._isPreviewShown = false;
+      if (isViewOnly) this._dropOpenStep();
       this._chart.onViewOnlyChange(isViewOnly);
     } finally {
       this._writing = wasWriting;
@@ -1052,7 +1064,6 @@ export class SharedDrawingSession {
     this._seenDrawings = drawings;
     this._seenHeld = heldKey;
     if (this._isViewOnly) {
-      this._recordStep([], this._captureOwnEdits(drawings), heldKey);
       this._refuseEdits(drawings, heldKey);
       return;
     }
@@ -1204,9 +1215,11 @@ export class SharedDrawingSession {
 
   /** Tells the host what a viewer tried. The chart is put back right after. */
   private _refuseEdits(drawings: readonly UserDrawing[], heldKey: string): void {
+    const own = this._own.filter((drawing) => this._isOwnOnly(drawing));
+    const given = new Map([...this._shown, ...own.map((drawing) => [drawing.id, drawing] as const)]);
     const present = new Set(drawings.map(({ id }) => id));
-    const edited = drawings.filter((drawing) => !this._isOwnOnly(drawing) && this._shown.get(drawing.id) !== drawing);
-    const removed = [...this._shown.keys()].filter((id) => !present.has(id));
+    const edited = drawings.filter((drawing) => given.get(drawing.id) !== drawing);
+    const removed = [...given.keys()].filter((id) => !present.has(id));
     if (edited.length + removed.length === 0) return;
     const isSameDrag = heldKey !== '' && heldKey === this._refusedHeld;
     this._refusedHeld = heldKey;

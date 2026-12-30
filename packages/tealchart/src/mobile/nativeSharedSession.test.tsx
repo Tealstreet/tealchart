@@ -109,17 +109,39 @@ describe('native chart in a shared session', () => {
     expect(native().userDrawingState.activeTool).toBe('select');
     act(() => {
       expect(native().selectNativeUserDrawingTool('trendLine')).toBe(false);
+      expect(native().selectNativeUserDrawingTool('ray')).toBe(false);
       expect(native().dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('x') })).toBe(false);
       expect(native().dispatchNativeUserDrawingObjectTreeAction({ type: 'delete', drawingId: 'a' } as never)).toBe(
         false,
       );
       expect(native().undoNativeUserDrawingCommand()).toBe(false);
     });
+    // The rail still offers the tool that was really used last.
+    expect(Object.values(native().userDrawingRecentToolsByCategory)).toEqual(['trendLine']);
     act(() => room.setRole(bobLink, 'editor'));
     await settle();
     act(() => expect(native().dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('x') })).toBe(true));
     await settle();
     expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'x']);
+  });
+
+  it('ends a drag when its user becomes a viewer, and puts the drawing back', async () => {
+    const { room, ann, bob, bobLink } = await startPair();
+    const native = () => bob.result.current;
+    const pane = { id: 'main', top: 0, bottom: 200, height: 200, yMin: 0, yMax: 200 };
+    const viewport = { startTime: 0, endTime: 1_000, priceMin: 0, priceMax: 200 };
+    const spaces = new Map([['main', { viewport, pane, chartLeft: 0, chartRight: 1_000 }]]);
+    const priceOf = (hook: typeof bob) => (hook.result.current.userDrawingState.drawings[0] as { price: number }).price;
+    act(() => void native().dispatchNativeUserDrawingCommand({ type: 'select', drawingId: 'a' }));
+    act(() => expect(native().beginNativeUserDrawingEditDragAtPoint({ x: 500, y: 100 }, spaces)).toBe(true));
+    act(() => expect(native().updateNativeUserDrawingEditDrag({ x: 500, y: 60 })).toBe(true));
+    expect([priceOf(bob), native().userDrawingEditDragActive]).toEqual([140, true]);
+    act(() => room.setRole(bobLink, 'viewer'));
+    await settle();
+    expect([priceOf(bob), priceOf(ann), native().userDrawingEditDragActive]).toEqual([100, 100, false]);
+    act(() => expect(native().updateNativeUserDrawingEditDrag({ x: 500, y: 20 })).toBe(false));
+    await settle();
+    expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(1);
   });
 
   it('ignores a state the host hands back, and takes a layout as own drawings', async () => {
