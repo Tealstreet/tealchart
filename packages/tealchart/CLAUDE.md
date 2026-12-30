@@ -206,6 +206,12 @@ no price, so the drag goes on. `ChartCore` asks for the frame that draws a held-
 its own manager calls `update()` once the drag ends. A release that `acceptPointerEvent` refuses cancels.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
+**The newest candle and the price axis (web).** Candles are drawn under the axis, so the usual gap of 15% of the
+bars' span hides the newest one on a phone-width chart. `keepNewestCandleClearOfPriceAxis` (default false: every
+placement is exactly the usual one) makes a view the chart places itself keep it clear. The first load widens the
+gap; a reload keeps the saved zoom and shifts instead, or each reload would zoom out a little more. An axis that grows
+after the first paint, or a resize, shifts a view the user has not placed. Native has `liveEdgeRightMargin`.
+
 **A web release sends the price last drawn, never a fresh reading of the pointer.** The axis can move
 under a still pointer, by a refit or a new pane for one, and the same height is then another price.
 `activeDrag.drawnPrice` (a Scale grabber's `drag.price`) is set where the price is shown, and only it
@@ -600,6 +606,18 @@ Mobile removal callbacks also clean dependent indicator entries, panes and cache
 Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
 
+**What only the host knows.** `clockOffsetMs` (web option and native prop) says how far the host's time is
+ahead of the device's clock; `buildLastTradePriceLine` moves the bar countdown's targets by it, so every
+renderer keeps counting by `Date.now()`. Native asks for it every second (`useNativeClockOffset`), because a
+live tick skips React; web asks with each new price. `setDataLive` on the web widget and `dataLive` on
+native say whether the data is live: a filled or hollow dot in the legend, with a label for screen readers. Untold, web
+keeps its plain green dot and native has none.
+
+**Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
+description, and the title the script gives itself (`indicator("RSI")`), usually the short name traders know.
+The settings dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it
+kept, so a built-in's `input.int` needs a `minval`.
+
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
 saved one means by leaving an input out: CCI reads `hlc3`, but one saved before it had a Source
@@ -849,6 +867,9 @@ src/
 ├── GapDetectionManager.ts      # Gap detection + auto-recovery
 ├── constants.ts
 ├── index.ts / index.native.ts  # Package entries (web / React Native)
+├── collab/
+│   ├── protocol.ts             # Shared chart sessions: messages, validators, room rules
+│   └── sharedDrawingOrder.ts   # A chart's drawing order as order keys
 ├── core/
 │   └── ChartWidgetCore.ts      # Shared widget core used by both platforms
 ├── react/
@@ -1418,19 +1439,25 @@ through `setViewController`. TradingView's own time-scale setters stay as they a
 
 ## Follow mode, web + native (`viewport/viewFollower.ts`)
 
-`TealchartApi.followView(view)` moves the chart along a stream of views, until the user's own pan, zoom or scale ends
-it (`viewFollowEnded`, `user`). `stopFollowingView()` and a host `setView` end it as `program`. One `ViewFollower`
-serves both platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands
-the axis back (`releasePrice`).
+`TealchartApi.followView(view, market?)` moves the chart along a stream of views. One `ViewFollower` serves both
+platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands the axis back
+(`releasePrice`). `viewFollowEnded` says what ended it:
 
+- `user`: their own pan, zoom, scale or reset, or auto scale switched on or off (`handleUserScaleChange`), which may
+  leave the view as it is.
+- `market`: another symbol, timeframe or venue (`handleMarketChange`). The chart cannot tell who switched, so a host
+  whose leader switched calls `followView` again. Pass the `market` of the `viewChanged` event along with its view:
+  one of another market is refused, so a view still on its way cannot land on the new one.
+- `program`: `stopFollowingView()`, a host `setView`, or a native chart that unmounts. Unmounting never disposes the
+  native `TealchartApi`, it only takes the controller away. `dispose()` itself reports nothing.
 - **Covered plot.** Candles run on under the price axis (web and native) and the web top bar. The followed range goes
   into the part that nothing covers, so a narrow chart loses none of it. Send `visible` from `viewChanged`, not
   `view`: sending `view` would zoom out a little each time the lead passes from one chart to the other.
-- **Every value is checked.** A followed view goes through `normalizeChartViewTarget`, then once more with the covered
-  part added (`ViewFollower.follow`). A bad one is refused and the chart goes on to the last good one.
+- **Every value is checked.** A followed view goes through `normalizeChartViewTarget`, then its range once more with the
+  covered part added (`ViewFollower.follow`), which may take the window past the 3000-bar cap by that share. A bad one
+  is refused and the chart goes on to the last good one.
 - A press that has not moved the chart pauses the frames and does not end following.
-- A move the chart makes itself (a load, a layout) is put right. A symbol or timeframe change drops the last view and
-  waits for the next, so change the market first and then call `followView`.
+- A move the chart makes itself (a load, a layout) is put right.
 - **Native** writes frames to the shared viewport on the UI thread, which checks the gesture flags itself
   (`glideNativeSharedViewport`). React gets a commit when the move settles or leaves the drawn candidate window, never
   per frame. `glideViewRef` is where the chart is in between; anything else that places the view clears it.
@@ -1445,9 +1472,14 @@ when) and all layout and shapes are shared; each platform only runs the frames a
   overlay's test move 20 cursors and fail if the main canvas is painted or the chart renders.
 - Frames run only while a cursor moves or fades (`nextPeerCursorFrameIn`); in between there is one timer.
 - Sending an unchanged place is not a move, so an idle cursor still fades.
-- Names and colours come from other people. Names are plain text of at most 24 characters without control or
-  direction marks. A colour that cannot be read becomes grey, because Skia throws on one. Native names are Skia
-  paragraphs, which fall back to system fonts for scripts and emoji the axis font lacks.
+- **The list comes from other people.** The first 50 (`PEER_CURSOR_LIMIT`, a session's member limit) with an id and a
+  possible place count, and the first of two with one id. A colour is `#` and 3 or 6 hex digits or it becomes grey:
+  of anything else canvas would keep the last person's colour and Skia make black.
+- **Names** are plain text of at most 24 visible characters (`utils/visibleCharacters.ts`), without control or direction
+  marks. The tag is at most 160 px wide and a longer name ends in an ellipsis. Native names are Skia paragraphs, which
+  fall back to system fonts for scripts and emoji the axis font lacks.
+- Pointer, arrow and tag stay on the price pane, clear of both axes: the pointer turns round beside an edge, and a plot
+  too narrow for the tag shows none.
 
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
@@ -2608,6 +2640,11 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
+- **A label's box and text go through `resolveTradeLabelPaint`** (`utils/tradeLabelPaint.ts`), web and native, with the
+  chart's background. The default box is dark. On a light chart (relative luminance over 0.5) it takes the chart's
+  background, and its text is darkened only until it reads at 4.5:1. A dark, see-through or unknown background, a box
+  colour the host set itself, and a text colour that cannot be parsed are painted exactly as given. Lines, borders and
+  filled tags keep their colours, and a native TP/SL drag keeps its dark-chart tint (`resolveBracketDragColor`).
 - **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
   label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
   them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed
@@ -3075,3 +3112,30 @@ standalone Date Range or Info Line drawn right to left also reads `-3 bars`. A z
 (indicator panes) shows no percent: -10 -> -20 is not +100%. Hover moves skip an unchanged point and the
 layout comparison (`updateMeasure` is never saved). Native has no ruler. `TealchartWidget.measureTool.test.ts`
 drives the real widget, rail and `EventManager`.
+
+## Shared chart sessions: the wire contract (`collab/protocol.ts`)
+
+Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
+`applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
+`drawings/types.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
+
+- Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
+  clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
+  until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
+- Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
+  drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
+- Colors are plain color values and image sources are embedded `data:` images. Anything that could make
+  another member's browser fetch an address is refused.
+- A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
+  `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
+  have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
+- A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
+  `memberId` must survive a reconnect. The room remembers the last 5,000. One that is sent again is confirmed, not applied.
+- A change that alters nothing takes no `seq` and is confirmed to its author only.
+- `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the
+  client sends `hello` with `lastSeq` on the same connection, and the room answers with a `welcome`.
+- `canSendSharedMessage` says which role may send what, for both sides. The server enforces the rates; `applyChange` has no clock.
+- `z` orders drawings back to front, equal keys by drawing id. `assignOrderKeys` turns a chart's order into the fewest
+  new keys, and gives neighbours new ones where a gap got too tight.
+- The 64 KB limit is for client messages. A `welcome` holds the whole room and can be larger.

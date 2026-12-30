@@ -754,8 +754,8 @@ export const DEFAULT_USER_DRAWING_TABLE_CELLS: readonly (readonly string[])[] = 
   ['Price', ''],
 ] as const;
 
-const MAX_USER_DRAWING_TABLE_ROWS = 12;
-const MAX_USER_DRAWING_TABLE_COLUMNS = 8;
+export const MAX_USER_DRAWING_TABLE_ROWS = 12;
+export const MAX_USER_DRAWING_TABLE_COLUMNS = 8;
 
 export function normalizeUserDrawingTableCells(cells?: readonly (readonly unknown[])[] | null): readonly (readonly string[])[] {
   if (!cells || cells.length === 0) return DEFAULT_USER_DRAWING_TABLE_CELLS.map((row) => row.slice());

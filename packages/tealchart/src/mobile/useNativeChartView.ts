@@ -22,6 +22,7 @@ import { getNativeSharedViewport } from './interaction/nativeViewportSync';
 const NATIVE_VIEW_EMIT_MS = 50;
 
 export interface NativeChartViewInput {
+  autoScaleEnabled: boolean;
   chartApi: TealchartApi;
   frame: NativeChartFrame | null;
   gestures: readonly SharedValue<boolean>[];
@@ -33,6 +34,7 @@ export interface NativeChartViewInput {
     'getNativeGlideView' | 'placeNativeView' | 'releaseNativeHeldPrice' | 'setNativeView'
   >;
   sharedViewport: NativeViewportSharedValues;
+  sourceIdentity: string | undefined;
   symbol: string;
 }
 
@@ -44,6 +46,7 @@ function getNativeViewInsets(frame: NativeChartFrame | null): ChartViewInsets {
 
 /** The public view API (`TealchartApi.getView`, `setView`, `viewChanged`) on the native chart. */
 export function useNativeChartView({
+  autoScaleEnabled,
   chartApi,
   frame,
   gestures,
@@ -52,6 +55,7 @@ export function useNativeChartView({
   publisher,
   runtime,
   sharedViewport,
+  sourceIdentity,
   symbol,
 }: NativeChartViewInput): { cancelPendingMove: () => void } {
   const hasListeners = useSharedValue(false);
@@ -130,6 +134,23 @@ export function useNativeChartView({
     nextMarketViewRef.current = null;
     runtime.placeNativeView(target, true);
   }, [interval, isRequestedMarket, runtime, symbol]);
+
+  // After the viewport runtime's own effect, which has taken the new setting in.
+  const seenAutoScaleRef = useRef(autoScaleEnabled);
+  useEffect(() => {
+    if (seenAutoScaleRef.current === autoScaleEnabled) return;
+    seenAutoScaleRef.current = autoScaleEnabled;
+    chartApi.handleUserScaleChange();
+    stateRef.current.runtime.releaseNativeHeldPrice();
+  }, [autoScaleEnabled, chartApi]);
+
+  // The first source the feed names is the one the chart opened on.
+  const seenSourceRef = useRef(sourceIdentity);
+  useEffect(() => {
+    const previous = seenSourceRef.current;
+    seenSourceRef.current = sourceIdentity;
+    if (previous !== undefined && previous !== sourceIdentity) chartApi.handleMarketChange();
+  }, [chartApi, sourceIdentity]);
 
   const insets = getNativeViewInsets(frame);
   useEffect(() => {

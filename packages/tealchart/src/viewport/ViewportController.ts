@@ -21,7 +21,9 @@ import {
   createLiveEdgeViewScale,
   createNewestCandleViewScale,
   defaultViewport,
+  isTimeInViewport,
   resolveMarketSwitchViewScale,
+  shiftNewestCandleClear,
   withoutLayout,
 } from './liveEdge';
 import { captureViewScale, restoreViewport } from './viewScale';
@@ -35,6 +37,12 @@ export class ViewportController {
   /** The pending placement is on screen already, so a pan since then replaces it. */
   private _pendingSwitchShown = false;
   private _autoScaleManager = new AutoScaleManager();
+  private _clearShare: () => number | undefined = () => undefined;
+  /** The view is where the chart placed it at the live edge, not where the user did. */
+  private _atDefaultPlacement = false;
+  /** The time range last placed or reported, and whether that report changed it. */
+  private _window: { startTime: number; endTime: number } | null = null;
+  private _windowMoved = false;
 
   // ---------------------------------------------------------------------------
   // Core viewport operations
@@ -49,6 +57,8 @@ export class ViewportController {
   handleViewportChange(viewport: Viewport, bars: Bar[], intervalMs: number): Viewport {
     const fitted = this._autoScaleManager.applyToViewport(viewport, bars);
     this._viewScale = captureViewScale(fitted, bars, intervalMs);
+    this._windowMoved = fitted.startTime !== this._window?.startTime || fitted.endTime !== this._window.endTime;
+    this._window = fitted;
     return fitted;
   }
 
@@ -70,11 +80,10 @@ export class ViewportController {
   ): Viewport {
     const pending = this._pendingSwitch;
     if (pending) {
+      if (pending.layout || pending.rightEdge.kind !== 'newest') this._atDefaultPlacement = false;
       this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
-      if (!cachedPreview) {
-        this.clearPendingPlacement();
-      }
+      if (!cachedPreview) this._dropPendingSwitch();
     }
     if (withoutHistory && this._viewScale && !pending?.layout) {
       const { rightOffsetBars, visibleBarCount } = this._viewScale;
@@ -84,16 +93,25 @@ export class ViewportController {
     }
     // Sparse seconds bars span far more than DEFAULT_VISIBLE_BARS slots (TEAL-847).
     if (!this._viewScale && (withoutHistory || isSubMinuteIntervalMs(intervalMs))) {
-      this._viewScale = createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS);
+      this._viewScale = createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS, this._clearShare());
+      this._atDefaultPlacement = true;
     }
     let vp: Viewport;
     if (this._viewScale) {
       vp = restoreViewport(this._viewScale, bars, intervalMs);
     } else {
-      vp = TealchartRenderer.calculateViewport(bars);
+      vp = defaultViewport(bars, intervalMs, this._clearShare());
+      this._atDefaultPlacement = true;
     }
 
+    const newest = bars[bars.length - 1];
+    const clearShare = this._clearShare();
+    // A gap carried from another market was measured before the chart was turned or its axis grew.
+    if (clearShare !== undefined && newest && this._atDefaultPlacement) {
+      vp = shiftNewestCandleClear(vp, newest.time, intervalMs, clearShare);
+    }
     vp = applyLayoutSavedPrice(this._autoScaleManager.applyToViewport(vp, bars), pending, this.isAutoScale('main'));
+    this._window = vp;
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
   }
@@ -103,8 +121,28 @@ export class ViewportController {
    * lands at the newest bar with the fresh-load right padding and a fitted axis.
    */
   restoreAtLiveEdge(visibleBarCount: number): void {
-    this.clearPendingPlacement();
-    this._viewScale = createLiveEdgeViewScale(visibleBarCount);
+    this._dropPendingSwitch();
+    this._viewScale = createLiveEdgeViewScale(visibleBarCount, this._clearShare());
+    this._atDefaultPlacement = true;
+  }
+
+  /** Where to read the share of the view the newest candle stays out of; without one, placements are the usual ones. */
+  setClearShareSource(source: () => number | undefined): void {
+    this._clearShare = source;
+  }
+
+  /**
+   * The price axis grew or the chart was resized: a view the chart placed itself moves until its newest
+   * candle is clear again. Null when there is nothing to move: always so once the user placed the view, and
+   * where the view does not follow the market (auto scale off, or the newest candle has left it).
+   */
+  keepNewestCandleClear(viewport: Viewport, bars: Bar[], intervalMs: number): Viewport | null {
+    const clearShare = this._clearShare();
+    const newest = bars[bars.length - 1];
+    if (clearShare === undefined || !newest || !this._atDefaultPlacement) return null;
+    if (!this.isAutoScale('main') || !isTimeInViewport(viewport, newest.time)) return null;
+    const moved = shiftNewestCandleClear(viewport, newest.time, intervalMs, clearShare);
+    return moved === viewport ? null : this.handleViewportChange(moved, bars, intervalMs);
   }
 
   /**
@@ -128,7 +166,9 @@ export class ViewportController {
    * the screen. The queued window still lands if its own load does.
    */
   handleUserPlacement(): void {
-    if (this._pendingSwitchShown) this.clearPendingPlacement();
+    if (this._pendingSwitchShown) this._dropPendingSwitch();
+    // A reset, or auto scale turned back on, reports the window it was already on.
+    if (this._windowMoved) this._atDefaultPlacement = false;
     this._pendingSwitchPinned = false;
   }
 
@@ -147,6 +187,7 @@ export class ViewportController {
   placeViewOnNextLoad(placement: MarketSwitchPlacement, shown: boolean): void {
     this.placeNextLoad(placement);
     this._pendingSwitchShown = shown;
+    if (shown) this._atDefaultPlacement = false;
   }
 
   /** A switch or a picked layout is still waiting for its bars. */
@@ -156,6 +197,12 @@ export class ViewportController {
 
   /** A window applied to the bars on screen now replaces any queued placement. */
   clearPendingPlacement(): void {
+    this._atDefaultPlacement = false;
+    this._dropPendingSwitch();
+  }
+
+  /** Says nothing about who placed the view: a switch that landed at the live edge is still the chart's own. */
+  private _dropPendingSwitch(): void {
     this._pendingSwitch = null;
     this._pendingSwitchPinned = false;
     this._pendingSwitchShown = false;
@@ -169,8 +216,10 @@ export class ViewportController {
    */
   handleReset(bars: Bar[], intervalMs: number): Viewport {
     this._autoScaleManager.resetAll();
-    let vp = defaultViewport(bars, intervalMs);
+    let vp = defaultViewport(bars, intervalMs, this._clearShare());
     vp = this._autoScaleManager.applyToViewport(vp, bars);
+    this._atDefaultPlacement = true;
+    this._window = vp;
     this._viewScale = captureViewScale(vp, bars, intervalMs);
     return vp;
   }

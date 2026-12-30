@@ -92,6 +92,15 @@ export function getRelativeLuminance(channels: ColorChannels): number {
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 
+/** The WCAG contrast ratio of two opaque colours, 1 to 21; NaN when either cannot be read. */
+export function getContrastRatio(first: string, second: string): number {
+  const [a, b] = [first, second].map((color) => {
+    const channels = parseColorChannels(color);
+    return channels ? getRelativeLuminance(channels) : Number.NaN;
+  });
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 /**
  * Picks whichever ink reads better on `background`, by WCAG contrast ratio.
  *
@@ -100,20 +109,8 @@ export function getRelativeLuminance(channels: ColorChannels): number {
  * white at 2.8:1 — so the two candidates are measured rather than guessed.
  */
 export function pickReadableTextColor(background: string, darkInk: string, lightInk: string): string {
-  const backgroundChannels = parseColorChannels(background);
-  const darkChannels = parseColorChannels(darkInk);
-  const lightChannels = parseColorChannels(lightInk);
-  if (!backgroundChannels || !darkChannels || !lightChannels) return lightInk;
-
-  const backgroundLuminance = getRelativeLuminance(backgroundChannels);
-  const contrast = (ink: ColorChannels) => {
-    const inkLuminance = getRelativeLuminance(ink);
-    const [lighter, darker] =
-      inkLuminance > backgroundLuminance ? [inkLuminance, backgroundLuminance] : [backgroundLuminance, inkLuminance];
-    return (lighter + 0.05) / (darker + 0.05);
-  };
-
-  return contrast(darkChannels) >= contrast(lightChannels) ? darkInk : lightInk;
+  if (![background, darkInk, lightInk].every(parseColorChannels)) return lightInk;
+  return getContrastRatio(darkInk, background) >= getContrastRatio(lightInk, background) ? darkInk : lightInk;
 }
 
 export function tintOver(base: string, tint: string, ratio: number): string {

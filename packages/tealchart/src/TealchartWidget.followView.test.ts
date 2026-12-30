@@ -175,17 +175,100 @@ describe('follow mode on web', () => {
     widget.remove();
   });
 
-  it('waits for the next view after a timeframe change, and lands it there', async () => {
+  it('ends on another timeframe or symbol, and drops a view of the old one still on its way', async () => {
     const { chart, ended, widget } = await openFollower();
-    chart.followView(VIEW);
-    await settle();
+    const old = { interval: chart.resolution(), symbol: chart.symbol() };
+    expect(chart.followView(VIEW, old)).toBe(true);
+    await vi.advanceTimersByTimeAsync(20);
     chart.setResolution('5');
-    const next = { ...at(200, 300), priceMin: 250, priceMax: 500 };
-    chart.followView(next);
+    expect(ended).toEqual(['market']);
+    expect(chart.followView(VIEW, old)).toBe(false);
     await settle();
-    expect(ended).toEqual([]);
+    expect(chart.isFollowingView()).toBe(false);
+    expect(chart.getVisibleView()!.priceMax).not.toBeCloseTo(VIEW.priceMax, 0);
+
+    const next = { ...at(200, 300), priceMin: 250, priceMax: 500 };
+    expect(chart.followView(next, { ...old, interval: '5' })).toBe(true);
+    await settle();
     expect(chart.getVisibleView()!.startTime).toBeCloseTo(next.startTime, 1);
     expect(chart.getVisibleView()!.priceMax).toBeCloseTo(500, 6);
+    chart.setSymbol('ETHUSDT');
+    expect(ended).toEqual(['market', 'market']);
+    widget.remove();
+  });
+
+  it('ends on the same symbol at another venue, not on a plain reconnect', async () => {
+    const { chart, ended, widget } = await openFollower();
+    chart.followView(VIEW);
+    chart.resetData();
+    await settle();
+    expect(ended).toEqual([]);
+    (widget as unknown as { _datafeed: { getSourceIdentity?: () => string } })._datafeed.getSourceIdentity = () =>
+      'OTHER:live';
+    chart.resetData();
+    expect(ended).toEqual(['market']);
+    widget.remove();
+  });
+
+  it('places once a frame under a flood of views', async () => {
+    const { chart, core, widget } = await openFollower();
+    chart.followView(VIEW);
+    await settle();
+    const place = vi.spyOn(core() as unknown as { setViewport(view: unknown): void }, 'setViewport');
+    for (let i = 0; i < 1_000; i += 1) chart.followView({ ...VIEW, ...at(101 + i / 1_000, 161 + i / 1_000) });
+    expect(place).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(16);
+    // The follower's own write, and the widget pushing the same view with its paint.
+    expect(new Set(place.mock.calls.map(([view]) => JSON.stringify(view))).size).toBe(1);
+    widget.remove();
+  });
+
+  it('ends when the user turns auto scale on, on an axis that then fits at once', async () => {
+    const { chart, core, ended, widget } = await openFollower();
+    const setAuto = (on: boolean) =>
+      (core() as unknown as { setPaneAutoScale(id: string, on: boolean): void }).setPaneAutoScale('main', on);
+    chart.followView(VIEW);
+    await settle();
+    setAuto(true);
+    expect(ended).toEqual(['user']);
+    await settle();
+    expect(chart.getView()!.priceMax).toBeLessThan(300);
+
+    chart.followView(VIEW);
+    await settle();
+    const before = chart.getView();
+    setAuto(false);
+    expect(ended).toEqual(['user', 'user']);
+    await settle();
+    expect(chart.getView()).toEqual(before);
+    widget.remove();
+  });
+
+  it('ends on the zoom button, pressed by key or pointer, and keeps its zoom', async () => {
+    const { chart, container, ended, widget } = await openFollower({ options: { showTopBar: true } });
+    chart.followView(VIEW);
+    await settle();
+    const range = VIEW.endTime - VIEW.startTime;
+    const button = [...container.querySelectorAll('button')].find((candidate) =>
+      /zoom in/i.test(`${candidate.title} ${candidate.getAttribute('aria-label')}`),
+    )!;
+    button.click();
+    expect(ended).toEqual(['user']);
+    await settle();
+    const zoomed = chart.getVisibleView()!;
+    expect(zoomed.endTime - zoomed.startTime).toBeLessThan(range);
+    widget.remove();
+  });
+
+  it('goes straight from following to a set view, with nothing in between', async () => {
+    const { chart, widget } = await openFollower();
+    chart.followView(VIEW);
+    await settle();
+    const seen: unknown[] = [];
+    chart.viewChanged().subscribe(null, ({ view }) => seen.push(view));
+    const next = { ...at(10, 60), priceMin: 100, priceMax: 200 };
+    chart.setView(next);
+    expect(seen).toEqual([next]);
     widget.remove();
   });
 

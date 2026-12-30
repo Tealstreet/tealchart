@@ -2,7 +2,18 @@ import type { PeerCursor } from './peerCursors';
 
 import { describe, expect, it } from 'vitest';
 
-import { layoutPeerCursor, nextPeerCursorFrameIn, peerCursorOpacity, peerCursorPlace, updatePeerCursorTracks } from './peerCursors';
+import { SHARED_SESSION_LIMITS } from '../collab/protocol';
+import {
+  fitPeerCursorName,
+  layoutPeerCursor,
+  nextPeerCursorFrameIn,
+  paintPeerCursorShape,
+  PEER_CURSOR_LIMIT,
+  PEER_CURSOR_NAME_WIDTH,
+  peerCursorOpacity,
+  peerCursorPlace,
+  updatePeerCursorTracks,
+} from './peerCursors';
 
 const cursor = (over: Partial<PeerCursor> = {}): PeerCursor => ({
   id: 'a',
@@ -28,15 +39,51 @@ describe('peer cursor names and colours', () => {
   });
 
   it('replaces a colour no canvas can read, and picks a readable text colour', () => {
-    expect(only([cursor({ color: 'url(x)' })]).color).toBe('#888888');
+    for (const color of ['url(x)', 'ff8800', 'red', 'rgb(1, 2, 3)', '#ff880080', '#ff88', ' #ff8800', undefined]) {
+      expect(only([cursor({ color: color as string })]).color).toBe('#888888');
+    }
+    expect(only([cursor({ color: '#F80' })]).color).toBe('#F80');
     expect(only([cursor({ color: '#ffff00' })]).textColor).toBe('#131722');
     expect(only([cursor({ color: '#000080' })]).textColor).toBe('#ffffff');
   });
 
-  it('leaves out a place that is not a number, and the older of two with one id', () => {
+  it('leaves out a place that is not a number, and the second of two with one id', () => {
     expect(updatePeerCursorTracks([], [cursor({ time: Number.NaN }), cursor({ id: 'b', price: Infinity }), cursor({ id: 'c', time: 1e300 })], 0)).toEqual([]);
     const tracks = updatePeerCursorTracks([], [cursor(), cursor({ price: 60 })], 0);
-    expect(tracks.map(({ toPrice }) => toPrice)).toEqual([60]);
+    expect(tracks.map(({ toPrice }) => toPrice)).toEqual([50]);
+  });
+});
+
+describe('a list of any length', () => {
+  it('keeps the first 50 people with an id and a place, as many as a session has', () => {
+    expect(PEER_CURSOR_LIMIT).toBe(SHARED_SESSION_LIMITS.members);
+    const list = [
+      cursor({ id: '' }),
+      cursor({ id: 7 as unknown as string }),
+      cursor({ id: 'nowhere', time: Number.NaN }),
+      ...Array.from({ length: 5_000 }, (_, i) => cursor({ id: `p${Math.floor(i / 2)}`, price: i })),
+    ];
+    const tracks = updatePeerCursorTracks([], list, 0);
+    expect(tracks.map(({ id }) => id)).toEqual(Array.from({ length: 50 }, (_, i) => `p${i}`));
+    expect(updatePeerCursorTracks(tracks, list, 10)).toHaveLength(50);
+  });
+});
+
+describe('long names', () => {
+  it('never splits a visible character at the cut', () => {
+    const family = '👨‍👩‍👧';
+    expect(only([cursor({ name: family.repeat(30) })]).name).toBe(family.repeat(24));
+    expect(only([cursor({ name: `${'x'.repeat(23)}e\u0301yy` })]).name).toBe(`${'x'.repeat(23)}é`);
+    expect(only([cursor({ name: 'a\u061cb' })]).name).toBe('a b');
+    expect(only([cursor({ name: `a${'\u0301'.repeat(5_000)}b` })]).name.length).toBeLessThanOrEqual(200);
+  });
+
+  it('are cut with an ellipsis to the width of the tag', () => {
+    const measure = (text: string) => Array.from(text).length * 10;
+    expect(fitPeerCursorName('Ana', measure)).toEqual({ text: 'Ana', width: 30 });
+    const long = fitPeerCursorName('W'.repeat(24), measure);
+    expect(long).toEqual({ text: `${'W'.repeat(14)}…`, width: 150 });
+    expect(fitPeerCursorName('W', () => 1_000).width).toBeLessThanOrEqual(PEER_CURSOR_NAME_WIDTH);
   });
 });
 
@@ -101,6 +148,35 @@ describe('peer cursor layout', () => {
         expect(tag.x + tag.width).toBeLessThanOrEqual(400);
         expect(tag.y).toBeGreaterThanOrEqual(0);
         expect(tag.y + tag.height).toBeLessThanOrEqual(300);
+      }
+    }
+  });
+
+  it('keeps every point of the pointer, the arrow and the tag on the plot', () => {
+    for (const width of [40, 120, 400]) {
+      const plot = { left: 5, right: 5 + width, top: 30, bottom: 200 };
+      for (let x = -20; x <= width + 30; x += 3) {
+        for (let y = 0; y <= 230; y += 3) {
+          const points: [number, number][] = [];
+          const ctx = new Proxy({} as Record<string, unknown>, {
+            get: (target, key: string) => {
+              if (key in target) return target[key];
+              if (key === 'moveTo' || key === 'lineTo') return (px: number, py: number) => points.push([px, py]);
+              if (key === 'roundRect')
+                return (px: number, py: number, w: number, h: number) => points.push([px, py], [px + w, py + h]);
+              return () => {};
+            },
+            set: () => true,
+          });
+          const shape = layoutPeerCursor(x, y, 150, plot)!;
+          paintPeerCursorShape(ctx as never, shape, '#fff', '#000', 1);
+          for (const [px, py] of points) {
+            expect(px).toBeGreaterThanOrEqual(plot.left);
+            expect(px).toBeLessThanOrEqual(plot.right);
+            expect(py).toBeGreaterThanOrEqual(plot.top);
+            expect(py).toBeLessThanOrEqual(plot.bottom);
+          }
+        }
       }
     }
   });

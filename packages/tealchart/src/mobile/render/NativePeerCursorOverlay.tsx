@@ -16,6 +16,7 @@ import {
   nextPeerCursorFrameIn,
   paintPeerCursorShape,
   PEER_CURSOR_FONT_SIZE,
+  PEER_CURSOR_NAME_WIDTH,
   peerCursorOpacity,
   peerCursorPlace,
 } from '../../rendering/peerCursors';
@@ -31,12 +32,12 @@ export interface NativePeerCursorName {
 /** A paragraph falls back to the system's fonts, where the axis font has only its own glyphs. */
 function createNativePeerCursorName(name: string, color: string): NativePeerCursorName | null {
   if (!name) return null;
-  const paragraph = Skia.ParagraphBuilder.Make({ maxLines: 1 })
+  const paragraph = Skia.ParagraphBuilder.Make({ ellipsis: '…', maxLines: 1 })
     .pushStyle({ color: Skia.Color(color), fontSize: PEER_CURSOR_FONT_SIZE })
     .addText(name)
     .build();
-  paragraph.layout(1_000);
-  return { paragraph, height: paragraph.getHeight(), width: Math.ceil(paragraph.getLongestLine()) };
+  paragraph.layout(PEER_CURSOR_NAME_WIDTH);
+  return { paragraph, height: paragraph.getHeight(), width: Math.min(PEER_CURSOR_NAME_WIDTH, Math.ceil(paragraph.getLongestLine())) };
 }
 
 export function paintNativePeerCursors(
@@ -71,7 +72,7 @@ export function paintNativePeerCursors(
     );
     if (!shape) return;
     const text = paintPeerCursorShape(ctx, shape, track.color, outlineColor, opacity);
-    if (!name) continue;
+    if (!name || shape.tag.width === 0) continue;
     // A paragraph has its colour built in, so the fade goes on a layer.
     if (opacity < 1) {
       const layer = Skia.Paint();

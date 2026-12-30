@@ -47,14 +47,57 @@ export function followLiveEdge(
   return { ...viewport, startTime: viewport.startTime + shift, endTime: viewport.endTime + shift };
 }
 
+const HALF_BAR = 0.5;
+
+/** Free space a cleared newest candle keeps from the price axis, in pixels. */
+export const NEWEST_CANDLE_AXIS_GAP = 8;
+
+/** Most of a view that clearing the axis may leave empty, so a sliver of a chart still shows candles. */
+const MAX_CLEAR_SHARE = 0.5;
+
+/**
+ * The share of a web view the newest candle must stay out of to be clear of the price axis, which
+ * candles are drawn under. Undefined where a host has not asked for it (`keepNewestCandleClearOfPriceAxis`):
+ * every placement below is then the usual one.
+ */
+export function resolvePriceAxisClearShare(priceAxisWidth: number, timeWidth: number): number | undefined {
+  if (!(timeWidth > 0) || !(priceAxisWidth >= 0)) return undefined;
+  return Math.min(MAX_CLEAR_SHARE, (priceAxisWidth + NEWEST_CANDLE_AXIS_GAP) / timeWidth);
+}
+
+/**
+ * The same bars from the same left edge, with a wider gap after the newest where `clearShare` needs one.
+ * The zoom it ends on is the one `createLiveEdgeViewScale` reopens at.
+ */
+function widenLiveEdgeGap(viewport: Viewport, newestTime: number, intervalMs: number, clearShare: number): Viewport {
+  const shown = newestTime - viewport.startTime;
+  const gap = (clearShare * shown + HALF_BAR * intervalMs) / (1 - clearShare);
+  return { ...viewport, endTime: Math.max(viewport.endTime, newestTime + gap) };
+}
+
+/** The same zoom moved right until the newest candle is clear of the axis, or the viewport itself. */
+export function shiftNewestCandleClear(
+  viewport: Viewport,
+  newestTime: number,
+  intervalMs: number,
+  clearShare: number,
+): Viewport {
+  const span = viewport.endTime - viewport.startTime;
+  const missing = newestTime + clearShare * span + HALF_BAR * intervalMs - viewport.endTime;
+  // Under a hundredth of a bar is rounding, not a candle under the axis.
+  if (missing <= intervalMs / 100) return viewport;
+  return { ...viewport, startTime: viewport.startTime + missing, endTime: viewport.endTime + missing };
+}
+
 /**
  * `visibleBarCount` candles ending at the newest bar with the fresh-load right
  * padding and a fitted axis. A restore that keeps only the zoom lands here.
  */
-export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState {
+export function createLiveEdgeViewScale(visibleBarCount: number, clearShare?: number): ViewScaleState {
+  const usual = (visibleBarCount * LIVE_EDGE_RIGHT_PADDING) / (1 + LIVE_EDGE_RIGHT_PADDING);
   return {
     visibleBarCount,
-    rightOffsetBars: (visibleBarCount * LIVE_EDGE_RIGHT_PADDING) / (1 + LIVE_EDGE_RIGHT_PADDING),
+    rightOffsetBars: clearShare === undefined ? usual : Math.max(usual, visibleBarCount * clearShare + HALF_BAR),
     pricePaddingTop: DEFAULT_VIEW_SCALE_PRICE_PADDING,
     pricePaddingBottom: DEFAULT_VIEW_SCALE_PRICE_PADDING,
   };
@@ -64,9 +107,14 @@ export function createLiveEdgeViewScale(visibleBarCount: number): ViewScaleState
  * The window a first load or a reset opens on. Sparse seconds bars span far more than
  * `DEFAULT_VISIBLE_BARS` slots, so sub-minute charts count interval slots (TEAL-847).
  */
-export function defaultViewport(bars: Bar[], intervalMs: number): Viewport {
-  if (!isSubMinuteIntervalMs(intervalMs) || bars.length === 0) return TealchartRenderer.calculateViewport(bars);
-  return restoreViewport(createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS), bars, intervalMs);
+export function defaultViewport(bars: Bar[], intervalMs: number, clearShare?: number): Viewport {
+  if (!isSubMinuteIntervalMs(intervalMs) || bars.length === 0) {
+    const viewport = TealchartRenderer.calculateViewport(bars);
+    return clearShare === undefined || bars.length === 0
+      ? viewport
+      : widenLiveEdgeGap(viewport, bars[bars.length - 1].time, intervalMs, clearShare);
+  }
+  return restoreViewport(createLiveEdgeViewScale(TealchartRenderer.DEFAULT_VISIBLE_BARS, clearShare), bars, intervalMs);
 }
 
 /**
