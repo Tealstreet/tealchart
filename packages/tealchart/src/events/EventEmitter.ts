@@ -52,11 +52,18 @@ export class EventEmitter {
 export class Subscription<T extends (...args: any[]) => void> {
   private listeners: Map<object | null, Set<T>> = new Map();
 
+  constructor(private readonly onListenersChange?: () => void) {}
+
+  hasListeners(): boolean {
+    return [...this.listeners.values()].some((callbacks) => callbacks.size > 0);
+  }
+
   subscribe(obj: object | null, callback: T): void {
     if (!this.listeners.has(obj)) {
       this.listeners.set(obj, new Set());
     }
     this.listeners.get(obj)!.add(callback);
+    this.onListenersChange?.();
   }
 
   unsubscribe(obj: object | null, callback: T): void {
@@ -64,10 +71,12 @@ export class Subscription<T extends (...args: any[]) => void> {
     if (objListeners) {
       objListeners.delete(callback);
     }
+    this.onListenersChange?.();
   }
 
   unsubscribeAll(obj: object | null): void {
     this.listeners.delete(obj);
+    this.onListenersChange?.();
   }
 
   emit(...args: Parameters<T>): void {
@@ -84,5 +93,6 @@ export class Subscription<T extends (...args: any[]) => void> {
 
   clear(): void {
     this.listeners.clear();
+    this.onListenersChange?.();
   }
 }

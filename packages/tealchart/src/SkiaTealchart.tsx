@@ -1,4 +1,5 @@
 import { buildTradeAxisTagPickerItems, TRADE_AXIS_TAG_OVERFLOW_MENU_LABEL, type TradeAxisTagPickerRow } from './interaction/tradeAxisTagPicker';
+import type { NativeViewportChangeSource } from './mobile/interaction/useNativeViewportRuntime';
 import type { SkImage } from '@shopify/react-native-skia';
 import type {
   DrawingOutput,
@@ -144,6 +145,8 @@ import {
   useNativeUserDrawingRuntime,
 } from './mobile/interaction/useNativeUserDrawingRuntime';
 import { nativeViewportMarket, useNativeViewportRuntime } from './mobile/interaction/useNativeViewportRuntime';
+import { useNativeChartView } from './mobile/useNativeChartView';
+import { ChartViewPublisher } from './viewport/chartView';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
 import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
 import { NativeAnalysisSelectorOverlay } from './mobile/render/NativeAnalysisSelectorOverlay';
@@ -904,12 +907,19 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     },
     [chartApi],
   );
+  const nativeViewPublisher = useMemo(
+    () => new ChartViewPublisher((change) => chartApi.emitViewChanged(change)),
+    [chartApi],
+  );
+  const cancelPendingNativeViewMoveRef = useRef<() => void>(() => undefined);
   const handleNativeViewportChangeForLayout = useCallback(
-    (nextViewport: Viewport) => {
+    (nextViewport: Viewport, { fromSetView, origin }: NativeViewportChangeSource) => {
       onViewportChange?.(nextViewport);
-      markNativeLayoutDirtyIfReady();
+      cancelPendingNativeViewMoveRef.current();
+      nativeViewPublisher.publish(nextViewport, origin);
+      if (!fromSetView) markNativeLayoutDirtyIfReady();
     },
-    [markNativeLayoutDirtyIfReady, onViewportChange],
+    [markNativeLayoutDirtyIfReady, nativeViewPublisher, onViewportChange],
   );
   const loadedBarsInterval = bars.length > 0 ? (barsContext?.interval ?? interval) : interval;
   const {
@@ -1294,6 +1304,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     hasPendingRestorePriceFit,
     projection,
     resetNativeViewport,
+    setNativeView,
     viewport,
     viewportGestureActive: nativeViewportGestureActive,
   } = useNativeViewportRuntime({
@@ -1320,6 +1331,26 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     viewportGestureOwner,
     viewportSyncEpoch,
   });
+  const nativeViewGestures = useMemo(
+    () => [panActive, pinchActive, priceScaleActive, timeScaleActive],
+    [panActive, pinchActive, priceScaleActive, timeScaleActive],
+  );
+  const nativeScaleGrabberHeldRef = useRef<() => boolean>(() => false);
+  const isNativeTradeLineHeld = useCallback(
+    () => orderDragState.active.value || bracketDragActive.value || nativeScaleGrabberHeldRef.current(),
+    [bracketDragActive, orderDragState],
+  );
+  const { cancelPendingMove: cancelPendingNativeViewMove } = useNativeChartView({
+    chartApi,
+    gestures: nativeViewGestures,
+    interval,
+    isTradeLineHeld: isNativeTradeLineHeld,
+    publisher: nativeViewPublisher,
+    setNativeView,
+    sharedViewport,
+    symbol,
+  });
+  cancelPendingNativeViewMoveRef.current = cancelPendingNativeViewMove;
   const liveNativeRenderSnapshot = useMemo(
     () => ({
       bars,
@@ -2037,6 +2068,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     pricePrecision: nativePricePrecision,
     symbol,
   });
+  nativeScaleGrabberHeldRef.current = () => Boolean(bracketScale.view?.drag.value);
   const latestNativeMenuLinesRef = useRef([...lineSnapshot.orderLines, ...lineSnapshot.positionLines]);
   latestNativeMenuLinesRef.current = [...lineSnapshot.orderLines, ...lineSnapshot.positionLines];
   const findNativeContextMenuLine = useCallback(

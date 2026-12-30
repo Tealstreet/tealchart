@@ -164,6 +164,8 @@ export interface ChartCoreOptions {
   margins?: Partial<ChartMargins>;
   /** Callback when viewport changes */
   onViewportChange?: (viewport: Viewport) => void;
+  /** Every frame of a drag or pinch, which reaches `onViewportChange` only on its release. */
+  onViewportMove?: (viewport: Viewport) => void;
   /** Callback when more historical bars needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved via drag */
@@ -819,6 +821,7 @@ export class ChartCore {
         // Internal update during drag - no external callback to avoid parent re-renders
         // Apply auto-scale during drag so price axis fits visible candles in real time
         this.viewport = this.options.isAutoScale?.('main') ? this.fitPriceAxis(vp) : vp;
+        this.options.onViewportMove?.(this.viewport);
         this.scheduleRender();
       },
       onPaneYRangeChange: (paneId, yMin, yMax) => {
@@ -2560,6 +2563,10 @@ export class ChartCore {
 
   isViewportGestureActive(): boolean {
     return this.eventManager.isViewportGestureActive();
+  }
+
+  isUserMovingViewport(): boolean {
+    return this.eventManager.isUserMovingViewport();
   }
 
   /** An order, a TP/SL or a Scale grabber is held, so auto scale leaves the price axis where it is. */

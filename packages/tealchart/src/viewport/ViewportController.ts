@@ -32,6 +32,8 @@ export class ViewportController {
   private _pendingSwitch: MarketSwitchPlacement | null = null;
   /** The pending placement is a window the user picked (a layout), which no switch re-measures. */
   private _pendingSwitchPinned = false;
+  /** The pending placement is on screen already, so a pan since then replaces it. */
+  private _pendingSwitchShown = false;
   private _autoScaleManager = new AutoScaleManager();
 
   // ---------------------------------------------------------------------------
@@ -71,8 +73,7 @@ export class ViewportController {
       this._viewScale = resolveMarketSwitchViewScale(pending, bars, intervalMs);
       // A cached preview is replaced by the live page, which must resolve again.
       if (!cachedPreview) {
-        this._pendingSwitch = null;
-        this._pendingSwitchPinned = false;
+        this.clearPendingPlacement();
       }
     }
     if (withoutHistory && this._viewScale && !pending?.layout) {
@@ -102,8 +103,7 @@ export class ViewportController {
    * lands at the newest bar with the fresh-load right padding and a fitted axis.
    */
   restoreAtLiveEdge(visibleBarCount: number): void {
-    this._pendingSwitch = null;
-    this._pendingSwitchPinned = false;
+    this.clearPendingPlacement();
     this._viewScale = createLiveEdgeViewScale(visibleBarCount);
   }
 
@@ -118,6 +118,7 @@ export class ViewportController {
   handleMarketSwitch(placement: MarketSwitchPlacement | null): void {
     const carried = this._pendingSwitch && withoutLayout(this._pendingSwitch);
     this._pendingSwitch = this._pendingSwitchPinned ? carried : (placement ?? carried);
+    this._pendingSwitchShown = false;
     this._autoScaleManager.resetAll();
   }
 
@@ -127,6 +128,7 @@ export class ViewportController {
    * the screen. The queued window still lands if its own load does.
    */
   handleUserPlacement(): void {
+    if (this._pendingSwitchShown) this.clearPendingPlacement();
     this._pendingSwitchPinned = false;
   }
 
@@ -138,6 +140,13 @@ export class ViewportController {
   placeNextLoad(placement: MarketSwitchPlacement): void {
     this._pendingSwitch = placement;
     this._pendingSwitchPinned = true;
+    this._pendingSwitchShown = false;
+  }
+
+  /** As `placeNextLoad`, for a view that is also `shown` now, over bars a load is about to replace. */
+  placeViewOnNextLoad(placement: MarketSwitchPlacement, shown: boolean): void {
+    this.placeNextLoad(placement);
+    this._pendingSwitchShown = shown;
   }
 
   /** A switch or a picked layout is still waiting for its bars. */
@@ -149,6 +158,7 @@ export class ViewportController {
   clearPendingPlacement(): void {
     this._pendingSwitch = null;
     this._pendingSwitchPinned = false;
+    this._pendingSwitchShown = false;
   }
 
   /**
@@ -179,6 +189,16 @@ export class ViewportController {
    */
   isAutoScale(paneId: string): boolean {
     return this._autoScaleManager.isAutoScale(paneId);
+  }
+
+  /** The pane's own setting under any price range the program holds: what a layout saves. */
+  isAutoScaleSetting(paneId: string): boolean {
+    return this._autoScaleManager.isAutoScaleSetting(paneId);
+  }
+
+  /** Hold the main pane's price range where the program put it, or hand it back to its setting. */
+  setMainPriceHeld(held: boolean): void {
+    this._autoScaleManager.setMainPriceHeld(held);
   }
 
   /**

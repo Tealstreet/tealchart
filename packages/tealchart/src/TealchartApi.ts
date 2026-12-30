@@ -16,6 +16,7 @@ import type { FillMarkerData } from './fills/fillGrouping';
 import type { BracketScaleConfig } from './interaction/bracketScale';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
 import type { ResolutionInput } from './utils/normalizeResolution';
+import type { ChartView, ChartViewChange, ChartViewController, ChartViewTarget } from './viewport/chartView';
 
 import { getLoadedAnalysisSnapshot } from './analysis/loadedBars';
 import { findLoadedSimilarPatterns } from './analysis/similarPatterns';
@@ -470,6 +471,10 @@ export class TealchartApi {
   private _symbolChangedSubscription: Subscription<() => void>;
   private _intervalChangedSubscription: Subscription<(interval: ResolutionString) => void>;
   private _dataLoadedSubscription: Subscription<() => void>;
+  private readonly _viewChangedSubscription = new Subscription<(change: ChartViewChange) => void>(() =>
+    this._viewController?.onListenersChange?.(this._viewChangedSubscription.hasListeners()),
+  );
+  private _viewController?: ChartViewController;
   private _barSpacingChangedSubscription: Subscription<(value: number) => void>;
   private _rightOffsetChangedSubscription: Subscription<(value: number) => void>;
   private _defaultRightOffsetSubscribers = new Set<(value: number) => void>();
@@ -692,6 +697,40 @@ export class TealchartApi {
    */
   onDataLoaded(): ISubscription<() => void> {
     return this._dataLoadedSubscription;
+  }
+
+  // ============================================================================
+  // View (Tealchart extension; TradingView has no getter or setter for both axes)
+  // ============================================================================
+
+  /** The time and price range on screen, or null before the chart has one. */
+  getView(): ChartView | null {
+    const view = this._viewController?.getView();
+    return view ? { ...view } : null;
+  }
+
+  /**
+   * Shows a time range and, when given, a price range, which is then held. Never marks the layout
+   * edited. False for an invalid range, or while the user moves the chart or holds a trading line.
+   */
+  setView(target: ChartViewTarget): boolean {
+    return this._viewController?.setView(target) ?? false;
+  }
+
+  /** Every change of the view, during a drag too, with who made it. */
+  viewChanged(): ISubscription<(change: ChartViewChange) => void> {
+    return this._viewChangedSubscription;
+  }
+
+  /** @internal The owner that reads and moves the view. */
+  setViewController(controller: ChartViewController | undefined): void {
+    this._viewController = controller;
+    controller?.onListenersChange?.(this._viewChangedSubscription.hasListeners());
+  }
+
+  /** @internal */
+  emitViewChanged(change: ChartViewChange): void {
+    this._viewChangedSubscription.emit(change);
   }
 
   // ============================================================================
@@ -2425,6 +2464,8 @@ export class TealchartApi {
     this._crossHairMovedSubscription.clear();
     this._symbolChangedSubscription.clear();
     this._intervalChangedSubscription.clear();
+    this._viewChangedSubscription.clear();
+    this._viewController = undefined;
     this._orderLines.clear();
     this._positionLines.clear();
     this._executionLines.clear();
