@@ -687,19 +687,8 @@ describe('random work by several people', () => {
     });
     const online = new Set<Chart>();
     let counter = 0;
-    for (let step = 0; step < 250; step++) {
-      const chart = pick(charts)!;
+    const work = (chart: Chart): void => {
       const target = pick(chart.ids);
-      const roll = random();
-      if (!online.has(chart)) {
-        if (roll < 0.3) {
-          online.add(chart);
-          chart.connection.open();
-        }
-      } else if (roll < 0.04) {
-        online.delete(chart);
-        chart.connection.break();
-      }
       const action = chart.session.isActive ? random() : 1;
       if (action < 0.2) chart.add(trend(`d${seed}-${++counter}`, Math.floor(random() * 900)));
       else if (action < 0.35 && target) chart.color(target, pick(['#111111', '#222222', '#333333'])!);
@@ -714,12 +703,36 @@ describe('random work by several people', () => {
       else if (action < 0.94) chart.session.undo();
       else if (action < 0.97) chart.session.redo();
       settle(Math.floor(random() * 250));
+    };
+    for (let step = 0; step < 250; step++) {
+      const chart = pick(charts)!;
+      const roll = random();
+      if (!online.has(chart)) {
+        if (roll < 0.3) {
+          online.add(chart);
+          chart.connection.open();
+        }
+      } else if (roll < 0.04) {
+        online.delete(chart);
+        chart.connection.break();
+      }
+      work(chart);
     }
     for (const chart of charts) {
       chart.endDrag();
       if (!online.has(chart)) chart.connection.open();
     }
     settle(200_000);
+
+    // From here on everyone only hears changes. Another welcome would hide a mistake in applying them.
+    const countHellos = () => room.received.filter(({ type }) => type === 'hello').length;
+    const hellos = countHellos();
+    const { seq } = room.state;
+    for (let step = 0; step < 120; step++) work(pick(charts)!);
+    for (const chart of charts) chart.endDrag();
+    settle(30_000);
+    expect(room.state.seq).toBeGreaterThan(seq);
+    expect(countHellos()).toBe(hellos);
     const expected = wire(room.drawings);
     for (const chart of charts) {
       expect(chart.session.isSynced).toBe(true);

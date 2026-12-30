@@ -3044,8 +3044,10 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
   have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
 - A change belongs to the person who made it: the room remembers it under their `memberId` and its `opId`, so a
-  `memberId` must survive a reconnect. The room remembers the last 5,000. One that is sent again is confirmed, not applied.
-- A change that alters nothing takes no `seq` and is confirmed to its author only.
+  `memberId` must survive a reconnect. One that is sent again is confirmed, not applied. Each person's changes are
+  remembered separately, the last 500 of each, and so are their last 2,000 deletes.
+- A change that alters nothing takes no `seq`, is confirmed to its author only and is not remembered.
+- A confirmation without content never moves a copy's `seq`. One that is ahead of the copy is a gap.
 - `applyChange` is the room's side and `applyToSharedCopy` the client's; no one else writes either. On a `gap` the
   client sends `hello` with `lastSeq` on the same connection, and the room answers with a `welcome`.
 - `canSendSharedMessage` says which role may send what, for both sides. The server enforces the rates; `applyChange` has no clock.
