@@ -1,6 +1,7 @@
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
 import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, Viewport } from '../types';
 import type { ChartViewChange } from '../viewport/chartView';
+import type { NativeChartFrame } from './render/nativeChartFrame';
 
 import React from 'react';
 
@@ -9,6 +10,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
 import { getChartStore } from '../state/chartState';
+import {
+  beginNativeChartAxisPinchGestureState,
+  beginNativePriceScaleGestureState,
+  beginNativeTimeScaleGestureState,
+  updateNativeChartAxisPinchGestureState,
+  updateNativePriceScaleGestureState,
+  updateNativeTimeScaleGestureState,
+} from './interaction/nativeViewportGestureState';
+import { getNativeSharedViewport } from './interaction/nativeViewportSync';
 
 type RuntimeInput = Parameters<typeof import('./interaction/useNativeViewportRuntime').useNativeViewportRuntime>[0];
 type Runtime = ReturnType<typeof import('./interaction/useNativeViewportRuntime').useNativeViewportRuntime>;
@@ -175,12 +185,14 @@ describe('the chart view on native', () => {
     });
 
     expect(chart.getView()).toEqual(view);
-    expect(changes).toEqual([{ origin: 'program', view }]);
+    expect(changes).toEqual([
+      { market: { interval: '1', symbol: 'BTCUSDT' }, origin: 'program', view, visible: chart.getVisibleView() },
+    ]);
     expect(store.isDirty.get()).toBe(false);
     expect(store.settings.get().autoScale).toBe(true);
 
     act(() => runtime().commitPanViewport({ ...view, ...at(90, 150) }));
-    expect(changes.at(-1)).toEqual({ origin: 'user', view: { ...view, ...at(90, 150) } });
+    expect(changes.at(-1)).toMatchObject({ origin: 'user', view: { ...view, ...at(90, 150) } });
     expect(store.isDirty.get()).toBe(true);
   });
 
@@ -197,7 +209,7 @@ describe('the chart view on native', () => {
     react();
     expect(chart.getView()).toEqual({ ...at(90, 150), ...base });
     expect(chart.setView(at(1, 2))).toBe(false);
-    expect(changes).toEqual([{ origin: 'user', view: { ...at(100, 160), ...base } }]);
+    expect(changes).toMatchObject([{ origin: 'user', view: { ...at(100, 160), ...base } }]);
 
     input().panActive.value = false;
     act(() => runtime().commitPanViewport({ ...at(80, 140), ...base }));
@@ -242,6 +254,214 @@ describe('the chart view on native', () => {
     held.value = false;
     act(() => {
       expect(chart.setView(at(100, 160))).toBe(true);
+    });
+  });
+
+  describe('follow mode', () => {
+    const VIEW = { ...at(100, 160), priceMin: 900, priceMax: 1_400 };
+
+    async function follow(chartKey: string) {
+      const opened = await openNativeChart(chartKey);
+      const ended: string[] = [];
+      act(() => opened.chart.viewFollowEnded().subscribe(null, (origin) => ended.push(origin)));
+      vi.useFakeTimers();
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 16));
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+      const run = (ms: number) => {
+        for (let elapsed = 0; elapsed < ms; elapsed += 16) act(() => void vi.advanceTimersByTime(16));
+      };
+      return { ...opened, ended, run };
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('shows the whole range left of the price axis, and holds the price until it stops', async () => {
+      const { chart, ended, input, run } = await follow('native-follow');
+      act(() => void chart.followView(VIEW));
+      run(2_000);
+      expect(chart.getVisibleView()!.startTime).toBe(VIEW.startTime);
+      expect(chart.getVisibleView()!.endTime).toBeCloseTo(VIEW.endTime, 2);
+      expect(chart.getView()).toMatchObject({ priceMin: 900, priceMax: 1_400 });
+      expect(chart.getView()!.endTime).toBeGreaterThan(VIEW.endTime);
+      expect(input().priceAutoScale.active.value).toBe(false);
+      expect(input().sharedViewport.startTime.value).toBe(VIEW.startTime);
+
+      act(() => chart.stopFollowingView());
+      expect(ended).toEqual(['program']);
+      expect(input().priceAutoScale.active.value).toBe(true);
+      expect(chart.getView()!.priceMax).toBeLessThan(1_300);
+    });
+
+    it('moves the shared viewport every frame and commits to React only now and then', async () => {
+      const { chart, input, run, runtime } = await follow('native-follow-frames');
+      act(() => void chart.followView(VIEW));
+      run(1_000);
+      const commits = new Set<unknown>();
+      const positions = new Set<number>();
+      for (let update = 1; update <= 30; update += 1) {
+        act(() => void chart.followView({ ...VIEW, ...at(100 - update, 160 - update) }));
+        for (let frame = 0; frame < 4; frame += 1) {
+          run(16);
+          commits.add(runtime().viewport);
+          positions.add(input().sharedViewport.startTime.value);
+        }
+      }
+      expect(positions.size).toBeGreaterThan(100);
+      expect(commits.size).toBeLessThan(6);
+      run(1_000);
+      expect(runtime().viewport.startTime).toBe(at(70, 0).startTime);
+    });
+
+    it('ignores a view that cannot be drawn, and goes on to the last good one', async () => {
+      const { chart, ended, input, run } = await follow('native-follow-invalid');
+      act(() => void chart.followView(VIEW));
+      for (const bad of [
+        { startTime: -1e308, endTime: 1e308 },
+        { startTime: 0, endTime: 1e300 },
+        { startTime: 8.64e15 - MINUTE, endTime: 8.64e15 },
+        { ...at(1, 60), priceMin: 0, priceMax: 1e16 },
+      ]) {
+        act(() => {
+          expect(chart.followView(bad)).toBe(false);
+        });
+        run(32);
+        expect(Number.isFinite(input().sharedViewport.endTime.value)).toBe(true);
+      }
+      run(2_000);
+      expect(ended).toEqual([]);
+      expect(chart.getVisibleView()!.startTime).toBe(VIEW.startTime);
+    });
+
+    it('ends on the finger, which keeps the chart from where it took it', async () => {
+      const { chart, ended, input, react, run, runtime } = await follow('native-follow-pan');
+      act(() => void chart.followView(VIEW));
+      run(100);
+      input().panActive.value = true;
+      const held = { ...chart.getView()! };
+      run(100);
+      expect(chart.getView()).toEqual(held);
+      expect(ended).toEqual([]);
+
+      moveShared(input(), { ...held, startTime: held.startTime - MINUTE, endTime: held.endTime - MINUTE });
+      react();
+      expect(ended).toEqual(['user']);
+      input().panActive.value = false;
+      const released = { ...held, startTime: held.startTime - 2 * MINUTE, endTime: held.endTime - 2 * MINUTE };
+      act(() => runtime().commitPanViewport(released));
+      run(1_000);
+      expect(chart.getView()).toEqual(released);
+    });
+
+    it('keeps the place a quick flick left it, ending on its release alone', async () => {
+      const { chart, ended, run, runtime } = await follow('native-follow-flick');
+      act(() => void chart.followView(VIEW));
+      run(1_000);
+      act(() => runtime().commitPanViewport({ ...VIEW, ...at(40, 100) }));
+      run(1_000);
+      expect(ended).toEqual(['user']);
+      expect(chart.getView()).toMatchObject(at(40, 100));
+      expect(runtime().viewport).toMatchObject(at(40, 100));
+    });
+
+    it('requests no further frame once the chart unmounts, and says it ended', async () => {
+      const { chart, ended, run } = await follow('native-follow-unmount');
+      act(() => void chart.followView(VIEW));
+      run(48);
+      const request = vi.spyOn(globalThis, 'requestAnimationFrame');
+      cleanup();
+      expect(ended).toEqual(['program']);
+      expect(chart.isFollowingView()).toBe(false);
+      act(() => void vi.advanceTimersByTime(2_000));
+      expect(request).not.toHaveBeenCalled();
+      expect(chart.followView(VIEW)).toBe(false);
+    });
+
+    it.each([
+      [
+        'a pinch',
+        ({ chartAxisPinchGestureState: state }: InteractionRuntime, frame: NativeChartFrame) => {
+          beginNativeChartAxisPinchGestureState(state, 150, 100, 100, 0, frame);
+          updateNativeChartAxisPinchGestureState(state, 150, 100, 160, 0, frame);
+        },
+        false,
+      ],
+      [
+        'a price scale drag',
+        ({ priceScaleGestureState: state }: InteractionRuntime, frame: NativeChartFrame) => {
+          beginNativePriceScaleGestureState(state, 100, frame.mainPane.top, frame.mainPane.height);
+          (captured.runtime as Runtime).beginNativeViewportInteraction();
+          updateNativePriceScaleGestureState(state, 40);
+        },
+        true,
+      ],
+      [
+        'a time scale drag',
+        ({ timeScaleGestureState: state }: InteractionRuntime) => {
+          beginNativeTimeScaleGestureState(state);
+          updateNativeTimeScaleGestureState(state, 60);
+        },
+        false,
+      ],
+    ])('hands over to %s and keeps what it makes of the view', async (name, gesture, scalesPrice) => {
+      const { chart, ended, input, react, run, runtime } = await follow(`native-follow-${name}`);
+      act(() => void chart.followView(VIEW));
+      run(1_000);
+      const followed = chart.getView();
+      act(() => gesture(captured.interaction as InteractionRuntime, input().frame!));
+      react();
+      expect(ended).toEqual(['user']);
+      const { panActive, pinchActive, priceScaleActive, sharedViewport, timeScaleActive } = input();
+      const released = getNativeSharedViewport(sharedViewport);
+      expect(released).not.toEqual(followed);
+      for (const flag of [panActive, pinchActive, priceScaleActive, timeScaleActive]) flag.value = false;
+      act(() => runtime().commitPanViewport(released));
+      run(1_000);
+      expect(chart.getView()).toEqual(released);
+      expect(input().priceAutoScale.active.value).toBe(!scalesPrice);
+    });
+
+    it('hands over to a reset, which stays where it put the chart', async () => {
+      const { chart, ended, input, run, runtime } = await follow('native-follow-reset');
+      act(() => void chart.followView(VIEW));
+      run(1_000);
+      act(() => runtime().resetNativeViewport());
+      const reset = chart.getView();
+      expect(ended).toEqual(['user']);
+      run(1_000);
+      expect(chart.getView()).toEqual(reset);
+      expect(input().priceAutoScale.active.value).toBe(true);
+    });
+
+    it.each([false, true])('ends when auto scale is switched to %s, and does what it says', async (on) => {
+      const chartKey = `native-follow-auto-${on}`;
+      getChartStore(chartKey).settings.setKey('autoScale', !on);
+      const { chart, ended, input, run } = await follow(chartKey);
+      act(() => void chart.followView(VIEW));
+      run(1_000);
+      act(() => getChartStore(chartKey).settings.setKey('autoScale', on));
+      run(100);
+      expect(ended).toEqual(['user']);
+      expect(input().priceAutoScale.active.value).toBe(on);
+      if (on) expect(chart.getView()!.priceMax).toBeLessThan(1_300);
+      else expect(chart.getView()).toMatchObject({ priceMin: 900, priceMax: 1_400 });
+    });
+
+    it('lands on the new timeframe when the leader switches', async () => {
+      const { chart, ended, input, run } = await follow('native-follow-switch');
+      act(() => void chart.followView(VIEW));
+      run(500);
+      const next = { ...at(150, 250), priceMin: 1_000, priceMax: 1_300 };
+      const old = { interval: '1', symbol: 'BTCUSDT' };
+      act(() => {
+        chart.setResolution('5');
+        expect(chart.followView(VIEW, old)).toBe(false);
+        expect(chart.followView(next, { ...old, interval: '5' })).toBe(true);
+      });
+      expect(ended).toEqual(['market']);
+      run(2_000);
+      expect(input().loadedBarsInterval).toBe('5');
+      expect(chart.getVisibleView()!.startTime).toBeCloseTo(next.startTime, 1);
+      expect(chart.getVisibleView()!.endTime).toBeCloseTo(next.endTime, 1);
+      expect(chart.getView()).toMatchObject({ priceMin: 1_000, priceMax: 1_300 });
     });
   });
 

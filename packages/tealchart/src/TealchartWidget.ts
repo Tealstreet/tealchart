@@ -201,6 +201,7 @@ import { normalizeResolution } from './utils/normalizeResolution';
 import { withTimeLimit } from './utils/timeLimit';
 import { ChartViewPublisher, hasChartViewPrice, isSameChartView, normalizeChartViewTarget } from './viewport/chartView';
 import { captureMarketSwitchPlacement, createLayoutPlacement, followLiveEdge } from './viewport/liveEdge';
+import { NO_CHART_VIEW_INSETS } from './viewport/viewFollower';
 import { ViewportController } from './viewport/ViewportController';
 import { intervalToMs, VIEWPORT_ZOOM_IN_FACTOR, zoomViewportTimeRange } from './viewport/viewScale';
 
@@ -627,6 +628,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._chartApi.setViewController({
       getView: () => this._getView(),
       setView: (target) => this._setView(target),
+      getInsets: () => this._ui?.getViewInsets() ?? NO_CHART_VIEW_INSETS,
+      isUserMoving: () => this._isUserMovingView(),
+      placeView: (target) => this._placeView(target),
+      releasePrice: () => this._releaseHeldPrice(),
       onListenersChange: (active) => {
         if (active && !this._reportsView) {
           this._reportedViewport = this._viewport;
@@ -1630,11 +1635,17 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _setView(target: ChartViewTarget): boolean {
-    if (this._disposed || this._ui?.isUserMovingViewport() || this._ui?.isTradeLineDragging()) return false;
-    const intervalMs = intervalToMs(this._interval);
-    const next = normalizeChartViewTarget(target, intervalMs);
-    if (!next) return false;
+    const next = normalizeChartViewTarget(target, intervalToMs(this._interval));
+    return next !== null && this._placeView(next);
+  }
 
+  private _isUserMovingView(): boolean {
+    return Boolean(this._ui?.isUserMovingViewport() || this._ui?.isTradeLineDragging());
+  }
+
+  private _placeView(next: ChartViewTarget): boolean {
+    if (this._disposed || this._isUserMovingView()) return false;
+    const intervalMs = intervalToMs(this._interval);
     const holdsPrice = hasChartViewPrice(next);
     this._viewportController.setMainPriceHeld(holdsPrice);
 
@@ -1662,6 +1673,20 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._requestHistoryForViewport();
     this._publishView('program');
     return true;
+  }
+
+  /** Auto scale takes the axis back at once, or with the next frame of a gesture that is running. */
+  private _releaseHeldPrice(): void {
+    this._viewportController.setMainPriceHeld(false);
+    if (this._isUserMovingView() || !this._viewport || !this._barsAreForRequestedMarket()) return;
+    this._viewport = this._viewportController.handleViewportChange(
+      this._viewport,
+      this._bars,
+      intervalToMs(this._interval),
+    );
+    this._ui?.setViewport(this._viewport);
+    this._scheduler.markDirty(DIRTY.VIEWPORT);
+    this._publishView('program');
   }
 
   private _publishView(origin: ChartViewOrigin): void {
@@ -1693,6 +1718,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   /** A new main pane height changes how much of it the top bar covers. Bars still to load fit when they land. */
   private _refitUnderTopBar(): void {
+    this._chartApi.handleViewInsetsChange();
     if (this._barsAreForRequestedMarket()) this._followLiveEdge();
   }
 
@@ -2192,6 +2218,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this.setStudyStyleOverrides(indicatorId, styleOverrides);
         }
       },
+      onViewInsetsChange: () => this._chartApi.handleViewInsetsChange(),
       onViewportMove: (viewport) => {
         if (this._reportsView) this._viewPublisher.publish(viewport, 'user');
       },
@@ -2218,12 +2245,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       onAutoScaleDisabled: (paneId: string) => {
         this._viewportController.disableAutoScale(paneId);
         if (this._syncAutoScaleSetting()) this._markDirty();
+        if (paneId === 'main') this._chartApi.handleUserScaleChange();
       },
       onAutoScaleEnabled: (paneId: string) => {
         this._viewportController.enableAutoScale(paneId);
         // Indicator pane ranges are refitted only on a viewport-dirty frame.
         this._scheduler.markDirty(DIRTY.VIEWPORT);
         if (this._syncAutoScaleSetting()) this._markDirty();
+        if (paneId === 'main') this._chartApi.handleUserScaleChange();
       },
       onResetViewport: () => {
         this._viewportController.handleReset(this._bars, intervalToMs(this._interval));
@@ -3591,6 +3620,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._clearQueuedLeftHistoryBackfill();
 
     const source = this._datafeed.getSourceIdentity?.();
+    // The same symbol on another venue reaches the chart only as a reset.
+    if (this._symbolInfo && source !== this._symbolInfoSource) this._chartApi.handleMarketChange();
     const previousMarket = this._currentMarketSymbol();
     const request = options.resolveSymbolName ?? options.newSymbol ?? this._requestedSymbol;
     const sourceMarket = getSourceMarketSymbol(request, source);
