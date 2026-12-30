@@ -34,7 +34,7 @@ describe('peer cursor names and colours', () => {
   });
 
   it('leaves out a place that is not a number, and the older of two with one id', () => {
-    expect(updatePeerCursorTracks([], [cursor({ time: Number.NaN }), cursor({ id: 'b', price: Infinity })], 0)).toEqual([]);
+    expect(updatePeerCursorTracks([], [cursor({ time: Number.NaN }), cursor({ id: 'b', price: Infinity }), cursor({ id: 'c', time: 1e300 })], 0)).toEqual([]);
     const tracks = updatePeerCursorTracks([], [cursor(), cursor({ price: 60 })], 0);
     expect(tracks.map(({ toPrice }) => toPrice)).toEqual([60]);
   });

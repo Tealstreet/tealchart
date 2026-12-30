@@ -6,6 +6,7 @@
 import type { CanvasContext } from './CanvasContext';
 
 import { parseColorChannels, pickReadableTextColor } from '../utils/colorAlpha';
+import { isValidChartPoint } from '../viewport/chartView';
 
 /** Someone else's cursor, as the host last heard of it. Name and colour may come from anyone. */
 export interface PeerCursor {
@@ -96,7 +97,7 @@ export function updatePeerCursorTracks(
   const previous = new Map(tracks.map((track) => [track.id, track]));
   const next = new Map<string, PeerCursorTrack>();
   for (const cursor of cursors) {
-    if (!Number.isFinite(cursor.time) || !Number.isFinite(cursor.price)) continue;
+    if (!isValidChartPoint(cursor.time, cursor.price)) continue;
     const id = String(cursor.id);
     // Skia throws on a colour it cannot read, and canvas silently keeps the last person's.
     const color = parseColorChannels(String(cursor.color)) ? String(cursor.color).trim() : FALLBACK_COLOR;

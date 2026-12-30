@@ -1435,6 +1435,20 @@ the axis back (`releasePrice`).
   (`glideNativeSharedViewport`). React gets a commit when the move settles or leaves the drawn candidate window, never
   per frame. `glideViewRef` is where the chart is in between; anything else that places the view clears it.
 
+## Other people's cursors, web + native (`rendering/peerCursors.ts`)
+
+`TealchartApi.setPeerCursors(list)` takes everyone else's cursors, the whole list each time. The tracks (from, to and
+when) and all layout and shapes are shared; each platform only runs the frames and draws the names.
+
+- **Never the candles.** Web paints them in `renderCrosshairOverlay`, native on a transparent canvas of its own
+  (`NativePeerCursorOverlay`), mounted only while someone is there. `TealchartWidget.peerCursors.test.ts` and the
+  overlay's test move 20 cursors and fail if the main canvas is painted or the chart renders.
+- Frames run only while a cursor moves or fades (`nextPeerCursorFrameIn`); in between there is one timer.
+- Sending an unchanged place is not a move, so an idle cursor still fades.
+- Names and colours come from other people. Names are plain text of at most 24 characters without control or
+  direction marks. A colour that cannot be read becomes grey, because Skia throws on one. Native names are Skia
+  paragraphs, which fall back to system fonts for scripts and emoji the axis font lacks.
+
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
 Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every
