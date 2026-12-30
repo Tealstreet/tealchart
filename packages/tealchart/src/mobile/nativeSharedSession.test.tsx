@@ -82,15 +82,20 @@ describe('native chart in a shared session', () => {
   };
   const ids = (hook: ReturnType<typeof mountHook>) => hook.result.current.userDrawingState.drawings.map(({ id }) => id);
 
-  it('shares edits both ways, keeps the layout own, and has no undo that could touch others', async () => {
+  it('shares edits both ways, keeps the layout own, and undoes own edits only', async () => {
     const { ann, bob } = await startPair();
     expect(ids(bob)).toEqual(['a']);
     expect(bob.result.current.ownUserDrawingState.drawings.map(({ id }) => id)).toEqual(['mine']);
     act(() => void bob.result.current.dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('b') }));
     await settle();
     expect(ids(ann)).toEqual(['a', 'b']);
-    expect(bob.result.current.userDrawingCommandAvailability.canUndo).toBe(false);
-    act(() => expect(bob.result.current.undoNativeUserDrawingCommand()).toBe(false));
+    act(() => void ann.result.current.dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('c') }));
+    await settle();
+    expect(bob.result.current.userDrawingCommandAvailability).toEqual({ canUndo: true, canRedo: false });
+    act(() => expect(bob.result.current.undoNativeUserDrawingCommand()).toBe(true));
+    await settle();
+    expect(ids(ann)).toEqual(['a', 'c']);
+    expect(bob.result.current.userDrawingCommandAvailability).toEqual({ canUndo: false, canRedo: true });
     expect(bob.onOwnUserDrawingsChange).not.toHaveBeenCalled();
   });
 

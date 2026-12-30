@@ -3189,7 +3189,15 @@ what it last put there, by reference, after every change. It never reads command
 - An own change gets its `opId` and `baseRev`s when it is first sent, by when the room has numbered the changes before
   it. From then on it is sent again as it was.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
-- Undo and redo are off in a session: their snapshots hold the whole chart and would erase other people's work.
+- **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
+  chart and would erase other people's work. One history holds all the user does, shared and private, in order. A step is
+  one thing they did, such as a whole drag, and undo always takes the last one. A private part is taken back on this chart only.
+- A step's shared part is taken back only while its drawings are still as the step left them. Otherwise nothing
+  happens but an `undoSkipped`, which names the drawings and who changed them, and the next undo takes the step before. Another member's reorder alone does not count. When
+  two people delete one drawing, only the one whose delete the room applied can bring it back (`_gone`). The one case
+  the room cannot tell apart is a delete that was on its way when the connection broke: it counts as the user's own.
+- The chart's own history restarts empty after a session.
+- A web duplicate drag begins inside `runBeforeDrag`, so the copy is sent once, where it is dropped, as one step.
 - Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
 
 `SharedDrawingSession.test.ts` drives several charts through random work, delays, duplicates and broken

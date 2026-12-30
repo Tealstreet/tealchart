@@ -45,6 +45,7 @@ class Chart {
   placedId: string | null = null;
   market = 'TEST:BTCUSDT';
   ownChanges = 0;
+  readonly undoChanges: boolean[][] = [];
   shows = 0;
   readonly events: SharedSessionEvent[] = [];
   readonly session: SharedDrawingSession;
@@ -74,6 +75,7 @@ class Chart {
         },
         onActiveChange: () => {},
         onOwnDrawingsChange: () => this.ownChanges++,
+        onUndoChange: () => this.undoChanges.push([this.session.canUndo, this.session.canRedo]),
       },
       { transport: connection, onEvent: (event) => this.events.push(event), ...options },
     ).connect();
@@ -347,13 +349,17 @@ describe('a shared drawing session', () => {
   });
 
   describe.each(['running', 'just loaded from storage'])('a full room (%s)', (state) => {
-    it.each(['new drawing', 'edit with a newer one by someone else'])(
+    it.each(['new drawing', 'edit with a newer one by someone else', 'undo with a newer edit by someone else'])(
       'still recognises a change when someone reconnects: %s',
       (what) => {
         const { room, ann, bob } = startPair();
+        const isUndo = what.startsWith('undo');
+        if (isUndo) bob.color('a', '#111111');
+        settle();
         // Bob's change arrives, but its answer does not.
         const deliver = vi.spyOn(bob.connection, 'deliver').mockImplementation(() => {});
         if (what === 'new drawing') bob.add(trend('c'));
+        else if (isUndo) bob.session.undo();
         else bob.color('a', '#111111');
         settle();
         bob.connection.break();
@@ -439,6 +445,10 @@ describe('a shared drawing session', () => {
     expect(added.style.lineColor).toBe('#111111');
     expect(wire(ann.state.drawings)).toEqual(wire(bob.state.drawings));
     expect(bob.session.isSynced).toBe(true);
+    bob.session.undo();
+    bob.session.undo();
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['b']);
   });
 
   it('gives every change a random id of its own', () => {
@@ -676,6 +686,375 @@ describe('a shared drawing session', () => {
   });
 });
 
+describe('undo in a shared session', () => {
+  it('takes back only own edits, and redoes them', () => {
+    const { room, ann, bob } = startPair();
+    expect([ann.session.canUndo, bob.session.canUndo]).toEqual([false, false]);
+    bob.color('a', '#111111');
+    ann.color('b', '#222222');
+    settle();
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(DEFAULT_USER_DRAWING_STYLE.lineColor);
+    expect(ann.get('b')?.style.lineColor).toBe('#222222');
+    expect(bob.session.undo()).toBe(false);
+    expect(bob.session.redo()).toBe(true);
+    settle();
+    expect(room.drawings.map(({ style }) => style.lineColor)).toEqual(['#111111', '#222222']);
+    expect(bob.undoChanges).toEqual([
+      [true, false],
+      [false, true],
+      [true, false],
+    ]);
+  });
+
+  const skips = (chart: Chart) => chart.events.filter(({ type }) => type === 'undoSkipped');
+  const plain = DEFAULT_USER_DRAWING_STYLE.lineColor;
+
+  it('takes back private and shared edits in the order they were made', () => {
+    const { room, ann } = startPair();
+    const bob = new Chart(room.join('cara'), [trend('rsi', 50, 'rsi-pane')]);
+    bob.connection.open();
+    settle();
+    bob.color('a', '#111111');
+    bob.startDrag('rsi');
+    for (const move of [10, 20, 30]) bob.moveDrag(0, -move);
+    bob.endDrag();
+    settle();
+    expect([bob.price('rsi'), ann.get('a')?.style.lineColor]).toEqual([80, '#111111']);
+
+    const { seq } = room.state;
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect([bob.price('rsi'), ann.get('a')?.style.lineColor, room.state.seq]).toEqual([50, '#111111', seq]);
+    expect(bob.session.ownDrawings).toEqual([trend('rsi', 50, 'rsi-pane')]);
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(plain);
+    expect(bob.session.canUndo).toBe(false);
+
+    bob.session.redo();
+    settle();
+    expect([bob.price('rsi'), ann.get('a')?.style.lineColor]).toEqual([50, '#111111']);
+    bob.session.redo();
+    expect([bob.price('rsi'), bob.session.canRedo]).toEqual([80, false]);
+    expect(skips(bob)).toEqual([]);
+  });
+
+  it('hides a shared drawing for everybody, and shows it again with undo', () => {
+    const { ann, bob } = startPair();
+    bob.do({ type: 'setVisibility', visible: false, options: { drawingId: 'a' } });
+    settle();
+    expect(ann.get('a')?.visible).toBe(false);
+    bob.session.undo();
+    settle();
+    expect([ann.get('a')?.visible, bob.get('a')?.visible]).toEqual([true, true]);
+  });
+
+  it('takes back an edit of private and shared drawings together, and new private ones', () => {
+    const { room, ann } = startPair();
+    const bob = new Chart(room.join('cara'), [trend('rsi', 50, 'rsi-pane')]);
+    bob.connection.open();
+    settle();
+    bob.do({ type: 'selectMany', drawingIds: ['a', 'rsi'] });
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    bob.add({ ...trend('image'), kind: 'image', src: '', alt: '' } as never);
+    settle();
+    bob.session.undo();
+    expect(bob.ids).toEqual(['a', 'b', 'rsi']);
+    bob.session.undo();
+    settle();
+    expect([bob.get('rsi')?.style.lineColor, ann.get('a')?.style.lineColor]).toEqual([plain, plain]);
+    bob.session.redo();
+    bob.session.redo();
+    settle();
+    expect(bob.ids).toEqual(['a', 'b', 'rsi', 'image']);
+    expect([bob.get('rsi')?.style.lineColor, ann.get('a')?.style.lineColor]).toEqual(['#111111', '#111111']);
+  });
+
+  it.each(['private', 'private and shared'])('forgets a label given up at once, after a %s step', (what) => {
+    const { room, ann } = startPair();
+    const bob = new Chart(room.join('cara'), [trend('rsi', 50, 'rsi-pane')]);
+    bob.connection.open();
+    settle();
+    const isShared = what !== 'private';
+    bob.do({ type: 'selectMany', drawingIds: isShared ? ['a', 'rsi'] : ['rsi'] });
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    bob.color('rsi', '#222222');
+    bob.session.undo();
+    settle();
+    expect([bob.session.canUndo, bob.session.canRedo]).toEqual([true, true]);
+
+    const label = { ...trend('label', 1, 'rsi-pane'), kind: 'textLabel', point: { time: 1, price: 1 }, text: '' };
+    bob.placedId = 'label';
+    bob.add({ ...label, textAlign: 'center' } as never);
+    bob.placedId = null;
+    bob.remove('label');
+    expect([bob.session.canUndo, bob.session.canRedo]).toEqual([true, true]);
+
+    expect(bob.session.redo()).toBe(true);
+    expect(bob.get('rsi')?.style.lineColor).toBe('#222222');
+    expect([bob.session.undo(), bob.session.undo()]).toEqual([true, true]);
+    settle();
+    expect([bob.get('rsi')?.style.lineColor, ann.get('a')?.style.lineColor]).toEqual([plain, plain]);
+    expect(skips(bob)).toEqual([]);
+  });
+
+  it('keeps an undo the room refused as something still to undo', () => {
+    const { room, ann, bob } = startPair();
+    bob.color('a', '#111111');
+    settle();
+    const receive = vi.spyOn(room, 'receive').mockImplementationOnce((client, text) => {
+      const { opId } = JSON.parse(text) as { opId: string };
+      client.deliver({ type: 'rejected', opId, reason: 'roomFull', current: [] });
+    });
+    bob.session.undo();
+    settle();
+    receive.mockRestore();
+    expect(bob.get('a')?.style.lineColor).toBe('#111111');
+    expect([bob.session.canUndo, bob.session.canRedo]).toEqual([true, false]);
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(plain);
+    expect(skips(bob)).toEqual([]);
+  });
+
+  it('forgets private steps when a layout replaces the own drawings, and keeps the shared ones', () => {
+    const { ann, bob } = startPair();
+    bob.color('a', '#111111');
+    bob.add(trend('rsi', 50, 'rsi-pane'));
+    bob.session.runWithOwnDrawings(() => {
+      bob.state = { ...bob.state, drawings: [trend('loaded', 5, 'rsi-pane')] };
+    });
+    settle();
+    bob.session.undo();
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(plain);
+    expect([bob.ids, skips(bob)]).toEqual([['a', 'b', 'loaded'], []]);
+  });
+
+  it('stops at a step someone else built on and says so, and takes the one before it next time', () => {
+    const { ann, bob } = startPair();
+    bob.color('b', '#111111');
+    bob.color('a', '#111111');
+    settle();
+    ann.color('a', '#222222');
+    settle();
+    expect(bob.session.undo()).toBe(false);
+    settle();
+    const drawings = [{ id: 'a', kind: 'trendLine', memberId: 'ann', name: 'ann' }];
+    expect(skips(bob)).toEqual([{ type: 'undoSkipped', action: 'undo', drawings }]);
+    expect(ann.state.drawings.map(({ style }) => style.lineColor)).toEqual(['#222222', '#111111']);
+    expect([bob.session.canUndo, bob.session.undo()]).toEqual([true, true]);
+    settle();
+    expect(ann.state.drawings.map(({ style }) => style.lineColor)).toEqual(['#222222', plain]);
+    expect([bob.session.canUndo, skips(bob).length]).toEqual([false, 1]);
+  });
+
+  it.each(['connected', 'offline'])('lets only the one whose delete counted bring a drawing back (%s)', (how) => {
+    const { room, ann, bob } = startPair();
+    if (how === 'offline') bob.connection.break();
+    ann.remove('a');
+    if (how === 'offline') settle();
+    bob.remove('a');
+    if (how === 'offline') bob.connection.open();
+    settle();
+    expect(bob.session.undo()).toBe(false);
+    settle();
+    expect([skips(bob).length, room.drawings.length]).toEqual([1, 1]);
+    expect(ann.session.undo()).toBe(true);
+    settle();
+    expect([ann.ids, bob.ids]).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+  });
+
+  it('names whoever changed the drawing, also after an own edit on top of theirs was undone', () => {
+    const { room, ann, bob } = startPair();
+    bob.do({ type: 'selectMany', drawingIds: ['a', 'b'] });
+    bob.do({ type: 'updateStyle', style: { lineColor: '#111111' } });
+    settle();
+    ann.color('a', '#222222');
+    settle();
+    bob.color('a', '#333333');
+    settle();
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(room.drawings[0]?.style.lineColor).toBe('#222222');
+    expect(bob.session.undo()).toBe(false);
+    expect(skips(bob)).toMatchObject([{ drawings: [{ id: 'a', memberId: 'ann' }] }]);
+  });
+
+  it('does not bring back what someone else deleted when the undo was already waiting', () => {
+    const { room, ann, bob } = startPair();
+    bob.connection.break();
+    bob.remove('a');
+    bob.session.undo();
+    expect(bob.ids).toEqual(['a', 'b']);
+    ann.remove('a');
+    settle();
+    bob.connection.open();
+    settle();
+    expect([room.drawings.length, bob.ids]).toEqual([1, ['b']]);
+  });
+
+  it('still undoes an own delete that was on its way when the connection broke', () => {
+    const { ann, bob } = startPair();
+    bob.remove('a');
+    bob.connection.break();
+    settle();
+    bob.connection.open();
+    settle();
+    expect(ann.ids).toEqual(['b']);
+    bob.session.undo();
+    bob.color('b', '#111111');
+    settle();
+    expect(ann.ids).toEqual(['a', 'b']);
+  });
+
+  it('checks the steps against the room again after a reconnect', () => {
+    const { room, ann, bob } = startPair();
+    bob.color('b', '#111111');
+    bob.color('a', '#111111');
+    settle();
+    bob.connection.break();
+    ann.color('a', '#222222');
+    settle();
+    bob.connection.open();
+    settle();
+    expect([bob.session.canUndo, bob.session.undo()]).toEqual([true, false]);
+    expect(bob.session.undo()).toBe(true);
+    settle();
+    expect(room.drawings.map(({ style }) => style.lineColor)).toEqual(['#222222', plain]);
+  });
+
+  it('refuses a viewer, also one with steps from before, and gives them back with the role', () => {
+    const { room, ann, bob } = startPair();
+    const eve = new Chart(room.join('eve', 'viewer'));
+    eve.connection.open();
+    bob.color('a', '#111111');
+    settle();
+    eve.color('a', '#222222');
+    expect([eve.session.canUndo, eve.session.undo(), eve.session.redo()]).toEqual([false, false, false]);
+    room.setRole(bob.connection, 'viewer');
+    settle();
+    expect([bob.session.canUndo, bob.session.undo()]).toEqual([false, false]);
+    expect(skips(bob)).toEqual([]);
+    room.setRole(bob.connection, 'editor');
+    settle();
+    expect([bob.session.canUndo, bob.session.undo()]).toEqual([true, true]);
+    settle();
+    expect(ann.get('a')?.style.lineColor).toBe(plain);
+  });
+
+  it('keeps the last 100 steps', () => {
+    const { room, bob } = startPair();
+    const color = (index: number) => `#${String(100_000 + index)}`;
+    for (let index = 0; index < 105; index++) bob.color('a', color(index));
+    settle(5_000);
+    let count = 0;
+    while (bob.session.undo()) count++;
+    settle(5_000);
+    expect([count, room.drawings[0]?.style.lineColor]).toEqual([100, color(4)]);
+  });
+
+  it('has nothing to take back of a change the room refused', () => {
+    const { room, bob } = startPair();
+    const receive = vi.spyOn(room, 'receive').mockImplementationOnce((client, text) => {
+      const { opId } = JSON.parse(text) as { opId: string };
+      client.deliver({ type: 'rejected', opId, reason: 'roomFull', current: [] });
+    });
+    bob.add(trend('c'));
+    settle();
+    expect([bob.ids, bob.session.canUndo]).toEqual([['a', 'b'], false]);
+    receive.mockRestore();
+  });
+
+  it('brings a deleted drawing back in its place, and removes one it made', () => {
+    const { room, ann, bob } = startPair();
+    bob.remove('a');
+    settle();
+    expect(ann.ids).toEqual(['b']);
+    bob.session.undo();
+    settle();
+    expect([ann.ids, bob.ids]).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+    bob.add(trend('c'));
+    settle();
+    bob.session.undo();
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+    bob.session.redo();
+    settle();
+    expect(ann.ids).toEqual(['a', 'b', 'c']);
+  });
+
+  it('never brings back or changes a drawing someone else deleted', () => {
+    const { room, ann, bob } = startPair();
+    bob.color('a', '#111111');
+    settle();
+    ann.remove('a');
+    settle();
+    expect(bob.session.undo()).toBe(false);
+    expect(skips(bob)).toHaveLength(1);
+    settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['b']);
+  });
+
+  it('takes back a whole drag as one step, without what others added to it', () => {
+    const { ann, bob } = startPair();
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    ann.color('a', '#123456');
+    settle();
+    expect(bob.session.undo()).toBe(false);
+    bob.moveDrag(0, -60);
+    bob.endDrag();
+    settle();
+    bob.session.undo();
+    settle();
+    expect([ann.price('a'), ann.get('a')?.style.lineColor]).toEqual([100, '#123456']);
+  });
+
+  it('sends a copy made by dragging once, where it is dropped, as one step', () => {
+    const { room, ann, bob } = startPair();
+    const before = room.received.length;
+    bob.session.runBeforeDrag(() => bob.add(trend('copy')));
+    bob.startDrag('copy');
+    bob.moveDrag(0, -50);
+    ann.color('a', '#123456');
+    settle();
+    expect([bob.price('copy'), ann.ids]).toEqual([150, ['a', 'b']]);
+    bob.endDrag();
+    settle();
+    expect(ann.price('copy')).toBe(150);
+    expect(room.received.slice(before).filter(({ type }) => type === 'change')).toHaveLength(2);
+    bob.session.undo();
+    settle();
+    expect(ann.ids).toEqual(['a', 'b']);
+  });
+
+  it("undoes an order change, and keeps someone else's", () => {
+    const { ann, bob } = startPair();
+    bob.do({ type: 'reorder', action: 'bringToFront', options: { drawingId: 'a' } });
+    settle();
+    bob.session.undo();
+    settle();
+    expect(ann.ids).toEqual(['a', 'b']);
+    bob.color('a', '#111111');
+    settle();
+    ann.do({ type: 'reorder', action: 'bringToFront', options: { drawingId: 'a' } });
+    settle();
+    bob.session.undo();
+    settle();
+    expect(ann.ids).toEqual(['b', 'a']);
+    expect(ann.get('a')?.style.lineColor).toBe(DEFAULT_USER_DRAWING_STYLE.lineColor);
+  });
+});
+
 describe('mergeDrawingEdit', () => {
   it('keeps the other side of an edit, field by field', () => {
     const original = trend('a');
@@ -706,7 +1085,7 @@ describe('random work by several people', () => {
     };
     const room = new FakeSharedRoom('TEST:BTCUSDT', network);
     const charts = Array.from({ length: 2 + (seed % 3) }, (_, index) => {
-      const own = [trend(`own-${index}`, index)];
+      const own = [trend(`own-${index}`, index), trend(`pane-${index}`, index, 'rsi-pane')];
       return new Chart(room.join(`m${index}`, index === 0 ? 'owner' : 'editor'), own, { shareOwnDrawings: true });
     });
     const online = new Set<Chart>();
@@ -724,6 +1103,8 @@ describe('random work by several people', () => {
       else if (action < 0.8) chart.moveDrag(Math.floor(random() * 90), Math.floor(random() * 90));
       else if (action < 0.88) chart.endDrag();
       else if (action < 0.885) chart.do({ type: 'clear' });
+      else if (action < 0.94) chart.session.undo();
+      else if (action < 0.97) chart.session.redo();
       settle(Math.floor(random() * 250));
     };
     for (let step = 0; step < 250; step++) {
@@ -758,7 +1139,11 @@ describe('random work by several people', () => {
     const expected = wire(room.drawings);
     for (const chart of charts) {
       expect(chart.session.isSynced).toBe(true);
-      expect(wire(chart.state.drawings)).toEqual(expected);
+      const [shared, own] = [chart.state.drawings, chart.session.ownDrawings].map((drawings, isOwn) =>
+        drawings.filter(({ paneId }) => (paneId === 'main') !== Boolean(isOwn)),
+      );
+      expect(wire(shared)).toEqual(expected);
+      expect(chart.state.drawings.slice(shared!.length)).toEqual(own);
       expect(chart.events.filter(({ type }) => type === 'rejected' || type === 'ended')).toEqual([]);
     }
     expect(room.state.seq).toBeGreaterThan(20);

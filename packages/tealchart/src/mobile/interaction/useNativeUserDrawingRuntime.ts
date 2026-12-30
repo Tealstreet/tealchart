@@ -565,6 +565,7 @@ export function useNativeUserDrawingRuntime({
             setOwnDrawings(session.ownDrawings);
             onOwnDrawingsChangeRef.current?.();
           },
+          onUndoChange: bumpHistoryRevision,
         },
         options,
       );
@@ -717,8 +718,17 @@ export function useNativeUserDrawingRuntime({
     [dispatchNativeUserDrawingCommand],
   );
 
+  const stepSharedDrawings = useCallback((type: 'undo' | 'redo'): boolean => {
+    const previousState = stateRef.current;
+    if (!sharedSessionRef.current?.[type]()) return false;
+    const command = { type, meta: { source: 'toolbar' } } as const;
+    const event = createUserDrawingHistoryCommandEvent(previousState, stateRef.current, command, true);
+    if (event) onCommandRef.current?.(event);
+    return true;
+  }, []);
+
   const undoNativeUserDrawingCommand = useCallback(() => {
-    if (sharedSessionRef.current?.isActive) return false;
+    if (sharedSessionRef.current?.isActive) return stepSharedDrawings('undo');
     const previousState = stateRef.current;
     const previousHistory = historyRef.current;
     const result = undoUserDrawingCommand(previousState, previousHistory);
@@ -742,10 +752,10 @@ export function useNativeUserDrawingRuntime({
       bumpHistoryRevision();
     }
     return result.changed;
-  }, [setNativeUserDrawingState]);
+  }, [setNativeUserDrawingState, stepSharedDrawings]);
 
   const redoNativeUserDrawingCommand = useCallback(() => {
-    if (sharedSessionRef.current?.isActive) return false;
+    if (sharedSessionRef.current?.isActive) return stepSharedDrawings('redo');
     const previousState = stateRef.current;
     const previousHistory = historyRef.current;
     const result = redoUserDrawingCommand(previousState, previousHistory);
@@ -769,7 +779,7 @@ export function useNativeUserDrawingRuntime({
       bumpHistoryRevision();
     }
     return result.changed;
-  }, [setNativeUserDrawingState]);
+  }, [setNativeUserDrawingState, stepSharedDrawings]);
 
   const replaceOwnUserDrawingState = useCallback(
     (nextState?: UserDrawingState | null): boolean => {
@@ -811,10 +821,14 @@ export function useNativeUserDrawingRuntime({
   );
 
   const userDrawingCommandAvailability = useMemo(
-    () => ({
-      canUndo: ownDrawings === null && canUndoUserDrawingCommand(historyRef.current),
-      canRedo: ownDrawings === null && canRedoUserDrawingCommand(historyRef.current),
-    }),
+    () => {
+      const session = sharedSessionRef.current;
+      if (session?.isActive) return { canUndo: session.canUndo, canRedo: session.canRedo };
+      return {
+        canUndo: canUndoUserDrawingCommand(historyRef.current),
+        canRedo: canRedoUserDrawingCommand(historyRef.current),
+      };
+    },
     [historyRevision, ownDrawings],
   );
   const ownUserDrawingState = useMemo(
