@@ -641,15 +641,32 @@ describe('applyChange', () => {
     noteSharedPresence(state, 'p7', false);
     noteSharedPresence(state, 'p3', false);
     work('new', 125);
-    expect([countOf('p7'), countOf('p3'), countOf('p1'), countOf('new')]).toEqual([0, 125, 125, 125]);
+    expect([countOf('p7'), countOf('p3'), countOf('p1'), countOf('new')]).toEqual([1, 124, 125, 125]);
     work('new', 5);
-    expect([countOf('p3'), countOf('new')]).toEqual([120, 130]);
+    expect([countOf('p3'), countOf('new')]).toEqual([119, 130]);
     noteSharedPresence(state, 'p3', true);
     // `new` holds the most now, so their own oldest go, and nobody else loses anything.
     work('new', 5);
-    expect([countOf('p3'), countOf('p1'), countOf('new')]).toEqual([120, 125, 130]);
+    expect([countOf('p3'), countOf('p1'), countOf('new')]).toEqual([119, 125, 130]);
     work('other', 5);
-    expect([countOf('p3'), countOf('p1'), countOf('new'), countOf('other')]).toEqual([120, 125, 125, 5]);
+    expect([countOf('p3'), countOf('p1'), countOf('new'), countOf('other')]).toEqual([119, 125, 125, 5]);
+  });
+
+  it("keeps everyone's newest change through storage, also when that is more than a room should remember", () => {
+    const { roomRememberedChanges } = SHARED_SESSION_LIMITS;
+    const applied = Array.from({ length: roomRememberedChanges + 20 }, (_, seq) => ({
+      opId: `o${seq}`,
+      by: `p${seq % (roomRememberedChanges + 10)}`,
+      seq,
+    }));
+    const { state } = apply(
+      createSharedRoom({ seq: 90_000, drawings: [record], applied }),
+      change('o', { deletes: [{ id: 'a', baseRev: 1 }] }),
+    );
+    const stored = createSharedSnapshot(createSharedRoom(wire(createSharedSnapshot(state)))).applied;
+    expect(stored).toEqual(createSharedSnapshot(state).applied);
+    const newest = new Map(applied.map((entry) => [entry.by, entry.opId]));
+    expect(new Map([...stored].map((entry) => [entry.by, entry.opId]))).toEqual(newest.set('ann', 'o'));
   });
 
   it('costs the same however much the room remembers', () => {

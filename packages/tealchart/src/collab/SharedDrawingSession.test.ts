@@ -6,6 +6,13 @@ import type { SharedSessionEvent, SharedSessionOptions } from './SharedDrawingSe
 import { createUserDrawingState, dispatchUserDrawingCommand, getUserDrawingSelectionIds } from '../drawings';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings/types';
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
+import {
+  applyChange,
+  createSharedRoom,
+  createSharedSnapshot,
+  noteSharedPresence,
+  SHARED_SESSION_LIMITS,
+} from './protocol';
 import { mergeDrawingEdit, replaceShownDrawings, SharedDrawingSession } from './SharedDrawingSession';
 
 const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -339,6 +346,51 @@ describe('a shared drawing session', () => {
     settle(2_000);
     expect(room.drawings).toHaveLength(3);
     receive.mockRestore();
+  });
+
+  describe.each(['running', 'just loaded from storage'])('a full room (%s)', (state) => {
+    it.each(['new drawing', 'edit with a newer one by someone else'])(
+      'still recognises a change when someone reconnects: %s',
+      (what) => {
+        const { room, ann, bob } = startPair();
+        // Bob's change arrives, but its answer does not.
+        const deliver = vi.spyOn(bob.connection, 'deliver').mockImplementation(() => {});
+        if (what === 'new drawing') bob.add(trend('c'));
+        else bob.color('a', '#111111');
+        settle();
+        bob.connection.break();
+        deliver.mockRestore();
+        noteSharedPresence(room.state, 'bob', false);
+        if (what !== 'new drawing') ann.color('a', '#222222');
+        settle();
+        if (state !== 'running') room.state = createSharedRoom(wire(createSharedSnapshot(room.state)));
+
+        const { roomRememberedChanges } = SHARED_SESSION_LIMITS;
+        for (let index = 0; index < roomRememberedChanges + 500; index++) {
+          const { drawing, z, rev } = room.state.drawings.get('b')!;
+          const upserts = [{ drawing: { ...drawing, updatedAt: index + 2 }, z, baseRev: rev }];
+          const author = { memberId: `p${index % 20}`, role: 'editor' } as const;
+          room.state = applyChange(room.state, author, {
+            type: 'change',
+            opId: `o${index}`,
+            upserts,
+            deletes: [],
+          }).state;
+        }
+        expect(room.state.applied.size).toBe(roomRememberedChanges);
+        if (state !== 'running') room.state = createSharedRoom(wire(createSharedSnapshot(room.state)));
+
+        const { seq } = room.state;
+        const before = room.drawings;
+        bob.connection.open();
+        settle();
+        expect([room.state.seq, bob.session.isSynced]).toEqual([seq, true]);
+        expect(room.drawings).toEqual(before);
+        expect(wire(bob.state.drawings)).toEqual(wire(before));
+        const sent = room.received.flatMap((message) => (message.type === 'change' ? message.opId : []));
+        expect(sent.at(-1)).toBe(sent.at(what === 'new drawing' ? -2 : -3));
+      },
+    );
   });
 
   it('asks for the whole room when a change went missing', () => {
