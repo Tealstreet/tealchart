@@ -1481,6 +1481,17 @@ when) and all layout and shapes are shared; each platform only runs the frames a
 - Pointer, arrow and tag stay on the price pane, clear of both axes: the pointer turns round beside an edge, and a plot
   too narrow for the tag shows none.
 
+## The own cursor, web + native (`interaction/ownCursor.ts`)
+
+`TealchartApi.ownCursorChanged()` reports this chart's cursor for others to see: `moved` with a time and price at most
+20 times a second, always including the place it stops in, and `left` once. `crossHairMoved` stays as it is (web:
+leading edge only, nothing on leave), because hosts rely on it.
+
+- Web takes the raw pointer (`EventManager.reportOwnCursor`), not the crosshair, which hides over candles and labels.
+  Native and web touch have no hover, so there it is the crosshair while it shows.
+- Only the price pane has a price that means the same to others: an axis, an indicator pane or the page is `left`.
+- The place is reported again when the chart moves under a still pointer.
+
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
 Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every

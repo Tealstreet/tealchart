@@ -179,6 +179,8 @@ export interface TealchartWidgetUIOptions {
   onViewportChange?: (viewport: Viewport) => void;
   onViewportMove?: (viewport: Viewport) => void;
   onViewInsetsChange?: () => void;
+  onOwnCursor?: (place: { time: number; price: number } | null) => void;
+  isOwnCursorWanted?: () => boolean;
   /** Callback when more bars are needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved */
@@ -659,6 +661,8 @@ export class TealchartWidgetUI {
       onViewportChange: this.options.onViewportChange,
       onViewportMove: this.options.onViewportMove,
       onViewInsetsChange: this.options.onViewInsetsChange,
+      onOwnCursor: this.options.onOwnCursor,
+      isOwnCursorWanted: this.options.isOwnCursorWanted,
       onRequestMoreBars: this.options.onRequestMoreBars,
       onOrderMove: this.options.onOrderMove,
       onOrderMoving: this.options.onOrderMoving,

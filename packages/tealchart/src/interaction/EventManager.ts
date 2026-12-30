@@ -72,6 +72,8 @@ export interface EventManagerCallbacks {
   onPlotHover?: (x: number, y: number) => void;
   /** The pointer left the chart. */
   onPlotLeave?: () => void;
+  /** Where the pointer, or on touch the crosshair, is over the panes, whatever it covers. Null when it goes. */
+  onOwnCursor?: (point: { x: number; y: number } | null) => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -368,6 +370,7 @@ export class EventManager {
   private touchAxisScalePassedThreshold = false;
   private touchPanIntent: 'pending' | 'chart' | 'page' = 'pending';
   private touchCrosshairLocked = false;
+  private hasOwnCursor = false;
   /** The readouts follow a hovered candle with the crosshair hidden. */
   private candleReadout = false;
   private crosshairPinned = false;
@@ -461,6 +464,7 @@ export class EventManager {
   }
 
   hideCrosshair(): void {
+    this.reportOwnCursor(null);
     if (!this.crosshair.visible && !this.candleReadout) return;
     this.crosshair.visible = false;
     this.candleReadout = false;
@@ -607,6 +611,7 @@ export class EventManager {
     options?: DrawingInputEventOptions,
     hitState = this.resolveCrosshairHitState(x, y),
   ): void {
+    this.reportOwnCursor(hitState.isOverPriceAxis || hitState.inDeadZone ? null : { x, y });
     const { shouldShowCrosshair } = hitState;
     const wasVisible = this.crosshair.visible;
     const point = shouldShowCrosshair ? (this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y }) : { x, y };
@@ -627,6 +632,12 @@ export class EventManager {
     if (onCandle) this.callbacks.onCandleReadout?.(x, y);
   }
 
+  private reportOwnCursor(point: { x: number; y: number } | null): void {
+    if (!point && !this.hasOwnCursor) return;
+    this.hasOwnCursor = point !== null;
+    this.callbacks.onOwnCursor?.(point);
+  }
+
   private updateCrosshairForPanDrag(x: number, y: number, options?: DrawingInputEventOptions): void {
     const dims = this.callbacks.getDimensions();
     const clampedX = Math.max(dims.leftMargin, Math.min(x, dims.width - dims.priceAxisWidth - 1));
@@ -638,6 +649,7 @@ export class EventManager {
     this.crosshair.x = point.x;
     this.crosshair.y = point.y;
 
+    this.reportOwnCursor({ x: clampedX, y: clampedY });
     this.callbacks.onCrossHairMoved?.(point.x, point.y, options);
     if (!wasVisible) {
       this.callbacks.onCrossHairVisibilityChange?.(true);
@@ -1314,6 +1326,7 @@ export class EventManager {
 
     // Remove window listeners
     this.detachWindowDragListeners();
+    if (!this.pointerOverPlot) this.reportOwnCursor(null);
 
     this.scheduleRender();
   }
@@ -1409,6 +1422,7 @@ export class EventManager {
 
   private processMouseLeave(): void {
     this.pointerOverPlot = false;
+    this.reportOwnCursor(null);
     this.callbacks.onPlotLeave?.();
     if (this.crosshairPinned) return;
     if (!this.state.isDragging) {
@@ -1430,6 +1444,8 @@ export class EventManager {
   private handleDocumentMouseMove(e: MouseEvent): void {
     // Skip if dragging (drag continues via window listeners)
     if (this.state.isDragging) return;
+    // A fast exit can skip `mouseleave`, also from a label or candle that hid the crosshair.
+    if (this.hasOwnCursor && !(e.target instanceof Node && this.container.contains(e.target))) this.reportOwnCursor(null);
     if (this.crosshairPinned) return;
     // Skip if there is no crosshair or candle readout to clear
     if (!this.crosshair.visible && !this.candleReadout) return;
@@ -1781,12 +1797,14 @@ export class EventManager {
           const point = this.callbacks.snapCrosshairPoint?.(rawX, rawY) ?? { x: rawX, y: rawY };
           this.crosshair.x = point.x;
           this.crosshair.y = point.y;
+          this.reportOwnCursor(point);
           this.callbacks.onCrossHairMoved?.(point.x, point.y);
         } else {
           this.handlePan(dx, dy);
           // Update crosshair to follow data during touch pan
           this.crosshair.x = this.state.dragStartCrosshairX + dx;
           this.crosshair.y = this.state.dragStartCrosshairY + dy;
+          if (this.crosshair.visible) this.reportOwnCursor(this.crosshair);
           this.callbacks.onCrossHairMoved?.(this.crosshair.x, this.crosshair.y);
         }
       }
@@ -2028,6 +2046,7 @@ export class EventManager {
     if (this.touchCrosshairLocked) {
       this.touchCrosshairLocked = false;
       this.crosshair.visible = false;
+      this.reportOwnCursor(null);
     } else {
       const point = this.callbacks.snapCrosshairPoint?.(x, y) ?? { x, y };
       this.touchCrosshairLocked = true;
@@ -2035,6 +2054,7 @@ export class EventManager {
       this.crosshair.x = point.x;
       this.crosshair.y = point.y;
       this.touchCrosshairPosition = { x, y };
+      this.reportOwnCursor(point);
       this.callbacks.onCrossHairMoved?.(point.x, point.y);
     }
 

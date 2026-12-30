@@ -1,5 +1,6 @@
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
 import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, Viewport } from '../types';
+import type { ChartCursor } from '../interaction/ownCursor';
 import type { ChartViewChange } from '../viewport/chartView';
 import type { NativeChartFrame } from './render/nativeChartFrame';
 
@@ -484,5 +485,36 @@ describe('the chart view on native', () => {
     expect(Object.values(view).every(Number.isFinite)).toBe(true);
     expect(view.endTime).toBeGreaterThan(view.startTime);
     expect(changes.every((change) => Number.isFinite(change.view.endTime))).toBe(true);
+  });
+
+  it('reports the crosshair as the own cursor, its last place included, and says when it goes', async () => {
+    const { chart, input, react } = await openNativeChart('native-own-cursor');
+    const { crosshair } = captured.interaction as InteractionRuntime;
+    crosshair.visible.value = true;
+    crosshair.x.value = 100;
+    crosshair.y.value = 100;
+    const cursors: ChartCursor[] = [];
+    react();
+    vi.useFakeTimers();
+    act(() => chart.ownCursorChanged().subscribe(null, (cursor) => cursors.push(cursor)));
+    for (const x of [100, 120, 140]) {
+      crosshair.x.value = x;
+      react();
+    }
+    act(() => void vi.advanceTimersByTime(200));
+
+    const { startTime, endTime } = input().sharedViewport;
+    const range = endTime.value - startTime.value;
+    expect(cursors.map(({ state }) => state)).toEqual(['moved', 'moved']);
+    expect((cursors[1] as { time: number }).time).toBeCloseTo(
+      startTime.value + ((140 - input().frame!.contentLeft) / input().frame!.contentWidth) * range,
+      0,
+    );
+
+    crosshair.visible.value = false;
+    react();
+    react();
+    act(() => void vi.advanceTimersByTime(200));
+    expect(cursors.slice(2)).toEqual([{ state: 'left' }]);
   });
 });

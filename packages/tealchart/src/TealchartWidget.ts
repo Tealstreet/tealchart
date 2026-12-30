@@ -2220,6 +2220,8 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
       },
       onViewInsetsChange: () => this._chartApi.handleViewInsetsChange(),
+      onOwnCursor: (place) => this._chartApi.reportOwnCursor(place),
+      isOwnCursorWanted: () => this._chartApi.isOwnCursorWanted(),
       onViewportMove: (viewport) => {
         if (this._reportsView) this._viewPublisher.publish(viewport, 'user');
       },
