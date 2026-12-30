@@ -1412,7 +1412,9 @@ through `setViewController`. TradingView's own time-scale setters stay as they a
 - **No bars yet.** The window applies at once and its history is paged in; it does not move when that lands or when
   there is none. While the market's own bars are loading it is queued like a picked layout, so the load lands on it.
   The time range is cut to `DEFAULT_MAX_VISIBLE_BARS` intervals.
-- **Native** streams a drag from the shared viewport only while someone listens (`useNativeChartView`).
+- **Checked twice.** A view can come from another person's machine. `normalizeChartViewTarget` checks what comes in and
+  what the cut leaves, and a view that cannot be drawn is refused with the chart left as it is.
+- With nobody listening, neither platform does any view work per frame (web `_reportsView`, native `useNativeChartView`).
 
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 

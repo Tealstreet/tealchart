@@ -244,4 +244,25 @@ describe('the chart view on native', () => {
       expect(chart.setView(at(100, 160))).toBe(true);
     });
   });
+
+  it.each([
+    ['now', undefined],
+    ['on a timeframe that is still to load', '5'],
+  ])('refuses a view that cannot be drawn, %s', async (_name, resolution) => {
+    const { changes, chart } = await openNativeChart(`native-view-invalid-${resolution}`);
+    act(() => {
+      if (resolution) chart.setResolution(resolution);
+      for (const target of [
+        { startTime: -1e308, endTime: 1e308 },
+        { startTime: 0, endTime: 1e300 },
+        { ...at(1, 5), priceMin: 0, priceMax: 1e16 },
+      ]) {
+        expect(chart.setView(target)).toBe(false);
+      }
+    });
+    const view = chart.getView()!;
+    expect(Object.values(view).every(Number.isFinite)).toBe(true);
+    expect(view.endTime).toBeGreaterThan(view.startTime);
+    expect(changes.every((change) => Number.isFinite(change.view.endTime))).toBe(true);
+  });
 });

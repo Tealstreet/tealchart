@@ -3,6 +3,7 @@ import type { ChartViewChange } from './viewport/chartView';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ChartViewPublisher } from './viewport/chartView';
 import { getChartStore } from './state/chartState';
 import {
   makeRisingBars,
@@ -180,6 +181,28 @@ describe('the chart view on web', () => {
     widget.remove();
   });
 
+  it('does no view work during a drag nobody listens to, and starts from the right place afterwards', async () => {
+    const { chart, mouse, widget } = await openWebChart();
+    const publish = vi.spyOn(ChartViewPublisher.prototype, 'publish');
+    mouse('mousedown', 300, 100);
+    mouse('mousemove', 340, 100);
+    mouse('mousemove', 460, 100);
+    mouse('mouseup', 460, 100);
+    chart.setView(at(100, 160));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(publish).not.toHaveBeenCalled();
+
+    const changes = record(chart);
+    mouse('mousedown', 300, 100);
+    mouse('mouseup', 300, 100);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(changes).toEqual([]);
+    mouse('mousedown', 300, 100);
+    mouse('mousemove', 340, 100);
+    expect(changes.at(-1)).toMatchObject({ origin: 'user', view: chart.getView() });
+    widget.remove();
+  });
+
   it('does not call a click a user change, not even over a view set just before it', async () => {
     const { chart, mouse, widget } = await openWebChart();
     const changes = record(chart);
@@ -234,6 +257,12 @@ describe('the chart view on web', () => {
     ['a missing number', { startTime: Number.NaN, endTime: 5 }],
     ['half a price range', { ...at(1, 5), priceMin: 3 }],
     ['a flat price range', { ...at(1, 5), priceMin: 3, priceMax: 3 }],
+    ['a range that overflows', { startTime: -1e308, endTime: 1e308 }],
+    ['a range too large to cut', { startTime: 0, endTime: 1e300 }],
+    ['a time no date has', { startTime: 8.64e15, endTime: 8.64e15 + 60_000 }],
+    ['an endless price', { ...at(1, 5), priceMin: 0, priceMax: Number.POSITIVE_INFINITY }],
+    ['a price no market has', { ...at(1, 5), priceMin: 0, priceMax: 1e16 }],
+    ['a price range too thin to draw', { ...at(1, 5), priceMin: 1e6, priceMax: 1e6 + 1e-9 }],
   ])('refuses %s', async (_name, target) => {
     const { chart, widget } = await openWebChart();
     const before = chart.getView();
