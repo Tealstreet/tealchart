@@ -466,8 +466,9 @@ export function useNativeViewportRuntime({
   }, [autoScaleBars, barsMarket, priceAutoScale]);
 
   useEffect(() => {
-    heldPriceAutoScaleRef.current = null;
-    priceAutoScale.active.value = autoScaleEnabled;
+    // Under a held price range it is what the axis goes back to; `useNativeChartView` then ends the hold.
+    if (heldPriceAutoScaleRef.current !== null) heldPriceAutoScaleRef.current = autoScaleEnabled;
+    else priceAutoScale.active.value = autoScaleEnabled;
   }, [autoScaleEnabled, priceAutoScale]);
 
   const { hasDataViewport, viewport } = useMemo(

@@ -200,7 +200,7 @@ import {
   resolveNativeSelectedDrawingActionOverlayModel,
 } from './mobile/render/NativeUserDrawingSelectionActionOverlay';
 import { useTealscriptWebViewWorkerBridge } from './mobile/TealscriptWebViewWorkerHost';
-import { useNativeCountdownClock } from './mobile/render/useNativeCountdownClock';
+import { useNativeClockOffset, useNativeCountdownClock } from './mobile/render/useNativeCountdownClock';
 import { useNativeSkiaLayoutRuntime } from './mobile/render/useNativeSkiaLayoutRuntime';
 import { useNativeSkiaRenderModel } from './mobile/render/useNativeSkiaRenderModel';
 import { readNativeAnalysisContext } from './mobile/nativeAnalysisContext';
@@ -286,6 +286,13 @@ export interface SkiaTealchartProps {
   width?: number;
   height?: number;
   datafeed?: IBasicDataFeed;
+  /**
+   * How far the host's time is ahead of the device's clock, in ms. Bar countdowns go by it, so they
+   * stay right where that clock is wrong. Asked again every second, so pass one stable function.
+   */
+  clockOffsetMs?: () => number;
+  /** Whether the host's data is live, shown as a dot in the legend (web: `setDataLive`). Without it there is none. */
+  dataLive?: boolean;
   symbol: string;
   interval?: string;
   renderOptions?: Partial<RenderOptions>;
@@ -359,6 +366,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     width: propWidth,
     height: propHeight,
     datafeed,
+    clockOffsetMs,
+    dataLive,
     symbol: propSymbol,
     interval: propInterval = '15',
     renderOptions,
@@ -1355,6 +1364,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     [bracketDragActive, orderDragState],
   );
   const { cancelPendingMove: cancelPendingNativeViewMove } = useNativeChartView({
+    autoScaleEnabled: nativeAutoScaleEnabled,
     chartApi,
     frame,
     gestures: nativeViewGestures,
@@ -1363,6 +1373,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     publisher: nativeViewPublisher,
     runtime: nativeViewRuntime,
     sharedViewport,
+    sourceIdentity,
     symbol,
   });
   cancelPendingNativeViewMoveRef.current = cancelPendingNativeViewMove;
@@ -2127,6 +2138,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     }
   }, [lineSnapshot.orderLines, lineSnapshot.positionLines, nativeSelectedTradeLine]);
 
+  const nativeClockOffsetMs = useNativeClockOffset(clockOffsetMs);
   const {
     axisFont,
     backgroundColor,
@@ -2152,6 +2164,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     volumeHeight,
   } = useNativeSkiaRenderModel({
     bars: nativeRenderBars,
+    clockOffsetMs: nativeClockOffsetMs,
     frame,
     interval: nativeRenderInterval,
     indicatorsEnabled: true,
@@ -2994,6 +3007,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       {frame && !hideLegend && (
         <NativeChartLegendOverlay
           bars={nativeRenderBars}
+          dataLive={dataLive}
           liveMarket={nativeRenderLiveMarket}
           subscribeLivePlots={subscribeNativeIndicatorTail}
           subscribeLiveTail={nativeLiveTail.subscribe}

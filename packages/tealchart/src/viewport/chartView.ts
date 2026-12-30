@@ -21,7 +21,18 @@ export interface ChartViewMove {
   view: ChartView;
 }
 
+/** The market a view was seen on, as `symbol()` and `resolution()` name it. */
+export interface ChartViewMarket {
+  interval: string;
+  symbol: string;
+}
+
+/** Why following ended: the user's own hand, the host, or another symbol, venue or timeframe. */
+export type ChartViewFollowEnd = ChartViewOrigin | 'market';
+
 export interface ChartViewChange extends ChartViewMove {
+  /** Pass it to `followView` with the view, so one still on its way after a switch is dropped. */
+  market: ChartViewMarket;
   /** The part of `view` that the price axis and top bar leave uncovered: what to send to a follower. */
   visible: ChartView;
 }

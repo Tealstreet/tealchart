@@ -139,14 +139,23 @@ describe('ViewFollower', () => {
     expect(state.view.endTime).toBe(3_100);
   });
 
-  it('keeps following through a market change, but not to the old market view', () => {
+  it('places once a frame however many views flood in, the newest of them', () => {
+    const { follower, host, state } = setup();
+    for (let frame = 1; frame <= 50; frame += 1) {
+      for (let i = 0; i < 200; i += 1) follower.follow(to(frame * 200 + i));
+      vi.advanceTimersByTime(16);
+      expect(host.placeView).toHaveBeenCalledTimes(frame);
+    }
+    vi.advanceTimersByTime(2_000);
+    expect(state.view).toEqual(to(50 * 200 + 199));
+  });
+
+  it('drops the target when it stops, and can leave the price to whoever stopped it', () => {
     const { follower, host } = setup();
     follower.follow(to(100));
-    follower.forgetTarget();
-    vi.advanceTimersByTime(500);
-    expect(host.placeView).not.toHaveBeenCalled();
-    follower.follow(to(200));
-    vi.advanceTimersByTime(500);
-    expect(host.placeView).toHaveBeenCalled();
+    follower.stop('market', { keepsPrice: true });
+    expect(host.onEnd.mock.calls).toEqual([['market']]);
+    expect(host.releasePrice).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

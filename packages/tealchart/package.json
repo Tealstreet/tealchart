@@ -15,6 +15,7 @@
     "./hosted": "./src/hosted/index.ts",
     "./hosted/menu": "./src/hosted/menu.ts",
     "./analysis": "./src/analysis/index.ts",
+    "./collab/protocol": "./src/collab/protocol.ts",
     "./loader": "./src/loader/index.ts",
     "./bracket-scale": "./src/interaction/bracketScale.ts"
   },

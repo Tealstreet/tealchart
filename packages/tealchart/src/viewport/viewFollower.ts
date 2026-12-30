@@ -5,7 +5,7 @@
  * No DOM, React, or Skia dependencies — keep this module pure.
  */
 
-import type { ChartView, ChartViewOrigin, ChartViewTarget } from './chartView';
+import type { ChartView, ChartViewFollowEnd, ChartViewOrigin, ChartViewTarget } from './chartView';
 
 import { hasChartViewPrice, isSameChartView, isValidChartViewTarget } from './chartView';
 
@@ -79,7 +79,7 @@ export interface ViewFollowerHost {
   placeView: (view: ChartViewTarget, settled: boolean) => boolean;
   /** Hands the price axis back to the auto-scale setting it had. */
   releasePrice: () => void;
-  onEnd: (origin: ChartViewOrigin) => void;
+  onEnd: (reason: ChartViewFollowEnd) => void;
 }
 
 export class ViewFollower {
@@ -106,16 +106,16 @@ export class ViewFollower {
     return true;
   }
 
-  stop(origin: ChartViewOrigin = 'program'): void {
+  /** `keepsPrice` when what ends it places the price axis itself. */
+  stop(reason: ChartViewFollowEnd = 'program', { keepsPrice = false }: { keepsPrice?: boolean } = {}): void {
     if (!this._following) return;
     this._following = false;
-    this.forgetTarget();
-    this._host.releasePrice();
-    this._host.onEnd(origin);
+    this._forgetTarget();
+    if (!keepsPrice) this._host.releasePrice();
+    this._host.onEnd(reason);
   }
 
-  /** Another market or timeframe: the last view was not made for it, so wait for the next one. */
-  forgetTarget(): void {
+  private _forgetTarget(): void {
     this._target = null;
     this._placed = null;
     this._lastFrameAt = null;
@@ -139,9 +139,10 @@ export class ViewFollower {
     if (this._following) this._requestFrame();
   }
 
+  /** Without a report: whoever would hear it is going too. */
   dispose(): void {
     this._following = false;
-    this.forgetTarget();
+    this._forgetTarget();
   }
 
   private _requestFrame(): void {
@@ -157,7 +158,7 @@ export class ViewFollower {
     const target = viewShowing(this._target, this._host.getInsets());
     // The covered part may have grown since the view was accepted.
     if (!isValidChartViewTarget(target)) {
-      this.forgetTarget();
+      this._forgetTarget();
       return;
     }
     const current = this._placed ?? this._host.getView();

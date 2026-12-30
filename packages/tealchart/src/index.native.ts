@@ -49,7 +49,14 @@ export {
 } from './theme';
 export type { ChartTheme, ChartThemeInput, ChartThemeName, ChartThemeRenderOptions } from './theme';
 export * from './types';
-export type { ChartView, ChartViewChange, ChartViewOrigin, ChartViewTarget } from './viewport/chartView';
+export type {
+  ChartView,
+  ChartViewChange,
+  ChartViewFollowEnd,
+  ChartViewMarket,
+  ChartViewOrigin,
+  ChartViewTarget,
+} from './viewport/chartView';
 export type { PeerCursor } from './rendering/peerCursors';
 export type { ChartCursor } from './interaction/ownCursor';
 

@@ -154,6 +154,8 @@ export interface TealchartWidgetUIOptions {
   /** Host-supplied categories for available custom indicators */
   additionalIndicatorCategories?: IndicatorCategory[];
   customIndicatorEditor?: CustomIndicatorEditorActions;
+  keepNewestCandleClearOfPriceAxis?: boolean;
+  onPriceAxisWidthChange?: () => void;
   /** Callback when indicator visibility is toggled */
   onToggleIndicator?: (indicatorId: string) => void;
   /** Callback when indicator settings are requested */
@@ -675,7 +677,11 @@ export class TealchartWidgetUI {
       onMouseDown: this.options.onMouseDown,
       onMouseUp: this.options.onMouseUp,
       onCrossHairMoved: this.options.onCrossHairMoved,
-      onPriceAxisWidthChange: (priceAxisWidth) => this.legend?.setPriceAxisWidth(priceAxisWidth),
+      keepNewestCandleClearOfPriceAxis: this.options.keepNewestCandleClearOfPriceAxis,
+      onPriceAxisWidthChange: (priceAxisWidth) => {
+        this.legend?.setPriceAxisWidth(priceAxisWidth);
+        this.options.onPriceAxisWidthChange?.();
+      },
       onIndicatorReadoutTimeChange: (time) => {
         this.readoutTime = time;
         const index = resolveIndicatorReadoutSourceIndex(this.chartCore?.getBars() ?? [], time);
@@ -784,6 +790,10 @@ export class TealchartWidgetUI {
 
   isTradeLineDragging(): boolean {
     return this.chartCore?.isTradeLineDragging() ?? false;
+  }
+
+  getPriceAxisClearShare(): number | undefined {
+    return this.chartCore?.getPriceAxisClearShare();
   }
 
   getMainPaneCover(): PaneCover | null {
@@ -1211,6 +1221,10 @@ export class TealchartWidgetUI {
     if (this.loadingDots) {
       this.loadingDots.style.display = opacity < 1 && !hasBars ? 'block' : 'none';
     }
+  }
+
+  setDataLive(live: boolean): void {
+    this.legend?.setDataLive(live);
   }
 
   /** A failed history load left nothing to draw (TEAL-848). */
