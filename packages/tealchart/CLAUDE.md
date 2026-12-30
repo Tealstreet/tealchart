@@ -602,7 +602,8 @@ inputs, styles and pane placement; replacement must not cascade-remove dependent
 
 **What only the host knows.** `clockOffsetMs` (web option and native prop) says how far the host's time is
 ahead of the device's clock; `buildLastTradePriceLine` moves the bar countdown's targets by it, so every
-renderer keeps counting by `Date.now()`. `setDataLive(false)` on the web widget greys the legend's status
+renderer keeps counting by `Date.now()`. Native asks for it every second (`useNativeClockOffset`), because a
+live tick skips React; web asks with each new price. `setDataLive(false)` on the web widget greys the legend's status
 dot. The native legend has no dot.
 
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart

@@ -3350,6 +3350,9 @@ describe('TealchartWidget', () => {
         countdownToTime: open + 10 * 60_000,
         countdownThenTime: open + 70 * 60_000,
       });
+      ahead = Number.NaN;
+      datafeed._subscribeCb?.({ ...bar, close: 102 });
+      expect(setPriceLinesCalls.at(-1)?.[0]?.countdownToTime).toBe(open + 3_600_000);
     } finally {
       widget.remove();
     }

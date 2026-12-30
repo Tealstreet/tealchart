@@ -296,7 +296,7 @@ describe('useNativeSkiaRenderModel', () => {
   });
 
   it("counts the last bar down by the host's clock where it gives one", () => {
-    const countdownTo = (clockOffsetMs?: () => number) =>
+    const countdownTo = (clockOffsetMs?: number) =>
       useNativeSkiaRenderModel({
         bars: [{ time: 1_710_000_000_000, open: 100, high: 101, low: 99, close: 100, volume: 1 }],
         clockOffsetMs,
@@ -315,7 +315,7 @@ describe('useNativeSkiaRenderModel', () => {
         volumeHeightRatio: 0.2,
       }).nativePriceLines.find((line) => line.id === 'last-trade')!.countdownToTime!;
 
-    expect(countdownTo() - countdownTo(() => 600_000)).toBe(600_000);
+    expect(countdownTo() - countdownTo(600_000)).toBe(600_000);
   });
 
   it('measures price-axis width from actual small-price labels instead of max-capacity placeholders', () => {

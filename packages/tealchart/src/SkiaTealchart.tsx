@@ -195,7 +195,7 @@ import {
   resolveNativeSelectedDrawingActionOverlayModel,
 } from './mobile/render/NativeUserDrawingSelectionActionOverlay';
 import { useTealscriptWebViewWorkerBridge } from './mobile/TealscriptWebViewWorkerHost';
-import { useNativeCountdownClock } from './mobile/render/useNativeCountdownClock';
+import { useNativeClockOffset, useNativeCountdownClock } from './mobile/render/useNativeCountdownClock';
 import { useNativeSkiaLayoutRuntime } from './mobile/render/useNativeSkiaLayoutRuntime';
 import { useNativeSkiaRenderModel } from './mobile/render/useNativeSkiaRenderModel';
 import { readNativeAnalysisContext } from './mobile/nativeAnalysisContext';
@@ -283,7 +283,7 @@ export interface SkiaTealchartProps {
   datafeed?: IBasicDataFeed;
   /**
    * How far the host's time is ahead of the device's clock, in ms. Bar countdowns go by it, so they
-   * stay right where that clock is wrong. Asked again whenever the last bar changes.
+   * stay right where that clock is wrong. Asked again every second, so pass one stable function.
    */
   clockOffsetMs?: () => number;
   symbol: string;
@@ -2086,6 +2086,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     }
   }, [lineSnapshot.orderLines, lineSnapshot.positionLines, nativeSelectedTradeLine]);
 
+  const nativeClockOffsetMs = useNativeClockOffset(clockOffsetMs);
   const {
     axisFont,
     backgroundColor,
@@ -2111,7 +2112,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     volumeHeight,
   } = useNativeSkiaRenderModel({
     bars: nativeRenderBars,
-    clockOffsetMs,
+    clockOffsetMs: nativeClockOffsetMs,
     frame,
     interval: nativeRenderInterval,
     indicatorsEnabled: true,

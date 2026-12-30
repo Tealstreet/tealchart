@@ -193,6 +193,7 @@ import { TealchartWidgetUI } from './ui/TealchartWidgetUI';
 import { UserDrawingObjectTreePanel } from './ui/UserDrawingObjectTreePanel';
 import { UserDrawingPropertiesPanel } from './ui/UserDrawingPropertiesPanel';
 import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
+import { readClockOffsetMs } from './utils/clockOffset';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
@@ -2639,7 +2640,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       latestBar,
       interval: this._displayedInterval(),
       resampledBarCloseTime: this._resampledBarCloseTime,
-      clockOffsetMs: this._options.clockOffsetMs?.(),
+      clockOffsetMs: readClockOffsetMs(this._options.clockOffsetMs),
       pricePrecision: this._renderOptions?.pricePrecision,
       upColor: this._renderOptions?.upColor,
       downColor: this._renderOptions?.downColor,
