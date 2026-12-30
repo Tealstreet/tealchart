@@ -3151,6 +3151,8 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   remembered separately, the last 500 of each, and so are their last 2,000 deletes. The whole room remembers at most
   5,000 changes and 20,000 deletes: people who left (`noteSharedPresence`) lose their oldest first, then whoever has the most.
   Everyone's newest change always stays, so one that was waiting for its answer is still recognised when they reconnect.
+- What a full room forgets follows from its entries and from who is there, never from who came first to some number. So a
+  room read back from storage forgets the same as one that kept running. `roomMemory.test.ts` compares the two.
 - That memory (`roomMemory.ts`) is never copied or walked by `applyChange`, so an old room costs no more than a new one.
   Keep it so. An older state stays readable, but it is rebuilt once, so a server should only go on from the newest.
 - `visible` is part of a drawing, so hiding a shared drawing hides it for everybody, as moving it does. Undo brings it back.

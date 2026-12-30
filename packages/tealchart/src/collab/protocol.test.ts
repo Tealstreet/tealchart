@@ -613,10 +613,10 @@ describe('applyChange', () => {
   });
 
   /** A room that remembers all it can: 40 people share the deletes evenly, and each has a share of the changes. */
-  const createFullRoom = (drawings: SharedDrawingRecord[] = [record]) => {
+  const createFullRoom = (drawings: SharedDrawingRecord[] = [record], people = 40) => {
     const { roomRememberedDeletes, roomRememberedChanges } = SHARED_SESSION_LIMITS;
     const list = <T>(length: number, make: (by: string, seq: number) => T) =>
-      Array.from({ length }, (_, seq) => make(`p${seq % 40}`, seq));
+      Array.from({ length }, (_, seq) => make(`p${seq % people}`, seq));
     return createSharedRoom({
       seq: 90_000,
       drawings,
@@ -641,15 +641,16 @@ describe('applyChange', () => {
     noteSharedPresence(state, 'p7', false);
     noteSharedPresence(state, 'p3', false);
     work('new', 125);
-    expect([countOf('p7'), countOf('p3'), countOf('p1'), countOf('new')]).toEqual([1, 124, 125, 125]);
+    expect([countOf('p7'), countOf('p3'), countOf('p1'), countOf('new')]).toEqual([63, 62, 125, 125]);
     work('new', 5);
-    expect([countOf('p3'), countOf('new')]).toEqual([119, 130]);
+    expect([countOf('p7'), countOf('p3'), countOf('new')]).toEqual([60, 60, 130]);
+    noteSharedPresence(state, 'p7', true);
     noteSharedPresence(state, 'p3', true);
     // `new` holds the most now, so their own oldest go, and nobody else loses anything.
     work('new', 5);
-    expect([countOf('p3'), countOf('p1'), countOf('new')]).toEqual([119, 125, 130]);
+    expect([countOf('p3'), countOf('p1'), countOf('new')]).toEqual([60, 125, 130]);
     work('other', 5);
-    expect([countOf('p3'), countOf('p1'), countOf('new'), countOf('other')]).toEqual([119, 125, 125, 5]);
+    expect([countOf('p3'), countOf('p1'), countOf('new'), countOf('other')]).toEqual([60, 125, 125, 5]);
   });
 
   it("keeps everyone's newest change through storage, also when that is more than a room should remember", () => {
@@ -691,16 +692,19 @@ describe('applyChange', () => {
     };
     const records = [record, { ...record, drawing: line('b') }];
     const [fresh, full] = [createSharedRoom({ seq: 1, drawings: records }), createFullRoom(records)];
+    // 2,500 people with two changes each: nobody has more than anyone else.
+    const tied = createFullRoom(records, 2_500);
+    for (let index = 0; index < 2_500; index++) noteSharedPresence(tied, `p${index}`, true);
     try {
       for (const target of [Map.prototype, Set.prototype]) {
         for (const name of ['get', 'has', 'set', 'add', 'delete']) if (name in target) count(target, name);
       }
       count(Object.getPrototypeOf(new Map().entries()) as object, 'next');
       count(Object.getPrototypeOf(new Set().values()) as object, 'next');
-      const [cost, fullCost] = [measure(fresh), measure(full)];
+      const [cost, fullCost, tiedCost] = [measure(fresh), measure(full), measure(tied)];
       expect(cost).toBeGreaterThan(5);
-      // The rest is dropping one oldest entry from each full list.
-      expect(fullCost - cost).toBeLessThan(40);
+      // The rest is dropping one oldest entry from each full list, and finding whose.
+      expect(Math.max(fullCost, tiedCost) - cost).toBeLessThan(120);
     } finally {
       for (const [target, name, original] of patched) Reflect.set(target, name, original);
     }
