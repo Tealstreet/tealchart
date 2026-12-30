@@ -16,6 +16,18 @@ describe('normalizeChartViewTarget', () => {
     expect(view).toEqual({ startTime: 3_500 * MINUTE, endTime: 6_500 * MINUTE });
   });
 
+  it.each([
+    ['text', { startTime: '0', endTime: '60000' }],
+    ['an object with a value', { startTime: 0, endTime: { valueOf: (): number => 60_000 } }],
+    ['a list', { startTime: [0], endTime: [60_000] }],
+    ['an empty price', { startTime: 0, endTime: 60_000, priceMin: null, priceMax: 5 }],
+    ['text for a price', { startTime: 0, endTime: 60_000, priceMin: '1', priceMax: '5' }],
+    ['nothing', undefined],
+    ['null', null],
+  ])('refuses %s where a number belongs', (_name, target) => {
+    expect(normalizeChartViewTarget(target as never, MINUTE)).toBeNull();
+  });
+
   it('never returns a view that cannot be drawn, whatever comes in', () => {
     const extremes = [0, 1, -1, 1e-300, 1e15, 8.64e15, 1e16, 1e300, 1e308, Infinity, Number.NaN];
     const numbers = [...extremes, ...extremes.map((value) => -value)];

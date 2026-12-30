@@ -771,11 +771,11 @@ export class TealchartApi {
   /**
    * Follow mode: moves smoothly to `view`, all of it uncovered whatever this chart's shape. Call it for
    * each view of a stream, `visible` of the followed chart's `viewChanged`. The user's own pan, zoom or
-   * scale ends it, as does another market. False for an invalid range, a view of another `market`, or
-   * when it would start under the user's hand.
+   * scale ends it, as does another market. False for an invalid range, a view of any `market` but this
+   * chart's, or when it would start under the user's hand.
    */
-  followView(view: ChartViewTarget, market?: ChartViewMarket): boolean {
-    if (market && !this._isShowingMarket(market)) return false;
+  followView(view: ChartViewTarget, market: ChartViewMarket): boolean {
+    if (!this._isShowingMarket(market)) return false;
     const controller = this._viewController;
     const target = controller && normalizeChartViewTarget(view, intervalToMs(this._interval));
     if (!controller || !target) return false;
@@ -845,8 +845,10 @@ export class TealchartApi {
     return () => this._peerCursorListeners.delete(listener);
   }
 
-  private _isShowingMarket({ interval, symbol }: ChartViewMarket): boolean {
-    return symbol === this._symbol && normalizeResolution(interval as ResolutionString, this._interval) === this._interval;
+  private _isShowingMarket(market: ChartViewMarket): boolean {
+    // Not `normalizeResolution`, which takes an interval it cannot read for this chart's own.
+    if (typeof market?.interval !== 'string') return false;
+    return market.symbol === this._symbol && market.interval.trim() === this._interval;
   }
 
   /** @internal The user turned auto scale on or off, a move of the scale that may leave the view as it is. */

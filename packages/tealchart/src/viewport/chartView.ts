@@ -84,8 +84,10 @@ const MIN_TIME_RANGE_MS = 1;
 /** As a share of the price itself: below it, neighbouring pixels round to the same number. */
 const MIN_PRICE_RANGE_SHARE = 1e-12;
 
-/** A place on the chart that has a date and a price worth drawing. False for NaN and Infinity too. */
-export function isValidChartPoint(time: number, price: number): boolean {
+/** A place on the chart that has a date and a price worth drawing. Takes anything: a peer sends what it likes. */
+export function isValidChartPoint(time: unknown, price: unknown): boolean {
+  if (typeof time !== 'number' || typeof price !== 'number') return false;
+  // NaN and Infinity fail these too.
   return Math.abs(time) <= MAX_CHART_TIME_MS && Math.abs(price) <= MAX_CHART_PRICE;
 }
 
@@ -106,7 +108,7 @@ export function isValidChartViewTarget({ startTime, endTime, priceMin, priceMax 
  * thousands of bars.
  */
 export function normalizeChartViewTarget(target: ChartViewTarget, intervalMs: number): ChartViewTarget | null {
-  if (!isValidChartViewTarget(target)) return null;
+  if (!target || !isValidChartViewTarget(target)) return null;
   const { startTime, endTime, priceMin, priceMax } = target;
   const maxRange = DEFAULT_MAX_VISIBLE_BARS * intervalMs;
   const excess = maxRange > 0 ? Math.max(0, endTime - startTime - maxRange) : 0;

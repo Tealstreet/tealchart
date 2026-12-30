@@ -26,6 +26,7 @@ const BAD_VIEWS = [
   { ...at(1, 60), priceMin: 0, priceMax: Number.POSITIVE_INFINITY },
   { ...at(1, 60), priceMin: 0, priceMax: 1e16 },
 ];
+const MARKET = { interval: '1', symbol: 'BTCUSDT' };
 const settle = () => vi.advanceTimersByTimeAsync(2_000);
 
 async function openFollower(...args: Parameters<typeof openWebChart>) {
@@ -38,7 +39,7 @@ async function openFollower(...args: Parameters<typeof openWebChart>) {
 describe('follow mode on web', () => {
   it('puts the whole followed range in the part of the plot nothing covers', async () => {
     const { chart, core, ended, widget } = await openFollower({ options: { showTopBar: true } });
-    expect(chart.followView(VIEW)).toBe(true);
+    expect(chart.followView(VIEW, MARKET)).toBe(true);
     await settle();
 
     const visible = chart.getVisibleView()!;
@@ -58,7 +59,7 @@ describe('follow mode on web', () => {
     const { bars, chart, ended, tick, widget } = await openFollower({ options: { chartKey } });
     const store = getChartStore(chartKey);
     store.isDirty.set(false);
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     tick({ ...bars.at(-1)!, time: bars.at(-1)!.time + MINUTE });
     expect(chart.getVisibleView()!.priceMax).toBeCloseTo(VIEW.priceMax, 6);
@@ -76,7 +77,7 @@ describe('follow mode on web', () => {
   it('leaves an axis alone afterwards that the user had scaled by hand', async () => {
     const { chart, core, widget } = await openFollower();
     (core() as unknown as { setPaneAutoScale(id: string, on: boolean): void }).setPaneAutoScale('main', false);
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     const before = chart.getView();
     chart.stopFollowingView();
@@ -115,7 +116,7 @@ describe('follow mode on web', () => {
   ])('ends at once on %s, and never pulls the user back', async (_name, act) => {
     const opened = await openFollower();
     const { chart, ended, widget } = opened;
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await vi.advanceTimersByTimeAsync(60);
     const followed = chart.getVisibleView();
     const release = act(opened);
@@ -132,7 +133,7 @@ describe('follow mode on web', () => {
 
   it('goes on after a click that moved nothing', async () => {
     const { chart, ended, mouse, widget } = await openFollower();
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await vi.advanceTimersByTimeAsync(60);
     mouse('mousedown', 300, 100);
     await vi.advanceTimersByTimeAsync(300);
@@ -146,8 +147,8 @@ describe('follow mode on web', () => {
   it('follows another chart live, wide or narrow, and passes the lead back without zooming out', async () => {
     const lead = await openFollower();
     const guest = await openFollower({ options: { showTopBar: true } });
-    lead.chart.viewChanged().subscribe(null, ({ origin, visible }) => {
-      if (origin === 'user') guest.chart.followView(visible);
+    lead.chart.viewChanged().subscribe(null, ({ market, origin, visible }) => {
+      if (origin === 'user') guest.chart.followView(visible, market);
     });
     lead.mouse('mousedown', 300, 100);
     lead.mouse('mousemove', 360, 100);
@@ -158,7 +159,7 @@ describe('follow mode on web', () => {
     expect(guest.chart.getVisibleView()!.startTime).toBeCloseTo(seen.startTime, 2);
     expect(guest.chart.getVisibleView()!.endTime).toBeCloseTo(seen.endTime, 2);
 
-    lead.chart.followView(guest.chart.getVisibleView()!);
+    lead.chart.followView(guest.chart.getVisibleView()!, MARKET);
     await settle();
     expect(lead.chart.getVisibleView()!.endTime).toBeCloseTo(seen.endTime, 2);
     lead.widget.remove();
@@ -168,7 +169,7 @@ describe('follow mode on web', () => {
   it('pages in the history it is led to', async () => {
     const all = makeRisingBars(1_000);
     const { chart, requests, widget } = await openFollower({ bars: all.slice(600), older: all.slice(0, 600) });
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     expect(requests.at(-1)!.from * 1_000).toBeLessThanOrEqual(VIEW.startTime);
     expect(chart.getVisibleView()!.startTime).toBe(VIEW.startTime);
@@ -197,9 +198,28 @@ describe('follow mode on web', () => {
     widget.remove();
   });
 
+  it.each([
+    ['no market', undefined],
+    ['null', null],
+    ['another symbol', { ...MARKET, symbol: 'ETHUSDT' }],
+    ['no symbol', { interval: '1' }],
+    ['no interval', { symbol: 'BTCUSDT' }],
+    ['an empty interval', { ...MARKET, interval: ' ' }],
+    ['an interval that is an object', { ...MARKET, interval: { toString: () => '1' } }],
+    ['a number for an interval', { ...MARKET, interval: 1 }],
+  ])('applies nothing for a view with %s', async (_name, market) => {
+    const { chart, widget } = await openFollower();
+    const before = chart.getView();
+    expect(chart.followView(VIEW, market as never)).toBe(false);
+    await settle();
+    expect(chart.isFollowingView()).toBe(false);
+    expect(chart.getView()).toEqual(before);
+    widget.remove();
+  });
+
   it('ends on the same symbol at another venue, not on a plain reconnect', async () => {
     const { chart, ended, widget } = await openFollower();
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     chart.resetData();
     await settle();
     expect(ended).toEqual([]);
@@ -212,10 +232,10 @@ describe('follow mode on web', () => {
 
   it('places once a frame under a flood of views', async () => {
     const { chart, core, widget } = await openFollower();
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     const place = vi.spyOn(core() as unknown as { setViewport(view: unknown): void }, 'setViewport');
-    for (let i = 0; i < 1_000; i += 1) chart.followView({ ...VIEW, ...at(101 + i / 1_000, 161 + i / 1_000) });
+    for (let i = 0; i < 1_000; i += 1) chart.followView({ ...VIEW, ...at(101 + i / 1_000, 161 + i / 1_000) }, MARKET);
     expect(place).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(16);
     // The follower's own write, and the widget pushing the same view with its paint.
@@ -227,14 +247,14 @@ describe('follow mode on web', () => {
     const { chart, core, ended, widget } = await openFollower();
     const setAuto = (on: boolean) =>
       (core() as unknown as { setPaneAutoScale(id: string, on: boolean): void }).setPaneAutoScale('main', on);
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     setAuto(true);
     expect(ended).toEqual(['user']);
     await settle();
     expect(chart.getView()!.priceMax).toBeLessThan(300);
 
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     const before = chart.getView();
     setAuto(false);
@@ -246,7 +266,7 @@ describe('follow mode on web', () => {
 
   it('ends on the zoom button, pressed by key or pointer, and keeps its zoom', async () => {
     const { chart, container, ended, widget } = await openFollower({ options: { showTopBar: true } });
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     const range = VIEW.endTime - VIEW.startTime;
     const button = [...container.querySelectorAll('button')].find((candidate) =>
@@ -262,7 +282,7 @@ describe('follow mode on web', () => {
 
   it('goes straight from following to a set view, with nothing in between', async () => {
     const { chart, widget } = await openFollower();
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     await settle();
     const seen: unknown[] = [];
     chart.viewChanged().subscribe(null, ({ view }) => seen.push(view));
@@ -274,12 +294,12 @@ describe('follow mode on web', () => {
 
   it('ignores a view that cannot be drawn, and goes on to the last good one', async () => {
     const { chart, ended, widget } = await openFollower({ options: { showTopBar: true } });
-    for (const bad of BAD_VIEWS) expect(chart.followView(bad)).toBe(false);
+    for (const bad of BAD_VIEWS) expect(chart.followView(bad, MARKET)).toBe(false);
     expect(chart.isFollowingView()).toBe(false);
 
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     for (const bad of BAD_VIEWS) {
-      expect(chart.followView(bad)).toBe(false);
+      expect(chart.followView(bad, MARKET)).toBe(false);
       await vi.advanceTimersByTimeAsync(20);
       expect(Object.values(chart.getView()!).every(Number.isFinite)).toBe(true);
     }
@@ -292,15 +312,15 @@ describe('follow mode on web', () => {
 
   it('is over when the host sets a view itself, or removes the chart', async () => {
     const { chart, ended, widget } = await openFollower();
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     chart.setView(at(10, 60));
     await settle();
     expect(ended).toEqual(['program']);
     expect(chart.getView()).toMatchObject(at(10, 60));
 
-    chart.followView(VIEW);
+    chart.followView(VIEW, MARKET);
     widget.remove();
     await settle();
-    expect(chart.followView(VIEW)).toBe(false);
+    expect(chart.followView(VIEW, MARKET)).toBe(false);
   });
 });

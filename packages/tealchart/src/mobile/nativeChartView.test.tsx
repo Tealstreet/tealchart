@@ -10,7 +10,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SkiaTealchart } from '../SkiaTealchart';
-import { getChartStore } from '../state/chartState';
+import { getChartStore, updateChartSetting } from '../state/chartState';
 import {
   beginNativeChartAxisPinchGestureState,
   beginNativePriceScaleGestureState,
@@ -91,6 +91,7 @@ afterEach(() => {
 
 const MINUTE = 60_000;
 const START = 1_700_000_040_000;
+const MARKET = { interval: '1', symbol: 'BTCUSDT' };
 const at = (from: number, to: number) => ({ startTime: START + from * MINUTE, endTime: START + to * MINUTE });
 
 function feed(): IBasicDataFeed {
@@ -277,7 +278,7 @@ describe('the chart view on native', () => {
 
     it('shows the whole range left of the price axis, and holds the price until it stops', async () => {
       const { chart, ended, input, run } = await follow('native-follow');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(2_000);
       expect(chart.getVisibleView()!.startTime).toBe(VIEW.startTime);
       expect(chart.getVisibleView()!.endTime).toBeCloseTo(VIEW.endTime, 2);
@@ -294,12 +295,12 @@ describe('the chart view on native', () => {
 
     it('moves the shared viewport every frame and commits to React only now and then', async () => {
       const { chart, input, run, runtime } = await follow('native-follow-frames');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(1_000);
       const commits = new Set<unknown>();
       const positions = new Set<number>();
       for (let update = 1; update <= 30; update += 1) {
-        act(() => void chart.followView({ ...VIEW, ...at(100 - update, 160 - update) }));
+        act(() => void chart.followView({ ...VIEW, ...at(100 - update, 160 - update) }, MARKET));
         for (let frame = 0; frame < 4; frame += 1) {
           run(16);
           commits.add(runtime().viewport);
@@ -314,7 +315,7 @@ describe('the chart view on native', () => {
 
     it('ignores a view that cannot be drawn, and goes on to the last good one', async () => {
       const { chart, ended, input, run } = await follow('native-follow-invalid');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       for (const bad of [
         { startTime: -1e308, endTime: 1e308 },
         { startTime: 0, endTime: 1e300 },
@@ -322,7 +323,7 @@ describe('the chart view on native', () => {
         { ...at(1, 60), priceMin: 0, priceMax: 1e16 },
       ]) {
         act(() => {
-          expect(chart.followView(bad)).toBe(false);
+          expect(chart.followView(bad, MARKET)).toBe(false);
         });
         run(32);
         expect(Number.isFinite(input().sharedViewport.endTime.value)).toBe(true);
@@ -334,7 +335,7 @@ describe('the chart view on native', () => {
 
     it('ends on the finger, which keeps the chart from where it took it', async () => {
       const { chart, ended, input, react, run, runtime } = await follow('native-follow-pan');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(100);
       input().panActive.value = true;
       const held = { ...chart.getView()! };
@@ -354,7 +355,7 @@ describe('the chart view on native', () => {
 
     it('keeps the place a quick flick left it, ending on its release alone', async () => {
       const { chart, ended, run, runtime } = await follow('native-follow-flick');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(1_000);
       act(() => runtime().commitPanViewport({ ...VIEW, ...at(40, 100) }));
       run(1_000);
@@ -365,7 +366,7 @@ describe('the chart view on native', () => {
 
     it('requests no further frame once the chart unmounts, and says it ended', async () => {
       const { chart, ended, run } = await follow('native-follow-unmount');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(48);
       const request = vi.spyOn(globalThis, 'requestAnimationFrame');
       cleanup();
@@ -373,7 +374,7 @@ describe('the chart view on native', () => {
       expect(chart.isFollowingView()).toBe(false);
       act(() => void vi.advanceTimersByTime(2_000));
       expect(request).not.toHaveBeenCalled();
-      expect(chart.followView(VIEW)).toBe(false);
+      expect(chart.followView(VIEW, MARKET)).toBe(false);
     });
 
     it.each([
@@ -404,7 +405,7 @@ describe('the chart view on native', () => {
       ],
     ])('hands over to %s and keeps what it makes of the view', async (name, gesture, scalesPrice) => {
       const { chart, ended, input, react, run, runtime } = await follow(`native-follow-${name}`);
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(1_000);
       const followed = chart.getView();
       act(() => gesture(captured.interaction as InteractionRuntime, input().frame!));
@@ -422,7 +423,7 @@ describe('the chart view on native', () => {
 
     it('hands over to a reset, which stays where it put the chart', async () => {
       const { chart, ended, input, run, runtime } = await follow('native-follow-reset');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(1_000);
       act(() => runtime().resetNativeViewport());
       const reset = chart.getView();
@@ -432,13 +433,40 @@ describe('the chart view on native', () => {
       expect(input().priceAutoScale.active.value).toBe(true);
     });
 
+    it('goes on when a layout brings another auto scale setting, and ends up on that one', async () => {
+      const chartKey = 'native-follow-layout';
+      const { chart, ended, input, run } = await follow(chartKey);
+      act(() => void chart.followView(VIEW, MARKET));
+      run(1_000);
+      const { settings } = getChartStore(chartKey);
+      // How `applyNativeLayoutSettings` writes them.
+      act(() => settings.set({ ...settings.get(), autoScale: false }));
+      run(1_000);
+      expect(ended).toEqual([]);
+      expect(chart.getView()).toMatchObject({ priceMin: 900, priceMax: 1_400 });
+      act(() => chart.stopFollowingView());
+      expect(input().priceAutoScale.active.value).toBe(false);
+      expect(chart.getView()).toMatchObject({ priceMin: 900, priceMax: 1_400 });
+    });
+
+    it('applies nothing without a market it can read', async () => {
+      const { chart, run } = await follow('native-follow-no-market');
+      const before = chart.getView();
+      for (const market of [undefined, null, {}, { ...MARKET, interval: '' }, { ...MARKET, interval: 1 }]) {
+        expect(chart.followView(VIEW, market as never)).toBe(false);
+      }
+      run(500);
+      expect(chart.getView()).toEqual(before);
+    });
+
     it.each([false, true])('ends when auto scale is switched to %s, and does what it says', async (on) => {
       const chartKey = `native-follow-auto-${on}`;
       getChartStore(chartKey).settings.setKey('autoScale', !on);
       const { chart, ended, input, run } = await follow(chartKey);
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(1_000);
-      act(() => getChartStore(chartKey).settings.setKey('autoScale', on));
+      // What a host's own switch calls.
+      act(() => updateChartSetting(chartKey, 'autoScale', on));
       run(100);
       expect(ended).toEqual(['user']);
       expect(input().priceAutoScale.active.value).toBe(on);
@@ -448,7 +476,7 @@ describe('the chart view on native', () => {
 
     it('lands on the new timeframe when the leader switches', async () => {
       const { chart, ended, input, run } = await follow('native-follow-switch');
-      act(() => void chart.followView(VIEW));
+      act(() => void chart.followView(VIEW, MARKET));
       run(500);
       const next = { ...at(150, 250), priceMin: 1_000, priceMax: 1_300 };
       const old = { interval: '1', symbol: 'BTCUSDT' };

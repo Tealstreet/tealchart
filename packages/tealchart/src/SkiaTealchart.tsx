@@ -473,6 +473,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     chartStore.currentLayout.get(),
   );
   const [nativeSaveStatus, setNativeSaveStatus] = useState<SaveStatus>(() => chartStore.saveStatus.get());
+  const [nativeAutoScaleSwitches, setNativeAutoScaleSwitches] = useState(0);
   const [nativeAutoScaleEnabled, setNativeAutoScaleEnabled] = useState(() => chartStore.settings.get().autoScale);
   useEffect(() => {
     setUiPreferences(chartStore.uiPreferences.get());
@@ -497,8 +498,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     setNativePreservedTvProperties(chartStore.settings.get().preservedTvProperties);
     setNativeShowVolume(chartStore.settings.get().showVolume);
     setNativeShowIndicatorOutputAxisLabels(chartStore.settings.get().showIndicatorOutputAxisLabels);
-    return chartStore.settings.listen((nextSettings) => {
+    return chartStore.settings.listen((nextSettings, _previousSettings, changedKey) => {
       setNativeAutoScaleEnabled(nextSettings.autoScale);
+      // A switch sets the one key; a layout replaces all settings at once.
+      if (changedKey === 'autoScale') setNativeAutoScaleSwitches((count) => count + 1);
       setNativeChartProperties(nextSettings.chartProperties);
       setNativePreservedTvProperties(nextSettings.preservedTvProperties);
       setNativeShowVolume(nextSettings.showVolume);
@@ -1365,6 +1368,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   );
   const { cancelPendingMove: cancelPendingNativeViewMove } = useNativeChartView({
     autoScaleEnabled: nativeAutoScaleEnabled,
+    autoScaleSwitches: nativeAutoScaleSwitches,
     chartApi,
     frame,
     gestures: nativeViewGestures,

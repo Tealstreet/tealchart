@@ -23,6 +23,8 @@ const NATIVE_VIEW_EMIT_MS = 50;
 
 export interface NativeChartViewInput {
   autoScaleEnabled: boolean;
+  /** Counts the times the auto-scale setting itself was switched, which loading a layout does not do. */
+  autoScaleSwitches: number;
   chartApi: TealchartApi;
   frame: NativeChartFrame | null;
   gestures: readonly SharedValue<boolean>[];
@@ -47,6 +49,7 @@ function getNativeViewInsets(frame: NativeChartFrame | null): ChartViewInsets {
 /** The public view API (`TealchartApi.getView`, `setView`, `viewChanged`) on the native chart. */
 export function useNativeChartView({
   autoScaleEnabled,
+  autoScaleSwitches,
   chartApi,
   frame,
   gestures,
@@ -136,13 +139,15 @@ export function useNativeChartView({
   }, [interval, isRequestedMarket, runtime, symbol]);
 
   // After the viewport runtime's own effect, which has taken the new setting in.
-  const seenAutoScaleRef = useRef(autoScaleEnabled);
+  const seenAutoScaleRef = useRef({ autoScaleEnabled, autoScaleSwitches });
   useEffect(() => {
-    if (seenAutoScaleRef.current === autoScaleEnabled) return;
-    seenAutoScaleRef.current = autoScaleEnabled;
-    chartApi.handleUserScaleChange();
-    stateRef.current.runtime.releaseNativeHeldPrice();
-  }, [autoScaleEnabled, chartApi]);
+    const seen = seenAutoScaleRef.current;
+    seenAutoScaleRef.current = { autoScaleEnabled, autoScaleSwitches };
+    if (seen.autoScaleSwitches !== autoScaleSwitches) chartApi.handleUserScaleChange();
+    else if (seen.autoScaleEnabled === autoScaleEnabled) return;
+    // Following goes on under a layout's setting, and hands the axis back to it when it ends.
+    if (!chartApi.isFollowingView()) stateRef.current.runtime.releaseNativeHeldPrice();
+  }, [autoScaleEnabled, autoScaleSwitches, chartApi]);
 
   // The first source the feed names is the one the chart opened on.
   const seenSourceRef = useRef(sourceIdentity);

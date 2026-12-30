@@ -21,7 +21,13 @@ import {
   peerCursorPlace,
 } from '../../rendering/peerCursors';
 import { createNativeDrawingContext } from './nativeDrawingContext';
-import { isNativeMainPaneVisible, sharedPriceToNativeY, sharedTimeToNativeX, snapshotNativeViewport } from './nativeSharedViewport';
+import {
+  getNativePriceAxisTagFloor,
+  isNativeMainPaneVisible,
+  sharedPriceToNativeY,
+  sharedTimeToNativeX,
+  snapshotNativeViewport,
+} from './nativeSharedViewport';
 
 export interface NativePeerCursorName {
   paragraph: SkParagraph;
@@ -56,7 +62,7 @@ export function paintNativePeerCursors(
     left: frame.contentLeft,
     right: frame.priceAxisLeft,
     top: frame.mainPane.top,
-    bottom: frame.mainPane.bottom,
+    bottom: getNativePriceAxisTagFloor(frame),
   };
   for (let index = 0; index < tracks.length; index += 1) {
     const track = tracks[index];

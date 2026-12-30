@@ -67,6 +67,22 @@ describe('painting native peer cursors', () => {
     expect(gone.drawPath).not.toHaveBeenCalled();
   });
 
+  it('stays above the time axis on a pane laid out past it', () => {
+    const deep = { ...frame, mainPane: { ...frame.mainPane, bottom: 326, height: 326 } };
+    const name = makeName(21);
+    paintNativePeerCursors(
+      makeCanvas() as unknown as SkCanvas,
+      updatePeerCursorTracks([], [peer('a', 100, -5_000, 'Low')], 0),
+      { '#131722 Low': name },
+      viewport,
+      deep,
+      '#000000',
+      1_000,
+    );
+    const [, , y] = name.paragraph.paint.mock.calls[0];
+    expect(y + name.height).toBeLessThanOrEqual(frame.timeAxisTop);
+  });
+
   it('keeps a far cursor left of the price axis', () => {
     const name = makeName(70);
     paint(makeCanvas(), { '#131722 Far': name }, [peer('a', 50_000, -5_000, 'Far')]);

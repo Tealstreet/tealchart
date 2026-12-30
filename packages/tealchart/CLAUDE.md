@@ -1439,15 +1439,16 @@ through `setViewController`. TradingView's own time-scale setters stay as they a
 
 ## Follow mode, web + native (`viewport/viewFollower.ts`)
 
-`TealchartApi.followView(view, market?)` moves the chart along a stream of views. One `ViewFollower` serves both
+`TealchartApi.followView(view, market)` moves the chart along a stream of views. One `ViewFollower` serves both
 platforms; the owner only places its frames (`placeView`), refuses them under the user's hand, and hands the axis back
 (`releasePrice`). `viewFollowEnded` says what ended it:
 
 - `user`: their own pan, zoom, scale or reset, or auto scale switched on or off (`handleUserScaleChange`), which may
-  leave the view as it is.
+  leave the view as it is. A layout that brings another setting is not a switch: following goes on, and hands the axis
+  back to the new setting when it ends.
 - `market`: another symbol, timeframe or venue (`handleMarketChange`). The chart cannot tell who switched, so a host
   whose leader switched calls `followView` again. Pass the `market` of the `viewChanged` event along with its view:
-  one of another market is refused, so a view still on its way cannot land on the new one.
+  one of another market, or of none that can be read, is refused, so a view still on its way cannot land on the new one.
 - `program`: `stopFollowingView()`, a host `setView`, or a native chart that unmounts. Unmounting never disposes the
   native `TealchartApi`, it only takes the controller away. `dispose()` itself reports nothing.
 - **Covered plot.** Candles run on under the price axis (web and native) and the web top bar. The followed range goes
