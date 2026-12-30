@@ -206,6 +206,12 @@ no price, so the drag goes on. `ChartCore` asks for the frame that draws a held-
 its own manager calls `update()` once the drag ends. A release that `acceptPointerEvent` refuses cancels.
 `ChartCore.tradeLabelSafety.test.ts` and `nativeGestureActivation.test.ts` pin both.
 
+**The newest candle and the price axis (web).** Candles are drawn under the axis, so the usual gap of 15% of the
+bars' span hides the newest one on a phone-width chart. `keepNewestCandleClearOfPriceAxis` (default false: every
+placement is exactly the usual one) makes a view the chart places itself keep it clear. The first load widens the
+gap; a reload keeps the saved zoom and shifts instead, or each reload would zoom out a little more. An axis that grows
+after the first paint, or a resize, shifts a view the user has not placed. Native has `liveEdgeRightMargin`.
+
 **A web release sends the price last drawn, never a fresh reading of the pointer.** The axis can move
 under a still pointer, by a refit or a new pane for one, and the same height is then another price.
 `activeDrag.drawnPrice` (a Scale grabber's `drag.price`) is set where the price is shown, and only it

@@ -1228,6 +1228,12 @@ export interface TealchartWidgetOptions {
   datafeed: IBasicDataFeed;
   /** Initial render options applied before overrides and symbol metadata. */
   renderOptions?: Partial<RenderOptions>;
+  /**
+   * Whether a view the chart places itself (first load, reload, reset) keeps the newest candle clear of
+   * the price axis, which candles are drawn under. On a phone-width chart the usual gap is narrower than
+   * the axis. Default: false, the usual gap. Native has `liveEdgeRightMargin` instead.
+   */
+  keepNewestCandleClearOfPriceAxis?: boolean;
   /** Localized web chart failure notice and Retry labels. Omitted entries use English defaults. */
   translations?: ChartFailureNoticeTranslations;
   /** Initial user drawing state. */

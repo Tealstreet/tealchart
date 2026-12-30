@@ -549,6 +549,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._datafeed = options.datafeed;
     this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._viewportController.setMainPaneCoverSource(() => this._ui?.getMainPaneCover() ?? null);
+    this._viewportController.setClearShareSource(() => this._ui?.getPriceAxisClearShare());
     this._symbol = getCleanSymbol(options.symbol) ?? '';
     this._initialResolveSymbol = options.symbol;
     this._requestedSymbol = options.symbol;
@@ -843,6 +844,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._lastContainerHeight = height;
           if (this._ui) {
             this._ui.resize(width, height);
+            this._keepNewestCandleClear();
             this._refitUnderTopBar();
           }
         }
@@ -1601,6 +1603,21 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._ui?.setViewport(fitted);
   }
 
+  /** Moves a view the chart placed itself off a price axis that grew, or that a resize brought closer. */
+  private _keepNewestCandleClear(): void {
+    if (!this._viewport || !this._barsAreForRequestedMarket()) return;
+    if (this._ui?.isViewportGestureActive() || this._ui?.isTradeLineDragging()) return;
+    const moved = this._viewportController.keepNewestCandleClear(
+      this._viewport,
+      this._bars,
+      intervalToMs(this._interval),
+    );
+    if (!moved) return;
+    this._viewport = moved;
+    this._ui?.setViewport(moved);
+    this._scheduler.markDirty(DIRTY.VIEWPORT);
+  }
+
   /** A new main pane height changes how much of it the top bar covers. Bars still to load fit when they land. */
   private _refitUnderTopBar(): void {
     if (this._barsAreForRequestedMarket()) this._followLiveEdge();
@@ -2067,6 +2084,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       availableIndicators: this._getAvailableIndicators(),
       additionalIndicatorCategories: this._getAdditionalIndicatorCategories(),
       customIndicatorEditor: this._customIndicatorEditor,
+      keepNewestCandleClearOfPriceAxis: this._options.keepNewestCandleClearOfPriceAxis,
+      onPriceAxisWidthChange: () => this._keepNewestCandleClear(),
       onSymbolClick: this._options.onSymbolClick,
       chartSettingsContext: this._createChartSettingsContext(),
       onIntervalChange: (interval) => {
