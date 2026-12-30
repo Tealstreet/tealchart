@@ -193,6 +193,7 @@ import { TealchartWidgetUI } from './ui/TealchartWidgetUI';
 import { UserDrawingObjectTreePanel } from './ui/UserDrawingObjectTreePanel';
 import { UserDrawingPropertiesPanel } from './ui/UserDrawingPropertiesPanel';
 import { buildLastTradePriceLine } from './utils/buildLastTradePriceLine';
+import { readClockOffsetMs } from './utils/clockOffset';
 import { barValuesEqual, dedupeBarsByTime } from './utils/dedupeBars';
 import { normalizeDatafeedBar, normalizeDatafeedBars } from './utils/normalizeDatafeedBars';
 import { normalizeResolution } from './utils/normalizeResolution';
@@ -2646,6 +2647,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._ui?.setCustomIndicatorEditor(actions);
   }
 
+  /** Says whether the chart's data is live, which the legend's status dot shows. True until told otherwise. */
+  setDataLive(live: boolean): void {
+    this._ui?.setDataLive(live);
+  }
+
   /**
    * Update the last-trade price line from latest bar data
    */
@@ -2656,6 +2662,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       latestBar,
       interval: this._displayedInterval(),
       resampledBarCloseTime: this._resampledBarCloseTime,
+      clockOffsetMs: readClockOffsetMs(this._options.clockOffsetMs),
       pricePrecision: this._renderOptions?.pricePrecision,
       upColor: this._renderOptions?.upColor,
       downColor: this._renderOptions?.downColor,

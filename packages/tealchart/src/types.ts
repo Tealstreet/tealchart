@@ -1230,6 +1230,11 @@ export interface TealchartWidgetOptions {
   /** Initial interval. Numeric legacy values are stringified; null/empty values use the persisted/default interval. */
   interval?: ResolutionString | number | null;
   datafeed: IBasicDataFeed;
+  /**
+   * How far the host's time is ahead of the device's clock, in ms. Bar countdowns go by it, so they
+   * stay right where that clock is wrong. Asked again whenever the last bar changes.
+   */
+  clockOffsetMs?: () => number;
   /** Initial render options applied before overrides and symbol metadata. */
   renderOptions?: Partial<RenderOptions>;
   /**

@@ -1197,6 +1197,10 @@ export class TealchartWidgetUI {
     }
   }
 
+  setDataLive(live: boolean): void {
+    this.legend?.setDataLive(live);
+  }
+
   /** A failed history load left nothing to draw (TEAL-848). */
   setDataUnavailable(reason: ChartLoadFailureReason | null, loading = false): void {
     this.legend?.setDataUnavailable(reason, loading);
