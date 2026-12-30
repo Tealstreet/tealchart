@@ -462,6 +462,7 @@ export class ChartCore {
   private codedPlots: PlotOutput[] = [];
   private drawings: DrawingOutput[] = [];
   private userDrawingState: UserDrawingState | null = null;
+  private userDrawingsViewOnly = false;
   private userDrawingDraftPreviewAnchor: UserDrawingAnchor | null = null;
   private userDrawingMeasureLastPoint: UserDrawingInputPoint | null = null;
   private paneLayout: PaneLayout | undefined;
@@ -1115,6 +1116,10 @@ export class ChartCore {
    * Set user drawing state
    * Reference equality check - skip if same object
    */
+  setUserDrawingsViewOnly(viewOnly: boolean): void {
+    this.userDrawingsViewOnly = viewOnly;
+  }
+
   setUserDrawingState(state: UserDrawingState): void {
     if (state === this.userDrawingState) return;
     this.userDrawingState = state;
@@ -1384,7 +1389,7 @@ export class ChartCore {
   }
 
   private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {
-    const state = this.userDrawingState;
+    const state = this.userDrawingsViewOnly ? null : this.userDrawingState;
     if (!state || !this.viewport || x < this.margins.left || x >= this.options.width || !this.getPaneAtY(y)) {
       return false;
     }

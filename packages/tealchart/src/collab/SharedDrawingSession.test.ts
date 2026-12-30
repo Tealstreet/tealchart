@@ -5,6 +5,7 @@ import type { SharedSessionEvent, SharedSessionOptions } from './SharedDrawingSe
 
 import { createUserDrawingState, dispatchUserDrawingCommand } from '../drawings';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings/types';
+import { clearUserDrawingInput } from '../drawings/viewOnly';
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
 import { mergeDrawingEdit, replaceShownDrawings, SharedDrawingSession } from './SharedDrawingSession';
 
@@ -38,6 +39,7 @@ class Chart {
   placedId: string | null = null;
   market = 'TEST:BTCUSDT';
   ownChanges = 0;
+  viewOnly = false;
   readonly undoChanges: boolean[][] = [];
   readonly events: SharedSessionEvent[] = [];
   readonly session: SharedDrawingSession;
@@ -65,6 +67,12 @@ class Chart {
         },
         onActiveChange: () => {},
         onOwnDrawingsChange: () => this.ownChanges++,
+        onViewOnlyChange: (viewOnly) => {
+          this.viewOnly = viewOnly;
+          if (!viewOnly) return;
+          this.drag = null;
+          this.state = clearUserDrawingInput(this.state);
+        },
         onUndoChange: () => this.undoChanges.push([this.session.canUndo, this.session.canRedo]),
       },
       { transport: connection, onEvent: (event) => this.events.push(event), ...options },
@@ -427,6 +435,46 @@ describe('a shared drawing session', () => {
     ann.color('a', '#111111');
     settle();
     expect(bob.get('a')?.style.lineColor).toBe('#111111');
+  });
+});
+
+describe('a viewer', () => {
+  it('lets go of a drag when the role changes, and may edit again when it changes back', () => {
+    const { room, ann, bob } = startPair();
+    bob.startDrag('a');
+    bob.moveDrag(0, -50);
+    settle();
+    expect(ann.price('a')).toBe(150);
+    room.setRole(bob.connection, 'viewer');
+    settle();
+    expect([bob.viewOnly, bob.drag, bob.price('a'), ann.price('a')]).toEqual([true, null, 100, 100]);
+    const before = room.received.length;
+    bob.color('a', '#111111');
+    bob.add(trend('c'));
+    bob.remove('b');
+    settle();
+    expect(bob.ids).toEqual(['a', 'b']);
+    expect(wire(bob.state.drawings)).toEqual(wire(room.drawings));
+    expect([bob.session.undo(), room.received.length]).toEqual([false, before]);
+    ann.color('b', '#222222');
+    settle();
+    expect(bob.get('b')?.style.lineColor).toBe('#222222');
+    room.setRole(bob.connection, 'editor');
+    settle();
+    bob.color('a', '#111111');
+    settle();
+    expect([bob.viewOnly, ann.get('a')?.style.lineColor]).toEqual([false, '#111111']);
+  });
+
+  it('starts view-only, and stops with the session', () => {
+    const { room } = startPair();
+    const eve = new Chart(room.join('eve', 'viewer'), [trend('own')]);
+    expect(eve.viewOnly).toBe(false);
+    eve.connection.open();
+    settle();
+    expect([eve.viewOnly, eve.session.isViewOnly]).toEqual([true, true]);
+    eve.session.leave();
+    expect([eve.viewOnly, eve.ids]).toEqual([false, ['own']]);
   });
 });
 

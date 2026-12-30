@@ -48,6 +48,7 @@ import {
 } from '../../drawings';
 import { SharedDrawingSession, replaceShownDrawings } from '../../collab/SharedDrawingSession';
 import { createUserDrawingId } from '../../drawings/drawingId';
+import { clearUserDrawingInput, isUserDrawingCommandAllowedInViewOnly } from '../../drawings/viewOnly';
 
 const EMPTY_NATIVE_USER_DRAWING_AFFECTED_IDS: readonly string[] = [];
 
@@ -78,6 +79,8 @@ export interface NativeUserDrawingRuntimeInput {
   market?: string;
   /** The user's own drawings changed in a shared session, where edits of the room's are not theirs to save. */
   onOwnUserDrawingsChange?: () => void;
+  /** Drawings are shown but take no input, and every command that would change one is refused. */
+  onViewOnlyChange?: (viewOnly: boolean) => void;
 }
 
 export interface NativeUserDrawingRuntime {
@@ -350,6 +353,7 @@ export function useNativeUserDrawingRuntime({
   onUserDrawingStateChange,
   market = '',
   onOwnUserDrawingsChange,
+  onViewOnlyChange,
 }: NativeUserDrawingRuntimeInput): NativeUserDrawingRuntime {
   const [userDrawingState, setUserDrawingState] = useState(() =>
     createUserDrawingState(initialUserDrawingState ?? undefined),
@@ -367,6 +371,7 @@ export function useNativeUserDrawingRuntime({
   const onStateChangeRef = useRef(onUserDrawingStateChange);
   const onOwnDrawingsChangeRef = useRef(onOwnUserDrawingsChange);
   const sharedSessionRef = useRef<SharedDrawingSession | null>(null);
+  const onViewOnlyChangeRef = useRef(onViewOnlyChange);
   /** The session's own drawings while it shows the room's; null otherwise. */
   const [ownDrawings, setOwnDrawings] = useState<UserDrawingState['drawings'] | null>(null);
   const marketRef = useRef(market);
@@ -382,6 +387,10 @@ export function useNativeUserDrawingRuntime({
   useEffect(() => {
     onOwnDrawingsChangeRef.current = onOwnUserDrawingsChange;
   }, [onOwnUserDrawingsChange]);
+
+  useEffect(() => {
+    onViewOnlyChangeRef.current = onViewOnlyChange;
+  }, [onViewOnlyChange]);
 
   useEffect(() => {
     marketRef.current = market;
@@ -430,6 +439,9 @@ export function useNativeUserDrawingRuntime({
     (command: UserDrawingCommand): UserDrawingCommandDispatchResult => {
       const previousState = stateRef.current;
       const previousHistory = historyRef.current;
+      if (sharedSessionRef.current?.isViewOnly && !isUserDrawingCommandAllowedInViewOnly(command)) {
+        return { state: previousState, changed: false, command };
+      }
       const result = dispatchUserDrawingCommandWithHistory(previousState, previousHistory, command);
       historyRef.current = result.history;
 
@@ -563,6 +575,13 @@ export function useNativeUserDrawingRuntime({
           onOwnDrawingsChange: () => {
             setOwnDrawings(session.ownDrawings);
             onOwnDrawingsChangeRef.current?.();
+          },
+          onViewOnlyChange: (viewOnly) => {
+            if (viewOnly) {
+              endNativeUserDrawingEditDrag();
+              setNativeUserDrawingState(clearUserDrawingInput(stateRef.current));
+            }
+            onViewOnlyChangeRef.current?.(viewOnly);
           },
           onUndoChange: bumpHistoryRevision,
         },

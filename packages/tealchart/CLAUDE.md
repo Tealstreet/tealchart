@@ -3064,6 +3064,10 @@ what it last put there, by reference, after every change. It never reads command
 - **One change is in flight at a time.** A change sent again could otherwise land on top of a later one. Without an
   answer in 10 s, or when a `seq` is skipped, the session says `hello` again on the same connection and gets
   the whole room. A `rateLimited` change is tried again; any other rejection is dropped and reported.
+- **A viewer's chart is view-only** (`drawings/viewOnly.ts`), also from the moment a role changes. The drag,
+  tool, selection and drawing panels are put away, the tool rail is hidden, and presses go through the drawings to the
+  chart. Every command that could change a drawing is refused where commands are dispatched, so a new control needs
+  no check of its own; a new way to change drawings without a command does.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
 - **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
   chart and would erase other people's work. A step holds only the drawings one own edit changed. It is taken back

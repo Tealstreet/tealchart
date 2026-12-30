@@ -514,7 +514,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       setNativeSaveStatus(nextStatus);
     });
   }, [chartStore]);
-  const leftToolRailCollapsed = uiPreferences.leftToolRailCollapsed;
+  const [userDrawingsViewOnly, setUserDrawingsViewOnly] = useState(false);
+  const leftToolRailCollapsed = userDrawingsViewOnly || uiPreferences.leftToolRailCollapsed;
   const nativeTopBarTimeframeValues = useMemo(
     () => new Set<ResolutionString>(uiPreferences.favoriteTimeframeValues),
     [uiPreferences.favoriteTimeframeValues],
@@ -1567,6 +1568,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
 
   const [nativeObjectTreeOpen, setNativeObjectTreeOpen] = useState(false);
   const openNativeObjectTree = useCallback(() => setNativeObjectTreeOpen(true), []);
+  const handleUserDrawingsViewOnlyChange = useCallback((viewOnly: boolean) => {
+    setUserDrawingsViewOnly(viewOnly);
+    setNativeObjectTreeOpen(false);
+    setNativeOpenDrawingCategoryId(null);
+  }, []);
 
   const {
     beginNativeUserDrawingEditDragAtPoint,
@@ -1590,6 +1596,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     initialUserDrawingState: userDrawingState,
     market: getSourceMarketSymbol(symbol, sourceIdentity) ?? normalizeMarketSymbol(symbol),
     onOwnUserDrawingsChange: markNativeLayoutDirtyIfReady,
+    onViewOnlyChange: handleUserDrawingsViewOnlyChange,
     onUserDrawingCommand: handleNativeUserDrawingCommandForLayout,
     onUserDrawingObjectTreeOpen: openNativeObjectTree,
     onUserDrawingStateChange,
@@ -1882,7 +1889,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     [selectNativeUserDrawingTool],
   );
   const nativeDrawingInputEnabled = nativeUserDrawingState.activeTool !== 'select';
-  const nativeDrawingSelectionEnabled = nativeUserDrawingState.activeTool === 'select';
+  const nativeDrawingSelectionEnabled = nativeUserDrawingState.activeTool === 'select' && !userDrawingsViewOnly;
   const handleNativeUserDrawingTap = useCallback(
     (x: number, y: number) => {
       if (!frame || !nativeUserDrawingCoordinateSpaces || !nativeDrawingInputEnabled) return;
@@ -2109,7 +2116,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     chromeTheme,
     gridColor,
     growTradeLineDragPriceLabelWidth,
-    leftToolRailLayout,
+    leftToolRailLayout: drawingToolRailLayout,
     measuredPriceAxisWidth,
     nativeLastTradeLine,
     nativeMutedTextColor,
@@ -2157,6 +2164,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     userDrawingRecentToolsByCategory,
     volumeHeightRatio: VOLUME_HEIGHT_RATIO,
   });
+  // Without its rail a viewer's chart has no toggle to hit either.
+  const leftToolRailLayout = userDrawingsViewOnly ? null : drawingToolRailLayout;
   useLayoutEffect(() => {
     nativeLiveTailCommitRef.current = {
       drawingLive:

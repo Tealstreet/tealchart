@@ -115,7 +115,7 @@ describe('web chart in a shared session', () => {
     const session = bob.startSharedSession({ transport: bobLink });
     bobLink.open();
     await settle();
-    return { room, ann, bob, session, layout };
+    return { room, ann, bob, bobLink, session, layout };
   };
 
   it('shares edits both ways and leaves the saved layout as it was', async () => {
@@ -179,6 +179,63 @@ describe('web chart in a shared session', () => {
     expect(room.received.slice(before)).toHaveLength(1);
     expect(JSON.stringify(room.received)).not.toContain('secret');
     expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+  });
+
+  it('gives a viewer a chart to look at, and the tools back when the role changes', async () => {
+    const { room, bob, bobLink } = await startPair();
+    const container = (bob as unknown as { _container: HTMLElement })._container;
+    const rail = () => container.querySelector('[aria-label="Drawing tool categories"]');
+    const inner = bob as unknown as {
+      _ui: {
+        chartCore: {
+          getUserDrawingSpacesForCurrentViewport(): Map<string, unknown>;
+          userDrawingsClaimTapAt(...args: unknown[]): boolean;
+        };
+      };
+      _handleUserDrawingSelection(...args: unknown[]): { hit: boolean };
+      _handleUserDrawingEditStart(...args: unknown[]): boolean;
+      _handleUserDrawingContextMenu(...args: unknown[]): unknown[];
+    };
+    const spaces = inner._ui.chartCore.getUserDrawingSpacesForCurrentViewport();
+    let point = { x: 300, y: 0 };
+    for (let y = 0; y < 600 && !inner._ui.chartCore.userDrawingsClaimTapAt(point.x, point.y, {}); y++)
+      point = { x: 300, y };
+    const touches = () => [
+      inner._ui.chartCore.userDrawingsClaimTapAt(point.x, point.y, {}),
+      inner._handleUserDrawingContextMenu(point, spaces).length > 0,
+      inner._handleUserDrawingSelection(point, spaces).hit,
+      inner._handleUserDrawingEditStart(point, spaces),
+    ];
+    expect(touches()).toEqual([true, true, true, true]);
+    bob.setActiveUserDrawingTool('trendLine');
+    bob.setUserDrawingMeasureMode('on');
+    bob.openUserDrawingObjectTree();
+    expect(rail()).not.toBeNull();
+
+    room.setRole(bobLink, 'viewer');
+    await settle();
+    expect(bob.getUserDrawingState()).toMatchObject({ activeTool: 'select', measureMode: 'off', selection: null });
+    expect(rail()).toBeNull();
+    expect((bob as unknown as { _userDrawingObjectTreePanel: unknown })._userDrawingObjectTreePanel).toBeNull();
+    expect(touches()).toEqual([false, false, false, false]);
+    const before = room.received.length;
+    expect([
+      bob.setActiveUserDrawingTool('trendLine'),
+      bob.addUserDrawing(line('x')),
+      bob.deleteUserDrawing('a'),
+      bob.selectUserDrawing('a'),
+      bob.clearUserDrawings(),
+      bob.undoUserDrawingCommand(),
+    ]).toEqual([false, false, false, false, false, false]);
+    await settle();
+    expect([ids(bob), room.received.length]).toEqual([['a'], before]);
+
+    room.setRole(bobLink, 'editor');
+    await settle();
+    expect(rail()).not.toBeNull();
+    expect(bob.addUserDrawing(line('x'))).toBe(true);
+    await settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'x']);
   });
 
   it('loads a layout into the own drawings, not into the room', async () => {

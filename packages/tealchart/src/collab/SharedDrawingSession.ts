@@ -53,6 +53,8 @@ export interface SharedDrawingChart {
   onActiveChange(active: boolean): void;
   /** The user edited a drawing that is not shared, so the layout has something to save. */
   onOwnDrawingsChange(): void;
+  /** The user became a viewer, or stopped being one. A viewer's chart lets go of every tool, drag and selection. */
+  onViewOnlyChange(viewOnly: boolean): void;
   /** `canUndo` or `canRedo` changed. */
   onUndoChange(): void;
 }
@@ -214,6 +216,7 @@ export class SharedDrawingSession {
 
   private _answerTimer: ReturnType<typeof setTimeout> | null = null;
   private _isPreviewing = false;
+  private _isViewOnly = false;
   private readonly _unsubscribe: Array<() => void> = [];
   private readonly _listeners = new Set<(event: SharedSessionEvent) => void>();
   private readonly _previewSender = new LatestSender<UserDrawing | null>(PREVIEW_INTERVAL_MS, (drawing) => {
@@ -244,6 +247,11 @@ export class SharedDrawingSession {
 
   get isActive(): boolean {
     return this._active;
+  }
+
+  /** The user may look at the room but not change it. */
+  get isViewOnly(): boolean {
+    return this._isViewOnly;
   }
 
   get isEnded(): boolean {
@@ -486,6 +494,7 @@ export class SharedDrawingSession {
     const previousRole = this._role;
     this._role = message.role;
     if (!this._active) this._activate(message);
+    this._updateViewOnly();
     this._rebuildBase();
     this._show();
     this._sendNextChange();
@@ -577,11 +586,27 @@ export class SharedDrawingSession {
       }
       if (message.event === 'role' && message.memberId === this._memberId) {
         this._role = message.role;
-        this._emit({ type: 'role', role: message.role });
+        this._updateViewOnly();
         this._show();
+        this._emit({ type: 'role', role: message.role });
       }
     }
     this._emit({ type: 'members', members: this.members });
+  }
+
+  private _updateViewOnly(): void {
+    const isViewOnly = this._active && this._role === 'viewer';
+    if (isViewOnly === this._isViewOnly) return;
+    this._isViewOnly = isViewOnly;
+    const wasWriting = this._writing;
+    this._writing = true;
+    try {
+      if (isViewOnly && this._isPreviewing) this._previewSender.push(null);
+      this._isPreviewing = false;
+      this._chart.onViewOnlyChange(isViewOnly);
+    } finally {
+      this._writing = wasWriting;
+    }
   }
 
   private _end(reason: SharedSessionEndCause): void {
@@ -604,6 +629,7 @@ export class SharedDrawingSession {
       this._canUndo = false;
       this._canRedo = false;
       this._chart.onActiveChange(false);
+      this._updateViewOnly();
       this._writing = false;
     }
     this._options.transport.close();
@@ -634,7 +660,7 @@ export class SharedDrawingSession {
     if (drawings === this._seenDrawings && heldKey === this._seenHeld) return;
     this._seenDrawings = drawings;
     this._seenHeld = heldKey;
-    if (this._role === 'viewer') return;
+    if (this._isViewOnly) return;
 
     const present = new Set<string>();
     const order: OrderedDrawing[] = [];
@@ -705,7 +731,7 @@ export class SharedDrawingSession {
   }
 
   private _step(from: UndoStep[], to: UndoStep[], side: 'before' | 'after'): boolean {
-    if (!this._active || this._role === 'viewer' || this._chart.getHeldDrawingIds().length > 0) return false;
+    if (!this._active || this._isViewOnly || this._chart.getHeldDrawingIds().length > 0) return false;
     while (from.length > 0) {
       const step = from.pop()!;
       if (!this._isUntouched(step, side)) continue;
@@ -734,7 +760,7 @@ export class SharedDrawingSession {
   }
 
   private _reportUndo(): void {
-    const canEdit = this._active && this._role !== 'viewer';
+    const canEdit = this._active && !this._isViewOnly;
     const canUndo = canEdit && this._undoSteps.some((step) => this._isUntouched(step, 'before'));
     const canRedo = canEdit && this._redoSteps.some((step) => this._isUntouched(step, 'after'));
     if (canUndo === this._canUndo && canRedo === this._canRedo) return;
@@ -811,7 +837,7 @@ export class SharedDrawingSession {
   private _show(): void {
     if (!this._active || this._writing) return;
     const current = this._chart.getDrawings();
-    const held = new Set(this._role === 'viewer' ? [] : this._chart.getHeldDrawingIds());
+    const held = new Set(this._isViewOnly ? [] : this._chart.getHeldDrawingIds());
     const heldDrawings = new Map(current.filter(({ id }) => held.has(id)).map((drawing) => [drawing.id, drawing]));
     const previews = new Map(
       [...this._previews.values()]

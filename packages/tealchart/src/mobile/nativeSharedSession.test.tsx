@@ -4,7 +4,7 @@ import type { IBasicDataFeed, LibrarySymbolInfo } from '../types';
 
 import React from 'react';
 
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createUserDrawingState, DEFAULT_USER_DRAWING_STYLE } from '../drawings';
@@ -95,6 +95,28 @@ describe('native chart in a shared session', () => {
     expect(bob.onOwnUserDrawingsChange).not.toHaveBeenCalled();
   });
 
+  it('refuses every edit of a viewer, and takes them again when the role changes', async () => {
+    const { room, bob, bobLink } = await startPair();
+    const native = () => bob.result.current;
+    act(() => void native().selectNativeUserDrawingTool('trendLine'));
+    act(() => room.setRole(bobLink, 'viewer'));
+    await settle();
+    expect(native().userDrawingState.activeTool).toBe('select');
+    act(() => {
+      expect(native().selectNativeUserDrawingTool('trendLine')).toBe(false);
+      expect(native().dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('x') })).toBe(false);
+      expect(native().dispatchNativeUserDrawingObjectTreeAction({ type: 'delete', drawingId: 'a' } as never)).toBe(
+        false,
+      );
+      expect(native().undoNativeUserDrawingCommand()).toBe(false);
+    });
+    act(() => room.setRole(bobLink, 'editor'));
+    await settle();
+    act(() => expect(native().dispatchNativeUserDrawingCommand({ type: 'add', drawing: line('x') })).toBe(true));
+    await settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'x']);
+  });
+
   it('ignores a state the host hands back, and takes a layout as own drawings', async () => {
     const { room, bob } = await startPair();
     bob.rerender({ market: 'TEST:BTCUSDT', state: createUserDrawingState({ drawings: [line('stale')] }) });
@@ -164,5 +186,14 @@ describe('native chart in a shared session', () => {
     });
     await settle();
     expect(room.received.slice(before)).toEqual([]);
+
+    const rail = () => screen.queryByLabelText(/(Expand|Collapse) drawing toolbar/);
+    expect(rail()).not.toBeNull();
+    act(() => room.setRole(link, 'viewer'));
+    await settle();
+    expect(rail()).toBeNull();
+    act(() => room.setRole(link, 'owner'));
+    await settle();
+    expect(rail()).not.toBeNull();
   });
 });

@@ -358,6 +358,7 @@ export class TealchartWidgetUI {
   private currentPaneLayout: PaneLayout | null = null;
   private currentIndicatorPaneInfo: Record<string, IndicatorPaneInfo> = {};
   private currentUserDrawingToolbarStateKey: string | null = null;
+  private userDrawingsViewOnly = false;
   private chartStore: ChartStore;
   private uiPreferencesUnsubscribe: (() => void) | null = null;
 
@@ -708,8 +709,17 @@ export class TealchartWidgetUI {
   private getLeftToolRailMetrics(): ChartChromeMetrics {
     return resolveLeftToolRailMetrics(
       WEB_CHART_CHROME_METRICS,
-      this.chartStore.uiPreferences.get().leftToolRailCollapsed,
+      this.userDrawingsViewOnly || this.chartStore.uiPreferences.get().leftToolRailCollapsed,
     );
+  }
+
+  /** Hides the drawing tools and lets presses go through the drawings to the chart. */
+  setUserDrawingsViewOnly(viewOnly: boolean): void {
+    if (viewOnly === this.userDrawingsViewOnly) return;
+    this.userDrawingsViewOnly = viewOnly;
+    this.topBar?.setUserDrawingsViewOnly(viewOnly);
+    this.chartCore?.setUserDrawingsViewOnly(viewOnly);
+    this.updateUiPreferenceGeometry();
   }
 
   private getChartLabelMinX(): number {

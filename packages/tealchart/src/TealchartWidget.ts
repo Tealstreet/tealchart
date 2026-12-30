@@ -136,6 +136,7 @@ import {
   undoUserDrawingCommand as undoUserDrawingCommandHistory,
 } from './drawings';
 import { createUserDrawingId } from './drawings/drawingId';
+import { clearUserDrawingInput, isUserDrawingCommandAllowedInViewOnly } from './drawings/viewOnly';
 import {
   getSourceMarketSymbol,
   getSourceVenue,
@@ -430,6 +431,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _userDrawingPlacementCounter = 0;
   private _textPlacement: TextPlacement | null = null;
   private _sharedSession: SharedDrawingSession | null = null;
+  /** Drawings are shown but take no input, and every command that would change one is refused. */
+  private _userDrawingsViewOnly = false;
   private _textPlacementPressed = false;
   private _userDrawingDuplicateEditDragEnabled = false;
   private _userDrawingTextMeasureCtx: CanvasRenderingContext2D | null = null;
@@ -3884,12 +3887,28 @@ export class TealchartWidget implements ITealchartWebWidget {
           this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());
         },
         onOwnDrawingsChange: () => this._markDirty(),
+        onViewOnlyChange: (viewOnly) => this._setUserDrawingsViewOnly(viewOnly),
         onUndoChange: () => this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability()),
       },
       options,
     );
     this._sharedSession = session;
     return session.connect();
+  }
+
+  private _setUserDrawingsViewOnly(viewOnly: boolean): void {
+    this._userDrawingsViewOnly = viewOnly;
+    if (viewOnly) {
+      this._endTextPlacement();
+      this._handleUserDrawingEditEnd();
+      this._userDrawingObjectTreePanel?.close();
+      this._userDrawingPropertiesPanel?.close();
+      this.setUserDrawingState(clearUserDrawingInput(this._userDrawingState), {
+        markLayoutDirty: false,
+        preserveHistory: true,
+      });
+    }
+    this._ui?.setUserDrawingsViewOnly(viewOnly);
   }
 
   private _getHeldUserDrawingIds(): string[] {
@@ -4576,6 +4595,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     drawingId = surface.drawing?.id,
   ): void {
     this._userDrawingPropertiesPanelDrawingId = drawingId;
+    if (this._userDrawingsViewOnly) return;
     if (this._userDrawingPropertiesPanel) {
       this._userDrawingPropertiesPanel.updateSurface(surface);
       return;
@@ -4613,7 +4633,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     const overlayRoot = this._ui?.getOverlayRoot();
-    if (!overlayRoot) return;
+    if (!overlayRoot || this._userDrawingsViewOnly) return;
 
     this._userDrawingObjectTreePanel = new UserDrawingObjectTreePanel({
       overlayHost: this._options.overlayHost,
@@ -4638,6 +4658,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private dispatchUserDrawingCommandWithResult(
     command: Parameters<typeof dispatchUserDrawingCommand>[1],
   ): ReturnType<typeof dispatchUserDrawingCommandWithHistory> {
+    if (this._userDrawingsViewOnly && !isUserDrawingCommandAllowedInViewOnly(command)) {
+      return { state: this._userDrawingState, history: this._userDrawingHistory, changed: false, command };
+    }
     const settledCommand = this._settleUserDrawingTextBefore(command);
     const previousState = this._userDrawingState;
     const result = dispatchUserDrawingCommandWithHistory(previousState, this._userDrawingHistory, settledCommand);
@@ -4821,7 +4844,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
     options: Pick<UserDrawingSelectionInputOptions, 'additive' | 'toggleSelected'> = {},
   ): UserDrawingSelectionAtPointResult {
-    if (this._userDrawingState.activeTool !== 'select') {
+    if (this._userDrawingsViewOnly || this._userDrawingState.activeTool !== 'select') {
       return { state: this._userDrawingState, hit: false, changed: false };
     }
 
@@ -4852,7 +4875,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
     options?: DrawingDragEventOptions,
   ): boolean {
-    if (this._userDrawingState.activeTool !== 'select') return false;
+    if (this._userDrawingsViewOnly || this._userDrawingState.activeTool !== 'select') return false;
 
     this._settleUserDrawingText();
     const duplicateOnDrag = options?.duplicateOnDrag === true || this._userDrawingDuplicateEditDragEnabled;
@@ -4900,7 +4923,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
   ): ContextMenuItem[] {
-    if (this._userDrawingState.activeTool !== 'select') return [];
+    if (this._userDrawingsViewOnly || this._userDrawingState.activeTool !== 'select') return [];
 
     const hitTest = this._getUserDrawingHitTestOptions();
     const previousState = this._userDrawingState;
@@ -5027,12 +5050,14 @@ export class TealchartWidget implements ITealchartWebWidget {
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
   ): void {
-    const intent = resolveUserDrawingEditIntentAtPoint(this._userDrawingState, point, spacesByPaneId, {
-      source: 'pointer',
-      hitTest: this._getUserDrawingHitTestOptions(),
-    });
+    const intent = this._userDrawingsViewOnly
+      ? null
+      : resolveUserDrawingEditIntentAtPoint(this._userDrawingState, point, spacesByPaneId, {
+          source: 'pointer',
+          hitTest: this._getUserDrawingHitTestOptions(),
+        });
 
-    if (intent.type !== 'pane') {
+    if (intent && intent.type !== 'pane') {
       let nextState = this._userDrawingState;
       let changed = false;
       const commandResults: Array<{ previousState: UserDrawingState; result: UserDrawingCommandDispatchResult }> = [];

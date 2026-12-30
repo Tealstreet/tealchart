@@ -941,6 +941,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private intervalDropdownHostCleanup?: () => void;
   private uiPreferencesUnsubscribe: (() => void) | null = null;
   private pinnedDrawingToolCategoryId: string | null = null;
+  private userDrawingsViewOnly = false;
   private recentDrawingToolsByCategory: Record<string, UserDrawingTool | undefined> = {};
   private selectedActionSurfaceEl: HTMLElement | null = null;
   private selectedActionSurfaceCleanup: Array<() => void> = [];
@@ -1171,7 +1172,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       this.el.appendChild(this.createElement('div', { style: styles.divider }));
       this.el.appendChild(this.renderDrawingToolbar());
       this.renderSelectedActionSurface();
-      this.renderDrawingFavoritesBar();
+      if (!this.userDrawingsViewOnly) this.renderDrawingFavoritesBar();
     }
 
     // Spacer
@@ -1190,7 +1191,15 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   }
 
   private isDrawingToolRailCollapsed(): boolean {
-    return this.chartStore.uiPreferences.get().leftToolRailCollapsed;
+    return this.userDrawingsViewOnly || this.chartStore.uiPreferences.get().leftToolRailCollapsed;
+  }
+
+  setUserDrawingsViewOnly(viewOnly: boolean): void {
+    this.userDrawingsViewOnly = viewOnly;
+    this.pinnedDrawingToolCategoryId = null;
+    this.hideRailTooltip();
+    this.applyContainerLayout();
+    this.render();
   }
 
   private getLeftToolRailMetrics(): ChartChromeMetrics {
@@ -2206,7 +2215,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     const state = this.options.userDrawingState;
     const activeTool = state?.activeTool ?? 'select';
 
-    this.renderDrawingToolRail(activeTool);
+    if (!this.userDrawingsViewOnly) this.renderDrawingToolRail(activeTool);
     group.appendChild(this.createElement('div', { style: styles.divider }));
 
     const globalActionDescriptors = USER_DRAWING_TOOLBAR_ACTION_DESCRIPTORS.filter(
