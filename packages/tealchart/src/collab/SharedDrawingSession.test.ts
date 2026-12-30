@@ -514,7 +514,7 @@ describe('a shared drawing session', () => {
 
   it('ends with a reason when the room sends something outside the contract', () => {
     const presence = { cursor: null, view: { startTime: 1, endTime: 2, priceMin: 1, priceMax: 2 }, interval: '1' };
-    const member = { memberId: 'new', name: 'New', role: 'viewer' as const };
+    const member = { memberId: 'new', name: 'New', role: 'viewer' as const, guest: true };
     const cases: [unknown, string][] = [
       [{ type: 'changes', seq: 3 }, 'invalidMessage'],
       [{ type: 'member', event: 'joined', member: { ...member, name: 'x'.repeat(101) } }, 'invalidMessage'],
@@ -593,6 +593,19 @@ describe('a shared drawing session', () => {
     expect(show).not.toHaveBeenCalled();
     expect(ann.get('b')).toBe(annB);
     expect(bob.price('a')).toBe(100);
+  });
+
+  it('ends when a rejection names drawings the change did not', () => {
+    const { room, bob } = startPair();
+    const receive = vi.spyOn(room, 'receive').mockImplementationOnce((client, text) => {
+      const { opId } = JSON.parse(text) as { opId: string };
+      const [other] = [...room.state.drawings.values()].filter(({ drawing }) => drawing.id === 'b');
+      client.deliver({ type: 'rejected', opId, reason: 'gone', current: [other!] });
+    });
+    bob.color('a', '#111111');
+    settle();
+    expect(bob.events.at(-1)).toMatchObject({ type: 'ended', reason: 'invalidMessage' });
+    receive.mockRestore();
   });
 
   it('shares a stroke too large to preview when the drag ends', () => {

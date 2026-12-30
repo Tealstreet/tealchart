@@ -247,6 +247,8 @@ export class SharedDrawingSession {
 
   private _answerTimer: ReturnType<typeof setTimeout> | null = null;
   private _isPreviewing = false;
+  /** The room was sent a preview and not yet its end. */
+  private _isPreviewShown = false;
   /** Drawings whose preview changed since the last frame. */
   private _previewsToDraw = new Set<string>();
   /** What a viewer's hand is on, so one drag is refused once. */
@@ -256,9 +258,11 @@ export class SharedDrawingSession {
   private readonly _previewSender = new LatestSender<UserDrawing | null>(PREVIEW_INTERVAL_MS, (drawing) => {
     // A drawing too large to preview is still shared when the drag ends.
     const wire = drawing && toWire(drawing, SHARED_SESSION_LIMITS.previewBytes - 64);
-    if (this._ready && canSendSharedMessage(this._role, 'preview') && (!wire || wire.ok)) {
-      this._options.transport.send({ type: 'preview', drawing: wire ? wire.value : null });
-    }
+    // Then the others stop seeing the last one that was small enough.
+    const value = wire?.ok ? wire.value : null;
+    if (!this._ready || !canSendSharedMessage(this._role, 'preview') || (!value && !this._isPreviewShown)) return;
+    this._isPreviewShown = value !== null;
+    this._options.transport.send({ type: 'preview', drawing: value });
   });
   private _presence: SharedPresence | null = null;
   private readonly _presenceSender = new LatestSender<SharedPresence>(PRESENCE_INTERVAL_MS, (presence) => {
@@ -640,6 +644,12 @@ export class SharedDrawingSession {
   private _handleRejected({ opId, reason, current }: RejectedMessage): void {
     const change = this._pending[0];
     if (!change?.message || change.message.opId !== opId) return;
+    const { upserts, deletes } = change.message;
+    const named = new Set([...upserts.map(({ drawing }) => drawing.id), ...deletes.map(({ id }) => id)]);
+    if (current.some(({ drawing }) => !named.has(drawing.id))) {
+      this._end('invalidMessage', 'rejected names other drawings');
+      return;
+    }
     if (reason === 'rateLimited') {
       this._waitForAnswer(RATE_LIMIT_RETRY_MS, () => this._sendNextChange());
       return;
