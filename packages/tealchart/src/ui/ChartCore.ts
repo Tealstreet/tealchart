@@ -116,7 +116,7 @@ import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
 import { collectTradeLineEdgeMarkers } from '../utils/tradeLineEdgeMarker';
-import { orderLineToPriceLine, positionLineToPriceLine } from '../utils/tradingPriceLines';
+import { orderLineToPriceLine, paintOutlinePriceTag, positionLineToPriceLine } from '../utils/tradingPriceLines';
 import { defaultViewport, resolvePriceAxisClearShare } from '../viewport/liveEdge';
 import { applyAutoScale, intervalToMs, type PaneCover } from '../viewport/viewScale';
 import { applyChromeThemeVars } from './chromeTheme';
@@ -2760,6 +2760,7 @@ export class ChartCore {
     const renderOptions = { ...this.renderer.getOptions(), ...this.options.renderOptions };
     const positiveTradingColor = resolvePositiveTradingColor(renderOptions);
     const negativeTradingColor = resolveNegativeTradingColor(renderOptions);
+    const chartBackgroundColor = renderOptions.backgroundColor;
 
     // Build all price lines
     const allPriceLines: PriceLine[] = [
@@ -2781,13 +2782,13 @@ export class ChartCore {
         }
         return { ...p, priority: p.priority ?? 100 };
       }),
-      ...this.orderLines.map((o) => orderLineToPriceLine(o, formatPrice, positiveTradingColor)),
+      ...this.orderLines.map((o) => orderLineToPriceLine(o, formatPrice, positiveTradingColor, chartBackgroundColor)),
       ...this.positionLines.map((p) =>
-        positionLineToPriceLine(p, formatPrice, positiveTradingColor, negativeTradingColor),
+        positionLineToPriceLine(p, formatPrice, positiveTradingColor, negativeTradingColor, chartBackgroundColor),
       ),
       ...this.orderLines.flatMap((o) => tradingLineToBracketLines(o, formatPrice, positiveTradingColor)),
       ...this.positionLines.flatMap((p) => tradingLineToBracketLines(p, formatPrice, positiveTradingColor)),
-    ];
+    ].map((line) => paintOutlinePriceTag(line, chartBackgroundColor));
 
     // Skip the line being dragged — the Konva drag line replaces it during drag.
     const dragLineId = this.priceLineManager?.getDragLineId() ?? null;
@@ -2821,7 +2822,7 @@ export class ChartCore {
         .sort()
         .join(',') +
       `|${safeToFixed(vp.priceMin, 4, 'collisionKey.priceMin')},${safeToFixed(vp.priceMax, 4, 'collisionKey.priceMax')}`;
-    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}`;
+    const collisionKeyWithAxis = `${collisionKey}|axis:${this.margins.right}|bg:${chartBackgroundColor}`;
     const now = Date.now();
     const collisionKeyChanged = collisionKeyWithAxis !== this.lastCollisionKey;
     const isDragging = this.eventManager.getIsDragging();
@@ -2913,7 +2914,7 @@ export class ChartCore {
       this.drawings,
       {
         suppressMainSeries: !this.tradeLinesInFront,
-        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines),
+        tradeLineEdgeMarkers: collectTradeLineEdgeMarkers(this.orderLines, chartBackgroundColor),
       },
     );
     if (!this.tradeLinesInFront)

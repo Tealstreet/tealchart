@@ -372,6 +372,10 @@ export interface PriceLineLabel {
   textColor?: string;
   /** Render simple price-axis labels as filled tags instead of outline-only tags. */
   filled?: boolean;
+  /** @internal Set by the chart on a light background: how an outlined tag is painted there. */
+  outlineBackgroundColor?: string;
+  /** @internal */
+  outlineTextColor?: string;
 }
 
 /**

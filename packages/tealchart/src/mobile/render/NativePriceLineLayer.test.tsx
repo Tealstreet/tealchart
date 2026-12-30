@@ -136,9 +136,19 @@ describe('native price line layers', () => {
       time: number;
       price: number;
       color: string;
+      tagTextColor: string;
       text: string;
       textWidth: number;
-    } | null>({ market: 'BTCUSDT\n1', time: 1000, price: 63600, color: '#f04465', text: '63,600.0', textWidth: 30 });
+    } | null>({
+      market: 'BTCUSDT\n1',
+      time: 1000,
+      price: 63600,
+      color: '#f04465',
+      // Darker than the line where the chart is light.
+      tagTextColor: '#c23752',
+      text: '63,600.0',
+      textWidth: 30,
+    });
     const render = () =>
       AnimatedPriceLine({
         axisFont,
@@ -173,7 +183,7 @@ describe('native price line layers', () => {
     };
 
     const live = read();
-    expect(live).toMatchObject({ text: '63,600.0', textColor: '#f04465', border: '#f04465', lineColor: '#f04465' });
+    expect(live).toMatchObject({ text: '63,600.0', textColor: '#c23752', border: '#f04465', lineColor: '#f04465' });
 
     liveLastTrade.value = { ...liveLastTrade.value!, market: 'ETHUSDT\n1' };
     const committed = read();

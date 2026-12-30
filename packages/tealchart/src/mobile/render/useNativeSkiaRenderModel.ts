@@ -32,6 +32,7 @@ import { AVAILABLE_TIMEFRAMES, filterTimeframesBySupportedResolutions } from '..
 import { buildLastTradePriceLine } from '../../utils/buildLastTradePriceLine';
 import { secondsIntervalMs } from '../../utils/intervalMs';
 import { NATIVE_PRICE_AXIS_TAG_SIZING, PriceAxisTagWidthCache } from '../../utils/priceAxisTagSizing';
+import { paintOutlinePriceTag } from '../../utils/tradingPriceLines';
 import { createNativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 import { createNativeBracketPriceLines } from '../utils/nativeBracketPriceLines';
 import { reuseNativeRenderList } from '../utils/nativeLineSnapshotReuse';
@@ -325,12 +326,14 @@ export function useNativeSkiaRenderModel({
         priceAxisTagWidthCache: tradeLineAxisTagWidthCache,
         positiveColor: options.upColor,
         negativeColor: options.downColor,
+        chartBackgroundColor: options.backgroundColor,
       });
       const tagKey = `${geometry.objectType}:${geometry.objectId}`;
       laidOut.set(line, { geometry, tagKey, tagWidth: tradeLineAxisTagWidthCache.get(tagKey) });
       return geometry;
     };
   }, [
+    options.backgroundColor,
     options.downColor,
     options.chartLabelMinX,
     options.upColor,
@@ -388,11 +391,12 @@ export function useNativeSkiaRenderModel({
   useLayoutEffect(() => {
     setLiveTailFormat?.({
       axisFont,
+      chartBackgroundColor: options.backgroundColor,
       downColor: options.downColor,
       pricePrecision: priceTickSize,
       upColor: options.upColor,
     });
-  }, [axisFont, options.downColor, options.upColor, priceTickSize, setLiveTailFormat]);
+  }, [axisFont, options.backgroundColor, options.downColor, options.upColor, priceTickSize, setLiveTailFormat]);
   const extraPriceLines = useMemo(() => priceLines ?? EMPTY_NATIVE_PRICE_LINES, [priceLines]);
   const bracketPriceLines = useMemo(
     () => [
@@ -424,7 +428,8 @@ export function useNativeSkiaRenderModel({
   const previousNativePriceLinesRef = useRef<readonly NativeRenderablePriceLine[] | undefined>(undefined);
   const nativePriceLines = useMemo(() => {
     const lines = [...extraPriceLines, ...bracketPriceLines, ...(lastTradeLine ? [lastTradeLine] : [])].map(
-      (line: NativeRenderablePriceLine): NativeRenderablePriceLine => {
+      (unpainted: NativeRenderablePriceLine): NativeRenderablePriceLine => {
+        const line = paintOutlinePriceTag(unpainted, options.backgroundColor);
         const nativeAxisTagWidth = priceLineAxisTagWidthCache.resolve(
           getNativePriceLineTagId(line.id),
           measureNativePriceLineAxisTagWidth(line, axisFont),
@@ -445,7 +450,14 @@ export function useNativeSkiaRenderModel({
       },
     );
     return reuseNativeRenderList(previousNativePriceLinesRef.current, lines);
-  }, [axisFont, bracketPriceLines, extraPriceLines, lastTradeLine, priceLineAxisTagWidthCache]);
+  }, [
+    axisFont,
+    bracketPriceLines,
+    extraPriceLines,
+    lastTradeLine,
+    options.backgroundColor,
+    priceLineAxisTagWidthCache,
+  ]);
   previousNativePriceLinesRef.current = nativePriceLines;
   const nativeLastTradeLine = useMemo(
     () => nativePriceLines.find((line) => line.nativeLive) ?? lastTradeLine,

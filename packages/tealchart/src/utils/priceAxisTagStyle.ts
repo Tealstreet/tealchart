@@ -32,6 +32,8 @@ export interface PriceAxisTagLabel {
   filled?: boolean;
   backgroundColor?: string;
   textColor?: string;
+  outlineBackgroundColor?: string;
+  outlineTextColor?: string;
 }
 
 export interface PriceAxisTagStyle {
@@ -74,7 +76,7 @@ export function resolvePriceAxisTagStyle({
 }): PriceAxisTagStyle {
   const filled = type !== 'price' || label?.filled === true;
   const backgroundColor = withPriceAxisTagBackgroundAlpha(
-    filled ? label?.backgroundColor || color : DEFAULT_TRADE_LINE_LABEL_COLOR,
+    filled ? label?.backgroundColor || color : (label?.outlineBackgroundColor ?? DEFAULT_TRADE_LINE_LABEL_COLOR),
   );
 
   return {
@@ -83,6 +85,9 @@ export function resolvePriceAxisTagStyle({
     borderColor: color,
     // An outline tag draws its text in the line colour, which is the only thing
     // identifying it once the fill is gone.
-    textColor: label?.textColor || (filled ? getPriceAxisTagContrastTextColor(backgroundColor) : color),
+    textColor:
+      (!filled && label?.outlineTextColor) ||
+      label?.textColor ||
+      (filled ? getPriceAxisTagContrastTextColor(backgroundColor) : color),
   };
 }

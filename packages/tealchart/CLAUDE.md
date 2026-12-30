@@ -606,6 +606,11 @@ Mobile removal callbacks also clean dependent indicator entries, panes and cache
 Replacing a mobile script swaps its worker in place while preserving visibility,
 inputs, styles and pane placement; replacement must not cascade-remove dependents.
 
+**Indicator dialogs.** Every indicator search, web and native, goes through `indicatorMatchesQuery`: name,
+description, and the title the script gives itself (`indicator("RSI")`), usually the short name traders know.
+The settings dialog keeps a typed number within the input's `minval` and `maxval`, and shows the number it
+kept, so a built-in's `input.int` needs a `minval`.
+
 **Built-in indicators, saved and new.** A change to a built-in's defaults must not change a chart
 already saved. `newInputs` are written into every new instance and `savedInputDefaults` say what a
 saved one means by leaving an input out: CCI reads `hlc3`, but one saved before it had a Source
@@ -2560,6 +2565,11 @@ back as a direct child of a plain `GestureDetector`.
   park a label right on the fixed tag. `evictOverlapsWithFixed` runs last and
   pushes the movable labels clear instead, past the band edge if that is what it
   takes, where the caller's off-screen filter drops them.
+- **A label's box and text go through `resolveTradeLabelPaint`** (`utils/tradeLabelPaint.ts`), web and native, with the
+  chart's background. The default box is dark. On a light chart (relative luminance over 0.5) it takes the chart's
+  background, and its text is darkened only until it reads at 4.5:1. A dark, see-through or unknown background, a box
+  colour the host set itself, and a text colour that cannot be parsed are painted exactly as given. Lines, borders and
+  filled tags keep their colours, and a native TP/SL drag keeps its dark-chart tint (`resolveBracketDragColor`).
 - **Chart labels never de-overlap; only axis tags do (TEAL-272, Sam).** Every order, position, liquidation and alert
   label is drawn at its own line's price, on both runtimes, however close another is: close labels overlap. Stacking
   them (GLYDE-462, #1584/#1588) floated labels off their lines, and every fix after it (#1590-#1594 and the closed
