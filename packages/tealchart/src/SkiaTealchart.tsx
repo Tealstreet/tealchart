@@ -176,6 +176,7 @@ import {
 import { NativePaneDividerResizeLayer } from './mobile/render/NativePaneDividerResizeLayer';
 import { normalizeNativePricePrecisionToTickSizeWorklet } from './mobile/render/nativePriceFormat';
 import {
+  isNativeMarketKnownEmpty,
   nativeBarsBelongToOtherMarket,
   nativeBarsMatchRequestedData,
   shouldDimNativeRenderForTransition,
@@ -1373,10 +1374,23 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     : nativeLiveBarsBelongToOtherMarket
       ? clearedNativeRenderSnapshot
       : liveNativeRenderSnapshot;
+  const nativeMarketKnownEmpty = isNativeMarketKnownEmpty({ barsContext, barsLength: bars.length, interval, symbol });
   useEffect(() => {
+    // Candles once cleared for this market must not come back at the next switch either.
+    if (nativeMarketKnownEmpty) {
+      nativeRenderSnapshotRef.current = liveNativeRenderSnapshot;
+      return;
+    }
     if (shouldHoldNativeRenderSnapshot || bars.length === 0 || !hasDataViewport || !projection) return;
     nativeRenderSnapshotRef.current = liveNativeRenderSnapshot;
-  }, [bars.length, hasDataViewport, liveNativeRenderSnapshot, projection, shouldHoldNativeRenderSnapshot]);
+  }, [
+    bars.length,
+    hasDataViewport,
+    liveNativeRenderSnapshot,
+    nativeMarketKnownEmpty,
+    projection,
+    shouldHoldNativeRenderSnapshot,
+  ]);
   const nativeRenderBars = nativeRenderSnapshot.bars;
   const nativeRenderHasDataViewport = nativeRenderSnapshot.hasDataViewport;
   const nativeRenderInterval = nativeRenderSnapshot.interval;

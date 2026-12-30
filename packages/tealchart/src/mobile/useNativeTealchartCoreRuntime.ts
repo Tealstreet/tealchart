@@ -109,6 +109,7 @@ export function useNativeTealchartCoreRuntime({
     chartApi.setOnLinesChanged(handleLinesChanged);
     chartApi.setOnSymbolChange((nextSymbol) => coreResult.setSymbol(nextSymbol));
     chartApi.setOnIntervalChange((nextInterval) => coreResult.setInterval(nextInterval));
+    chartApi.setOnResetData(() => coreResult.resetData());
     chartApi.setOnStudyCreate(async (request) => {
       const indicator = getIndicatorById(request.name);
       const code = request.name.trim().startsWith('//@version') ? request.name : indicator?.code;
@@ -134,7 +135,7 @@ export function useNativeTealchartCoreRuntime({
       indicatorManagerRef.current?.setIndicatorVisibility(studyId, isVisible);
       onLayoutDirty?.();
     });
-  }, [chartApi, coreResult.setInterval, coreResult.setSymbol, forceUpdate, handleLinesChanged, onLayoutDirty]);
+  }, [chartApi, coreResult.resetData, coreResult.setInterval, coreResult.setSymbol, forceUpdate, handleLinesChanged, onLayoutDirty]);
 
   useEffect(() => {
     const manager = indicatorManagerRef.current;

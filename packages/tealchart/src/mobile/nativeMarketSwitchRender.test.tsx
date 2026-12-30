@@ -1,4 +1,5 @@
-import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo } from '../types';
+import type { SkiaTealchartHandle } from '../SkiaTealchart';
+import type { Bar, DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from '../types';
 
 import React from 'react';
 
@@ -145,4 +146,106 @@ it('draws nothing of the previous symbol through a slow load, then the new marke
   );
   expect(drawsOkx()).toBe(false);
   expect(screen.queryByText('Chart data unavailable')).toBeNull();
+});
+
+const drewOkx = () => drawn.frames.some(({ bars }) => bars.some((bar) => bar.close === OKX_PRICE));
+
+/** A 1m chart whose switch to 5m has failed. */
+async function failedInterval() {
+  const pending: Array<{ onError: (reason: string) => void; onResult: (bars: DatafeedBar[]) => void }> = [];
+  const datafeed: IBasicDataFeed = {
+    ...switchingFeed().datafeed,
+    getBars(_info, interval, _period, onResult, onError) {
+      if (interval === '1') onResult(okxBars());
+      else pending.push({ onError, onResult });
+    },
+  };
+  const handle = React.createRef<SkiaTealchartHandle>();
+  render(
+    <SkiaTealchart
+      ref={handle}
+      chartKey="reset-data"
+      symbol="BTCUSD"
+      interval="1"
+      width={800}
+      height={500}
+      hideLegend
+      showTopBar={false}
+      datafeed={datafeed}
+    />,
+  );
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  const chartApi = handle.current!.activeChart();
+  act(() => chartApi.setResolution('5' as ResolutionString));
+  act(() => pending[0]!.onError('offline'));
+  expect(screen.getByText('Chart data unavailable')).toBeTruthy();
+
+  drawn.frames.length = 0;
+  return { chartApi, pending };
+}
+
+it("loads a failed interval again on the host's resetData, and never draws the old one", async () => {
+  const { chartApi, pending } = await failedInterval();
+  act(() => chartApi.resetData());
+  await waitFor(() => expect(pending).toHaveLength(2));
+  const price = 56_280;
+  const fiveMinuteBars = [0, 1, 2].map((index) => ({
+    time: start + index * 300_000,
+    open: price,
+    high: price + 5,
+    low: price - 5,
+    close: price,
+    volume: 5,
+  }));
+  act(() => pending[1]!.onResult(fiveMinuteBars));
+  await waitFor(() =>
+    expect(lastFrame().hasDataViewport && lastFrame().bars.some((bar) => bar.close === price)).toBe(true),
+  );
+  expect(drewOkx()).toBe(false);
+  expect(screen.queryByText('Chart data unavailable')).toBeNull();
+});
+
+it('does not bring cleared candles back at the switch after a failed retry', async () => {
+  const { chartApi, pending } = await failedInterval();
+  act(() => chartApi.resetData());
+  await waitFor(() => expect(pending).toHaveLength(2));
+  act(() => pending[1]!.onError('offline'));
+  act(() => chartApi.setResolution('15' as ResolutionString));
+  await waitFor(() => expect(pending).toHaveLength(3));
+  expect(drewOkx()).toBe(false);
+});
+
+it("draws nothing of the previous source's candles once the host resets under a new one", async () => {
+  const source = { current: 'one' };
+  const pending: Array<{ onError: (reason: string) => void }> = [];
+  const datafeed: IBasicDataFeed = {
+    ...switchingFeed().datafeed,
+    getSourceIdentity: () => source.current,
+    getBars(_info, _interval, _period, onResult, onError) {
+      if (source.current === 'one') onResult(okxBars());
+      else pending.push({ onError });
+    },
+  };
+  const handle = React.createRef<SkiaTealchartHandle>();
+  render(
+    <SkiaTealchart
+      ref={handle}
+      chartKey="reset-source"
+      symbol="BTCUSD"
+      interval="1"
+      width={800}
+      height={500}
+      hideLegend
+      showTopBar={false}
+      datafeed={datafeed}
+    />,
+  );
+  await waitFor(() => expect(drawsOkx()).toBe(true));
+  drawn.frames.length = 0;
+  source.current = 'two';
+  act(() => handle.current!.activeChart().resetData());
+  await waitFor(() => expect(pending).toHaveLength(1));
+  act(() => pending[0]!.onError('offline'));
+  expect(drewOkx()).toBe(false);
+  expect(screen.getByText('Chart data unavailable')).toBeTruthy();
 });

@@ -54,6 +54,8 @@ export interface TealchartCoreState {
 export interface TealchartCoreActions {
   setSymbol: (symbol: string) => void;
   setInterval: (interval: string) => void;
+  /** Loads the market again; see `ChartWidgetCore.resetData`. */
+  resetData: () => void;
   setIndicatorManager: (manager: IIndicatorManager) => void;
   requestMoreBars: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
 }
@@ -381,6 +383,10 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
     [core],
   );
 
+  const resetData = useCallback(() => {
+    core?.resetData();
+  }, [core]);
+
   const setIndicatorManager = useCallback(
     (manager: IIndicatorManager) => {
       core?.setIndicatorManager(manager);
@@ -410,6 +416,7 @@ export function useTealchartCore(options: UseTealchartCoreOptions): UseTealchart
     // Actions
     setSymbol,
     setInterval: setIntervalAction,
+    resetData,
     setIndicatorManager,
     requestMoreBars,
 

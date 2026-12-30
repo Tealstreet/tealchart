@@ -16,6 +16,21 @@ export function nativeBarsMatchRequestedData({
   return barsContext.symbol === symbol && barsContext.interval === interval;
 }
 
+/** The core has said that the requested market has no bars, not only that they are still to come. */
+export function isNativeMarketKnownEmpty({
+  barsContext,
+  barsLength,
+  interval,
+  symbol,
+}: {
+  barsContext: ChartWidgetBarsChangedContext | null;
+  barsLength: number;
+  interval: string;
+  symbol: string;
+}): boolean {
+  return barsLength === 0 && barsContext?.symbol === symbol && barsContext.interval === interval;
+}
+
 export function isNativeBarSnapshotPendingRequestedData({
   barsContext,
   barsLength,
@@ -134,6 +149,8 @@ export function shouldHoldNativeRenderSnapshotForTransition({
   if (!canHoldPreviousSnapshot) return false;
   // Holding another market's snapshot is how its candles stayed up (AGT-127).
   if (nativeBarsBelongToOtherMarket({ barsContext: previousBarsContext, interval, loadFailed, symbol })) return false;
+  // The core has dropped its bars, or has none: another interval's or venue's may not stand in.
+  if (isNativeMarketKnownEmpty({ barsContext, barsLength, interval, symbol })) return false;
   if (barsLength === 0 || !hasDataViewport || !projectionReady) return true;
   // Only the loading clause gives way to a gesture. The others mean the data on
   // hand belongs to nothing the chart can draw, and holding is still right.

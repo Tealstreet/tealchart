@@ -149,6 +149,8 @@ export class ChartWidgetCore {
   protected _symbolInfoSource: string | undefined;
   protected _bars: Bar[] = [];
   private _barsDataContext?: ChartWidgetDataContext;
+  /** The source of bars painted from the cache, before the symbol info names one. */
+  private _cachedBarsSource: string | undefined;
   protected _viewport: Viewport | null = null;
   protected _plots: PlotOutput[] = [];
 
@@ -288,6 +290,7 @@ export class ChartWidgetCore {
     if (!normalizedBars.length) return;
 
     this._bars = normalizedBars;
+    this._cachedBarsSource = this._datafeed.getSourceIdentity?.();
     this._plots = [];
     this._emitBarsChanged('history');
     this._scheduleRender();
@@ -305,6 +308,7 @@ export class ChartWidgetCore {
   protected _resolveSymbolAndLoad(symbol: string, resubscribeOnError = false): void {
     const resolveRequestId = ++this._resolveSymbolRequestId;
     const source = this._datafeed.getSourceIdentity?.();
+    const loadRequestId = this._loadBarsRequestId;
 
     this._datafeed.resolveSymbol(
       symbol,
@@ -318,8 +322,20 @@ export class ChartWidgetCore {
       (error) => {
         if (this._disposed || resolveRequestId !== this._resolveSymbolRequestId) return;
         console.error('[ChartWidgetCore] Failed to resolve symbol:', error);
+        // An interval picked meanwhile loads on the info in hand, and speaks for itself.
+        if (loadRequestId !== this._loadBarsRequestId) return;
         this._setLoading(false);
         this._onLoadFailed?.(this._getDataContext());
+        // A reset ended the subscription, so it owes the chart a new one, as below for a
+        // failed history load. Only for this market: its bars take the live ones.
+        if (
+          resubscribeOnError &&
+          this._symbolInfo &&
+          this._symbolInfoSource === source &&
+          this._canTakeLiveBars()
+        ) {
+          this._subscribeToBars();
+        }
       },
     );
   }
@@ -396,6 +412,17 @@ export class ChartWidgetCore {
       interval: this._interval,
       requestId: this._loadBarsRequestId,
     };
+  }
+
+  /** A switch keeps the bars of the market before it until its own have loaded. */
+  private _barsAreForCurrentMarket(): boolean {
+    return this._barsDataContext?.symbol === this._symbol && this._barsDataContext.interval === this._interval;
+  }
+
+  /** The info in hand is the current symbol's, and its live bars would join no other market's. */
+  private _canTakeLiveBars(): boolean {
+    if (this._symbolInfoSymbol !== this._symbol) return false;
+    return this._bars.length === 0 || this._barsAreForCurrentMarket();
   }
 
   protected _emitBarsChanged(source: ChartWidgetBarsChangedContext['source']): void {
@@ -495,8 +522,9 @@ export class ChartWidgetCore {
         // Scoped to that one caller for the same reasons as the web widget: the
         // reset callback already bailed unless its subscription is current, so
         // the symbol and interval are unchanged, while the other callers would
-        // re-subscribe under a symbol `_bars` does not belong to.
-        if (resubscribeOnError) {
+        // re-subscribe under a symbol `_bars` does not belong to. A `resetData()` can be
+        // overtaken by an interval switch while it resolves, so its bars are checked.
+        if (resubscribeOnError && this._canTakeLiveBars()) {
           this._subscribeToBars();
         }
       },
@@ -586,6 +614,8 @@ export class ChartWidgetCore {
     if (!this._symbolInfo) return;
     // A failed setSymbol leaves the previous symbol's info and bars: never page them under the new one.
     if (this._symbolInfoSymbol !== this._symbol) return;
+    // Nor the previous interval's.
+    if (this._bars.length > 0 && !this._barsAreForCurrentMarket()) return;
     if (this._isLoadingMoreBars) {
       this._queueLeftHistoryBackfill(hint);
       return;
@@ -729,6 +759,7 @@ export class ChartWidgetCore {
     this._lastLiveBarAt = receivedAt;
     if (this._bars.length === 0) {
       this._bars.push(bar);
+      this._barsDataContext = this._getDataContext();
     } else {
       const lastBar = this._bars[this._bars.length - 1];
       if (bar.time === lastBar.time) {
@@ -960,6 +991,9 @@ export class ChartWidgetCore {
     }
     this._clearPendingRealtimeUpdate();
     this._clearLiveGapBackfill();
+    // A load or page of the previous venue that is still running must not land here.
+    this._loadBarsRequestId += 1;
+    this._warmupBackfillPending = false;
     this._symbolInfo = null;
     this._symbolInfoSymbol = null;
     this._symbolInfoSource = undefined;
@@ -973,6 +1007,44 @@ export class ChartWidgetCore {
     this._onPlotsChanged?.(this._plots);
     this._indicatorManager?.setBars(this._bars);
     this._onSourceChange?.(this._datafeed.getSourceIdentity?.());
+    this._scheduleRender();
+    this._resolveSymbolAndLoad(this._symbol, true);
+  }
+
+  /**
+   * TradingView's `resetData()`: resolves the market and loads it again, as on web.
+   * Its own bars stay until then. Another market's, kept by a switch that failed, go
+   * first: the reload would draw them again, and live bars would be added to them.
+   */
+  resetData(): void {
+    if (this._disposed) return;
+    const source = this._datafeed.getSourceIdentity?.();
+    const loadedSource = this._symbolInfo ? this._symbolInfoSource : this._cachedBarsSource;
+    if (source !== undefined && source !== loadedSource && (this._symbolInfo || this._bars.length > 0)) {
+      this._switchSource();
+      return;
+    }
+    // Loads and pages still running are of the connection being given up.
+    this._loadBarsRequestId += 1;
+    if (this._barsAreForCurrentMarket()) this._finishWarmupBackfill();
+    this._warmupBackfillPending = false;
+    if (this._barSubscriptionGuid) {
+      this._datafeed.unsubscribeBars(this._barSubscriptionGuid);
+      this._barSubscriptionGuid = null;
+    }
+    this._clearPendingRealtimeUpdate();
+    this._clearLiveGapBackfill();
+    if (this._bars.length > 0 && !this._barsAreForCurrentMarket()) {
+      this._bars = [];
+      this._plots = [];
+      this._emitBarsChanged('history');
+      this._onPlotsChanged?.(this._plots);
+      this._indicatorManager?.setBars(this._bars);
+    }
+    this._hasMoreHistoricalData = true;
+    this._setLoadingMoreBars(false);
+    this._clearQueuedLeftHistoryBackfill();
+    this._setLoading(true);
     this._scheduleRender();
     this._resolveSymbolAndLoad(this._symbol, true);
   }
@@ -1017,8 +1089,7 @@ export class ChartWidgetCore {
     if (this._disposed) return { status: 'unavailable', reason: 'disposed' };
     if (this._isLoading) return { status: 'unavailable', reason: 'loading' };
     if (!this._bars.length) return { status: 'unavailable', reason: 'no-data' };
-    if (this._barsDataContext?.symbol !== this._symbol || this._barsDataContext?.interval !== this._interval)
-      return { status: 'unavailable', reason: 'stale-market' };
+    if (!this._barsAreForCurrentMarket()) return { status: 'unavailable', reason: 'stale-market' };
     return {
       status: 'ready',
       context: {
