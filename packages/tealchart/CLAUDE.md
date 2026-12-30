@@ -3038,8 +3038,10 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
 - Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
-- Colors are plain color values and image sources are embedded `data:` images. Anything that could make
-  another member's browser fetch an address is refused.
+- Colors are plain color values, so showing a drawing never loads anything from an address. Images are not shared in
+  this version: they stay on their owner's chart.
+- The limits apply on both sides. A client ends the session on a message that fails its check, on more than a room may
+  hold (`overLimit`) and on a `memberId` the room did not introduce. A preview is at most 16 KB.
 - A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
   `baseRev` 0 only creates, and only under an id nobody used before (`idTaken`). An edit of a drawing the room does not
   have is refused as `gone`, unless it has `restore`. The room applies all of a change or none of it.
@@ -3065,7 +3067,10 @@ what it last put there, by reference, after every change. It never reads command
   read `_getOwnUserDrawingState` (web) or `ownUserDrawingState` (native). Anything that replaces a market's drawings
   runs inside `runWithOwnDrawings`; without it, a layout load would delete everyone's work. A host that saves from
   `onUserDrawingStateChange` gets the room's drawings, so it must use `exportUserDrawingStateForLayout`.
-- Drawings on indicator panes, and new ones the protocol refuses, stay on this chart and in its own layout.
+- Drawings on indicator panes, images and other new ones the protocol refuses stay on this chart and in its own layout,
+  for every role. `notShared` tells the host. `shareOwnDrawings` also leaves out hidden drawings.
+- A viewer's change of a shared drawing is undone and reported as `rejected` with `readOnly`.
+- Other members' drags are drawn at most once per frame (`_drawPreviews`), which swaps those drawings only.
 - **A held drawing** (an edit drag, or a web label without its text) is not sent until it is let go. Others see
   a drag as a preview. Its end is merged field by field onto the newest version (`mergeDrawingEdit`). If someone
   deletes it meanwhile, the drag ends.
