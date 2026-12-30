@@ -1,0 +1,110 @@
+/**
+ * The part of the market a chart shows, read, set and followed from outside
+ * (`TealchartApi.getView`, `setView`, `viewChanged`). Shared by web and native.
+ *
+ * No DOM, React, or Skia dependencies — keep this module pure.
+ */
+
+import type { Viewport } from '../types';
+
+import { DEFAULT_MAX_VISIBLE_BARS } from './timeRangeConstraints';
+
+/** The visible time range (ms) and the main pane's price range. */
+export type ChartView = Viewport;
+
+/** `user`: a pan, zoom, scale or reset on this chart. `program`: everything else, `setView` included. */
+export type ChartViewOrigin = 'user' | 'program';
+
+export interface ChartViewChange {
+  origin: ChartViewOrigin;
+  view: ChartView;
+}
+
+/**
+ * A view to go to. With a price range the chart shows exactly that range and holds it;
+ * without one the price axis goes back to the chart's own auto-scale setting.
+ */
+export interface ChartViewTarget {
+  startTime: number;
+  endTime: number;
+  priceMin?: number;
+  priceMax?: number;
+}
+
+/** What the chart's owner (web widget or native component) does for the public view API. */
+export interface ChartViewController {
+  getView: () => ChartView | null;
+  /** Whether anyone listens, so a chart nobody follows does no work during a drag. */
+  onListenersChange?: (active: boolean) => void;
+  setView: (target: ChartViewTarget) => boolean;
+}
+
+export function isSameChartView(left: ChartView | null, right: ChartView | null): boolean {
+  if (!left || !right) return left === right;
+  return (
+    left.startTime === right.startTime &&
+    left.endTime === right.endTime &&
+    left.priceMin === right.priceMin &&
+    left.priceMax === right.priceMax
+  );
+}
+
+export function hasChartViewPrice(target: ChartViewTarget): target is ChartView {
+  return target.priceMin !== undefined && target.priceMax !== undefined;
+}
+
+/** The JS Date range. Past it no time on the axis has a date, and sums start to lose whole bars. */
+const MAX_CHART_TIME_MS = 8.64e15;
+const MAX_CHART_PRICE = 1e15;
+const MIN_TIME_RANGE_MS = 1;
+/** As a share of the price itself: below it, neighbouring pixels round to the same number. */
+const MIN_PRICE_RANGE_SHARE = 1e-12;
+
+/** A view may come from anyone. True when every number in it can be drawn. */
+export function isValidChartViewTarget({ startTime, endTime, priceMin, priceMax }: ChartViewTarget): boolean {
+  // Comparisons that NaN and Infinity fail too.
+  if (!(Math.abs(startTime) <= MAX_CHART_TIME_MS && Math.abs(endTime) <= MAX_CHART_TIME_MS)) return false;
+  if (!(endTime - startTime >= MIN_TIME_RANGE_MS)) return false;
+  if (priceMin === undefined && priceMax === undefined) return true;
+  if (priceMin === undefined || priceMax === undefined) return false;
+  if (!(Math.abs(priceMin) <= MAX_CHART_PRICE && Math.abs(priceMax) <= MAX_CHART_PRICE)) return false;
+  const smallest = Math.max(Math.abs(priceMin), Math.abs(priceMax)) * MIN_PRICE_RANGE_SHARE;
+  return priceMax > priceMin && priceMax - priceMin >= smallest;
+}
+
+/**
+ * The target the chart can show, or null when there is none. The time range is cut to the chart's own
+ * zoom limit around its middle: a day chart's window on a 1m chart would otherwise page in hundreds of
+ * thousands of bars.
+ */
+export function normalizeChartViewTarget(target: ChartViewTarget, intervalMs: number): ChartViewTarget | null {
+  if (!isValidChartViewTarget(target)) return null;
+  const { startTime, endTime, priceMin, priceMax } = target;
+  const maxRange = DEFAULT_MAX_VISIBLE_BARS * intervalMs;
+  const excess = maxRange > 0 ? Math.max(0, endTime - startTime - maxRange) : 0;
+  const time = { startTime: startTime + excess / 2, endTime: endTime - excess / 2 };
+  const next = priceMin === undefined ? time : { ...time, priceMin, priceMax };
+  return isValidChartViewTarget(next) ? next : null;
+}
+
+/** Reports each view once, whichever of the chart's paths it arrives by. */
+export class ChartViewPublisher {
+  private _last: ChartView | null = null;
+
+  constructor(private readonly _emit: (change: ChartViewChange) => void) {}
+
+  get last(): ChartView | null {
+    return this._last;
+  }
+
+  /** Where the view is as someone starts to listen, so that only what changes from there is reported. */
+  startFrom(view: ChartView | null): void {
+    this._last = view && { ...view };
+  }
+
+  publish(view: ChartView, origin: ChartViewOrigin): void {
+    if (isSameChartView(this._last, view)) return;
+    this._last = { ...view };
+    this._emit({ origin, view: { ...view } });
+  }
+}

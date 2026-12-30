@@ -20,6 +20,8 @@ export class AutoScaleManager {
    */
   private _paneAutoScale = new Map<string, boolean>();
   private _getMainPaneCover: () => PaneCover | null = () => null;
+  /** A price range set by the program is held over the main pane's own setting, which stays as it was. */
+  private _mainPriceHeld = false;
 
   /** Chrome over the main pane that fitted candles stay below, read at every fit. */
   setMainPaneCoverSource(source: () => PaneCover | null): void {
@@ -31,13 +33,25 @@ export class AutoScaleManager {
    * Returns true by default (if the pane hasn't been explicitly disabled).
    */
   isAutoScale(paneId: string): boolean {
+    if (paneId === 'main' && this._mainPriceHeld) return false;
+    return this.isAutoScaleSetting(paneId);
+  }
+
+  /** The pane's own setting, which a held price range does not change: what a layout saves. */
+  isAutoScaleSetting(paneId: string): boolean {
     return this._paneAutoScale.get(paneId) ?? true;
+  }
+
+  /** Any change of the setting itself, by the user or a market switch, ends the hold. */
+  setMainPriceHeld(held: boolean): void {
+    this._mainPriceHeld = held;
   }
 
   /**
    * Disable auto-scale for a specific pane (e.g., when user Y-axis drags).
    */
   disableAutoScale(paneId: string): void {
+    if (paneId === 'main') this._mainPriceHeld = false;
     this._paneAutoScale.set(paneId, false);
   }
 
@@ -45,6 +59,7 @@ export class AutoScaleManager {
    * Enable auto-scale for a specific pane.
    */
   enableAutoScale(paneId: string): void {
+    if (paneId === 'main') this._mainPriceHeld = false;
     this._paneAutoScale.set(paneId, true);
   }
 
@@ -52,6 +67,7 @@ export class AutoScaleManager {
    * Re-enable auto-scale for ALL panes (e.g., when user clicks reset button).
    */
   resetAll(): void {
+    this._mainPriceHeld = false;
     this._paneAutoScale.clear();
   }
 

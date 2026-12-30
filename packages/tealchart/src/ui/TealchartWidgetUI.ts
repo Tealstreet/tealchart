@@ -175,6 +175,7 @@ export interface TealchartWidgetUIOptions {
   ) => void;
   /** Callback when viewport changes */
   onViewportChange?: (viewport: Viewport) => void;
+  onViewportMove?: (viewport: Viewport) => void;
   /** Callback when more bars are needed */
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
   /** Callback when order is moved */
@@ -653,6 +654,7 @@ export class TealchartWidgetUI {
       chartLabelMinX: this.getChartLabelMinX(),
       renderOptions: this.options.renderOptions,
       onViewportChange: this.options.onViewportChange,
+      onViewportMove: this.options.onViewportMove,
       onRequestMoreBars: this.options.onRequestMoreBars,
       onOrderMove: this.options.onOrderMove,
       onOrderMoving: this.options.onOrderMoving,
@@ -760,6 +762,14 @@ export class TealchartWidgetUI {
 
   isViewportGestureActive(): boolean {
     return this.chartCore?.isViewportGestureActive() ?? false;
+  }
+
+  getViewport(): Viewport | null {
+    return this.chartCore?.getViewport() ?? null;
+  }
+
+  isUserMovingViewport(): boolean {
+    return this.chartCore?.isUserMovingViewport() ?? false;
   }
 
   isTradeLineDragging(): boolean {

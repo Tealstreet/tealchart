@@ -14,7 +14,7 @@ import {
   nativeCrosshairYToPrice,
   resolveNativeCrosshairSnappedTime,
 } from './nativeCrosshairContextMenu';
-import { createNativeCrossHairThrottle } from './nativeCrossHairThrottle';
+import { createLatestThrottle } from '../../utils/latestThrottle';
 import { useNativeCallback } from './useNativeCallback';
 
 /** Matches the web widget's crosshair emit rate. */
@@ -44,7 +44,7 @@ export function useNativeCrossHairEvents({
 }: UseNativeCrossHairEventsInput): void {
   const notifyCrossHairMoved = useNativeCallback(onCrossHairMoved);
   const throttle = useMemo(
-    () => createNativeCrossHairThrottle(notifyCrossHairMoved, NATIVE_CROSS_HAIR_EMIT_MS),
+    () => createLatestThrottle(notifyCrossHairMoved, NATIVE_CROSS_HAIR_EMIT_MS),
     [notifyCrossHairMoved],
   );
   useEffect(() => () => throttle.cancel(), [throttle]);

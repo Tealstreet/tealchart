@@ -1416,6 +1416,27 @@ bars-changing path through this rule rather than adding another shift.
   where the follow rule correctly never engages. A layout the user picks still
   restores its absolute window. Native's cold launch is below (centred, AGT-148).
 
+## Reading and setting the view, web + native (`viewport/chartView.ts`)
+
+`TealchartApi.getView()`, `setView(target)` and `viewChanged()` are additive extensions, installed by each owner
+through `setViewController`. TradingView's own time-scale setters stay as they are.
+
+- **Origin.** `user` is a pan, zoom, scale or reset on this chart, reported during the drag too. Everything else is
+  `program`: `setView`, the live edge, a load, a layout. So two charts that send each other only `user` changes
+  cannot loop. A press that moved nothing is not a change (web `onViewportChange` runs on its release as well).
+- **Price.** A target with prices holds that range: auto scale stands down without its setting changing
+  (web `AutoScaleManager.setMainPriceHeld`, native `heldPriceAutoScaleRef`), because the setting is what a layout
+  saves. The hold ends when the user scales or resets, on a market change or layout load, or with a `setView`
+  without prices, which hands the axis back to the setting.
+- **Layouts.** `setView` never marks a layout edited. On native, every other viewport change still does.
+- **Who wins.** `setView` returns false under a gesture, a wheel glide or a held trading line.
+- **No bars yet.** The window applies at once and its history is paged in; it does not move when that lands or when
+  there is none. While the market's own bars are loading it is queued like a picked layout, so the load lands on it.
+  The time range is cut to `DEFAULT_MAX_VISIBLE_BARS` intervals.
+- **Checked twice.** A view can come from another person's machine. `normalizeChartViewTarget` checks what comes in and
+  what the cut leaves, and a view that cannot be drawn is refused with the chart left as it is.
+- With nobody listening, neither platform does any view work per frame (web `_reportsView`, native `useNativeChartView`).
+
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
 Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every

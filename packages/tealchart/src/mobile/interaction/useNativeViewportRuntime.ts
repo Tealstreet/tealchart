@@ -1,6 +1,7 @@
 import type { SharedValue } from 'react-native-reanimated';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../../core/historyBackfill';
 import type { Bar, Viewport, ViewScaleState } from '../../types';
+import type { ChartViewOrigin, ChartViewTarget } from '../../viewport/chartView';
 import type { MarketSwitchPlacement } from '../../viewport/liveEdge';
 import type { NativeChartFrame } from '../render/nativeChartFrame';
 import type { NativeChartProjection } from '../render/nativeProjection';
@@ -23,6 +24,7 @@ import {
   resolveHistoryBackfillRequiredStartTime,
   resolveViewportHistoryBackfillHint,
 } from '../../core/historyBackfill';
+import { hasChartViewPrice, normalizeChartViewTarget } from '../../viewport/chartView';
 import {
   applyLayoutSavedPrice,
   captureMarketSwitchPlacement,
@@ -72,7 +74,7 @@ export interface NativeViewportRuntimeInput {
   /** Share of the plot right of the newest candle wherever the chart places it; centred when unset (TEAL-145). */
   liveEdgeRightMargin?: number;
   onRequestMoreBars?: (direction: HistoryBackfillDirection, hint?: HistoryBackfillRequestHint) => void;
-  onViewportChange?: (viewport: Viewport) => void;
+  onViewportChange?: (viewport: Viewport, source: NativeViewportChangeSource) => void;
   panActive: SharedValue<boolean>;
   panMetrics: NativeViewportGestureMetrics;
   panStartViewport: NativeViewportSharedValues;
@@ -86,7 +88,19 @@ export interface NativeViewportRuntimeInput {
   viewportSyncEpoch: SharedValue<number>;
 }
 
+export interface NativeViewportChangeSource {
+  origin: ChartViewOrigin;
+  /** Set by `setView`, which is not an edit of the layout. */
+  fromSetView?: boolean;
+}
+
+const NATIVE_USER_CHANGE: NativeViewportChangeSource = { origin: 'user' };
+const NATIVE_PROGRAM_CHANGE: NativeViewportChangeSource = { origin: 'program' };
+const NATIVE_SET_VIEW_CHANGE: NativeViewportChangeSource = { origin: 'program', fromSetView: true };
+
 export interface NativeApplyViewportOptions {
+  /** The window came from `setView`. */
+  fromSetView?: boolean;
   /**
    * A cold launch's layout (AGT-104, AGT-148): keep only the saved zoom, measured
    * in bars at the layout's own interval, and open on the newest bar (centred unless
@@ -119,6 +133,8 @@ export interface NativeViewportRuntime {
   hasPendingRestorePriceFit: () => boolean;
   projection: NativeChartProjection | null;
   resetNativeViewport: () => void;
+  /** False when the target is not a range, or while a gesture owns the view. */
+  setNativeView: (target: ChartViewTarget) => boolean;
   viewport: Viewport;
 }
 
@@ -148,6 +164,8 @@ export type NativeDataLoadViewScaleCapture = {
   liveEdge: boolean;
   /** A window the user picked (a layout): a market change before it lands re-keys it, never re-measures. */
   pinned?: boolean;
+  /** Set by `setView`; `holdsPrice` when it named a price range, which the chart then keeps. */
+  setView?: { holdsPrice: boolean };
   sourceBars: readonly Bar[];
 } & ({ marketSwitch: MarketSwitchPlacement } | { viewScale: ViewScaleState });
 
@@ -259,7 +277,7 @@ export function restoreNativeDataLoadViewport({
   return applyLayoutSavedPrice(
     restoreViewport(viewScale, [...bars], intervalMs),
     pending.marketSwitch,
-    autoScaleEnabled,
+    autoScaleEnabled && !pending.setView?.holdsPrice,
   );
 }
 
@@ -360,6 +378,8 @@ export function useNativeViewportRuntime({
   const previousSymbolRef = useRef(symbol);
   const previousIntervalRef = useRef(interval);
   const loadedBarsRef = useRef<readonly Bar[]>(bars);
+  /** While `setView` holds a price range: what the axis was doing before it. */
+  const heldPriceAutoScaleRef = useRef<boolean | null>(null);
   const loadedBarsIntervalRef = useRef(loadedBarsInterval);
   // State, not a ref. `pendingDataLoadViewport` below is derived from this, and
   // a ref cleared imperatively cannot invalidate the memo that reads it - the
@@ -436,6 +456,7 @@ export function useNativeViewportRuntime({
   }, [autoScaleBars, barsMarket, priceAutoScale]);
 
   useEffect(() => {
+    heldPriceAutoScaleRef.current = null;
     priceAutoScale.active.value = autoScaleEnabled;
   }, [autoScaleEnabled, priceAutoScale]);
 
@@ -520,6 +541,7 @@ export function useNativeViewportRuntime({
     // so either change gets a clean slate and auto-scale back. Keeping it across an
     // interval switch carried a dragged axis to a range no candle trades in (AGT-147).
     if (symbolChanged || intervalChanged) {
+      heldPriceAutoScaleRef.current = null;
       setViewportOwnership(createNativeViewportOwnershipState());
       priceAutoScale.active.value = autoScaleEnabled;
     } else {
@@ -533,6 +555,7 @@ export function useNativeViewportRuntime({
           ? {
               ...pendingDataLoadViewScale,
               dataKey,
+              setView: pendingDataLoadViewScale.setView && { holdsPrice: false },
               marketSwitch: withoutLayout(pendingDataLoadViewScale.marketSwitch),
             }
           : { ...pendingDataLoadViewScale, dataKey },
@@ -575,7 +598,7 @@ export function useNativeViewportRuntime({
       if (firstLoadViewport) {
         syncNativeSharedViewportIfChanged(sharedViewport, firstLoadViewport);
         syncNativeSharedViewportIfChanged(panStartViewport, firstLoadViewport);
-        onViewportChange?.(firstLoadViewport);
+        onViewportChange?.(firstLoadViewport, NATIVE_PROGRAM_CHANGE);
       }
     }
 
@@ -623,7 +646,10 @@ export function useNativeViewportRuntime({
     setCandidateViewport(pendingDataLoadViewport);
     setSettledViewport(pendingDataLoadViewport);
     requestNativeRenderViewportSync(pendingDataLoadViewport);
-    onViewportChange?.(pendingDataLoadViewport);
+    onViewportChange?.(
+      pendingDataLoadViewport,
+      pendingDataLoadViewScale?.setView ? NATIVE_SET_VIEW_CHANGE : NATIVE_PROGRAM_CHANGE,
+    );
 
     // The view scale is a bar count, so a chart zoomed out past the page the
     // load returned comes back showing a range none of its bars cover. Only a
@@ -665,7 +691,7 @@ export function useNativeViewportRuntime({
     setSettledViewport(firstLoadViewport);
     syncNativeSharedViewportIfChanged(sharedViewport, firstLoadViewport);
     syncNativeSharedViewportIfChanged(panStartViewport, firstLoadViewport);
-    onViewportChange?.(firstLoadViewport);
+    onViewportChange?.(firstLoadViewport, NATIVE_PROGRAM_CHANGE);
   }, [
     barsMatchRequestedData,
     firstLoadViewport,
@@ -722,7 +748,7 @@ export function useNativeViewportRuntime({
     candidateViewportRef.current = autoFollowed;
     syncNativeSharedViewportIfChanged(sharedViewport, autoFollowed);
     syncNativeSharedViewportIfChanged(panStartViewport, autoFollowed);
-    onViewportChange?.(autoFollowed);
+    onViewportChange?.(autoFollowed, NATIVE_PROGRAM_CHANGE);
   }, [autoFollowed, onViewportChange, panStartViewport, settledViewport, sharedViewport]);
 
   useEffect(() => {
@@ -856,7 +882,7 @@ export function useNativeViewportRuntime({
       if (backfillRequested) {
         onRequestMoreBars?.('left', hint);
       }
-      onViewportChange?.(nextViewport);
+      onViewportChange?.(nextViewport, NATIVE_USER_CHANGE);
     },
     [bars, onRequestMoreBars, onViewportChange, viewport],
   );
@@ -867,8 +893,10 @@ export function useNativeViewportRuntime({
     pendingRestorePriceFitRef.current = null;
     // The user took the view back; a refocus must not drag it to the newest bar.
     refocusRecentreRef.current = null;
+    // Scaling the axis by hand is the user's own setting now, not the one `setView` found.
+    if (priceScaleActive.value) heldPriceAutoScaleRef.current = null;
     setViewportOwnership(beginNativeViewportOwnership(viewportOwnershipRef.current));
-  }, []);
+  }, [priceScaleActive]);
 
   const cancelNativeViewportInteraction = useCallback(() => {
     setViewportOwnership(cancelNativeViewportOwnership(viewportOwnershipRef.current));
@@ -876,6 +904,7 @@ export function useNativeViewportRuntime({
 
   const resetNativeViewport = useCallback(() => {
     if (!autoViewport) return;
+    heldPriceAutoScaleRef.current = null;
     priceAutoScale.active.value = true;
     setViewportOwnership(createNativeViewportOwnershipState());
     candidateViewportRef.current = autoViewport;
@@ -890,7 +919,7 @@ export function useNativeViewportRuntime({
       timeScaleActive,
       viewportGestureOwner,
     });
-    onViewportChange?.(autoViewport);
+    onViewportChange?.(autoViewport, NATIVE_USER_CHANGE);
   }, [
     autoViewport,
     onViewportChange,
@@ -910,6 +939,10 @@ export function useNativeViewportRuntime({
       // Anything placing the view (a layout restore, the recentre itself) settles
       // where it goes.
       refocusRecentreRef.current = null;
+      if (!options.fromSetView && heldPriceAutoScaleRef.current !== null) {
+        priceAutoScale.active.value = options.autoScaleEnabled ?? heldPriceAutoScaleRef.current;
+        heldPriceAutoScaleRef.current = null;
+      }
       const centreNewestBar = options.centreNewestBar;
       if (centreNewestBar) {
         // Only the zoom survives: the data-load restore centres the newest bar (now,
@@ -1033,7 +1066,7 @@ export function useNativeViewportRuntime({
         timeScaleActive,
         viewportGestureOwner,
       });
-      onViewportChange?.(viewportToApply);
+      onViewportChange?.(viewportToApply, options.fromSetView ? NATIVE_SET_VIEW_CHANGE : NATIVE_PROGRAM_CHANGE);
 
       // A saved layout carries absolute times, so it can outrun the loaded page
       // by more than a restored view scale does. Computed above, from the
@@ -1056,6 +1089,61 @@ export function useNativeViewportRuntime({
       symbol,
       timeScaleActive,
       viewportGestureOwner,
+    ],
+  );
+
+  const setNativeView = useCallback(
+    (target: ChartViewTarget): boolean => {
+      if (panActive.value || pinchActive.value || priceScaleActive.value || timeScaleActive.value) return false;
+      const intervalMs = intervalToMs(interval);
+      const next = normalizeChartViewTarget(target, intervalMs);
+      if (!next) return false;
+
+      const holdsPrice = hasChartViewPrice(next);
+      if (holdsPrice) {
+        heldPriceAutoScaleRef.current ??= priceAutoScale.active.value;
+        priceAutoScale.active.value = false;
+      } else if (heldPriceAutoScaleRef.current !== null) {
+        priceAutoScale.active.value = heldPriceAutoScaleRef.current;
+        heldPriceAutoScaleRef.current = null;
+      }
+
+      if (viewportBars.length === 0) {
+        // Its market or timeframe is still loading, so the window waits for those bars.
+        pendingRestorePriceFitRef.current = null;
+        refocusRecentreRef.current = null;
+        setPendingDataLoadViewScale({
+          dataKey,
+          liveEdge: false,
+          marketSwitch: createLayoutPlacement({ priceMin: 0, priceMax: 1, ...next }, intervalMs, {
+            keepPrice: holdsPrice,
+          }),
+          pinned: true,
+          setView: { holdsPrice },
+          sourceBars: NATIVE_LAYOUT_RESTORE_SOURCE_BARS,
+        });
+        return true;
+      }
+
+      const placed = { ...viewport, ...next };
+      // No bars in the window leaves the price where it is until its history arrives.
+      return applyNativeViewport(
+        priceAutoScale.active.value ? applyNativePriceAutoScale(placed, autoScaleBars) : placed,
+        { fromSetView: true },
+      );
+    },
+    [
+      applyNativeViewport,
+      autoScaleBars,
+      dataKey,
+      interval,
+      panActive,
+      pinchActive,
+      priceAutoScale,
+      priceScaleActive,
+      timeScaleActive,
+      viewport,
+      viewportBars,
     ],
   );
 
@@ -1156,6 +1244,7 @@ export function useNativeViewportRuntime({
     hasDataViewport,
     projection,
     resetNativeViewport,
+    setNativeView,
     viewport,
     viewportGestureActive,
   };
