@@ -685,6 +685,16 @@ describe('undo in a shared session', () => {
     expect(skips(bob)).toEqual([]);
   });
 
+  it('hides a shared drawing for everybody, and shows it again with undo', () => {
+    const { ann, bob } = startPair();
+    bob.do({ type: 'setVisibility', visible: false, options: { drawingId: 'a' } });
+    settle();
+    expect(ann.get('a')?.visible).toBe(false);
+    bob.session.undo();
+    settle();
+    expect([ann.get('a')?.visible, bob.get('a')?.visible]).toEqual([true, true]);
+  });
+
   it('takes back an edit of private and shared drawings together, and new private ones', () => {
     const { room, ann } = startPair();
     const bob = new Chart(room.join('cara'), [trend('rsi', 50, 'rsi-pane')]);
