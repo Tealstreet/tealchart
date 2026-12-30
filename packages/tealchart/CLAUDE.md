@@ -3082,9 +3082,13 @@ what it last put there, by reference, after every change. It never reads command
   it. From then on it is sent again as it was.
 - Another market ends the session. Nothing the chart does may let it follow the chart to a new market.
 - **Undo and redo in a session are the session's own** (`undo`, `redo`), as the chart's snapshots hold the whole
-  chart and would erase other people's work. A step holds only the drawings one own edit changed. It is taken back
-  only while all of them are still as that edit left them. Otherwise it is skipped and the next older step is
-  tried. Another member's reorder alone does not block a step. The chart's history restarts empty afterwards.
+  chart and would erase other people's work. One history holds all the user does, shared and private, in order. A step is
+  one thing they did, such as a whole drag, and undo always takes the last one. A private part is taken back on this chart only.
+- A step's shared part is taken back only while its drawings are still as the step left them. Otherwise nothing
+  happens but an `undoSkipped`, and the next undo takes the step before. Another member's reorder alone does not count. When
+  two people delete one drawing, only the one whose delete the room applied can bring it back (`_gone`). The one case
+  the room cannot tell apart is a delete that was on its way when the connection broke: it counts as the user's own.
+- The chart's own history restarts empty after a session.
 - A web duplicate drag begins inside `runBeforeDrag`, so the copy is sent once, where it is dropped, as one step.
 - Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
 

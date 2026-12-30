@@ -176,7 +176,7 @@ describe('web chart in a shared session', () => {
     expect(room.received.slice(before)).toEqual([]);
     ann.setUserDrawingState(createUserDrawingState({ drawings: [...ann.getUserDrawingState().drawings, line('b')] }));
     await settle();
-    expect(room.received.slice(before)).toHaveLength(1);
+    expect(room.received.slice(before).filter(({ type }) => type === 'change')).toHaveLength(1);
     expect(JSON.stringify(room.received)).not.toContain('secret');
     expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
   });

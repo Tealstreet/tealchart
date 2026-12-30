@@ -82,6 +82,8 @@ export type SharedSessionEvent =
   | { type: 'bring'; memberId: string }
   /** The room refused a change, or a viewer tried one, so the chart shows the room's version again. */
   | { type: 'rejected'; reason: SharedChangeRejection; drawingIds: readonly string[] }
+  /** Someone else changed these drawings since, so that step is not taken back. The next one takes the step before. */
+  | { type: 'undoSkipped'; action: 'undo' | 'redo'; drawingIds: readonly string[] }
   /** This drawing cannot be shared, as an image. It stays on this chart only; an edit of a shared one is undone. */
   | { type: 'notShared'; drawingId: string; error: string }
   /** `detail` is for a log, not for the user. */
@@ -118,8 +120,21 @@ interface ShownRecord {
   z: string;
 }
 
-/** One own edit, as it can be taken back. Null is a drawing that is not there. */
-type UndoStep = readonly { id: string; before: ShownRecord | null; after: ShownRecord | null }[];
+/** One drawing in the room as an own edit found and left it. Null is a drawing that is not there. */
+interface UndoItem {
+  id: string;
+  before: ShownRecord | null;
+  after: ShownRecord | null;
+}
+
+/** One thing the user did, in the room, among their own drawings, or both. */
+interface UndoStep {
+  shared: readonly UndoItem[];
+  own: { before: readonly UserDrawing[]; after: readonly UserDrawing[] } | null;
+}
+
+const isSameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
 
 const createRandomId = (prefix: string): string =>
   `${prefix}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}`;
@@ -234,11 +249,13 @@ export class SharedDrawingSession {
   /** Own main-pane drawings that cannot be shared but stay in sight. */
   private _notShared = new Set<string>();
 
-  /** Own edits only, so taking one back never touches what others did. */
+  /** Own edits only, shared and private in the order they were made. */
   private _undoSteps: UndoStep[] = [];
   private _redoSteps: UndoStep[] = [];
-  /** The last `rev` of drawings an own step may bring back, once they left the room. */
-  private _goneRevs = new Map<string, number>();
+  /** The step a drag or text placement is still adding to. */
+  private _openStep: UndoStep | null = null;
+  /** Drawings of own steps that left the room: their last `rev`, and whether the user deleted them. */
+  private _gone = new Map<string, { rev: number; isOwn: boolean }>();
   private _canUndo = false;
   private _canRedo = false;
 
@@ -343,13 +360,16 @@ export class SharedDrawingSession {
     return true;
   }
 
-  /** Takes back the newest own edit nobody has changed since. Edits someone built on are skipped for good. */
+  /**
+   * Takes back the last thing the user did, shared or private. When someone else changed those drawings since,
+   * nothing happens but an `undoSkipped`, and the next undo takes the step before.
+   */
   undo(): boolean {
-    return this._step(this._undoSteps, this._redoSteps, 'before');
+    return this._step('undo');
   }
 
   redo(): boolean {
-    return this._step(this._redoSteps, this._undoSteps, 'after');
+    return this._step('redo');
   }
 
   /** Leaves the session and shows the user's own drawings again. */
@@ -388,7 +408,15 @@ export class SharedDrawingSession {
       this._chart.showDrawings(this._own);
       return update();
     } finally {
-      this._own = this._chart.getDrawings();
+      const own = this._chart.getDrawings();
+      if (!isSameList(own, this._own)) {
+        // A layout or market replaced them, so older versions have nothing to go back to.
+        this._own = own;
+        const keepShared = (step: UndoStep) => (step.shared.length > 0 ? { ...step, own: null } : []);
+        this._undoSteps = this._undoSteps.flatMap(keepShared);
+        this._redoSteps = this._redoSteps.flatMap(keepShared);
+        this._openStep = null;
+      }
       this._writing = false;
       if (this._active) this._keepImages();
       this._show();
@@ -596,15 +624,21 @@ export class SharedDrawingSession {
   }
 
   /** Takes over the room's new version. Drawings that did not change keep the chart's own objects. */
-  private _takeCopy(copy: SharedRoomCopy, own?: PendingChange): void {
+  private _takeCopy(copy: SharedRoomCopy, own?: PendingChange, by?: string): void {
     const previous = this._copy?.drawings;
     this._copy = copy;
-    const undoable = new Set([...this._undoSteps, ...this._redoSteps].flatMap((step) => step.map(({ id }) => id)));
-    for (const id of undoable) {
+    const steps = [...this._undoSteps, ...this._redoSteps].flatMap(({ shared }) => shared.map(({ id }) => id));
+    const waiting = this._pending.flatMap(({ upserts }) => upserts.map(({ drawing }) => drawing.id));
+    const needed = new Set([...steps, ...waiting]);
+    // A welcome does not say who deleted what, but only a change that was sent can have done it.
+    const sent = this._pending[0]?.message?.deletes ?? [];
+    for (const id of needed) {
       const known = previous?.get(id);
-      if (known && !copy.drawings.has(id)) this._goneRevs.set(id, known.rev);
+      if (!known || copy.drawings.has(id)) continue;
+      const isOwn = by === undefined ? sent.some((item) => item.id === id) : by === this._memberId;
+      this._gone.set(id, { rev: known.rev, isOwn });
     }
-    for (const id of this._goneRevs.keys()) if (!undoable.has(id)) this._goneRevs.delete(id);
+    for (const id of this._gone.keys()) if (!needed.has(id) || copy.drawings.has(id)) this._gone.delete(id);
     for (const [id, record] of copy.drawings) {
       const known = previous?.get(id);
       if (known === record) continue;
@@ -628,7 +662,7 @@ export class SharedDrawingSession {
     const isOwn = by === this._memberId && this._pending[0]?.message?.opId === opId;
     const own = isOwn ? this._pending.shift() : undefined;
     if (result.type === 'applied') {
-      this._takeCopy(result.copy!, own);
+      this._takeCopy(result.copy!, own, by);
       const previewed = this._previews.get(by)?.drawing.id;
       if (upserts.some(({ drawing }) => drawing.id === previewed)) this._setPreview(by, null);
     }
@@ -654,7 +688,14 @@ export class SharedDrawingSession {
     this._rebuildBase();
     this._show();
     this._sendNextChange();
-    if (!isSettled) this._emit({ type: 'rejected', reason, drawingIds });
+    if (isSettled) return;
+    const refused = new Set(drawingIds);
+    // It never happened, so there is nothing to take back.
+    this._undoSteps = this._undoSteps.filter(
+      (step) => !step.shared.some(({ id }) => refused.has(id)) || this._isUntouched(step, 'before'),
+    );
+    this._reportUndo();
+    this._emit({ type: 'rejected', reason, drawingIds });
   }
 
   /** Leaves out the edits of drawings someone deleted, so the rest can go again. False when there were none. */
@@ -681,12 +722,14 @@ export class SharedDrawingSession {
       pending.upserts = pending.upserts.map(renew);
       pending.deletes = pending.deletes.map((id) => ids.get(id) ?? id);
     }
-    const renewStep = (step: UndoStep): UndoStep =>
-      step.map(({ id, before, after }) => ({
+    const renewStep = (step: UndoStep): UndoStep => ({
+      ...step,
+      shared: step.shared.map(({ id, before, after }) => ({
         id: ids.get(id) ?? id,
         before: before && renew(before),
         after: after && renew(after),
-      }));
+      })),
+    });
     this._undoSteps = this._undoSteps.map(renewStep);
     this._redoSteps = this._redoSteps.map(renewStep);
     return ids.size > 0;
@@ -745,6 +788,7 @@ export class SharedDrawingSession {
       this._chart.showDrawings(this._own);
       this._undoSteps = [];
       this._redoSteps = [];
+      this._openStep = null;
       this._canUndo = false;
       this._canRedo = false;
       this._chart.onActiveChange(false);
@@ -780,7 +824,7 @@ export class SharedDrawingSession {
     this._seenDrawings = drawings;
     this._seenHeld = heldKey;
     if (this._role === 'viewer') {
-      this._captureOwnEdits(drawings);
+      this._recordStep([], this._captureOwnEdits(drawings), heldKey);
       this._refuseEdits(drawings, heldKey);
       return;
     }
@@ -820,68 +864,95 @@ export class SharedDrawingSession {
       const drawing = edits.get(id) ?? known!.drawing;
       return { kind: known ? 'edit' : 'create', drawing, z: keys.get(id) ?? known!.z };
     });
-    if (upserts.length + deletes.length > 0) {
-      const edited = upserts.map(({ drawing, z }) => ({ id: drawing.id, after: { drawing, z } }));
-      const removed = deletes.map((id) => ({ id, after: null }));
-      this._undoSteps.push(
-        [...edited, ...removed].map((item) => ({ ...item, before: this._base.get(item.id) ?? null })),
-      );
-      if (this._undoSteps.length > UNDO_CAPACITY) this._undoSteps.shift();
-      this._redoSteps = [];
+    const after = new Map<string, ShownRecord | null>(deletes.map((id) => [id, null]));
+    for (const { drawing, z } of upserts) after.set(drawing.id, { drawing, z });
+    const items = [...after].map(([id, left]) => ({ id, before: this._base.get(id) ?? null, after: left }));
+    if (items.length > 0) {
       this._queueChange(upserts, deletes);
       this._rebuildBase();
     }
-    this._captureOwnEdits(drawings);
+    this._recordStep(items, this._captureOwnEdits(drawings), heldKey);
 
     if (preview || this._isPreviewing) this._previewSender.push(preview);
     this._isPreviewing = preview !== null;
     this._sendNextChange();
   }
 
+  /** Remembers one thing the user did. All that happens during one drag or text placement is one step. */
+  private _recordStep(items: readonly UndoItem[], own: UndoStep['own'], heldKey: string): void {
+    const open = this._openStep === this._undoSteps.at(-1) ? this._openStep : null;
+    if (items.length > 0 || own) {
+      if (open) this._undoSteps.pop();
+      const shared = new Map(open?.shared.map((item) => [item.id, item]));
+      for (const item of items) shared.set(item.id, { ...item, before: shared.get(item.id)?.before ?? item.before });
+      const step: UndoStep = {
+        shared: [...shared.values()],
+        own: own ? { before: open?.own?.before ?? own.before, after: own.after } : (open?.own ?? null),
+      };
+      this._openStep = step;
+      // A label that was placed and given up leaves nothing to take back.
+      if (step.shared.length > 0 || (step.own && !isSameList(step.own.before, step.own.after))) {
+        this._undoSteps.push(step);
+        if (this._undoSteps.length > UNDO_CAPACITY) this._undoSteps.shift();
+        this._redoSteps = [];
+      } else this._openStep = null;
+    }
+    if (heldKey === '') this._openStep = null;
+  }
+
   /** Whether every drawing of the step is still as the step left it. */
-  private _isUntouched(step: UndoStep, side: 'before' | 'after'): boolean {
-    return step.every((item) => {
+  private _isUntouched({ shared, own }: UndoStep, side: 'before' | 'after'): boolean {
+    if (own && this._own !== (side === 'before' ? own.after : own.before)) return false;
+    return shared.every((item) => {
       const now = this._base.get(item.id);
       const left = side === 'before' ? item.after : item.before;
       const target = item[side];
-      if (!left || !now) return !left && !now;
+      // One that someone else deleted first is not the user's to bring back.
+      if (!left || !now) return !left && !now && this._gone.get(item.id)?.isOwn !== false;
       if (!isSameSharedValue(now.drawing, left.drawing)) return false;
       return !target || target.z === left.z || now.z === left.z;
     });
   }
 
-  private _step(from: UndoStep[], to: UndoStep[], side: 'before' | 'after'): boolean {
+  private _step(action: 'undo' | 'redo'): boolean {
     if (!this._active || this._role === 'viewer' || this._chart.getHeldDrawingIds().length > 0) return false;
-    while (from.length > 0) {
-      const step = from.pop()!;
-      if (!this._isUntouched(step, side)) continue;
-      const upserts: PendingUpsert[] = [];
-      const deletes: string[] = [];
-      for (const { id, before, after } of step) {
-        const [target, left] = side === 'before' ? [before, after] : [after, before];
-        const now = this._base.get(id);
-        if (!target) deletes.push(id);
-        else {
-          // Someone else may have moved it in the order since, which is theirs to keep.
-          const z = now && left?.z === target.z ? now.z : target.z;
-          upserts.push({ kind: now ? 'edit' : 'restore', drawing: target.drawing, z });
-        }
-      }
-      to.push(step);
-      this._queueChange(upserts, deletes);
-      this._rebuildBase();
-      this._show();
-      this._sendNextChange();
-      return true;
+    const [from, to] = action === 'undo' ? [this._undoSteps, this._redoSteps] : [this._redoSteps, this._undoSteps];
+    const side = action === 'undo' ? 'before' : 'after';
+    const step = from.pop();
+    if (!step) return false;
+    if (!this._isUntouched(step, side)) {
+      this._reportUndo();
+      this._emit({ type: 'undoSkipped', action, drawingIds: step.shared.map(({ id }) => id) });
+      return false;
     }
-    this._reportUndo();
-    return false;
+    const upserts: PendingUpsert[] = [];
+    const deletes: string[] = [];
+    for (const { id, before, after } of step.shared) {
+      const [target, left] = side === 'before' ? [before, after] : [after, before];
+      const now = this._base.get(id);
+      if (!target) deletes.push(id);
+      else {
+        // Someone else may have moved it in the order since, which is theirs to keep.
+        const z = now && left?.z === target.z ? now.z : target.z;
+        upserts.push({ kind: now ? 'edit' : 'restore', drawing: target.drawing, z });
+      }
+    }
+    to.push(step);
+    if (step.own) {
+      this._own = step.own[side];
+      this._chart.onOwnDrawingsChange();
+    }
+    this._queueChange(upserts, deletes);
+    this._rebuildBase();
+    this._show();
+    this._sendNextChange();
+    return true;
   }
 
   private _reportUndo(): void {
     const canEdit = this._active && this._role !== 'viewer';
-    const canUndo = canEdit && this._undoSteps.some((step) => this._isUntouched(step, 'before'));
-    const canRedo = canEdit && this._redoSteps.some((step) => this._isUntouched(step, 'after'));
+    const canUndo = canEdit && this._undoSteps.length > 0;
+    const canRedo = canEdit && this._redoSteps.length > 0;
     if (canUndo === this._canUndo && canRedo === this._canRedo) return;
     this._canUndo = canUndo;
     this._canRedo = canRedo;
@@ -900,10 +971,11 @@ export class SharedDrawingSession {
     if (!isSameDrag) this._emit({ type: 'rejected', reason: 'readOnly', drawingIds });
   }
 
-  private _captureOwnEdits(drawings: readonly UserDrawing[]): void {
+  /** Takes over the own drawings from the chart. Returns both versions when something changed. */
+  private _captureOwnEdits(drawings: readonly UserDrawing[]): UndoStep['own'] {
     const edited = drawings.filter((drawing) => this._isOwnOnly(drawing));
     const known = this._own.filter((drawing) => this._isOwnOnly(drawing));
-    if (edited.length === known.length && edited.every((drawing, index) => drawing === known[index])) return;
+    if (edited.length === known.length && edited.every((drawing, index) => drawing === known[index])) return null;
     // Each one keeps its place among the drawings that are out of sight.
     const waiting = edited[Symbol.iterator]();
     const own: UserDrawing[] = [];
@@ -914,8 +986,10 @@ export class SharedDrawingSession {
         if (!next.done) own.push(next.value);
       }
     }
+    const before = this._own;
     this._own = [...own, ...waiting];
     this._chart.onOwnDrawingsChange();
+    return { before, after: this._own };
   }
 
   /** Splits a change that is too large for one message. */
@@ -946,8 +1020,8 @@ export class SharedDrawingSession {
         if (kind === 'create') return { drawing, z, baseRev: 0 };
         const baseRev = room.get(drawing.id)?.rev;
         if (baseRev !== undefined) return { drawing, z, baseRev };
-        const goneRev = this._goneRevs.get(drawing.id);
-        return kind === 'restore' && goneRev !== undefined ? { drawing, z, baseRev: goneRev, restore: true } : [];
+        const gone = this._gone.get(drawing.id);
+        return kind === 'restore' && gone?.isOwn ? { drawing, z, baseRev: gone.rev, restore: true } : [];
       }),
       deletes: deletes.flatMap((id) => {
         const baseRev = room.get(id)?.rev;
@@ -979,7 +1053,8 @@ export class SharedDrawingSession {
       for (const id of deletes) base.delete(id);
       for (const { kind, drawing, z } of upserts) {
         // The room's own rule: an edit never brings back a drawing someone deleted.
-        if (kind !== 'edit' || base.has(drawing.id)) base.set(drawing.id, { drawing, z });
+        const isLost = kind === 'edit' || (kind === 'restore' && this._gone.get(drawing.id)?.isOwn === false);
+        if (!isLost || base.has(drawing.id)) base.set(drawing.id, { drawing, z });
       }
     }
     this._base = new Map([...base.values()].sort(compareSharedDrawings).map((record) => [record.drawing.id, record]));
