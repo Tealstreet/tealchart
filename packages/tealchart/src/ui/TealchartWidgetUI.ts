@@ -213,7 +213,7 @@ export interface TealchartWidgetUIOptions {
   onUserDrawingSelection?: (
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
-    options?: Pick<UserDrawingSelectionInputOptions, 'additive' | 'toggleSelected'>,
+    options?: Pick<UserDrawingSelectionInputOptions, 'additive'> & { source?: 'mouse' | 'touch' },
   ) => UserDrawingSelectionAtPointResult;
   /** Called when select-mode pointer down may start editing a user drawing */
   onUserDrawingEditStart?: (
@@ -321,6 +321,7 @@ export interface TealchartWidgetUIOptions {
     paneId: string,
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
+    source?: 'mouse' | 'touch',
   ) => void;
   /** Called while a pane divider is dragged, with the ratios it produced */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;

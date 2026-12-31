@@ -129,7 +129,7 @@ export interface EventManagerCallbacks {
   /** Get time from X coordinate */
   getTimeFromX?: (x: number) => number;
   /** Called on double-click/double-tap on a pane */
-  onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }) => void;
+  onPaneDoubleClick?: (paneId: string, point: { x: number; y: number }, source?: 'mouse' | 'touch') => void;
   /** Called on a double-click on the time axis */
   onTimeAxisDoubleClick?: () => void;
   /** Called before drag starts when drawing mode may need to preserve click input */
@@ -366,8 +366,14 @@ export class EventManager {
   /** The mouse press is a trade label's, so neither end of it is reported as the chart's. */
   private labelPress = false;
   private konvaTouchOwned = false;
-  private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
-    null;
+  private touchStart: {
+    x: number;
+    y: number;
+    time: number;
+    drawingDragOptions?: DrawingDragEventOptions;
+    /** A second finger joined: however quick and still, the release is no tap. */
+    pinched?: boolean;
+  } | null = null;
   private isTouchDragging = false;
   private touchAxisScaleStartClientY = 0;
   private touchAxisScalePassedThreshold = false;
@@ -1696,6 +1702,7 @@ export class EventManager {
       const touch2 = e.touches[1];
       this.pinchStartDistance = Math.hypot(touch2.clientX - touch1.clientX, touch2.clientY - touch1.clientY);
       this.pinchStartViewport = { ...this.callbacks.getViewport() };
+      if (this.touchStart) this.touchStart.pinched = true;
       this.touchPanIntent = 'chart';
     }
     if (this.touchPanIntent === 'chart' && e.cancelable) e.preventDefault();
@@ -1920,6 +1927,7 @@ export class EventManager {
 
       if (
         !this.isTouchDragging &&
+        !this.touchStart.pinched &&
         e.type === 'touchend' &&
         duration < TOUCH_TAP_TIMEOUT &&
         !this.konvaTouchOwned &&
@@ -2036,7 +2044,7 @@ export class EventManager {
       if (pane) {
         const now = Date.now();
         if (this._lastClickPaneId === pane.paneId && now - this._lastClickTime < 300) {
-          this.callbacks.onPaneDoubleClick(pane.paneId, { x, y });
+          this.callbacks.onPaneDoubleClick(pane.paneId, { x, y }, 'touch');
           // Reset to prevent triple-tap
           this._lastClickTime = 0;
           this._lastClickPaneId = null;

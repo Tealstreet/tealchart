@@ -58,7 +58,12 @@ and it never reaches the canvas.
     `CANDLE_TARGET_MIN_SPACING` (5 px a bar) up, it is the whole slot, for click and hover, so the gaps
     between neighbours are no edge. A label or drawing under the point keeps it at the body width: what
     is seen between raised candles stays clickable.
-  - Drawings: `userDrawingsClaimTapAtPoint` on both.
+  - Drawings: `userDrawingsClaimTapAtPoint` on both. A finger's tap reaches 10 px on both
+    (`USER_DRAWING_FINGER_REACH`), but on web only where nothing is hit at the mouse's 6 px, so the wide
+    reach never beats the drawing right under it. Web drags still start at 6 px: a drawing claims the
+    whole touch, and a wider band would take swipes and pinches from the page and the chart. A web tap
+    on a selected drawing keeps it selected, as a click does: the press has already selected it for a
+    drag, so toggling there undid every tap (TEAL-1436).
 - **Parity:** `src/interaction/plotInputLayers.parity.test.ts` runs one fixture table through both
   entry points: a label in front and behind, a line body over a candle and over the canvas, a lone
   candle, both overlaps, a drawing body, a selected drawing's handle, an armed tool, and empty

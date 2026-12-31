@@ -58,6 +58,7 @@ import {
   resolveUserDrawingPlacementConstraint,
   userDrawingsClaimTapAtPoint,
 } from '../drawings';
+import { withFingerReach } from '../drawings/hitTesting';
 import { DEFAULT_BRACKET_SCALE_LABELS, getOfferedBracketScale } from '../interaction/bracketScale';
 import { BRACKET_SCALE_GRABBER_SPACING, BracketScaleOverlay } from '../interaction/BracketScaleOverlay';
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
@@ -227,7 +228,7 @@ export interface ChartCoreOptions {
   onUserDrawingSelection?: (
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
-    options?: Pick<UserDrawingSelectionInputOptions, 'additive' | 'toggleSelected'>,
+    options?: Pick<UserDrawingSelectionInputOptions, 'additive'> & { source?: 'mouse' | 'touch' },
   ) => UserDrawingSelectionAtPointResult;
   /** Called when select-mode pointer down may start editing a user drawing */
   onUserDrawingEditStart?: (
@@ -284,6 +285,7 @@ export interface ChartCoreOptions {
     paneId: string,
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
+    source?: 'mouse' | 'touch',
   ) => void;
 }
 
@@ -931,7 +933,7 @@ export class ChartCore {
         }
       },
       onCursorChange: (cursor) => this.applyCursor(cursor),
-      onPaneDoubleClick: (paneId, point) => {
+      onPaneDoubleClick: (paneId, point, source) => {
         if (!this.viewport) return;
         // Double-clicking the price axis resets the view — the same outcome as
         // the reset button, reached from the axis the user was just scaling.
@@ -940,7 +942,7 @@ export class ChartCore {
           this.resetViewport();
           return;
         }
-        this.options.onPaneDoubleClick?.(paneId, point, this.getUserDrawingSpaces(this.viewport));
+        this.options.onPaneDoubleClick?.(paneId, point, this.getUserDrawingSpaces(this.viewport), source);
       },
       // As on the price axis, a double-click on the time axis resets the view.
       onTimeAxisDoubleClick: () => this.resetViewport(),
@@ -1379,7 +1381,7 @@ export class ChartCore {
     source: 'mouse' | 'touch' = 'mouse',
   ): PlotTapHits {
     const label = konvaLabel || (this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false);
-    const drawing = this.userDrawingsClaimTapAt(x, y, options);
+    const drawing = this.userDrawingsClaimTapAt(x, y, options, source);
     return {
       drawingTool: isPlotDrawingInputArmed(this.userDrawingState),
       label,
@@ -1424,19 +1426,20 @@ export class ChartCore {
     );
   }
 
-  private userDrawingsClaimTapAt(x: number, y: number, options: DrawingInputEventOptions): boolean {
+  private userDrawingsClaimTapAt(
+    x: number,
+    y: number,
+    options: DrawingInputEventOptions,
+    source: 'mouse' | 'touch',
+  ): boolean {
     const state = this.userDrawingsViewOnly ? null : this.userDrawingState;
     if (!state || !this.viewport || x < this.margins.left || x >= this.options.width || !this.getPaneAtY(y)) {
       return false;
     }
     return userDrawingsClaimTapAtPoint(state, { x, y }, this.getUserDrawingSpaces(this.viewport), {
       additive: options.additiveSelection,
-      hitTest: this.userDrawingHitTest,
+      hitTest: withFingerReach(this.options.userDrawingHitTest ?? USER_DRAWING_TAP_HIT_TEST, source),
     });
-  }
-
-  private get userDrawingHitTest(): UserDrawingHitTestOptions {
-    return this.options.userDrawingHitTest ?? USER_DRAWING_TAP_HIT_TEST;
   }
 
   /** A click or tap EventManager did not give to Konva: the engine picks its one target. */
@@ -1457,7 +1460,7 @@ export class ChartCore {
         if (this.viewport) {
           this.options.onUserDrawingSelection?.({ x, y }, this.getUserDrawingSpaces(this.viewport), {
             additive: options.additiveSelection,
-            toggleSelected: source === 'touch',
+            source,
           });
         }
         return { target: tap.target, allowPaneDoubleClick: true };

@@ -48,16 +48,13 @@ import {
 } from '../../drawings';
 import { SharedDrawingSession, replaceShownDrawings } from '../../collab/SharedDrawingSession';
 import { createUserDrawingId } from '../../drawings/drawingId';
+import { USER_DRAWING_FINGER_REACH } from '../../drawings/hitTesting';
 import { clearUserDrawingInput, isUserDrawingCommandAllowedInViewOnly } from '../../drawings/viewOnly';
 
 const EMPTY_NATIVE_USER_DRAWING_AFFECTED_IDS: readonly string[] = [];
 
 /** What a native select-tool tap hits: both whether drawings claim it and what it selects. */
-export const NATIVE_USER_DRAWING_SELECTION_HIT_TEST = {
-  handleTolerance: 12,
-  labelHeight: 20,
-  tolerance: 10,
-};
+export const NATIVE_USER_DRAWING_SELECTION_HIT_TEST = { ...USER_DRAWING_FINGER_REACH, labelHeight: 20 };
 export const NATIVE_USER_DRAWING_EDIT_DRAG_HIT_TEST = {
   handleTolerance: 16,
   labelHeight: 20,

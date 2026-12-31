@@ -137,6 +137,7 @@ import {
   undoUserDrawingCommand as undoUserDrawingCommandHistory,
 } from './drawings';
 import { createUserDrawingId } from './drawings/drawingId';
+import { withFingerReach } from './drawings/hitTesting';
 import { clearUserDrawingInput, isUserDrawingCommandAllowedInViewOnly } from './drawings/viewOnly';
 import {
   getSourceMarketSymbol,
@@ -2372,7 +2373,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       onUserDrawingTextEditChange: (value) => this.updateUserDrawingTextEdit(value),
       onUserDrawingTextEditCommit: () => this.commitUserDrawingTextEdit(),
       onUserDrawingTextEditCancel: () => this.cancelUserDrawingTextEdit(),
-      onPaneDoubleClick: (paneId, point, spacesByPaneId) => this._handlePaneDoubleClick(paneId, point, spacesByPaneId),
+      onPaneDoubleClick: (paneId, point, spacesByPaneId, source) =>
+        this._handlePaneDoubleClick(paneId, point, spacesByPaneId, source),
       onPaneHeightsChange: (heights) => {
         this._paneManager.setPaneHeightRatios(heights);
         this._scheduler.markDirty(DIRTY.LAYOUT);
@@ -4987,7 +4989,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _handleUserDrawingSelection(
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
-    options: Pick<UserDrawingSelectionInputOptions, 'additive' | 'toggleSelected'> = {},
+    options: Pick<UserDrawingSelectionInputOptions, 'additive'> & { source?: 'mouse' | 'touch' } = {},
   ): UserDrawingSelectionAtPointResult {
     if (this._userDrawingsViewOnly || this._userDrawingState.activeTool !== 'select') {
       return { state: this._userDrawingState, hit: false, changed: false };
@@ -5001,8 +5003,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       spacesByPaneId,
       options: {
         additive: options.additive,
-        hitTest: this._getUserDrawingHitTestOptions(),
-        toggleSelected: options.toggleSelected,
+        hitTest: withFingerReach(this._getUserDrawingHitTestOptions(), options.source),
       },
       meta: { source: 'pointer' },
     });
@@ -5194,12 +5195,13 @@ export class TealchartWidget implements ITealchartWebWidget {
     paneId: string,
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
+    source?: 'mouse' | 'touch',
   ): void {
     const intent = this._userDrawingsViewOnly
       ? null
       : resolveUserDrawingEditIntentAtPoint(this._userDrawingState, point, spacesByPaneId, {
           source: 'pointer',
-          hitTest: this._getUserDrawingHitTestOptions(),
+          hitTest: withFingerReach(this._getUserDrawingHitTestOptions(), source),
         });
 
     if (intent && intent.type !== 'pane') {
