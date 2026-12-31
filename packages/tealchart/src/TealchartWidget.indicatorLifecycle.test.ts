@@ -47,6 +47,8 @@ function barsBetween(firstAgo: number, lastAgo: number): Bar[] {
 let widget: TealchartWidget;
 let container: HTMLElement;
 let historyPages: number;
+/** How a script's worker delivers its answer. */
+let answer: ((deliver: () => void) => unknown) | undefined;
 
 interface WidgetInternals {
   _bars: Bar[];
@@ -65,6 +67,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
   historyPages = 0;
+  answer = undefined;
   container = document.createElement('div');
   document.body.append(container);
   widget = new TealchartWidget(container, {
@@ -85,7 +88,7 @@ beforeEach(async () => {
     gapDetection: { enabled: false },
     disableDebugOverlay: true,
     disable_default_layout_persistence: true,
-    createTealscriptWorker: createInProcessTealscriptWorker,
+    createTealscriptWorker: () => createInProcessTealscriptWorker(answer),
   });
   await settle();
 });
@@ -150,7 +153,11 @@ it('keeps the volume bars their height when an indicator loads older, busier bar
 });
 
 // GLYDE-1349: the row has to say which average is which without a reload.
-it('names a new indicator with its settings at once, follows a change, and reads the same after a reload', async () => {
+it.each([
+  ['a worker', undefined],
+  ["the page's own thread", queueMicrotask],
+])('names a new indicator with its settings at once, follows a change, and reads the same after a reload: scripts on %s', async (_where, answers) => {
+  answer = answers;
   await addIndicator('sma');
   const second = await addIndicator('sma');
   await addIndicator('macd');

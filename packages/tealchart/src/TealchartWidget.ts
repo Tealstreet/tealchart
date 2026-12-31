@@ -6,6 +6,7 @@
 import type {
   DrawingOutput,
   IndicatorDeclarationMetadata,
+  InputDefinition,
   PlotOutput,
   TealscriptRuntimeOptions,
 } from '@tealstreet/tealscript';
@@ -725,26 +726,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             this._logger?.error(LogCategory.Indicators, `onTealscriptExecution callback threw`, cbErr);
           }
         },
-        onInputsDiscovered: (scriptId, inputDefs) => {
-          // Populate study's inputs with default values from input definitions
-          const study = this._chartApi.getStudyById(scriptId);
-          if (study) {
-            const currentInputs = study.getInputs();
-            const defaultInputs: Record<string, unknown> = {};
-            for (const def of inputDefs) {
-              // A source's default comes as its price, not its name, so there is nothing to show.
-              if (def.type === 'source' && typeof def.defval !== 'string') continue;
-              // Only set default if not already set
-              if (!(def.id in currentInputs)) {
-                defaultInputs[def.id] = def.defval;
-              }
-            }
-            if (Object.keys(defaultInputs).length > 0) {
-              study.setInputs({ ...currentInputs, ...defaultInputs });
-              this._scheduler.markDirty(DIRTY.PLOTS);
-            }
-          }
-        },
+        onInputsDiscovered: (scriptId, inputDefs) => this._showDefaultInputs(scriptId, inputDefs),
         onDeclarationDiscovered: (scriptId, declaration) => {
           this._indicatorDeclarationMap.set(scriptId, declaration);
           this._scheduler.markDirty(DIRTY.PLOTS);
@@ -830,6 +812,11 @@ export class TealchartWidget implements ITealchartWebWidget {
           return false;
         }
       });
+
+      // A worker on the page's own thread answers before the study it is for can be looked up.
+      this._chartApi.setOnStudyAdded((studyId) =>
+        this._showDefaultInputs(studyId, this._tealScriptManager?.getInputDefinitions(studyId) ?? []),
+      );
 
       // Set up study removal callback
       this._chartApi.setOnStudyRemove((studyId) => {
@@ -3206,6 +3193,22 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   private _ownsChartStore(): boolean {
     return Boolean(this._chartStore) && chartStoreOwners.get(this._chartStore!) === this;
+  }
+
+  /** Gives a study the defaults of the settings it has no value for, which its legend row lists. */
+  private _showDefaultInputs(studyId: string, inputDefs: InputDefinition[]): void {
+    const study = this._chartApi.getStudyById(studyId);
+    if (!study) return;
+    const currentInputs = study.getInputs();
+    const defaultInputs: Record<string, unknown> = {};
+    for (const def of inputDefs) {
+      // A source's default comes as its price, not its name, so there is nothing to show.
+      if (def.type === 'source' && typeof def.defval !== 'string') continue;
+      if (!(def.id in currentInputs)) defaultInputs[def.id] = def.defval;
+    }
+    if (Object.keys(defaultInputs).length === 0) return;
+    study.setInputs({ ...currentInputs, ...defaultInputs });
+    this._scheduler.markDirty(DIRTY.PLOTS);
   }
 
   private _getInstanceName(indicator: BuiltinIndicator): string {
