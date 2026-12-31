@@ -130,7 +130,8 @@ the one line body in this stack, because it is the one line body that drags.
   it, and runs its release as a plot tap only if it never travelled 3 px. A held press that travelled
   is not half of a pane double click either. A press on a label is never reported to the host as the
   chart's (`mouse_down`, `mouse_up`), whether Konva or `EventManager` holds it (TEAL-1434); one on the
-  bare line or the band is. A held label touch keeps its long-press menu, and a second
+  bare line or the band is. `handlePointerDown` asks too, or a drawing under the label takes a finger's or
+  pen's press. A held label touch keeps its long-press menu, and a second
   finger joining it pinches; a finger joining a TP/SL band drag does not. Konva ownership lasts
   until all fingers lift, even if the original finger moves away from its label.
 - **Chrome is DOM:** the reset button carries `CHART_CHROME_ATTR` (`interaction/chartChrome.ts`), and

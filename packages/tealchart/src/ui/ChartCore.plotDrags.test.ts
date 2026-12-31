@@ -5,6 +5,7 @@ import type Konva from 'konva';
 import { createCanvas } from '@napi-rs/canvas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createUserDrawingState } from '../drawings/input';
 import { DIRTY } from '../rendering/RenderScheduler';
 import { clearChartStoreCache } from '../state/chartState';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
@@ -62,6 +63,8 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
   const cancel = vi.fn();
   const onMouseDown = vi.fn();
   const onMouseUp = vi.fn();
+  const editStart = vi.fn(() => true);
+  const editMove = vi.fn(() => true);
   core = new ChartCore({
     container,
     width: WIDTH,
@@ -72,6 +75,8 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
     onOrderCancel: cancel,
     onMouseDown,
     onMouseUp,
+    onUserDrawingEditStart: editStart,
+    onUserDrawingEditMove: editMove,
   });
   core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 60, low: 30, close: 50, volume: 1 })));
   core.setViewport(VIEWPORT);
@@ -113,7 +118,7 @@ async function mountChart(kind: 'order' | 'position' = 'order') {
     mouse('mousedown', at);
     mouse('mouseup', at);
   };
-  return { core, container, onMouseDown, onMouseUp, click, cancel, cancelRect, probe, mouse, drag };
+  return { core, container, editStart, editMove, onMouseDown, onMouseUp, click, cancel, cancelRect, probe, mouse, drag };
 }
 
 describe('web plot drags (TEAL-690)', () => {
@@ -164,6 +169,33 @@ describe('web plot drags (TEAL-690)', () => {
     click({ x: 150, y: 400 });
     expect(onMouseDown).toHaveBeenCalledTimes(2);
     expect(onMouseUp).toHaveBeenCalledTimes(2);
+  });
+
+  // The drawing here is one that takes every press it is asked about, as a line at the entry price would.
+  it.each(['touch', 'pen'])('leaves a %s press on a label to it with a drawing underneath, and drags the drawing beside it', async (pointerType) => {
+    const { core, cancelRect, probe, editStart, editMove, onMouseDown, onMouseUp } = await mountChart('position');
+    core.setUserDrawingState(createUserDrawingState({ activeTool: 'select' }));
+    const y = cancelRect.y + cancelRect.height / 2;
+    const pointer = (type: string, on: EventTarget, x: number) =>
+      on.dispatchEvent(
+        Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }), {
+          pointerId: 1,
+          pointerType,
+          pressure: 0.5,
+        }),
+      );
+    const press = (x: number, by: number) => {
+      pointer('pointerdown', probe.stage.content, x);
+      pointer('pointermove', window, x + by);
+      vi.advanceTimersByTime(20);
+      pointer('pointerup', window, x + by);
+    };
+    press(cancelRect.x - 30, 0);
+    press(cancelRect.x - 30, 40);
+    for (const callback of [editStart, onMouseDown, onMouseUp]) expect(callback).not.toHaveBeenCalled();
+    press(cancelRect.x + cancelRect.width + 20, 40);
+    expect(editStart).toHaveBeenCalledOnce();
+    expect(editMove).toHaveBeenCalled();
   });
 
   it('the same drag on empty canvas pans, as the control', async () => {

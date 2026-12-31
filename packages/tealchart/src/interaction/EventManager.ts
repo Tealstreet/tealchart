@@ -880,6 +880,8 @@ export class EventManager {
     if (this.callbacks.isOverInteractiveElement?.(x, y)) {
       return;
     }
+    // A label takes the press from a drawing under it; its own touch or mouse events carry on from here.
+    if (this.callbacks.holdsPlotPress?.(x, y)) return;
 
     const drawingDragOptions = getPointerDrawingDragOptions(e);
     const drawingDragPending = invokeDrawingDragCallback(

@@ -286,6 +286,48 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
+  // TEAL-1434: a drawing under a label must not turn a finger's or pen's press there into one on the chart.
+  it.each([
+    ['touch', true],
+    ['touch', false],
+    ['pen', true],
+    ['pen', false],
+  ])('leaves a %s press on a label to the label (drawing under it: %s)', (pointerType, drawing) => {
+    const container = createContainer();
+    const onMouseDown = vi.fn();
+    const onMouseUp = vi.fn();
+    const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING);
+    const onDrawingDragStart = vi.fn(() => drawing);
+    const onDrawingDragMove = vi.fn(() => true);
+    const onDrawingDragEnd = vi.fn();
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        holdsPlotPress: (x) => (x < 120 ? 'label' : null),
+        onMouseDown,
+        onMouseUp,
+        onPlotTap,
+        onDrawingDragStart,
+        onDrawingDragMove,
+        onDrawingDragEnd,
+      }),
+    );
+    const press = (from: number, to: number) => {
+      dispatchPointerEvent(container, 'pointerdown', { pointerType, clientX: from, clientY: 100 });
+      dispatchPointerEvent(window, 'pointermove', { pointerType, clientX: to, clientY: 100 });
+      dispatchPointerEvent(window, 'pointerup', { pointerType, clientX: to, clientY: 100 });
+    };
+    press(100, 100);
+    press(100, 140);
+    for (const callback of [onMouseDown, onMouseUp, onPlotTap, onDrawingDragStart]) expect(callback).not.toHaveBeenCalled();
+    // Beside the label the drawing is still dragged.
+    press(200, 240);
+    expect(onDrawingDragStart).toHaveBeenCalledOnce();
+    expect(onDrawingDragMove).toHaveBeenCalledTimes(drawing ? 1 : 0);
+    expect(onDrawingDragEnd).toHaveBeenCalledTimes(drawing ? 1 : 0);
+    manager.dispose();
+  });
+
   it('starts pending drawing drags after pointer movement', () => {
     const container = createContainer();
     const onPlotTap = vi.fn(() => PLOT_TAP_DRAWING_TOOL);
