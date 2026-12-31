@@ -800,13 +800,14 @@ describe('EventManager drawing drag routing', () => {
     });
 
     // [event, button, buttons] in the order a browser sends them; `up 0` belongs to the last main release.
-    const MAIN_DOWN = ['mousedown', 0, 1] as const;
-    it.each([
+    type Sent = [type: string, button: number, buttons: number];
+    const MAIN_DOWN: Sent = ['mousedown', 0, 1];
+    it.each<[string, Sent[], Sent[]]>([
       ['joins and leaves', [MAIN_DOWN, ['mousedown', 2, 3], ['mouseup', 2, 1]], [['mouseup', 0, 0]]],
       ['joins and stays', [MAIN_DOWN, ['mousedown', 2, 3]], [['mouseup', 0, 2], ['mouseup', 2, 0]]],
       ['was there first and leaves', [['mousedown', 2, 2], ['mousedown', 0, 3], ['mouseup', 2, 1]], [['mouseup', 0, 0]]],
       ['was there first and stays', [['mousedown', 2, 2], ['mousedown', 0, 3]], [['mouseup', 0, 2], ['mouseup', 2, 0]]],
-    ] as const)('ends a main button press with its own release when another button %s', (_name, held, released) => {
+    ])('ends a main button press with its own release when another button %s', (_name, held, released) => {
       const { calls, manager, send } = setup();
       held.forEach((event) => send(...event));
       expect(calls).toEqual(['down']);
