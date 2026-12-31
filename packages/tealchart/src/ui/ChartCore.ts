@@ -1559,18 +1559,18 @@ export class ChartCore {
    * Whether the plot layer a drag here belongs to holds the press (PLOT_INPUT_LAYERS.md): Konva drags
    * a TP/SL band itself, and a label Konva does not own (a position's or a non-editable order's body)
    * takes the press and moves nothing, so neither may start a pan. The layers above the drawings
-   * decide this, so the drawing hit cannot change it.
+   * decide this, so the drawing hit cannot change it. Returns the layer that holds it.
    */
-  private holdsPlotPress(x: number, y: number): boolean {
+  private holdsPlotPress(x: number, y: number): 'label' | 'lineBody' | null {
     const target = resolvePlotDragStart({
       drawingTool: isPlotDrawingInputArmed(this.userDrawingState),
       label: this.priceLineManager?.isTradeLayerTargetAtPoint(x, y) ?? false,
       lineBody: this.isOverKonvaDragOnlyElement(x, y),
       drawing: false,
     });
+    const held = target === 'label' || target === 'lineBody' ? target : null;
     // A band can run through the gap beside a label's chips, where Konva still owns its drag.
-    if (this.isOverKonvaDragOnlyElement(x, y)) return target !== 'drawingTool';
-    return target === 'label' && !this.isOverKonvaInteractiveElement(x, y);
+    return this.isOverKonvaDragOnlyElement(x, y) || !this.isOverKonvaInteractiveElement(x, y) ? held : null;
   }
 
   /** A node that only starts drags (a TP/SL line band). */

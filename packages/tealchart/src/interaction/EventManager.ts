@@ -109,9 +109,10 @@ export interface EventManagerCallbacks {
    * The press belongs to a plot layer that no EventManager gesture may start from
    * (PLOT_INPUT_LAYERS.md): Konva drags an editable TP/SL band itself, and a trade label Konva does
    * not own (a position's or a non-editable order's body) takes the press and moves nothing. A
-   * release in place is still a plot tap.
+   * release in place is still a plot tap. Only a band's press is reported as the chart's (`onMouseDown`,
+   * `onMouseUp`): a click on a label is not a click on the chart (TEAL-1434).
    */
-  holdsPlotPress?: (x: number, y: number) => boolean;
+  holdsPlotPress?: (x: number, y: number) => 'label' | 'lineBody' | null;
   /** The price-axis column retains tag clicks but exclusively owns vertical scale drags. */
   isOverPriceAxisScaleTarget?: (x: number, y: number) => boolean;
   /** The pointer moved over the price axis: trade-line axis tags take hover there (TEAL-272). */
@@ -362,6 +363,8 @@ export class EventManager {
   private heldTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
   /** How far a held mouse press has travelled from its start, at most. */
   private heldPressMaxTravel = 0;
+  /** The mouse press is a trade label's, so neither end of it is reported as the chart's. */
+  private labelPress = false;
   private konvaTouchOwned = false;
   private touchStart: { x: number; y: number; time: number; drawingDragOptions?: DrawingDragEventOptions } | null =
     null;
@@ -738,10 +741,11 @@ export class EventManager {
     const axisTag = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
     if (axisTag && e.button !== 0) return;
     const interactive = this.callbacks.isOverInteractiveElement?.(x, y) ?? false;
-    const held = !axisTag && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
+    const held = axisTag ? null : (this.callbacks.holdsPlotPress?.(x, y) ?? null);
     if ((interactive || held) && !axisTag) {
       if (e.button === 0 && held) {
-        this.callbacks.onMouseDown?.();
+        this.labelPress = held === 'label';
+        if (!this.labelPress) this.callbacks.onMouseDown?.();
         this.state.isDragging = true;
         this.state.dragMode = 'heldPress';
         this.heldPressMaxTravel = 0;
@@ -758,6 +762,7 @@ export class EventManager {
     // A new interaction interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
 
+    this.labelPress = false;
     this.callbacks.onMouseDown?.();
 
     const dims = this.callbacks.getDimensions();
@@ -1201,6 +1206,11 @@ export class EventManager {
     e.preventDefault();
   }
 
+  private reportMouseUp(e?: MouseEvent): void {
+    if (!this.labelPress) this.callbacks.onMouseUp?.(e);
+    this.labelPress = false;
+  }
+
   private handleWindowMouseUp(e: MouseEvent): void {
     if (this.priceAxisTagDrag !== 'none') {
       this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
@@ -1218,7 +1228,7 @@ export class EventManager {
       this.scheduleRender();
       return;
     }
-    this.callbacks.onMouseUp?.(e);
+    this.reportMouseUp(e);
 
     // Double-click detection — only if mouse didn't move (click, not drag)
     const rect = this.container.getBoundingClientRect();
@@ -1399,7 +1409,7 @@ export class EventManager {
     this.cancelZoomMomentum();
     if (!this.state.isDragging) return;
 
-    this.callbacks.onMouseUp?.();
+    this.reportMouseUp();
 
     if (this.state.dragMode === 'drawing') {
       this.callbacks.onDrawingDragCancel?.('mouse');
@@ -1569,7 +1579,7 @@ export class EventManager {
     const y = firstTouch.clientY - rect.top;
 
     const axisTarget = this.callbacks.isOverPriceAxisScaleTarget?.(x, y) ?? false;
-    const held = !axisTarget && (this.callbacks.holdsPlotPress?.(x, y) ?? false);
+    const held = axisTarget ? null : (this.callbacks.holdsPlotPress?.(x, y) ?? null);
     const chartOwnsTouch = this.touchStart !== null &&
       (this.state.dragMode === 'drawing' || this.state.dragMode === 'pendingDrawing' ||
         this.state.dragMode === 'priceAxisZoom' || this.state.dragMode === 'timeAxisZoom' ||
@@ -2125,7 +2135,7 @@ export class EventManager {
         this.callbacks.onViewportChange?.(this.state.dragStartViewport);
       }
 
-      this.callbacks.onMouseUp?.();
+      this.reportMouseUp();
       this.resetDragState();
       this.detachWindowDragListeners();
 

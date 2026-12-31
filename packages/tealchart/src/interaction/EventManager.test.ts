@@ -239,7 +239,7 @@ describe('EventManager drawing drag routing', () => {
       container,
       createCallbacks({
         getPaneAtY: () => ({ paneId: 'main', yMin: 0, yMax: 100, paneHeight: 600 }),
-        holdsPlotPress: () => true,
+        holdsPlotPress: () => 'label',
         onPlotTap,
         onPaneDoubleClick,
       }),
@@ -255,6 +255,34 @@ describe('EventManager drawing drag routing', () => {
     heldClick(1_100);
     expect(onPlotTap).not.toHaveBeenCalled();
     expect(onPaneDoubleClick).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  // TEAL-1434: a press on a label is not one on the chart, however it ends; one on a TP/SL band is.
+  it.each(['release', 'blur', 'Escape'])('reports a held press as the chart\'s only off a label (%s)', (end) => {
+    const container = createContainer();
+    const onMouseDown = vi.fn();
+    const onMouseUp = vi.fn();
+    let held: 'label' | 'lineBody' | null = 'label';
+    const manager = new EventManager(
+      container,
+      createCallbacks({ holdsPlotPress: () => held, onMouseDown, onMouseUp }),
+    );
+    const press = () => {
+      container.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      if (end === 'blur') window.dispatchEvent(new Event('blur'));
+      else if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      else window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+    };
+    press();
+    expect(onMouseDown).not.toHaveBeenCalled();
+    expect(onMouseUp).not.toHaveBeenCalled();
+    held = 'lineBody';
+    press();
+    held = null;
+    press();
+    expect(onMouseDown).toHaveBeenCalledTimes(2);
+    expect(onMouseUp).toHaveBeenCalledTimes(2);
     manager.dispose();
   });
 
@@ -1588,9 +1616,10 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
   // TEAL-690 (CodeRabbit on #1647): a held label press stops a pan, never a pinch or its long press.
   describe('a touch held on a label Konva does not drag', () => {
     const onLabel = (x: number) => x < 120;
+    const heldLabel = (x: number) => (onLabel(x) ? 'label' : null);
 
     it('pinches when a second finger joins', () => {
-      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
+      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: heldLabel });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100), touch(180, 100, 2)], [touch(180, 100, 2)]);
       dispatchTouchEvent(container, 'touchmove', [touch(60, 100), touch(200, 100, 2)]);
@@ -1601,7 +1630,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     });
 
     it('cancels a passive held touch so the browser cannot synthesize a mouse tap', () => {
-      const { container, touch, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      const { container, touch, onPlotTap } = setup({ holdsPlotPress: heldLabel });
       expect(dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]).defaultPrevented).toBe(true);
       dispatchTouchEvent(container, 'touchend', [], [touch(80, 100)]);
       expect(onPlotTap).toHaveBeenCalledOnce();
@@ -1609,7 +1638,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
 
     it.each([false, true])('keeps Konva ownership after moving off the label (%s)', (moveOff) => {
       const { container, touch, flush, onViewportChangeInternal, onContextMenu } = setup({
-        holdsPlotPress: onLabel,
+        holdsPlotPress: heldLabel,
         isOverInteractiveElement: onLabel,
       });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
@@ -1658,7 +1687,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
 
     it('clears the double-tap record when a held touch travels', () => {
       const onPaneDoubleClick = vi.fn();
-      const { container, touch } = setup({ holdsPlotPress: onLabel, onPaneDoubleClick });
+      const { container, touch } = setup({ holdsPlotPress: heldLabel, onPaneDoubleClick });
       dispatchTouchEvent(container, 'touchstart', [touch(150, 100)]);
       dispatchTouchEvent(container, 'touchend', [], [touch(150, 100)]);
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
@@ -1670,7 +1699,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     });
 
     it('still pans nothing on one finger', () => {
-      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: onLabel });
+      const { container, touch, flush, onViewportChangeInternal } = setup({ holdsPlotPress: heldLabel });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       dispatchTouchEvent(container, 'touchmove', [touch(30, 102)]);
       flush();
@@ -1678,7 +1707,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     });
 
     it('opens the context menu on a long press, and its release is no tap', () => {
-      const { container, touch, onContextMenu, onPlotTap } = setup({ holdsPlotPress: onLabel });
+      const { container, touch, onContextMenu, onPlotTap } = setup({ holdsPlotPress: heldLabel });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       vi.advanceTimersByTime(520);
       expect(onContextMenu).toHaveBeenCalledOnce();
@@ -1687,7 +1716,7 @@ describe.each([320, 375])('EventManager touch intent at %ipx', (width) => {
     });
 
     it('opens no menu once the finger has moved', () => {
-      const { container, touch, onContextMenu } = setup({ holdsPlotPress: onLabel });
+      const { container, touch, onContextMenu } = setup({ holdsPlotPress: heldLabel });
       dispatchTouchEvent(container, 'touchstart', [touch(80, 100)]);
       dispatchTouchEvent(container, 'touchmove', [touch(80, 120)]);
       vi.advanceTimersByTime(520);
