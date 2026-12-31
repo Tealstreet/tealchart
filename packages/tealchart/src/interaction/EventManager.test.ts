@@ -723,7 +723,7 @@ describe('EventManager drawing drag routing', () => {
       dispatchPointerEvent(container, 'pointerdown', { pointerType, clientX: 100, clientY: 100 });
       dispatchPointerEvent(window, 'pointermove', { pointerType, clientX: x, clientY: 100 });
       if (end === 'blur') window.dispatchEvent(new Event('blur'));
-      else if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      else if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       else dispatchPointerEvent(window, end, { pointerType, clientX: x, clientY: 100 });
       dispatchPointerEvent(window, 'pointerup', { pointerType, clientX: x, clientY: 100 });
     }
@@ -752,12 +752,70 @@ describe('EventManager drawing drag routing', () => {
     for (let press = 0; press < 2; press += 1) {
       container.dispatchEvent(new MouseEvent('mousedown', at));
       if (end === 'blur') window.dispatchEvent(new Event('blur'));
-      if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       window.dispatchEvent(new MouseEvent('mouseup', at));
     }
     expect(calls).toEqual(['down', 'up', 'down', 'up']);
     if (end === 'mouseup') expect(releases.size).toBe(2);
     manager.dispose();
+  });
+
+  describe('mouse buttons', () => {
+    const setup = (overrides: Partial<EventManagerCallbacks> = {}) => {
+      const container = createContainer();
+      const calls: string[] = [];
+      const manager = new EventManager(
+        container,
+        createCallbacks({ onMouseDown: () => calls.push('down'), onMouseUp: () => calls.push('up'), ...overrides }),
+      );
+      const send = (type: string, button: number, buttons: number, x = 100) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, buttons, clientX: x, clientY: 100 });
+        (type === 'mouseup' ? window : container).dispatchEvent(event);
+      };
+      return { calls, manager, send, container };
+    };
+
+    it.each([
+      ['middle', 1, 4],
+      ['right', 2, 2],
+      ['pen eraser', 5, 32],
+    ])('counts only a main button press as a click on the chart (%s)', (_name, button, buttons) => {
+      const onContextMenu = vi.fn();
+      const { calls, manager, send, container } = setup({ onContextMenu });
+      send('mousedown', button, buttons);
+      send('mouseup', button, 0);
+      expect(calls).toEqual([]);
+      if (button === 2) {
+        container.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button, clientX: 100, clientY: 100 }));
+        expect(onContextMenu).toHaveBeenCalledOnce();
+      }
+      send('mousedown', 0, 1);
+      send('mouseup', 0, 0);
+      expect(calls).toEqual(['down', 'up']);
+      manager.dispose();
+    });
+
+    it('counts a main button press once when another button joins it', () => {
+      const { calls, manager, send } = setup();
+      send('mousedown', 0, 1);
+      send('mousedown', 2, 3);
+      send('mouseup', 2, 1);
+      send('mouseup', 0, 0);
+      expect(calls).toEqual(['down', 'up']);
+      manager.dispose();
+    });
+
+    it.each([
+      ['a label', 0, 1, 50],
+      ['the chart by the right button', 2, 2, 100],
+    ])('starts afresh with a press on %s after an interrupted one', (_name, button, buttons, x) => {
+      const { calls, manager, send } = setup({ holdsPlotPress: (at) => (at < 80 ? 'label' : null) });
+      send('mousedown', 0, 1);
+      send('mousedown', button, buttons, x);
+      send('mouseup', button, 0, x);
+      expect(calls).toEqual(['down']);
+      manager.dispose();
+    });
   });
 
   it('does not promote pending mouse drawing drags on window blur', () => {

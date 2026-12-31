@@ -738,6 +738,8 @@ export class EventManager {
   // ============================================================================
 
   private handleMouseDown(e: MouseEvent): void {
+    // Unless the main button is still held, nothing is left over from an earlier press.
+    if (e.button === 0 || !(e.buttons & 1)) this.pressReported = false;
     if (isChartChromeTarget(e.target)) return;
     // Skip if over interactive element (like order lines)
     const rect = this.container.getBoundingClientRect();
@@ -767,7 +769,7 @@ export class EventManager {
     // A new interaction interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
 
-    this.reportMouseDown();
+    if (e.button === 0) this.reportMouseDown();
 
     const dims = this.callbacks.getDimensions();
 
