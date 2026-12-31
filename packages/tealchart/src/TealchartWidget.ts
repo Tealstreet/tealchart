@@ -726,7 +726,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             this._logger?.error(LogCategory.Indicators, `onTealscriptExecution callback threw`, cbErr);
           }
         },
-        onInputsDiscovered: (scriptId, inputDefs) => this._showDefaultInputs(scriptId, inputDefs),
+        onInputsDiscovered: (scriptId, inputDefs) => this._fillDefaultInputs(scriptId, inputDefs),
         onDeclarationDiscovered: (scriptId, declaration) => {
           this._indicatorDeclarationMap.set(scriptId, declaration);
           this._scheduler.markDirty(DIRTY.PLOTS);
@@ -814,9 +814,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       });
 
       // A worker on the page's own thread answers before the study it is for can be looked up.
-      this._chartApi.setOnStudyAdded((studyId) =>
-        this._showDefaultInputs(studyId, this._tealScriptManager?.getInputDefinitions(studyId) ?? []),
-      );
+      this._chartApi.setOnStudyAdded((studyId) => {
+        try {
+          this._fillDefaultInputs(studyId, this._tealScriptManager?.getInputDefinitions(studyId) ?? []);
+        } catch (error) {
+          // The study is there and runs: its caller still has to map it, hide it or save it.
+          this._logger?.error(LogCategory.Indicators, `Failed to fill default inputs of ${studyId}`, error);
+        }
+      });
 
       // Set up study removal callback
       this._chartApi.setOnStudyRemove((studyId) => {
@@ -3195,8 +3200,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     return Boolean(this._chartStore) && chartStoreOwners.get(this._chartStore!) === this;
   }
 
-  /** Gives a study the defaults of the settings it has no value for, which its legend row lists. */
-  private _showDefaultInputs(studyId: string, inputDefs: InputDefinition[]): void {
+  /** Writes the defaults of the settings a study has no value for into its inputs, which its legend row lists. */
+  private _fillDefaultInputs(studyId: string, inputDefs: InputDefinition[]): void {
     const study = this._chartApi.getStudyById(studyId);
     if (!study) return;
     const currentInputs = study.getInputs();
