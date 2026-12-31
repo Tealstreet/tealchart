@@ -11,6 +11,7 @@ import { TealchartWidget } from './TealchartWidget';
 
 const uiOptions: { indicatorTemplateCallbacks?: IndicatorTemplateCallbacks } = {};
 const addedScripts: Array<{ studyId: string; code: string }> = [];
+let inputDefinitions: () => [] = () => [];
 
 vi.mock('./ui/TealchartWidgetUI', () => ({
   TealchartWidgetUI: class {
@@ -41,6 +42,9 @@ vi.mock('./tealscript/TealscriptManager', () => ({
     getDrawings() {
       return [];
     }
+    getInputDefinitions() {
+      return inputDefinitions();
+    }
   },
 }));
 
@@ -57,6 +61,8 @@ interface WidgetInternals {
   _chartStore: { settings: { get: () => ChartSettings } };
   _ensureUI: () => void;
   _ui: unknown;
+  _studyInstanceMap: Map<string, string>;
+  _logger: { error: (...args: unknown[]) => void } | null;
 }
 
 const CUSTOM_STUDY = {
@@ -122,6 +128,14 @@ function storedIndicators(widget: TealchartWidget) {
   return (widget as unknown as WidgetInternals)._chartStore.settings.get().indicators;
 }
 
+/** Waits until every stored indicator is on the chart. One whose restore failed is never linked to its study. */
+async function expectRestored(widget: TealchartWidget, ids: string[]) {
+  expect(storedIndicators(widget).map((indicator) => indicator.id)).toEqual(ids);
+  await vi.waitFor(() =>
+    expect([...(widget as unknown as WidgetInternals)._studyInstanceMap.values()]).toEqual(ids),
+  );
+}
+
 /** Template the chart starts from: two builtins and a TealScript study. */
 function seedTemplate(): TvStudyTemplate {
   const seeder = createWidget();
@@ -174,6 +188,7 @@ describe('TealchartWidget study templates', () => {
     clearChartStoreCache();
     uiOptions.indicatorTemplateCallbacks = undefined;
     addedScripts.length = 0;
+    inputDefinitions = () => [];
   });
 
   it('createStudyTemplate returns TradingView study-template JSON of the current indicators', () => {
@@ -193,7 +208,7 @@ describe('TealchartWidget study templates', () => {
   it('applyStudyTemplate replaces every indicator and leaves drawings alone', async () => {
     const widget = createWidget();
     widget.activeChart().applyStudyTemplate(seedTemplate());
-    await vi.waitFor(() => expect(widget.activeChart().getAllStudies()).toHaveLength(3));
+    await expectRestored(widget, ['sma_1', 'macd_1', 'custom_1']);
     const drawingsBefore = (widget as unknown as WidgetInternals)._chartStore.settings.get().userDrawingState;
 
     widget.activeChart().applyStudyTemplate(tradingViewRsiTemplate);
@@ -204,12 +219,38 @@ describe('TealchartWidget study templates', () => {
         .get()
         .preservedTradingViewStudies?.map((study) => study.id),
     ).toEqual(['Pine1', 'Rsi1']);
-    await vi.waitFor(() => expect(widget.activeChart().getAllStudies()).toHaveLength(1));
+    await expectRestored(widget, [storedIndicators(widget)[0].id]);
+    expect(widget.activeChart().getAllStudies()).toHaveLength(1);
     expect((widget as unknown as WidgetInternals)._chartStore.settings.get().userDrawingState).toBe(drawingsBefore);
 
     // Re-saving keeps the Pine study Tealchart cannot draw.
     const resaved = widget.activeChart().createStudyTemplate({}) as TvStudyTemplate;
     expect(resaved.panes.flatMap((pane) => pane.sources).map((source) => source.id)).toContain('Pine1');
+    widget.remove();
+  });
+
+  it('restores every indicator, a hidden one hidden, though its default inputs cannot be read', async () => {
+    const template = seedTemplate();
+    template.tealstreet!.tealchartIndicators.find(({ id }) => id === 'macd_1')!.isVisible = false;
+    const widget = createWidget();
+    const error = vi.fn();
+    (widget as unknown as WidgetInternals)._logger = { error };
+    inputDefinitions = () => {
+      throw new Error('no definitions');
+    };
+
+    widget.activeChart().applyStudyTemplate(template);
+
+    await expectRestored(widget, ['sma_1', 'macd_1', 'custom_1']);
+    expect(
+      widget
+        .activeChart()
+        .getAllStudies()
+        .map((study) => study.isVisible),
+    ).toEqual([true, false, true]);
+    expect(error.mock.calls.map(([, message]) => message)).toEqual(
+      [1, 2, 3].map((id) => `Failed to fill default inputs of study_${id}`),
+    );
     widget.remove();
   });
 
@@ -235,6 +276,7 @@ describe('TealchartWidget study templates', () => {
     });
     expect(adapter.getStudyTemplateContent).toHaveBeenCalledWith({ name: 'Momentum' });
     expect(storedIndicators(widget).map((indicator) => indicator.builtinId)).toEqual(['rsi']);
+    await expectRestored(widget, [storedIndicators(widget)[0].id]);
 
     await callbacks.save('Mine');
     const saved = adapter.saveStudyTemplate.mock.calls[0][0];
@@ -259,7 +301,7 @@ describe('TealchartWidget study templates', () => {
       missingStudies: ['My Bands'],
       unsupportedStudies: [],
     });
-    expect(storedIndicators(widget).map((indicator) => indicator.id)).toEqual(['sma_1', 'macd_1']);
+    await expectRestored(widget, ['sma_1', 'macd_1']);
     widget.remove();
   });
 

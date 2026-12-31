@@ -606,6 +606,7 @@ export class TealchartApi {
   private _studyIdCounter = 0;
   private _onBuiltinIndicatorAdd?: (indicatorId: string) => Promise<IStudyApi | null>;
   private _onStudyCreate?: StudyCreateCallback;
+  private _onStudyAdded?: (studyId: string) => void;
   private _onStudyRemove?: (studyId: string) => void;
   private _onStudyVisibilityChange?: StudyVisibilityCallback;
   private _onStudyInputsChange?: (studyId: string, inputs: Record<string, unknown>) => void;
@@ -2415,6 +2416,7 @@ export class TealchartApi {
 
     // Store the study
     this._studies.set(studyId, study);
+    this._onStudyAdded?.(studyId);
 
     // Return a study API for controlling this study
     return this._createStudyApi(studyId);
@@ -2539,6 +2541,11 @@ export class TealchartApi {
    */
   setOnStudyCreate(callback: StudyCreateCallback): void {
     this._onStudyCreate = callback;
+  }
+
+  /** @internal Called once a created study can be looked up: its script may have answered before. */
+  setOnStudyAdded(callback: (studyId: string) => void): void {
+    this._onStudyAdded = callback;
   }
 
   /** @internal Owners provide their normal persisted indicator creation path. */

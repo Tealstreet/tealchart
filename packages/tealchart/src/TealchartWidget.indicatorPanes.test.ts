@@ -44,6 +44,9 @@ vi.mock('./tealscript/TealscriptManager', () => ({
     getDrawings() {
       return [];
     }
+    getInputDefinitions() {
+      return [];
+    }
   },
 }));
 
