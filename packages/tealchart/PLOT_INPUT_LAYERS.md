@@ -63,7 +63,8 @@ and it never reaches the canvas.
     reach never beats the drawing right under it. Web drags still start at 6 px: a drawing claims the
     whole touch, and a wider band would take swipes and pinches from the page and the chart. A web tap
     on a selected drawing keeps it selected, as a click does: the press has already selected it for a
-    drag, so toggling there undid every tap (TEAL-1436).
+    drag, so toggling there undid every tap (TEAL-1436). A finger's or pen's press on a drawing stays with the
+    drawing. `EventManager` sends `onMouseUp` only for a press it sent `onMouseDown` for.
 - **Parity:** `src/interaction/plotInputLayers.parity.test.ts` runs one fixture table through both
   entry points: a label in front and behind, a line body over a candle and over the canvas, a lone
   candle, both overlaps, a drawing body, a selected drawing's handle, an armed tool, and empty

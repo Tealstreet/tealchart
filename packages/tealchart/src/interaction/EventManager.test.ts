@@ -699,19 +699,64 @@ describe('EventManager drawing drag routing', () => {
     manager.dispose();
   });
 
-  it('passes a touch or pen release on a drawing to onMouseUp, one event per press', () => {
+  // TEAL-1436: tapping a drawing only selects it, however the press ends.
+  it.each(
+    ['touch', 'pen'].flatMap((by) =>
+      ['pending', 'started'].flatMap((drag) => ['pointerup', 'pointercancel', 'blur', 'Escape'].map((end) => [by, drag, end])),
+    ),
+  )('keeps a %s press on a drawing to the drawing (%s, %s)', (pointerType, drag, end) => {
     const container = createContainer();
+    const onMouseDown = vi.fn();
     const onMouseUp = vi.fn();
-    const manager = new EventManager(container, createCallbacks({ onDrawingDragPending: () => true, onMouseUp }));
-
-    for (const pointerType of ['touch', 'touch', 'pen']) {
+    const onDrawingDragPending = vi.fn(() => drag === 'pending');
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        onDrawingDragPending,
+        onDrawingDragStart: () => true,
+        onDrawingDragMove: () => true,
+        onMouseDown,
+        onMouseUp,
+      }),
+    );
+    for (const x of [100, 140]) {
       dispatchPointerEvent(container, 'pointerdown', { pointerType, clientX: 100, clientY: 100 });
-      dispatchPointerEvent(window, 'pointerup', { pointerType, clientX: 100, clientY: 100 });
+      dispatchPointerEvent(window, 'pointermove', { pointerType, clientX: x, clientY: 100 });
+      if (end === 'blur') window.dispatchEvent(new Event('blur'));
+      else if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      else dispatchPointerEvent(window, end, { pointerType, clientX: x, clientY: 100 });
+      dispatchPointerEvent(window, 'pointerup', { pointerType, clientX: x, clientY: 100 });
     }
+    expect(onDrawingDragPending).toHaveBeenCalledTimes(2);
+    expect(onMouseDown).not.toHaveBeenCalled();
+    expect(onMouseUp).not.toHaveBeenCalled();
+    manager.dispose();
+  });
 
-    const events = onMouseUp.mock.calls.map(([event]) => event);
-    expect(events.map((event) => event.type)).toEqual(['pointerup', 'pointerup', 'pointerup']);
-    expect(new Set(events).size).toBe(3);
+  it.each(['mouseup', 'blur', 'Escape'])('pairs every mouse press on a drawing with one release (%s)', (end) => {
+    const container = createContainer();
+    const calls: (string | undefined)[] = [];
+    const releases = new Set<MouseEvent | undefined>();
+    const manager = new EventManager(
+      container,
+      createCallbacks({
+        onDrawingDragPending: () => true,
+        onMouseDown: () => calls.push('down'),
+        onMouseUp: (event) => {
+          calls.push('up');
+          releases.add(event);
+        },
+      }),
+    );
+    const at = { bubbles: true, button: 0, clientX: 100, clientY: 100 };
+    for (let press = 0; press < 2; press += 1) {
+      container.dispatchEvent(new MouseEvent('mousedown', at));
+      if (end === 'blur') window.dispatchEvent(new Event('blur'));
+      if (end === 'Escape') container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      window.dispatchEvent(new MouseEvent('mouseup', at));
+    }
+    expect(calls).toEqual(['down', 'up', 'down', 'up']);
+    if (end === 'mouseup') expect(releases.size).toBe(2);
     manager.dispose();
   });
 

@@ -363,8 +363,8 @@ export class EventManager {
   private heldTouchStart: { x: number; y: number; time: number; maxTravel: number } | null = null;
   /** How far a held mouse press has travelled from its start, at most. */
   private heldPressMaxTravel = 0;
-  /** The mouse press is a trade label's, so neither end of it is reported as the chart's. */
-  private labelPress = false;
+  /** `onMouseDown` was sent for the current press, so exactly one `onMouseUp` is owed. */
+  private pressReported = false;
   private konvaTouchOwned = false;
   private touchStart: {
     x: number;
@@ -750,8 +750,7 @@ export class EventManager {
     const held = axisTag ? null : (this.callbacks.holdsPlotPress?.(x, y) ?? null);
     if ((interactive || held) && !axisTag) {
       if (e.button === 0 && held) {
-        this.labelPress = held === 'label';
-        if (!this.labelPress) this.callbacks.onMouseDown?.();
+        if (held !== 'label') this.reportMouseDown();
         this.state.isDragging = true;
         this.state.dragMode = 'heldPress';
         this.heldPressMaxTravel = 0;
@@ -768,8 +767,7 @@ export class EventManager {
     // A new interaction interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
 
-    this.labelPress = false;
-    this.callbacks.onMouseDown?.();
+    this.reportMouseDown();
 
     const dims = this.callbacks.getDimensions();
 
@@ -903,7 +901,7 @@ export class EventManager {
 
     if (!drawingDragPending && !drawingDragStarted) return;
 
-    this.callbacks.onMouseDown?.();
+    // From here the press is the drawing's alone, so neither end of it is reported.
     this.activeDrawingPointerId = e.pointerId;
     this.state.isDragging = true;
     this.state.dragMode = drawingDragPending ? 'pendingDrawing' : 'drawing';
@@ -1146,7 +1144,6 @@ export class EventManager {
 
   private handleWindowPointerUp(e: PointerEvent): void {
     if (e.pointerId !== this.activeDrawingPointerId) return;
-    this.callbacks.onMouseUp?.(e);
 
     const rect = this.container.getBoundingClientRect();
     const pointerX = e.clientX - rect.left;
@@ -1203,7 +1200,6 @@ export class EventManager {
 
   private handleWindowPointerCancel(e: PointerEvent): void {
     if (e.pointerId !== this.activeDrawingPointerId) return;
-    this.callbacks.onMouseUp?.();
     if (this.state.dragMode === 'drawing') {
       this.callbacks.onDrawingDragCancel?.('mouse');
     }
@@ -1214,9 +1210,15 @@ export class EventManager {
     e.preventDefault();
   }
 
+  private reportMouseDown(): void {
+    this.pressReported = true;
+    this.callbacks.onMouseDown?.();
+  }
+
   private reportMouseUp(e?: MouseEvent): void {
-    if (!this.labelPress) this.callbacks.onMouseUp?.(e);
-    this.labelPress = false;
+    if (!this.pressReported) return;
+    this.pressReported = false;
+    this.callbacks.onMouseUp?.(e);
   }
 
   private handleWindowMouseUp(e: MouseEvent): void {
@@ -1227,7 +1229,7 @@ export class EventManager {
         e.stopPropagation();
         this.callbacks.onViewportChange?.(this.callbacks.getViewport());
       }
-      this.callbacks.onMouseUp?.(e);
+      this.reportMouseUp(e);
       this.priceAxisTagDrag = 'none';
       this.resetDragState();
       this.detachWindowDragListeners();
