@@ -113,11 +113,11 @@ async function openChart() {
     vi.advanceTimersByTime(20);
     return event;
   };
-  const pointer = (type: string, at: Point) =>
+  const pointer = (type: string, at: Point, pointerType = 'touch') =>
     canvas.dispatchEvent(
       Object.assign(
         new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, button: 0 }),
-        { pointerId: 1, pointerType: 'touch', pressure: 0.5 },
+        { pointerId: 1, pointerType, pressure: 0.5 },
       ),
     );
   const finger = (path: Point[], hold = 0) => {
@@ -133,10 +133,37 @@ async function openChart() {
     touch('touchend', [], [end]);
     return moves;
   };
+  /** What the host receives, in order. */
+  const received: string[] = [];
+  widget.subscribe('mouse_down', () => received.push('down'));
+  widget.subscribe('mouse_up', () => received.push('up'));
+  const mouse = (path: Point[]) => {
+    const send = (type: string, at: Point, on: EventTarget) =>
+      on.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, button: 0 }),
+      );
+    send('mousedown', path[0], canvas);
+    for (const at of path.slice(1)) {
+      send('mousemove', at, window);
+      vi.advanceTimersByTime(20);
+    }
+    send('mouseup', path.at(-1)!, window);
+    vi.advanceTimersByTime(20);
+  };
+  /** A pen without touch events, as on Windows: the browser adds mouse events unless the chart took the press. */
+  const pen = (path: Point[]) => {
+    const taken = !pointer('pointerdown', path[0], 'pen');
+    for (const at of path.slice(1)) {
+      pointer('pointermove', at, 'pen');
+      vi.advanceTimersByTime(20);
+    }
+    pointer('pointerup', path.at(-1)!, 'pen');
+    if (!taken) mouse(path);
+  };
   const line = () => widget.getUserDrawingState().drawings[0] as Extract<UserDrawing, { kind: 'horizontalLine' }>;
   const selected = () => widget.getUserDrawingState().selection?.drawingId ?? null;
   const y = priceToY(105);
-  return { widget, core, priceToY, finger, touch, line, selected, x: 300, y };
+  return { widget, core, priceToY, received, pen, mouse, finger, touch, line, selected, x: 300, y };
 }
 
 describe('a finger on a drawing', () => {
@@ -145,6 +172,54 @@ describe('a finger on a drawing', () => {
     finger([{ x, y: y + away }]);
     expect(selected()).toBe('line');
     expect(line().price).toBe(105);
+  });
+
+  const lock = (widget: TealchartWidget) => {
+    const state = widget.getUserDrawingState();
+    widget.setUserDrawingState({ ...state, drawings: state.drawings.map((drawing) => ({ ...drawing, locked: true })) });
+  };
+
+  it.each([
+    ['finger', 0],
+    ['finger', 5],
+    ['finger', 9],
+    ['pen', 0],
+    ['pen', 5],
+  ] as const)('only selects it when tapped by %s %s px away', async (by, away) => {
+    const { [by]: tap, received, selected, x, y } = await openChart();
+    tap([{ x, y: y + away }]);
+    expect(selected()).toBe('line');
+    expect(received).toEqual([]);
+  });
+
+  it.each(['finger', 'pen'] as const)('only moves it when dragged by %s', async (by) => {
+    const { [by]: drag, priceToY, line, received, x, y } = await openChart();
+    drag([{ x, y }, { x, y: y + 20 }, { x, y: y + 40 }]);
+    expect(priceToY(line().price)).toBeCloseTo(y + 40, 0);
+    expect(received).toEqual([]);
+  });
+
+  it('treats a locked one, and the empty chart, as before', async () => {
+    const { widget, finger, pen, mouse, received, selected, x, y } = await openChart();
+    lock(widget);
+    for (const at of [{ x, y }, { x, y: y + 40 }]) {
+      finger([at]);
+      expect(received.splice(0)).toEqual([]);
+      pen([at]);
+      expect(received.splice(0)).toEqual(['down', 'up']);
+      mouse([at]);
+      expect(received.splice(0)).toEqual(['down', 'up']);
+      expect(selected()).toBeNull();
+    }
+  });
+
+  it('leaves the mouse as it was, on the drawing and dragging it', async () => {
+    const { mouse, received, selected, x, y } = await openChart();
+    mouse([{ x, y }]);
+    expect(selected()).toBe('line');
+    expect(received.splice(0)).toEqual(['down', 'up']);
+    mouse([{ x, y }, { x, y: y + 20 }, { x, y: y + 40 }]);
+    expect(received).toEqual(['down', 'up']);
   });
 
   it('keeps it selected on a second tap, and lets it go with a tap elsewhere', async () => {
