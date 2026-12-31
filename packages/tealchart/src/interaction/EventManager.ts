@@ -738,6 +738,11 @@ export class EventManager {
   // ============================================================================
 
   private handleMouseDown(e: MouseEvent): void {
+    // Unless the main button is still held, nothing is left over from an earlier press. Cleared without a call:
+    // a host would read this new press as the release.
+    if (e.button === 0 || !(e.buttons & 1)) this.pressReported = false;
+    // The main button's gesture goes on until that button is released, whatever joins it.
+    if (e.button !== 0 && e.buttons & 1 && this.state.isDragging) return;
     if (isChartChromeTarget(e.target)) return;
     // Skip if over interactive element (like order lines)
     const rect = this.container.getBoundingClientRect();
@@ -767,7 +772,7 @@ export class EventManager {
     // A new interaction interrupts an in-flight zoom glide.
     this.cancelZoomMomentum();
 
-    this.reportMouseDown();
+    if (e.button === 0) this.reportMouseDown();
 
     const dims = this.callbacks.getDimensions();
 
@@ -1222,6 +1227,7 @@ export class EventManager {
   }
 
   private handleWindowMouseUp(e: MouseEvent): void {
+    if (e.button !== 0 && e.buttons & 1) return;
     if (this.priceAxisTagDrag !== 'none') {
       this.handlePriceAxisZoom(e.clientY - this.priceAxisTagStartClientY);
       if (this.priceAxisTagDrag === 'active') {
