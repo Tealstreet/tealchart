@@ -4,7 +4,15 @@ import type { UserDrawing, UserDrawingStyle } from './types';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { clearChartStoreCache } from '../state/chartState';
-import { distanceToRectEdge, distanceToSegment, hitTestUserDrawing, hitTestUserDrawings } from './hitTesting';
+import { priceToDrawingY } from './coordinates';
+import {
+  distanceToRectEdge,
+  distanceToSegment,
+  hitTestUserDrawing,
+  hitTestUserDrawings,
+  USER_DRAWING_FINGER_REACH,
+  withFingerReach,
+} from './hitTesting';
 
 const style: UserDrawingStyle = {
   lineColor: '#fff',
@@ -1663,6 +1671,22 @@ describe('user drawing hit testing', () => {
     expect(hitTestUserDrawings([hidden, bottom, top], { x: 50, y: 50 }, spaces)?.drawing.id).toBe('top');
     expect(hitTestUserDrawings([{ ...top, paneId: 'missing' }], { x: 50, y: 50 }, spaces)).toBeNull();
     expect(hitTestUserDrawings([{ ...top, locked: true }], { x: 50, y: 50 }, spaces)).toBeNull();
+  });
+
+  it('reaches further for a finger, but never past a drawing right under it', () => {
+    const line = (id: string, price: number): UserDrawing => ({ ...base, id, kind: 'horizontalLine', price });
+    const spaces = new Map([[space.pane.id, space]]);
+    const under = priceToDrawingY(50, space);
+    const above = priceToDrawingY(52, space);
+    const gap = Math.abs(above - under);
+    const finger = withFingerReach({ tolerance: 1 }, 'touch');
+    expect(gap).toBeGreaterThan(1);
+    expect(gap).toBeLessThan(USER_DRAWING_FINGER_REACH.tolerance);
+    // Both are in reach and `top` is drawn last, yet the one under the point is hit.
+    const drawings = [line('under', 50), line('top', 52)];
+    expect(hitTestUserDrawings(drawings, { x: 50, y: under }, spaces, finger)?.drawing.id).toBe('under');
+    expect(hitTestUserDrawings([line('top', 52)], { x: 50, y: under }, spaces, finger)?.drawing.id).toBe('top');
+    expect(hitTestUserDrawings([line('top', 52)], { x: 50, y: under }, spaces, withFingerReach({ tolerance: 1 }, 'mouse'))).toBeNull();
   });
 
   it('hits XABCD pattern segments and five anchor handles', () => {

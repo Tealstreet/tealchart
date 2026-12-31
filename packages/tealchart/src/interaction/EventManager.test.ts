@@ -1137,7 +1137,7 @@ describe('EventManager drawing drag routing', () => {
 
     expect(onPlotTap).toHaveBeenCalledTimes(4);
     expect(onPaneDoubleClick).toHaveBeenCalledOnce();
-    expect(onPaneDoubleClick).toHaveBeenCalledWith('main', { x: 120, y: 120 });
+    expect(onPaneDoubleClick).toHaveBeenCalledWith('main', { x: 120, y: 120 }, 'touch');
 
     manager.dispose();
   });

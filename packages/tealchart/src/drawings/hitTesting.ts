@@ -16,6 +16,18 @@ export interface UserDrawingHitTestOptions {
   labelWidth?: number;
   labelHeight?: number;
   measureTextLabelLine?: UserDrawingHitTestTextMeasure;
+  /** Tolerances to try where the ones above hit nothing, so a wide reach never beats a drawing right under the point. */
+  reach?: Pick<UserDrawingHitTestOptions, 'tolerance' | 'handleTolerance'>;
+}
+
+/** How far a fingertip's tap reaches a drawing, on web and native. */
+export const USER_DRAWING_FINGER_REACH = { handleTolerance: 12, tolerance: 10 } as const;
+
+export function withFingerReach(
+  options: UserDrawingHitTestOptions,
+  source: 'mouse' | 'touch' | undefined,
+): UserDrawingHitTestOptions {
+  return source === 'touch' ? { ...options, reach: USER_DRAWING_FINGER_REACH } : options;
 }
 
 export interface UserDrawingHitResult {
@@ -1084,5 +1096,7 @@ export function hitTestUserDrawings(
     if (hit) return hit;
   }
 
-  return null;
+  return options.reach
+    ? hitTestUserDrawings(drawings, point, spacesByPaneId, { ...options, ...options.reach, reach: undefined })
+    : null;
 }

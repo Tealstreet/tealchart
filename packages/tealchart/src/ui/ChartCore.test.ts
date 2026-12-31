@@ -584,7 +584,7 @@ describe('ChartCore viewport management', () => {
     expect(onUserDrawingSelection).toHaveBeenCalledTimes(1);
     expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
       additive: undefined,
-      toggleSelected: false,
+      source: 'mouse',
     });
     // An additive click off every drawing keeps the selection, so it is the canvas's tap.
     expect(testCore.handlePlotTap(100, 100, 'mouse', { additiveSelection: true })).toEqual({
@@ -596,7 +596,7 @@ describe('ChartCore viewport management', () => {
     expect(onUserDrawingSelection).toHaveBeenCalledTimes(2);
     expect(onUserDrawingSelection).toHaveBeenLastCalledWith(expect.anything(), expect.any(Map), {
       additive: undefined,
-      toggleSelected: true,
+      source: 'touch',
     });
     // Drawings span the full width (under the price axis), so only clicks past the right
     // edge (>= width) or in the time axis are out of bounds.
