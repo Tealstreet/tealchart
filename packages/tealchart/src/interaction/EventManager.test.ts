@@ -766,7 +766,11 @@ describe('EventManager drawing drag routing', () => {
       const calls: string[] = [];
       const manager = new EventManager(
         container,
-        createCallbacks({ onMouseDown: () => calls.push('down'), onMouseUp: () => calls.push('up'), ...overrides }),
+        createCallbacks({
+          onMouseDown: () => calls.push('down'),
+          onMouseUp: (event) => calls.push(`up ${event?.button}`),
+          ...overrides,
+        }),
       );
       const send = (type: string, button: number, buttons: number, x = 100) => {
         const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, buttons, clientX: x, clientY: 100 });
@@ -791,17 +795,52 @@ describe('EventManager drawing drag routing', () => {
       }
       send('mousedown', 0, 1);
       send('mouseup', 0, 0);
-      expect(calls).toEqual(['down', 'up']);
+      expect(calls).toEqual(['down', 'up 0']);
       manager.dispose();
     });
 
-    it('counts a main button press once when another button joins it', () => {
+    // [event, button, buttons] in the order a browser sends them; `up 0` belongs to the last main release.
+    const MAIN_DOWN = ['mousedown', 0, 1] as const;
+    it.each([
+      ['joins and leaves', [MAIN_DOWN, ['mousedown', 2, 3], ['mouseup', 2, 1]], [['mouseup', 0, 0]]],
+      ['joins and stays', [MAIN_DOWN, ['mousedown', 2, 3]], [['mouseup', 0, 2], ['mouseup', 2, 0]]],
+      ['was there first and leaves', [['mousedown', 2, 2], ['mousedown', 0, 3], ['mouseup', 2, 1]], [['mouseup', 0, 0]]],
+      ['was there first and stays', [['mousedown', 2, 2], ['mousedown', 0, 3]], [['mouseup', 0, 2], ['mouseup', 2, 0]]],
+    ] as const)('ends a main button press with its own release when another button %s', (_name, held, released) => {
       const { calls, manager, send } = setup();
+      held.forEach((event) => send(...event));
+      expect(calls).toEqual(['down']);
+      expect(manager.getIsDragging()).toBe(true);
+      released.forEach((event) => send(...event));
+      expect(calls).toEqual(['down', 'up 0']);
+      expect(manager.getIsDragging()).toBe(false);
+      manager.dispose();
+    });
+
+    it.each(['pending', 'started'])('goes on with a drawing drag when another button joins it (%s)', (drag) => {
+      const onDrawingDragMove = vi.fn(() => true);
+      const onDrawingDragEnd = vi.fn();
+      const onViewportChangeInternal = vi.fn();
+      const { manager, send } = setup({
+        onDrawingDragPending: () => drag === 'pending',
+        onDrawingDragStart: () => true,
+        onDrawingDragMove,
+        onDrawingDragEnd,
+        onViewportChangeInternal,
+      });
+      const move = (x: number, buttons: number) =>
+        window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons, clientX: x, clientY: 100 }));
       send('mousedown', 0, 1);
-      send('mousedown', 2, 3);
-      send('mouseup', 2, 1);
-      send('mouseup', 0, 0);
-      expect(calls).toEqual(['down', 'up']);
+      move(120, 1);
+      send('mousedown', 2, 3, 120);
+      move(140, 3);
+      send('mouseup', 2, 1, 140);
+      expect(onDrawingDragEnd).not.toHaveBeenCalled();
+      move(160, 1);
+      send('mouseup', 0, 0, 160);
+      expect(onDrawingDragMove).toHaveBeenLastCalledWith(160, 100, 'mouse');
+      expect(onDrawingDragEnd).toHaveBeenCalledOnce();
+      expect(onViewportChangeInternal).not.toHaveBeenCalled();
       manager.dispose();
     });
 
