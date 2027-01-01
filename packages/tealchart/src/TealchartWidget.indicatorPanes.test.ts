@@ -358,4 +358,28 @@ describe('TealchartWidget indicator panes', () => {
     expect(paneIds(widget)).toEqual([]);
     widget.remove();
   });
+
+  it('tells of every change of its indicators, and not of a layout that brings the same ones', async () => {
+    const widget = createWidget();
+    const chart = widget.activeChart();
+    const nextTask = () => new Promise((resolve) => setTimeout(resolve));
+    const reports: string[][] = [];
+    chart.indicatorsChanged().subscribe(null, (changes) => reports.push(changes.map(({ type }) => type)));
+
+    const study = (await chart.addBuiltinIndicator('rsi'))!;
+    await nextTask();
+    widget.setStudyInputs(study.getId(), { input_Length: 7 });
+    await nextTask();
+    widget.setStudyStyleOverrides(study.getId(), [{ plotId: 'plot_0', color: '#ff0000' }]);
+    await nextTask();
+    expect(chart.getIndicators()).toMatchObject([{ builtinId: 'rsi', inputs: { input_Length: 7 }, isVisible: true }]);
+
+    internals(widget)._handleLoadLayout(internals(widget)._getCurrentSettings(), [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    await nextTask();
+    internals(widget)._handleLoadLayout({ ...DEFAULT_CHART_SETTINGS, indicators: [] }, [], 'layout-2', 'Empty');
+    await nextTask();
+    expect(reports).toEqual([['added'], ['settings'], ['settings'], ['removed']]);
+    widget.remove();
+  });
 });

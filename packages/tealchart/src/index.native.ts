@@ -59,6 +59,7 @@ export type {
 } from './viewport/chartView';
 export type { PeerCursor } from './rendering/peerCursors';
 export type { ChartCursor } from './interaction/ownCursor';
+export type { IndicatorChange, IndicatorChangeType } from './indicators/indicatorChanges';
 
 // Chart settings controls (shared by the web modal and the native overlay)
 export {

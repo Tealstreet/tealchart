@@ -15,8 +15,10 @@ import type {
 import type { FillMarkerData } from './fills/fillGrouping';
 import type { BracketScaleConfig } from './interaction/bracketScale';
 import type { CreateStudyTemplateOptions } from './transformer/studyTemplate';
+import type { IndicatorChange } from './indicators/indicatorChanges';
 import type { ChartCursor } from './interaction/ownCursor';
 import type { PeerCursor, PeerCursorTrack } from './rendering/peerCursors';
+import type { IndicatorInstance } from './state/chartState';
 import type { ResolutionInput } from './utils/normalizeResolution';
 import type {
   ChartView,
@@ -39,6 +41,7 @@ import {
   DEFAULT_TRADE_LINE_LABEL_FONT,
 } from './constants';
 import { Subscription } from './events/EventEmitter';
+import { IndicatorChangeReporter } from './indicators/indicatorChanges';
 import { isSameBracketScale } from './interaction/bracketScale';
 import {
   Awaitable,
@@ -497,6 +500,10 @@ export class TealchartApi {
     this._onOwnCursorWanted?.(this.isOwnCursorWanted());
   });
   private readonly _ownCursorReporter = new OwnCursorReporter((cursor) => this._ownCursorSubscription.emit(cursor));
+  private readonly _indicatorsChangedSubscription = new Subscription<(changes: readonly IndicatorChange[]) => void>();
+  private readonly _indicatorReporter = new IndicatorChangeReporter((changes) =>
+    this._indicatorsChangedSubscription.emit(changes),
+  );
   private _peerCursorTracks: readonly PeerCursorTrack[] = [];
   private readonly _peerCursorListeners = new Set<() => void>();
   private readonly _viewFollowEndedSubscription = new Subscription<(reason: ChartViewFollowEnd) => void>();
@@ -807,6 +814,24 @@ export class TealchartApi {
    */
   ownCursorChanged(): ISubscription<(cursor: ChartCursor) => void> {
     return this._ownCursorSubscription;
+  }
+
+  /** The indicators the chart's layout saves, in the order they were added. */
+  getIndicators(): readonly Readonly<IndicatorInstance>[] {
+    return this._indicatorReporter.indicators;
+  }
+
+  /**
+   * Indicators were added, removed, hidden, shown, moved to another pane or given other settings, by the user or
+   * a layout. What one action did comes as one list, just after it.
+   */
+  indicatorsChanged(): ISubscription<(changes: readonly IndicatorChange[]) => void> {
+    return this._indicatorsChangedSubscription;
+  }
+
+  /** @internal The owner of the indicators sets where they are read, and calls `handleChange` after each edit. */
+  get indicatorReporter(): IndicatorChangeReporter {
+    return this._indicatorReporter;
   }
 
   /** @internal */
@@ -2632,6 +2657,8 @@ export class TealchartApi {
     this._intervalChangedSubscription.clear();
     this._viewFollower.dispose();
     this._ownCursorSubscription.clear();
+    this._indicatorReporter.setSource(null);
+    this._indicatorsChangedSubscription.clear();
     this._ownCursorReporter.reset();
     this._peerCursorListeners.clear();
     this._peerCursorTracks = [];

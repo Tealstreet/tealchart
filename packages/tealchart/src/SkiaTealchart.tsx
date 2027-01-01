@@ -1699,24 +1699,26 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         chartApi.setResolution(settings.interval);
       }
 
-      for (const study of chartApi.getAllStudies()) {
-        chartApi.removeStudy(study.id);
-      }
-      for (const indicator of settings.indicators ?? []) {
-        const builtinIndicator = getIndicatorById(indicator.builtinId);
-        if (!builtinIndicator) continue;
-        const studyApi = await chartApi.createStudy(
-          builtinIndicator.id,
-          builtinIndicator.overlay,
-          false,
-          resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
-          {},
-          { displayName: indicator.name, indicatorId: indicator.id, paneId: indicator.paneId },
-        );
-        if (indicator.isVisible === false && studyApi) {
-          chartApi.toggleStudyVisibility(studyApi.getId());
+      await chartApi.indicatorReporter.runAsOne(async () => {
+        for (const study of chartApi.getAllStudies()) {
+          chartApi.removeStudy(study.id);
         }
-      }
+        for (const indicator of settings.indicators ?? []) {
+          const builtinIndicator = getIndicatorById(indicator.builtinId);
+          if (!builtinIndicator) continue;
+          const studyApi = await chartApi.createStudy(
+            builtinIndicator.id,
+            builtinIndicator.overlay,
+            false,
+            resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
+            {},
+            { displayName: indicator.name, indicatorId: indicator.id, paneId: indicator.paneId },
+          );
+          if (indicator.isVisible === false && studyApi) {
+            chartApi.toggleStudyVisibility(studyApi.getId());
+          }
+        }
+      });
 
       const layoutDrawingState = applyLayoutDrawings(settings, nextSymbol);
       chartStore.settings.set({
