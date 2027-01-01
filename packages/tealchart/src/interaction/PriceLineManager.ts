@@ -73,6 +73,8 @@ export interface PriceLineManagerOptions {
   onOrderMove?: (orderId: string, newPrice: number) => void;
   /** Fires after every order drag, including unchanged or cancelled releases. */
   onOrderMoveEnd?: (orderId: string, committed: boolean) => void;
+  /** Where the order and position labels are painted now; called only when that changed. */
+  onTradeLabelsPainted?: (pieces: HitPiece[]) => void;
   /** Callback while order is being dragged */
   onOrderMoving?: (orderId: string, newPrice: number) => void;
   /** Callback when order cancel button is clicked */
@@ -388,7 +390,7 @@ function resolveTradeLabelButtonPlacements({
   });
 }
 
-interface HitPiece {
+export interface HitPiece {
   x0: number;
   y0: number;
   x1: number;
@@ -436,6 +438,7 @@ export class PriceLineManager {
 
   // Current state
   private labelBounds: PriceLineLabelBounds[] = [];
+  private paintedTradeLabelsKey = '[]';
   private overflowMenu: ContextMenu | null = null;
   private overflowMenuId: string | null = null;
   private overflowMenuKey = '';
@@ -562,6 +565,16 @@ export class PriceLineManager {
       // Fast path: only update positions via priceToY transform
       this.updatePositions();
     }
+    this.reportPaintedTradeLabels();
+  }
+
+  private reportPaintedTradeLabels(): void {
+    if (!this.options.onTradeLabelsPainted) return;
+    const pieces = this.getPaintedTradeLabels().flatMap((label) => label.pieces);
+    const key = JSON.stringify(pieces);
+    if (key === this.paintedTradeLabelsKey) return;
+    this.paintedTradeLabelsKey = key;
+    this.options.onTradeLabelsPainted(pieces);
   }
 
   selectLine(lineId: string | null): void {
@@ -2448,6 +2461,7 @@ export class PriceLineManager {
         this.updateDragPriceAxisLabel(activeDrag.group, currentBound, movingPrice);
         this.placeDraggedAxisTag();
         this.options.onOrderMoving?.(currentBound.lineId, movingPrice);
+        this.reportPaintedTradeLabels();
         this.applyFloatingLineOrder();
         this.layer.batchDraw();
       });

@@ -38,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  onTradeLabelsPainted.mockClear();
   core?.dispose();
   api?.dispose();
   clearChartStoreCache();
@@ -51,13 +52,15 @@ const VIEWPORT = { startTime: 0, endTime: 30 * HOUR, priceMin: 0, priceMax: 100 
 // Every candle spans 20-80 (y 89-358): a line at 90 has no candle under it, one at 50 crosses them.
 const CLEAR_OF_CANDLES = 90;
 
+const onTradeLabelsPainted = vi.fn();
+
 async function harness(kind: 'order' | 'position', { brackets = false, bracketsEditable = false, linePrice = 50 } = {}) {
   const container = document.createElement('div');
   document.body.append(container);
   const action = vi.fn();
   core = new ChartCore({ container, width: 390, height: 480, margins: { left: 8, top: 0, right: 76, bottom: 32 },
     renderOptions: { showVolume: false, upColor: '#00ff00' }, isAutoScale: () => false,
-    onOrderCancel: action, onOrderMove: action, onPositionClose: action });
+    onOrderCancel: action, onOrderMove: action, onPositionClose: action, onTradeLabelsPainted });
   core.setBars(Array.from({ length: 30 }, (_, i) => ({ time: i * HOUR, open: 40, high: 80, low: 20, close: 60, volume: 1 })));
   core.setViewport(VIEWPORT);
   api = new TealchartApi('BTCUSD', '60');
@@ -724,5 +727,52 @@ describe('hovering a candle', () => {
     mouse('mouseup', onCandle.x - 40, onCandle.y);
     expect({ visible: inner().crosshair.visible, cursor: probe.chartContainer.style.cursor }).toEqual(HIDDEN);
     expect(probe.tradeLinesInFront).toBe(true);
+  });
+});
+
+// The legend, a DOM layer above the canvases, leaves these places free (GLYDE-1289).
+describe('telling where trade labels are painted', () => {
+  const painted = () => onTradeLabelsPainted.mock.lastCall![0] as { x0: number; y0: number; x1: number; y1: number }[];
+  const centre = () => (painted()[0].y0 + painted()[0].y1) / 2;
+
+  it.each(['order', 'position'] as const)('covers the whole %s label, its button too', async (kind) => {
+    const { actionButton } = await harness(kind, { linePrice: CLEAR_OF_CANDLES });
+    const button = actionButton();
+    expect(painted()).toHaveLength(1);
+    const [box] = painted();
+    expect(box.x0).toBeLessThan(button.x);
+    expect(box.x1).toBeGreaterThanOrEqual(Math.floor(button.x + button.width));
+    expect(box.y0).toBeLessThanOrEqual(Math.ceil(button.y));
+    expect(box.y1).toBeGreaterThanOrEqual(Math.floor(button.y + button.height));
+  });
+
+  it('follows the label as the chart moves and as the order is dragged, and says nothing when nothing moved', async () => {
+    const { probe, labelGroup } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const before = centre();
+    const calls = onTradeLabelsPainted.mock.calls.length;
+    core.paint(DIRTY.FULL);
+    expect(onTradeLabelsPainted.mock.calls.length).toBe(calls);
+    core.setViewport({ ...VIEWPORT, priceMax: 120 });
+    core.paint(DIRTY.FULL);
+    expect(centre()).toBeGreaterThan(before + 20);
+
+    const resting = centre();
+    const handle = labelGroup().findOne((node: Konva.Node) => node.draggable())!;
+    const start = handle.getClientRect();
+    const at = { x: start.x + 5, y: start.y + start.height / 2 };
+    probe.stage.setPointersPositions({ clientX: at.x, clientY: at.y });
+    handle.startDrag();
+    probe.stage.setPointersPositions({ clientX: at.x, clientY: at.y + 60 });
+    handle.y(handle.y() + 60);
+    handle.fire('dragmove', { evt: new MouseEvent('mousemove') });
+    expect(centre()).toBeCloseTo(resting + 60, -1);
+    handle.stopDrag();
+  });
+
+  it('reports none once the order is gone', async () => {
+    await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    core.setOrderLines([]);
+    core.paint(DIRTY.FULL);
+    expect(painted()).toEqual([]);
   });
 });

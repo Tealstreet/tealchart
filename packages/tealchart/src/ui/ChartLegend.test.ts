@@ -317,3 +317,49 @@ it('shows and says whether its data is live, once the host has told it', () => {
   expect(dot().getAttribute('aria-label')).toBe('Data is live');
   legend.unmount();
 });
+
+describe('leaves order and position labels in front of it (GLYDE-1289)', () => {
+  const clipFor = (labels: Parameters<ChartLegend['setTradeLabels']>[0], avoidLeftTools = false) => {
+    const legend = new ChartLegend({ symbol: 'BTC-USDC', interval: '15', avoidLeftTools });
+    legend.setTradeLabels(labels);
+    const { clipPath, left, top } = legend.getElement().style;
+    return { clip: clipPath, left: Number.parseFloat(left), top: Number.parseFloat(top), legend };
+  };
+  /** The cut-out boxes, back in chart coordinates. */
+  const holes = ({ clip, left, top }: ReturnType<typeof clipFor>) =>
+    [...clip.replaceAll(' ', ',').matchAll(/M,?(-?[\d.]+),(-?[\d.]+),?H,?(-?[\d.]+),?V,?(-?[\d.]+),?H,?-?[\d.]+,?Z/g)]
+      .slice(1)
+      .map(([, x0, y0, x1, y1]) => [Number(x0) + left, Number(y0) + top, Number(x1) + left, Number(y1) + top]);
+
+  it('cuts each label out where it is drawn, whatever the legend sits beside', () => {
+    const label = { x0: 20, y0: 50, x1: 180, y1: 70 };
+    const far = { x0: 20, y0: 200, x1: 180, y1: 220 };
+    expect(holes(clipFor([label, far]))).toEqual([[20, 50, 180, 70], [20, 200, 180, 220]]);
+    expect(holes(clipFor([label], true))).toEqual([[20, 50, 180, 70]]);
+  });
+
+  it('cuts overlapping labels out once, so none of the legend shows between them', () => {
+    const cut = clipFor([
+      { x0: 20, y0: 50, x1: 180, y1: 70 },
+      { x0: 20, y0: 90, x1: 160, y1: 110 },
+      { x0: 20, y0: 64, x1: 200, y1: 94 },
+    ]);
+    expect(holes(cut)).toEqual([[20, 50, 200, 110]]);
+  });
+
+  it('is whole again once no label is left', () => {
+    const { legend } = clipFor([{ x0: 20, y0: 50, x1: 180, y1: 70 }]);
+    legend.setTradeLabels([]);
+    expect(legend.getElement().style.clipPath).toBe('');
+  });
+
+  it('follows the legend when the tool rail moves it', () => {
+    const cut = clipFor([{ x0: 20, y0: 50, x1: 180, y1: 70 }]);
+    cut.legend.setAvoidLeftTools(true);
+    const { clipPath, left, top } = cut.legend.getElement().style;
+    expect(Number.parseFloat(left)).not.toBe(cut.left);
+    expect(holes({ ...cut, clip: clipPath, left: Number.parseFloat(left), top: Number.parseFloat(top) })).toEqual([
+      [20, 50, 180, 70],
+    ]);
+  });
+});
