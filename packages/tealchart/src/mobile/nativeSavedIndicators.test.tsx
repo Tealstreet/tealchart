@@ -120,6 +120,12 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
       .map((pane) => pane.indicatorIds!.map((id) => manager.getIndicator(id)!.layoutBuiltinId));
   expect(panes()).toEqual([['rsi', 'stochastic'], ['cci']]);
   expect(add.mock.calls[2][0].inputs).toEqual({ input_Length: 20, input_Source: 'close' });
+  // Saving again keeps the ids the layout came with, and the panes are those a web chart opens from it (TEAL-1587).
+  expect(manager.getLayoutIndicators().map(({ id, paneId }) => [id, paneId])).toEqual([
+    ['rsi_1', 'pane:rsi_1'],
+    ['stochastic_2', 'pane:rsi_1'],
+    ['cci_3', 'pane:cci_3'],
+  ]);
 
   await chart.current!.activeChart().createStudy('adx');
   await chart.current!.activeChart().createStudy('cci');
@@ -132,4 +138,19 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
   await waitFor(() => expect(add).toHaveBeenCalledTimes(6));
   expect(add.mock.calls[5][0].name).toBe('SMA');
   await waitFor(() => expect(chart.current!.activeChart().getAllStudies().at(-1)!.name).toBe('SMA'));
+
+  // The chart tells of each of these, as on web (TEAL-1587).
+  const api = chart.current!.activeChart();
+  await act(async () => {});
+  const reports: string[][] = [];
+  api.indicatorsChanged().subscribe(null, (changes) =>
+    reports.push(changes.map(({ type, indicator }) => `${type} ${indicator.builtinId}`)),
+  );
+  const study = api.getAllStudies().at(-1)!;
+  await act(async () => manager.updateInputs(study.id, { input_Length: 9 }));
+  await act(async () => api.toggleStudyVisibility(study.id));
+  await act(async () => api.removeStudy(study.id));
+  await act(async () => void (await api.createStudy('ema')));
+  expect(reports).toEqual([['settings sma'], ['visibility sma'], ['removed sma'], ['added ema']]);
+  expect(api.getIndicators().map(({ id }) => id).slice(0, 3)).toEqual(['rsi_1', 'stochastic_2', 'cci_3']);
 });
