@@ -267,6 +267,40 @@ describe('ChartTopBar drawing toolbar', () => {
     topBar.unmount();
   });
 
+  it('marks the chosen interval for high-contrast themes, which replace its fill and text colour', () => {
+    const topBar = new ChartTopBar({
+      chartKey: 'topbar-timeframe-high-contrast',
+      symbol: 'BTCUSDT',
+      renderOptions: { backgroundColor: '#131722', textColor: '#d1d4dc' },
+      onIntervalChange: () => {},
+    });
+    topBar.mount(document.body);
+    topBar.setSupportedResolutions(['1', '5', '15', '60']);
+    const rule = document.getElementById('tealchart-dom-styles')!.textContent!;
+    const [, selector] = /@media \(forced-colors: active\) \{\s*([^{]+?)\s*\{[^}]*outline:[^}]*Highlight/.exec(rule)!;
+    const marked = () => [...document.querySelectorAll(selector)].map((element) => element.textContent?.trim());
+
+    topBar.setInterval('5' as ResolutionString);
+    expect(marked()).toEqual(['5m']);
+    topBar.setInterval('15' as ResolutionString);
+    expect(marked()).toEqual(['15m']);
+    document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
+    expect(marked()).toEqual(['15m', expect.stringContaining('15 minutes')]);
+
+    // An outline replaces the browser's focus ring, so a focused one needs a look of its own.
+    const [selected, focused] = [...rule.matchAll(/outline: ([^;]+);/g)].map((match) => match[1]);
+    expect(rule).toContain(`${selector}:focus-visible {`);
+    expect(focused).toContain('Highlight');
+    expect(focused).not.toBe(selected);
+
+    // The host page's own pressed buttons are not the chart's to style.
+    const foreign = document.body.appendChild(document.createElement('button'));
+    foreign.setAttribute('aria-pressed', 'true');
+    expect(foreign.matches(selector)).toBe(false);
+    foreign.remove();
+    topBar.unmount();
+  });
+
   it('applies resolved chrome theme vars to the portaled interval dropdown', () => {
     const topBar = new ChartTopBar({
       chartKey: 'topbar-timeframe-dropdown-theme',

@@ -2615,6 +2615,8 @@ describe('ChartCore host-rendered context menu', () => {
     );
     expect(onContextMenu).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('Quick order');
+    // The chart's own stylesheet rules stop at the host's box.
+    expect(document.querySelector('.tealchart-chrome')).toBeNull();
 
     testCore.handleContextMenu(120, 120, 11, 21);
 

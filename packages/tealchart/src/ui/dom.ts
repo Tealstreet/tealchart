@@ -506,6 +506,17 @@ if (typeof document !== 'undefined') {
       @keyframes tealchart-spin {
         to { transform: rotate(360deg); }
       }
+      /* High-contrast themes replace the fills and text colours that mark what is selected. */
+      @media (forced-colors: active) {
+        .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]) {
+          outline: 2px solid Highlight;
+          outline-offset: -2px;
+        }
+        /* The rule above replaces the browser's own focus ring, so focus needs a look of its own. */
+        .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]):focus-visible {
+          outline: 5px double Highlight;
+        }
+      }
     `;
     document.head.appendChild(style);
   }

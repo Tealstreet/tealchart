@@ -1072,6 +1072,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
           ...styles.timeframeButton,
           ...(isActive ? styles.timeframeButtonActive : {}),
         },
+        attributes: { 'aria-pressed': String(isActive) },
         textContent: tf.shortLabel,
       });
 
@@ -2648,9 +2649,11 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     if (previousBtn) {
       previousBtn.style.backgroundColor = 'transparent';
       previousBtn.style.color = 'var(--tc-text2, #787b86)';
+      previousBtn.setAttribute('aria-pressed', 'false');
     }
     if (newBtn) {
       Object.assign(newBtn.style, styles.timeframeButtonActive);
+      newBtn.setAttribute('aria-pressed', 'true');
     }
   }
 
