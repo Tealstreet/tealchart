@@ -506,6 +506,13 @@ if (typeof document !== 'undefined') {
       @keyframes tealchart-spin {
         to { transform: rotate(360deg); }
       }
+      /* High-contrast themes replace the fills and text colours that mark what is selected. */
+      @media (forced-colors: active) {
+        .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]) {
+          outline: 2px solid Highlight;
+          outline-offset: -2px;
+        }
+      }
     `;
     document.head.appendChild(style);
   }
