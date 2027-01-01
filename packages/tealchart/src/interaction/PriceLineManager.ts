@@ -412,7 +412,7 @@ function intersectHitPiece(piece: HitPiece, box: HitPiece): HitPiece[] {
 }
 
 /** `piece` minus `cut`, as up to four rects (above, below, left of, right of the cut). */
-function subtractHitPiece(piece: HitPiece, cut: HitPiece): HitPiece[] {
+export function subtractHitPiece(piece: HitPiece, cut: HitPiece): HitPiece[] {
   if (cut.x1 <= piece.x0 || cut.x0 >= piece.x1 || cut.y1 <= piece.y0 || cut.y0 >= piece.y1) return [piece];
   const kept: HitPiece[] = [];
   const midY0 = Math.max(piece.y0, cut.y0);
@@ -1441,6 +1441,7 @@ export class PriceLineManager {
       Konva.autoDrawEnabled = autoDraw;
     }
     this.layer.draw();
+    this.reportPaintedTradeLabels();
   }
 
   /**

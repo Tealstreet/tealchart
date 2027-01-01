@@ -1,12 +1,13 @@
 import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
-import type { HitPiece } from '../interaction/PriceLineManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
+import type { HitPiece } from '../interaction/PriceLineManager';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 
 import { getTranslation } from '../i18n/defaults';
+import { subtractHitPiece } from '../interaction/PriceLineManager';
 import {
   computeTopLeftLegendRect,
   LEFT_TOOL_RAIL_ANIMATION_DURATION_MS,
@@ -124,26 +125,13 @@ function resolveLegendOrigin(
 /** Far past any chart, so a clip hides nothing but the labels' places. */
 const LEGEND_CLIP_EXTENT = 10000;
 
-/** Boxes that overlap become one: an even-odd clip would show the legend again where two meet. */
-function mergeOverlapping(pieces: readonly HitPiece[]): HitPiece[] {
-  const merged: HitPiece[] = [];
+/** The same area in boxes that don't overlap: an even-odd clip would show the legend again where two meet. */
+function withoutOverlaps(pieces: readonly HitPiece[]): HitPiece[] {
+  const apart: HitPiece[] = [];
   for (const piece of pieces) {
-    let box = { ...piece };
-    for (let i = merged.length - 1; i >= 0; i--) {
-      const other = merged[i];
-      if (other.x0 >= box.x1 || other.x1 <= box.x0 || other.y0 >= box.y1 || other.y1 <= box.y0) continue;
-      box = {
-        x0: Math.min(box.x0, other.x0),
-        y0: Math.min(box.y0, other.y0),
-        x1: Math.max(box.x1, other.x1),
-        y1: Math.max(box.y1, other.y1),
-      };
-      merged.splice(i, 1);
-      i = merged.length;
-    }
-    merged.push(box);
+    apart.push(...apart.reduce((rest, taken) => rest.flatMap((part) => subtractHitPiece(part, taken)), [piece]));
   }
-  return merged;
+  return apart;
 }
 
 const defaultLegendOrigin = resolveLegendOrigin(false);
@@ -553,7 +541,7 @@ export class ChartLegend extends Component<ChartLegendState> {
    * they are drawn on, so it leaves out the places they take (GLYDE-1289).
    */
   setTradeLabels(pieces: readonly HitPiece[]): void {
-    this.tradeLabels = mergeOverlapping(pieces);
+    this.tradeLabels = withoutOverlaps(pieces);
     this.clipTradeLabels();
   }
 

@@ -769,6 +769,21 @@ describe('telling where trade labels are painted', () => {
     handle.stopDrag();
   });
 
+  it('tells again when a rebuild that waited for a held button is done', async () => {
+    const { mouse, actionButton } = await harness('order', { linePrice: CLEAR_OF_CANDLES });
+    const width = () => painted()[0].x1 - painted()[0].x0;
+    const before = width();
+    const button = actionButton();
+    mouse('mousedown', button.x + button.width / 2, button.y + button.height / 2);
+    const [line] = getTealchartApiLineRenderSnapshot(api).orderLines;
+    core.setOrderLines([{ ...line, text: 'Long and now much longer' }]);
+    core.paint(DIRTY.FULL);
+    expect(width()).toBe(before);
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 300, clientY: 20 }));
+    vi.advanceTimersByTime(20);
+    expect(width()).toBeGreaterThan(before + 20);
+  });
+
   it('reports none once the order is gone', async () => {
     await harness('order', { linePrice: CLEAR_OF_CANDLES });
     core.setOrderLines([]);

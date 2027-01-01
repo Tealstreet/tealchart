@@ -338,13 +338,16 @@ describe('leaves order and position labels in front of it (GLYDE-1289)', () => {
     expect(holes(clipFor([label], true))).toEqual([[20, 50, 180, 70]]);
   });
 
-  it('cuts overlapping labels out once, so none of the legend shows between them', () => {
-    const cut = clipFor([
-      { x0: 20, y0: 50, x1: 180, y1: 70 },
-      { x0: 20, y0: 90, x1: 160, y1: 110 },
-      { x0: 20, y0: 64, x1: 200, y1: 94 },
-    ]);
-    expect(holes(cut)).toEqual([[20, 50, 200, 110]]);
+  it('cuts overlapping labels out once each, and nothing beside the narrower one', () => {
+    const wide = { x0: 20, y0: 64, x1: 320, y1: 84 };
+    const cut = holes(
+      clipFor([{ x0: 20, y0: 50, x1: 180, y1: 70 }, wide, { x0: 40, y0: 66, x1: 90, y1: 80 }]),
+    );
+    const cutAt = (x: number, y: number) =>
+      cut.filter(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1).length;
+    // Once: an even-odd clip shows the legend again where two boxes meet.
+    for (const [x, y] of [[100, 55], [100, 67], [60, 75], [300, 67], [300, 80]]) expect(cutAt(x, y)).toBe(1);
+    expect(cutAt(300, 55)).toBe(0);
   });
 
   it('is whole again once no label is left', () => {
