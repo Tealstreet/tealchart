@@ -512,6 +512,10 @@ if (typeof document !== 'undefined') {
           outline: 2px solid Highlight;
           outline-offset: -2px;
         }
+        /* The rule above replaces the browser's own focus ring, so focus needs a look of its own. */
+        .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]):focus-visible {
+          outline: 5px double Highlight;
+        }
       }
     `;
     document.head.appendChild(style);

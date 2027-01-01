@@ -1981,6 +1981,8 @@ export class ChartCore {
       // its root container, and a click that never reaches it is a dead button.
       // Outside-click dismissal reads `contains`, not propagation, so it holds.
       this.contextMenuIsCustom = true;
+      // Nor is its look: the chart's stylesheet rules stop at a host's box.
+      this.contextMenu.classList.remove('tealchart-chrome');
       this.eventManager.setCrosshairPinned(true);
       this.contextMenu.appendChild(custom);
     } else {

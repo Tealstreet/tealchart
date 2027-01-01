@@ -287,6 +287,12 @@ describe('ChartTopBar drawing toolbar', () => {
     document.querySelector<HTMLButtonElement>('button[aria-label="Select interval"]')?.click();
     expect(marked()).toEqual(['15m', expect.stringContaining('15 minutes')]);
 
+    // An outline replaces the browser's focus ring, so a focused one needs a look of its own.
+    const [selected, focused] = [...rule.matchAll(/outline: ([^;]+);/g)].map((match) => match[1]);
+    expect(rule).toContain(`${selector}:focus-visible {`);
+    expect(focused).toContain('Highlight');
+    expect(focused).not.toBe(selected);
+
     // The host page's own pressed buttons are not the chart's to style.
     const foreign = document.body.appendChild(document.createElement('button'));
     foreign.setAttribute('aria-pressed', 'true');
