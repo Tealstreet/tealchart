@@ -266,6 +266,9 @@ describe('Transformer round-trip (toTvFormat → fromTvFormat)', () => {
     expect(load([], styled).styleOverrides).toBeUndefined();
     expect(load([{ plotId: 'hist', linewidth: 6 }], styled).styleOverrides).toEqual([{ plotId: 'hist', linewidth: 6 }]);
 
+    const dashed = load([{ plotId: 'hist', display: 0, lineStyle: 'dashed', color: '#00ff00' }]);
+    expect(load([{ plotId: 'hist', linewidth: 4 }], dashed).styleOverrides).toEqual([{ plotId: 'hist', linewidth: 4 }]);
+
     const hidden = load([{ plotId: 'hist', display: 0 }]);
     expect(hidden.styleOverrides).toEqual([{ plotId: 'hist', display: 0 }]);
     expect(load([{ plotId: 'hist', display: 31, linewidth: 2 }], hidden).styleOverrides).toEqual([

@@ -96,9 +96,18 @@ describe('user drawing date range metrics', () => {
 
   it('counts nothing to come for a time that is no date', () => {
     const months = Array.from({ length: 6 }, (_, index) => ({ time: Date.UTC(2026, index, 1) }));
-    for (const time of [Number.NaN, Infinity, 9e15])
-      expect(
-        resolveUserDrawingDateRangeMetrics({ time: months[5].time, price: 1 }, { time, price: 1 }, months).barCount,
-      ).toBeLessThanOrEqual(1);
+    for (const from of [months[5].time, Date.UTC(2026, 9, 1)])
+      for (const time of [Number.NaN, 9e15])
+        expect(
+          resolveUserDrawingDateRangeMetrics({ time: from, price: 1 }, { time, price: 1 }, months).barCount,
+        ).toBe(from === months[5].time && time === 9e15 ? 1 : 0);
+  });
+
+  it.each([28, 45])('counts %i-day bars by their days, not as months', (days) => {
+    const all = Array.from({ length: 60 }, (_, index) => ({ time: index * days * 86_400_000 }));
+    const count = (of: typeof all) =>
+      resolveUserDrawingDateRangeMetrics({ time: all[28].time, price: 1 }, { time: all[42].time, price: 1 }, of).barCount;
+    expect(count(all.slice(0, 30))).toBe(15);
+    expect(count(all)).toBe(15);
   });
 });

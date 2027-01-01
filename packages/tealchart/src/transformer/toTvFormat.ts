@@ -315,6 +315,7 @@ function mergeTvPlots(
     baseById.set(plot.id, plot);
   }
 
+  // What was loaded is in the overrides: what is missing from one was reset.
   return styleOverrides.map((override) => {
     const basePlot: Partial<TvPlot> = baseById.get(override.plotId) ?? {};
     return {
@@ -323,8 +324,8 @@ function mergeTvPlots(
       type: basePlot.type ?? 'line',
       color: override.color,
       linewidth: override.linewidth,
-      linestyle: override.lineStyle ? LINE_STYLE_TO_TV[override.lineStyle] : basePlot.linestyle,
-      visible: override.display === undefined ? (basePlot.visible ?? true) : (override.display & 1) !== 0,
+      linestyle: override.lineStyle ? LINE_STYLE_TO_TV[override.lineStyle] : undefined,
+      visible: ((override.display ?? 1) & 1) !== 0,
     };
   });
 }
