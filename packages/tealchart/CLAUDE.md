@@ -3218,7 +3218,8 @@ what it last put there, by reference, after every change. It never reads command
   the room cannot tell apart is a delete that was on its way when the connection broke: it counts as the user's own.
 - The chart's own history restarts empty after a session.
 - A web duplicate drag begins inside `runBeforeDrag`, so the copy is sent once, where it is dropped, as one step.
-- Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
+- Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind. Its
+  handle has the web widget's `getUserDrawingState` and `setUserDrawingState` for a host that edits on purpose.
 
 `SharedDrawingSession.test.ts` drives several charts through random work, delays, duplicates and broken
 connections against `test/fakeSharedRoom.ts`, and expects every chart to end the same as the room.

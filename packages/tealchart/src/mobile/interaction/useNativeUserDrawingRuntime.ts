@@ -93,9 +93,14 @@ export interface NativeUserDrawingRuntime {
   dispatchNativeUserDrawingObjectTreeAction: (action: UserDrawingObjectTreeDispatchAction) => boolean;
   dispatchNativeUserDrawingSelectedAction: (command: UserDrawingSelectedActionSurfaceCommand) => boolean;
   endNativeUserDrawingEditDrag: () => void;
+  /** What the chart shows right now, also before the render that brings it. */
+  getNativeUserDrawingState: () => UserDrawingState;
   handleNativeUserDrawingInput: (point: UserDrawingInputPoint) => boolean;
   redoNativeUserDrawingCommand: () => boolean;
+  /** A layout's own drawings. In a shared session they wait behind the room's. */
   replaceNativeUserDrawingState: (nextState?: UserDrawingState | null) => boolean;
+  /** The host's edit of what the chart shows: saved like the user's own, and shared in a session. */
+  setNativeUserDrawingStateFromHost: (nextState: UserDrawingState) => boolean;
   selectNativeUserDrawingAtPoint: (
     point: DrawingScreenPoint,
     spacesByPaneId: ReadonlyMap<string, DrawingCoordinateSpace>,
@@ -796,8 +801,9 @@ export function useNativeUserDrawingRuntime({
     return result.changed;
   }, [setNativeUserDrawingState, stepSharedDrawings]);
 
-  const replaceOwnUserDrawingState = useCallback(
-    (nextState?: UserDrawingState | null): boolean => {
+  const getNativeUserDrawingState = useCallback(() => stateRef.current, []);
+  const replaceShownUserDrawingState = useCallback(
+    (nextState: UserDrawingState | null | undefined, source: 'api' | 'layout'): boolean => {
       const previousState = stateRef.current;
       const nextStateValue = createUserDrawingState(nextState ?? undefined);
       if (isNativeUserDrawingRuntimeStateEqual(previousState, nextStateValue)) return false;
@@ -811,7 +817,7 @@ export function useNativeUserDrawingRuntime({
 
       const event = createUserDrawingReplaceStateCommandEvent(previousState, nextStateValue, {
         type: 'replaceState',
-        meta: { source: 'layout' },
+        meta: { source },
       });
       if (event) onCommandRef.current?.(event);
       if (didUserDrawingHistoryAvailabilityChange(previousHistory, nextHistory)) {
@@ -824,15 +830,19 @@ export function useNativeUserDrawingRuntime({
   const replaceNativeUserDrawingState = useCallback(
     (nextState?: UserDrawingState | null): boolean => {
       const session = sharedSessionRef.current;
-      if (!session?.isActive) return replaceOwnUserDrawingState(nextState);
+      if (!session?.isActive) return replaceShownUserDrawingState(nextState, 'layout');
       const changed = session.runWithOwnDrawings(() => {
         endNativeUserDrawingEditDrag();
-        return replaceOwnUserDrawingState(nextState);
+        return replaceShownUserDrawingState(nextState, 'layout');
       });
       if (session.isActive) setOwnDrawings(session.ownDrawings);
       return changed;
     },
-    [endNativeUserDrawingEditDrag, replaceOwnUserDrawingState],
+    [endNativeUserDrawingEditDrag, replaceShownUserDrawingState],
+  );
+  const setNativeUserDrawingStateFromHost = useCallback(
+    (nextState: UserDrawingState) => replaceShownUserDrawingState(nextState, 'api'),
+    [replaceShownUserDrawingState],
   );
 
   const userDrawingCommandAvailability = useMemo(
@@ -858,12 +868,14 @@ export function useNativeUserDrawingRuntime({
     dispatchNativeUserDrawingObjectTreeAction,
     dispatchNativeUserDrawingSelectedAction,
     endNativeUserDrawingEditDrag,
+    getNativeUserDrawingState,
     handleNativeUserDrawingInput,
     ownUserDrawingState,
     redoNativeUserDrawingCommand,
     replaceNativeUserDrawingState,
     selectNativeUserDrawingAtPoint,
     selectNativeUserDrawingTool,
+    setNativeUserDrawingStateFromHost,
     startNativeSharedSession,
     undoNativeUserDrawingCommand,
     updateNativeUserDrawingEditDrag,
