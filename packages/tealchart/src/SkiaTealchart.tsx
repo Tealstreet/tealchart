@@ -23,6 +23,7 @@ import type {
 } from './drawings';
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
+import { nameLayoutPanes } from './indicators/indicatorPanes';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
@@ -1680,7 +1681,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const nativeUserDrawingTextEdit = nativeUserDrawingState.textEdit;
   const nativeUserDrawingDefaultStylesByKind = nativeUserDrawingState.defaultStylesByKind;
   const applyNativeLayoutSettings = useCallback(
-    async (settings: ChartSettings, { coldLaunch = false }: NativeLayoutApplyContext = {}) => {
+    async (savedSettings: ChartSettings, { coldLaunch = false }: NativeLayoutApplyContext = {}) => {
+      const settings = nameLayoutPanes(savedSettings, getIndicatorById);
       // The native chart is a controlled component: `symbol` is owned by the
       // host, so a layout restores everything except which market to show.
       // Honouring the saved symbol would push a market from whenever the layout
@@ -1709,7 +1711,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           false,
           resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
           {},
-          { displayName: indicator.name, sharesPane: !indicator.ownPane },
+          { displayName: indicator.name, indicatorId: indicator.id, paneId: indicator.paneId },
         );
         if (indicator.isVisible === false && studyApi) {
           chartApi.toggleStudyVisibility(studyApi.getId());

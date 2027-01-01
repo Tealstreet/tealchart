@@ -13,6 +13,8 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 
 import { useTealchartCore } from '../core/useTealchartCore';
 import { getIndicatorById, getIndicatorInstanceName, withIndicatorInputDefaults } from '../indicators/builtinIndicators';
+import { createIndicatorPaneId } from '../indicators/indicatorPanes';
+import { generateIndicatorId } from '../state/indicatorActions';
 import { TealchartApi } from '../TealchartApi';
 import { MobileIndicatorManager } from './MobileIndicatorManager';
 
@@ -114,15 +116,17 @@ export function useNativeTealchartCoreRuntime({
       const indicator = getIndicatorById(request.name);
       const code = request.name.trim().startsWith('//@version') ? request.name : indicator?.code;
       if (!code) return false;
+      const layoutId = request.options?.indicatorId ?? generateIndicatorId(indicator?.id ?? 'custom');
       indicatorManagerRef.current?.addTealscriptIndicator({
         id: request.studyId,
+        layoutId,
         code,
         builtinId: indicator?.id,
         name: request.options?.displayName ?? (indicator ? getIndicatorInstanceName(indicator.id) : request.displayName),
         overlay: request.forceOverlay || (indicator?.overlay ?? false),
         inputs: indicator ? withIndicatorInputDefaults(indicator, request.inputs) : { ...request.inputs },
         yAxisRange: indicator?.yAxisRange,
-        sharesPane: request.options?.sharesPane,
+        paneId: request.options?.paneId ?? createIndicatorPaneId(layoutId),
       });
       onLayoutDirty?.();
       return true;

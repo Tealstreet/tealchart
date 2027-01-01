@@ -60,6 +60,12 @@ import type {
 } from './drawings';
 import type { ChartLoadFailureReason } from './i18n/types';
 import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIndicators';
+import {
+  assignIndicatorPanes,
+  createIndicatorPaneId,
+  moveDrawingsToNamedPanes,
+  nameLayoutPanes,
+} from './indicators/indicatorPanes';
 import type { BuiltInContextMenuItem, BuiltInContextMenuItemProvider } from './interaction/contextMenuItems';
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
@@ -589,7 +595,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const retainedSettings = this._chartStore.settings.get();
     let retainedDrawingState = retainedSettings.userDrawingState;
     if (hadPersistedStore) {
-      this._marketDrawings = readLayoutDrawings(retainedSettings);
+      this._marketDrawings = readLayoutDrawings(this._nameLayoutPanes(retainedSettings));
       retainedDrawingState = createUserDrawingState({
         ...retainedDrawingState,
         drawings: this._takeMarketDrawings(),
@@ -767,6 +773,16 @@ export class TealchartWidget implements ITealchartWebWidget {
               barCount: this._bars.length,
             });
           }
+          // The single place a Tealscript study claims a pane. Callers that go
+          // on to await createStudy must not add one too, or every non-overlay
+          // indicator lands in two panes. Before the script loads, so that the
+          // order of the panes is that of the calls and not of the loading.
+          this._paneManager.addIndicator({
+            indicatorId: request.studyId,
+            overlay: request.forceOverlay,
+            yAxisRange: definition?.yAxisRange,
+            paneId: request.options?.paneId,
+          });
           await this._tealScriptManager.addScript(request.studyId, code, request.inputs);
           this._indicatorConfigMap.set(request.studyId, {
             id: request.studyId,
@@ -775,15 +791,6 @@ export class TealchartWidget implements ITealchartWebWidget {
             overlay: request.forceOverlay,
             code,
             yAxisRange: definition?.yAxisRange,
-          });
-          // The single place a Tealscript study claims a pane. Callers that go
-          // on to await createStudy must not add one too, or every non-overlay
-          // indicator lands in two panes.
-          this._paneManager.addIndicator({
-            indicatorId: request.studyId,
-            overlay: request.forceOverlay,
-            yAxisRange: definition?.yAxisRange,
-            sharesPane: request.options?.sharesPane,
           });
           // Push current bars to the new script
           if (this._bars.length > 0) {
@@ -814,6 +821,8 @@ export class TealchartWidget implements ITealchartWebWidget {
             });
           }
           this._logger?.error(LogCategory.Indicators, `Failed to create study ${request.studyId}`, error);
+          this._paneManager.removeIndicator(request.studyId);
+          this._scheduler.markDirty(DIRTY.FULL);
           return false;
         }
       });
@@ -2000,7 +2009,15 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _restorePersistedIndicators(): void {
     if (!this._chartStore) return;
 
-    this._replaceRuntimeIndicators(this._chartStore.settings.get().indicators);
+    const { indicators } = this._nameLayoutPanes(this._chartStore.settings.get());
+    this._chartStore.settings.setKey('indicators', indicators);
+    this._replaceRuntimeIndicators(indicators);
+  }
+
+  private _nameLayoutPanes<T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>>(
+    settings: T,
+  ): T {
+    return nameLayoutPanes(settings, (id) => this._getIndicatorById(id));
   }
 
   private _clearRuntimeIndicators(): void {
@@ -2018,7 +2035,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._indicatorConfigMap.clear();
     this._indicatorDeclarationMap.clear();
     this._paneManager.reset();
-    // The replacement panes reuse the old pane ids, so their manual ranges must not carry over.
+    // A replacement pane can have the id of an old one, so their manual ranges must not carry over.
     this._viewportController.resetIndicatorPaneAutoScale();
     this._ui?.clearPaneYOverrides();
     this._plots = [];
@@ -2059,7 +2076,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           false,
           resolveSavedIndicatorInputs(builtinIndicator, instance.inputs),
           {},
-          { displayName: instance.name, sharesPane: !instance.ownPane },
+          { displayName: instance.name, indicatorId: instance.id, paneId: instance.paneId },
         )
         .then((studyApi) => {
           if (studyApi) {
@@ -2692,6 +2709,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       );
       if (!definition) return instance;
 
+      const paneId =
+        definition.overlay || definition.jailbreak ? undefined : (instance.paneId ?? createIndicatorPaneId(instance.id));
       const studyId = this._indicatorStudyMap.get(instance.id);
       const config = studyId ? this._indicatorConfigMap.get(studyId) : undefined;
       if (studyId && config) {
@@ -2707,7 +2726,7 @@ export class TealchartWidget implements ITealchartWebWidget {
             indicatorId: studyId,
             overlay: definition.overlay,
             yAxisRange: definition.yAxisRange,
-            sharesPane: !instance.ownPane,
+            paneId,
           });
           changed = true;
         }
@@ -2724,6 +2743,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       }
 
       if (
+        instance.paneId === paneId &&
         instance.name === definition.name &&
         instance.builtinId === definition.id &&
         instance.sourceKind === definition.sourceKind &&
@@ -2739,6 +2759,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         sourceKind: definition.sourceKind,
         sourceId: definition.sourceId,
         sourceHash: definition.sourceHash,
+        paneId,
       };
     });
     if (changed) {
@@ -2817,7 +2838,11 @@ export class TealchartWidget implements ITealchartWebWidget {
         false,
         getNewIndicatorState(indicator).inputs,
         {},
-        { displayName: this._getInstanceName(indicator) },
+        {
+          displayName: this._getInstanceName(indicator),
+          indicatorId: instanceId,
+          paneId: createIndicatorPaneId(instanceId),
+        },
       );
       if (!studyApi) return null;
       const studyId = studyApi.getId();
@@ -3243,8 +3268,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       isVisible: true,
       createdAt: Date.now(),
     };
+    const [placed] = assignIndicatorPanes([newInstance], () => indicator);
 
-    this._chartStore.settings.setKey('indicators', [...currentIndicators, newInstance]);
+    this._chartStore.settings.setKey('indicators', [...currentIndicators, placed!]);
     this._markDirty();
   }
 
@@ -4090,7 +4116,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _importUserDrawingState(state?: UserDrawingState | null): boolean {
     this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
     const previousState = this._userDrawingState;
-    const nextState = deserializeUserDrawingStateFromLayout(state) ?? createUserDrawingState();
+    const saved = deserializeUserDrawingStateFromLayout(state) ?? createUserDrawingState();
+    const indicators = this._chartStore?.settings.get().indicators ?? [];
+    const nextState = { ...saved, drawings: moveDrawingsToNamedPanes(saved.drawings, indicators) };
     this.setUserDrawingState(nextState, {
       markLayoutDirty: false,
       notifyCommand: true,
@@ -5713,7 +5741,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    * Handle loading a layout from the LayoutSelector
    */
   private _handleLoadLayout(
-    settings: ChartSettings,
+    savedSettings: ChartSettings,
     warnings: string[],
     _layoutId: string | number,
     _layoutName: string,
@@ -5723,6 +5751,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._logger?.warn(LogCategory.Layout, 'Layout load warnings', warnings);
     }
     this._settleUserDrawingText();
+    const settings = this._nameLayoutPanes(savedSettings);
 
     // Claim bare content for the matching market that initiated the load.
     const savedMarket =
@@ -6044,8 +6073,9 @@ export class TealchartWidget implements ITealchartWebWidget {
    * takes for indicators.
    */
   private _applyStudyTemplate(template: unknown): ReadStudyTemplateResult {
-    const result = readTvStudyTemplate(template, this._customTealscriptIndicators);
-    if (!result) throw new Error('This is not an indicator template.');
+    const read = readTvStudyTemplate(template, this._customTealscriptIndicators);
+    if (!read) throw new Error('This is not an indicator template.');
+    const result = { ...read, indicators: assignIndicatorPanes(read.indicators, (id) => this._getIndicatorById(id)) };
 
     // A template saved with its interval switches to it, like TradingView. The
     // symbol is not applied: the host owns which market a chart shows.

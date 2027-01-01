@@ -73,8 +73,10 @@ export interface ActiveIndicator {
   ast?: Program;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
-  /** Joined panes of its fixed range, as its saved layout had it (`AddIndicatorOptions.sharesPane`) */
-  sharesPane?: boolean;
+  /** Its id in the saved layout, which stays the same when the chart is built again. */
+  layoutId?: string;
+  /** The pane it opens or joins (`IndicatorInstance.paneId`) */
+  paneId?: string;
   /** Whether this indicator currently contributes plots/drawings */
   isVisible: boolean;
   /** Pine indicator declaration metadata discovered during execution */
@@ -115,8 +117,10 @@ export interface MobileTealscriptIndicatorOptions {
   inputs?: Record<string, unknown>;
   /** Fixed Y range for oscillator-style panes. */
   yAxisRange?: { min: number; max: number };
-  /** Join a pane of the same fixed range; for reopening layouts that shared one. */
-  sharesPane?: boolean;
+  /** Its id in the saved layout. The script's own id when omitted. */
+  layoutId?: string;
+  /** The pane it opens or joins. Without it, one of its own. */
+  paneId?: string;
 }
 
 export interface MobileIndicatorManagerOptions {
@@ -378,19 +382,20 @@ export class MobileIndicatorManager {
       code: options.code,
     };
 
-    const sharesPane = options.sharesPane ?? existing?.sharesPane;
+    const layoutId = options.layoutId ?? existing?.layoutId;
+    const paneId = options.paneId ?? existing?.paneId;
     if (
       !existing ||
       existing.indicator.overlay !== indicator.overlay ||
       existing.indicator.yAxisRange !== indicator.yAxisRange ||
-      Boolean(existing.sharesPane) !== Boolean(sharesPane)
+      existing.paneId !== paneId
     ) {
       if (existing) this._paneManager.removeIndicator(instanceId);
       this._paneManager.addIndicator({
         indicatorId: instanceId,
         overlay: indicator.overlay,
         yAxisRange: indicator.yAxisRange,
-        sharesPane,
+        paneId,
       });
     }
     this._inputDefsCache.delete(instanceId);
@@ -414,7 +419,8 @@ export class MobileIndicatorManager {
       ast,
       isVisible: existing?.isVisible ?? true,
       styleOverrides: existing?.styleOverrides,
-      sharesPane,
+      layoutId,
+      paneId,
     };
     if (existing) {
       this._indicators[this._indicators.indexOf(existing)] = replacement;
@@ -525,18 +531,21 @@ export class MobileIndicatorManager {
    * Snapshot indicators into the shared layout schema.
    */
   getLayoutIndicators(): IndicatorInstance[] {
-    return this._indicators.map((activeIndicator, index) => ({
-      id: activeIndicator.instanceId,
-      name: activeIndicator.indicator.name,
-      builtinId: activeIndicator.layoutBuiltinId ?? activeIndicator.indicator.id,
-      inputs: activeIndicator.inputs ?? {},
-      styleOverrides: activeIndicator.styleOverrides,
-      ...(!activeIndicator.sharesPane && !activeIndicator.indicator.overlay && activeIndicator.indicator.yAxisRange
-        ? { ownPane: true }
-        : {}),
-      isVisible: activeIndicator.isVisible,
-      createdAt: index,
-    }));
+    return this._indicators.map((activeIndicator, index) => {
+      const pane = this._paneManager.getPaneForIndicator(activeIndicator.instanceId);
+      return {
+        id: activeIndicator.layoutId ?? activeIndicator.instanceId,
+        name: activeIndicator.indicator.name,
+        builtinId: activeIndicator.layoutBuiltinId ?? activeIndicator.indicator.id,
+        inputs: activeIndicator.inputs ?? {},
+        styleOverrides: activeIndicator.styleOverrides,
+        // Builds without `paneId` still read this one.
+        ...(pane?.fixedRange && pane.indicatorIds?.length === 1 ? { ownPane: true } : {}),
+        ...(pane ? { paneId: pane.id } : {}),
+        isVisible: activeIndicator.isVisible,
+        createdAt: index,
+      };
+    });
   }
 
   /**

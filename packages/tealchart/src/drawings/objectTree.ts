@@ -239,8 +239,9 @@ function getUserDrawingObjectTreePaneGroupId(paneId: string): string {
   return `pane:${paneId}`;
 }
 
-function getUserDrawingObjectTreePaneGroupLabel(paneId: string): string {
-  return paneId === 'main' ? 'Main chart' : `Pane ${paneId}`;
+/** `orderIndex` counts the groups, and the price pane is the first when it has drawings. */
+function getUserDrawingObjectTreePaneGroupLabel(paneId: string, orderIndex: number, hasMain: boolean): string {
+  return paneId === 'main' ? 'Main chart' : `Indicator pane ${hasMain ? orderIndex : orderIndex + 1}`;
 }
 
 function compareUserDrawingObjectTreePaneIds(a: string, b: string): number {
@@ -265,7 +266,7 @@ function resolveUserDrawingObjectTreeGroups(rows: readonly UserDrawingObjectTree
     const paneId = rowsForGroup[0]?.paneId ?? '';
     return {
       id,
-      label: getUserDrawingObjectTreePaneGroupLabel(paneId),
+      label: getUserDrawingObjectTreePaneGroupLabel(paneId, orderIndex, rows.some((row) => row.paneId === 'main')),
       paneId,
       rowIds: rowsForGroup.map((row) => row.id),
       drawingIds: rowsForGroup.map((row) => row.drawingId),

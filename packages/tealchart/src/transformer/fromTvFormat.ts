@@ -271,7 +271,11 @@ function transformIndicators(
         const currentIndicator = indicators[existingIndex];
         indicators[existingIndex] =
           currentIndicator.builtinId === originalIndicator.builtinId
-            ? { ...currentIndicator, ...(originalIndicator.ownPane ? { ownPane: true } : {}) }
+            ? {
+                ...currentIndicator,
+                ...(originalIndicator.ownPane ? { ownPane: true } : {}),
+                ...(originalIndicator.paneId ? { paneId: originalIndicator.paneId } : {}),
+              }
             : restoreOriginalIndicatorIdentity(originalIndicator, currentIndicator);
       } else {
         indicators.push(originalIndicator);

@@ -139,8 +139,10 @@ interface StudyCreateOptions {
   priceScale?: string;
   displayName?: string;
   disableSave?: boolean;
-  /** Reopens a layout whose oscillators of one fixed range shared a pane. */
-  sharesPane?: boolean;
+  /** The indicator's id in the saved layout. */
+  indicatorId?: string;
+  /** The pane it opens or joins (`IndicatorInstance.paneId`). */
+  paneId?: string;
 }
 
 export interface StudyCreateRequest {

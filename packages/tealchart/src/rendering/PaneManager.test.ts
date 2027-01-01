@@ -80,33 +80,25 @@ describe('PaneManager', () => {
       expect(pm.getIndicatorPanes().map((pane) => pane.indicatorIds)).toEqual([['rsi_1'], ['stochastic_1'], ['adx_1']]);
     });
 
-    it('never mixes indicators that share a pane with ones that have their own', () => {
+    it('names a pane after its opener, and joins the pane it is told to', () => {
       pm.addIndicator({ indicatorId: 'own_1', overlay: false, yAxisRange: range });
-      pm.addIndicator({ indicatorId: 'shared_1', overlay: false, yAxisRange: range, sharesPane: true });
+      pm.addIndicator({ indicatorId: 'shared_1', overlay: false, yAxisRange: range, paneId: 'pane:saved' });
       pm.addIndicator({ indicatorId: 'own_2', overlay: false, yAxisRange: range });
-      pm.addIndicator({ indicatorId: 'shared_2', overlay: false, yAxisRange: range, sharesPane: true });
-      expect(pm.getIndicatorPanes().map((pane) => pane.indicatorIds)).toEqual([
-        ['own_1'],
-        ['shared_1', 'shared_2'],
-        ['own_2'],
+      pm.addIndicator({ indicatorId: 'shared_2', overlay: false, yAxisRange: range, paneId: 'pane:saved' });
+      expect(pm.getIndicatorPanes().map(({ id, indicatorIds }) => [id, indicatorIds])).toEqual([
+        ['pane:own_1', ['own_1']],
+        ['pane:saved', ['shared_1', 'shared_2']],
+        ['pane:own_2', ['own_2']],
       ]);
+      pm.removeIndicator('shared_1');
+      expect(pm.getPaneForIndicator('shared_2')?.id).toBe('pane:saved');
     });
 
-    it('forgets a shared pane when it goes, since a reset reuses pane ids', () => {
-      pm.addIndicator({ indicatorId: 'shared_1', overlay: false, yAxisRange: range, sharesPane: true });
-      pm.reset();
-      pm.addIndicator({ indicatorId: 'own_1', overlay: false, yAxisRange: range });
-      pm.addIndicator({ indicatorId: 'shared_2', overlay: false, yAxisRange: range, sharesPane: true });
-      expect(pm.getIndicatorPanes().map((pane) => pane.indicatorIds)).toEqual([['own_1'], ['shared_2']]);
-    });
-
-    it('same yAxisRange shares a pane when both ask to', () => {
-      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range, sharesPane: true });
-      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range, sharesPane: true });
-      const indicatorPanes = pm.getIndicatorPanes();
-      expect(indicatorPanes).toHaveLength(1);
-      expect(indicatorPanes[0].indicatorIds).toContain('rsi_1');
-      expect(indicatorPanes[0].indicatorIds).toContain('rsi_2');
+    it('never puts a study without a pane id in the pane of a saved indicator with its id', () => {
+      pm.addIndicator({ indicatorId: 'study_9', overlay: false, paneId: 'pane:study_1' });
+      pm.addIndicator({ indicatorId: 'study_1', overlay: false });
+      expect(pm.getIndicatorPanes().map(({ indicatorIds }) => indicatorIds)).toEqual([['study_9'], ['study_1']]);
+      expect(new Set(pm.getIndicatorPanes().map(({ id }) => id)).size).toBe(2);
     });
 
     it('different yAxisRange creates separate pane', () => {
@@ -150,8 +142,8 @@ describe('PaneManager', () => {
 
     it('does not remove pane if other indicators remain', () => {
       const range = { min: 0, max: 100 };
-      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range, sharesPane: true });
-      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range, sharesPane: true });
+      pm.addIndicator({ indicatorId: 'rsi_1', overlay: false, yAxisRange: range, paneId: 'pane:shared' });
+      pm.addIndicator({ indicatorId: 'rsi_2', overlay: false, yAxisRange: range, paneId: 'pane:shared' });
       pm.removeIndicator('rsi_1');
       // Pane should remain because rsi_2 is still there
       expect(pm.getIndicatorPanes()).toHaveLength(1);

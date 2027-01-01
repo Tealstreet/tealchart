@@ -125,7 +125,7 @@ describe('user drawing object tree model', () => {
       },
       {
         id: 'pane:volume',
-        label: 'Pane volume',
+        label: 'Indicator pane 1',
         paneId: 'volume',
         rowIds: ['hline'],
         drawingIds: ['hline'],
