@@ -5596,8 +5596,10 @@ export class TealchartRenderer {
       const x = this.getPlotX(plot, bars, i, viewport, chartWidth, plotTime);
       const y = this.valueToY(value, pane);
 
-      // Per-bar colors, unless one is set. A run of one color is one path: a dash starts over with each.
-      if (!override?.color && Array.isArray(color) && (!isDrawing || rawBarColor !== runColor)) {
+      // Per-bar colors, unless one is set. A dash starts over with each path, so a run of one color is
+      // one; a solid line keeps a path for each bar, as TradingView paints it.
+      const ownPath = !isDrawing || rawBarColor !== runColor || effectiveLineStyle === 'solid';
+      if (!override?.color && Array.isArray(color) && ownPath) {
         if (isDrawing) {
           ctx.stroke();
           ctx.beginPath();

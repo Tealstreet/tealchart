@@ -1202,6 +1202,10 @@ describe('TealchartRenderer coordinate transforms', () => {
       };
       (renderer as any).renderPlotInPane(plot, bars, viewport, pane, new Map([['line', { lineStyle: 'dashed' }]]));
       expect(strokes).toEqual(['#2196F3', '#4CAF50']);
+      strokes.length = 0;
+      (renderer as any).renderPlotInPane(plot, bars, viewport, pane);
+      // A solid one is painted bar by bar, as before.
+      expect(strokes).toHaveLength(6);
     });
 
     it('draws a histogram as wide as the trader chose', () => {
