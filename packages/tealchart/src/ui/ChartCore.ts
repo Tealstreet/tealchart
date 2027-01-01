@@ -2584,7 +2584,12 @@ export class ChartCore {
     if (this.userDrawingState && isUserDrawingPathFamilyTool(this.userDrawingState.activeTool)) {
       this.options.onUserDrawingCancelDraft?.();
       this.scheduleRender();
+      return;
     }
+
+    // The drawing stays where the drag was cut short, so it is let go there. While it counts as held, a shared chart
+    // sends the others nothing and takes none of their changes to it.
+    this.options.onUserDrawingEditEnd?.();
   }
 
   getAnalysisSelectionFrame(identity: string | null): AnalysisSelectionFrame | null {

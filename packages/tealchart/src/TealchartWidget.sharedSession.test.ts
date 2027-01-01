@@ -281,6 +281,50 @@ describe('web chart in a shared session', () => {
     expect(refused).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['the window loses focus', () => window.dispatchEvent(new Event('blur'))],
+    ['Escape is pressed', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+  ])('leaves a drag at the same place for everyone when %s', async (_name, interrupt) => {
+    const { room, ann, bob, session } = await startPair();
+    const { chartCore } = (
+      bob as unknown as {
+        _ui: {
+          chartCore: { chartContainer: HTMLElement; userDrawingsClaimTapAt(...args: unknown[]): boolean };
+        };
+      }
+    )._ui;
+    const priceOf = (widget: TealchartWidget) => (widget.getUserDrawingState().drawings[0] as { price: number }).price;
+    let y = 0;
+    while (y < 600 && !chartCore.userDrawingsClaimTapAt(300, y, {})) y++;
+    const mouse = async (type: string, clientY: number, on: EventTarget = window) => {
+      on.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY, button: 0 }));
+      await settle();
+    };
+
+    await mouse('mousedown', y, chartCore.chartContainer.querySelector('.konvajs-content')!);
+    await mouse('mousemove', y + 20);
+    await mouse('mousemove', y + 40);
+    const dropped = priceOf(bob);
+    expect(dropped).not.toBe(50_000);
+    expect(room.drawings).toMatchObject([{ price: 50_000 }]);
+    interrupt();
+    await settle();
+    expect(room.drawings).toMatchObject([{ price: dropped }]);
+    expect([priceOf(ann), priceOf(bob), session.isSynced]).toEqual([dropped, dropped, true]);
+
+    // The button is let go somewhere else, when the drag is long over.
+    await mouse('mousemove', y + 80);
+    await mouse('mouseup', y + 80);
+    expect([priceOf(ann), priceOf(bob)]).toEqual([dropped, dropped]);
+    // Nobody holds the line any more, so others' changes arrive and the drag can be undone.
+    expect(bob.undoUserDrawingCommand()).toBe(true);
+    await settle();
+    expect([priceOf(ann), priceOf(bob)]).toEqual([50_000, 50_000]);
+    ann.setUserDrawingState(createUserDrawingState({ drawings: [{ ...line('a'), price: 50_100 } as UserDrawing] }));
+    await settle();
+    expect(priceOf(bob)).toBe(50_100);
+  });
+
   it('loads a layout into the own drawings, not into the room', async () => {
     const { room, bob, session } = await startPair();
     bob.importUserDrawingStateFromLayout(createUserDrawingState({ drawings: [line('loaded')] }));

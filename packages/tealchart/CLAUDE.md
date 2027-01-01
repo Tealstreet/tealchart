@@ -3184,7 +3184,8 @@ what it last put there, by reference, after every change. It never reads command
 - Other members' drags are drawn at most once per frame (`_drawPreviews`), which swaps those drawings only.
 - **A held drawing** (an edit drag, or a web label without its text) is not sent until it is let go. Others see
   a drag as a preview. Its end is merged field by field onto the newest version (`mergeDrawingEdit`). If someone
-  deletes it meanwhile, the drag ends.
+  deletes it meanwhile, the drag ends. A drag cut short (window blur, Escape, `touchcancel`) must let go too, through
+  `onUserDrawingEditEnd`: the drawing stays where it was, and everyone gets that place.
 - **One change is in flight at a time.** A change sent again could otherwise land on top of a later one. Without an
   answer in 10 s, or when a `seq` is skipped, the session says `hello` again on the same connection and gets
   the whole room. A `rateLimited` change is tried again. After `gone` the rest of the change goes as a new one, and
