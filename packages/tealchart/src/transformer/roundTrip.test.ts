@@ -244,4 +244,32 @@ describe('Transformer round-trip (toTvFormat → fromTvFormat)', () => {
     expect(result.data.userDrawingState?.draft).toBeNull();
     expect(result.data.userDrawingState?.textEdit).toBeNull();
   });
+
+  // GLYDE-1743: Reset settings came back with the next load.
+  it('keeps plot styles as the trader left them, hidden and reset too, over the styles first loaded', () => {
+    const load = (styleOverrides: IndicatorInstance['styleOverrides'], from?: IndicatorInstance) =>
+      fromTvFormat(
+        toTvFormat(
+          createSettings({
+            indicators: [
+              {
+                ...(from ?? { id: 'macd_1', name: 'MACD', builtinId: 'macd', inputs: {}, isVisible: true, createdAt: 1 }),
+                styleOverrides,
+              },
+            ],
+          }),
+          'Test',
+        ),
+      ).data.indicators![0];
+    const styled = load([{ plotId: 'hist', color: '#00ff00', linewidth: 3 }]);
+    expect(styled.styleOverrides).toEqual([{ plotId: 'hist', color: '#00ff00', linewidth: 3 }]);
+    expect(load([], styled).styleOverrides).toBeUndefined();
+    expect(load([{ plotId: 'hist', linewidth: 6 }], styled).styleOverrides).toEqual([{ plotId: 'hist', linewidth: 6 }]);
+
+    const hidden = load([{ plotId: 'hist', display: 0 }]);
+    expect(hidden.styleOverrides).toEqual([{ plotId: 'hist', display: 0 }]);
+    expect(load([{ plotId: 'hist', display: 31, linewidth: 2 }], hidden).styleOverrides).toEqual([
+      { plotId: 'hist', linewidth: 2 },
+    ]);
+  });
 });

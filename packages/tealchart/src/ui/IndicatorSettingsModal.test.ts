@@ -304,4 +304,14 @@ describe('plot styles the trader left alone', () => {
     expect(saved).toHaveBeenCalledExactlyOnceWith([{ plotId: 'hist', display: 0 }]);
     modal.unmount();
   });
+
+  it('shows the line style the plot is drawn with', () => {
+    const modal = new IndicatorSettingsModal();
+    modal.mount(document.body);
+    const dashed = [{ id: 'line', title: 'Line', color: '#2196f3', values: [1], lineStyle: 'dashed' }] as never;
+    modal.openWith({ id: 'x', name: 'X', inputs: {} }, [], dashed, undefined, () => {});
+    fireEvent.click(screen.getByText('Style'));
+    expect(document.querySelector('svg line[stroke-width]')!.getAttribute('stroke-dasharray')).toBe('4,3');
+    modal.unmount();
+  });
 });

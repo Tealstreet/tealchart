@@ -843,7 +843,7 @@ export class IndicatorSettingsModal extends Modal {
 
     const currentColor = override?.color ?? baseColor;
     const currentLinewidth = override?.linewidth ?? plot.linewidth ?? 1;
-    const currentLineStyle = override?.lineStyle ?? 'solid';
+    const currentLineStyle = override?.lineStyle ?? plot.lineStyle ?? 'solid';
 
     const row = this.createElement('div', {
       style: {

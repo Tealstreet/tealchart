@@ -1186,6 +1186,41 @@ describe('TealchartRenderer coordinate transforms', () => {
       expect(fillColors).toEqual(['#FF9800', '#FF9800']);
     });
 
+    // GLYDE-1743: a script's line has a colour for each bar, also where they are all the same.
+    it('strokes a run of one colour as one line, so a dash chosen for it shows', () => {
+      const strokes: string[] = [];
+      const ctx = { ...createMockCtx(), stroke: vi.fn(() => void strokes.push(String(ctx.strokeStyle))) };
+      const renderer = new TealchartRenderer(ctx, { width: 800, height: 600, showVolume: false });
+      const bars = makeBars(6, 1_000_000, 60_000, 100);
+      const viewport: Viewport = { startTime: bars[0]!.time, endTime: bars[5]!.time, priceMin: 80, priceMax: 140 };
+      const pane: ComputedPane = {
+        id: 'main', type: 'main', heightRatio: 1, yMin: 80, yMax: 140, fixedRange: false, top: 0, height: 500, bottom: 500,
+      };
+      const plot: PlotOutput = {
+        id: 'line', type: 'plot', title: 'Line', values: [100, 101, 102, 103, 104, 105], linewidth: 2,
+        color: ['#2196F3', '#2196F3', '#2196F3', '#4CAF50', '#4CAF50', '#4CAF50'],
+      };
+      (renderer as any).renderPlotInPane(plot, bars, viewport, pane, new Map([['line', { lineStyle: 'dashed' }]]));
+      expect(strokes).toEqual(['#2196F3', '#4CAF50']);
+    });
+
+    it('draws a histogram as wide as the trader chose', () => {
+      const widths: number[] = [];
+      const ctx = { ...createMockCtx(), fillRect: vi.fn((_x: number, _y: number, width: number) => void widths.push(width)) };
+      const renderer = new TealchartRenderer(ctx, { width: 800, height: 600, showVolume: false });
+      const bars = makeBars(2, 1_000_000, 60_000, 100);
+      const viewport: Viewport = { startTime: bars[0]!.time, endTime: bars[1]!.time, priceMin: -10, priceMax: 10 };
+      const pane: ComputedPane = {
+        id: 'study', type: 'indicator', heightRatio: 1, yMin: -10, yMax: 10, fixedRange: false, top: 0, height: 500, bottom: 500,
+      };
+      const plot: PlotOutput = {
+        id: 'hist', type: 'plot', title: 'Histogram', values: [5, -5], linewidth: 3, style: 'histogram',
+        color: ['#4CAF50', '#FF5252'],
+      };
+      (renderer as any).renderPlotInPane(plot, bars, viewport, pane, new Map([['hist', { linewidth: 6 }]]));
+      expect(widths).toEqual([6, 6]);
+    });
+
     it('renders stepline diamond markers in legacy indicator panes', () => {
       const fillColors: string[] = [];
       const closePath = vi.fn();

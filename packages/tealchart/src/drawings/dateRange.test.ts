@@ -83,12 +83,22 @@ describe('user drawing date range metrics', () => {
     expect(count(24, 33.4, bars.slice(24, 25))).toBe(1);
   });
 
-  it('counts the months to come as about a year, though they differ in length', () => {
-    const months = Array.from({ length: 24 }, (_, index) => ({ time: Date.UTC(2025, index, 1) }));
-    const last = months.at(-1)!.time;
-    expect(
-      resolveUserDrawingDateRangeMetrics({ time: last, price: 1 }, { time: Date.UTC(2027, 11, 1), price: 1 }, months)
-        .barCount,
-    ).toBe(12);
+  it.each([1, 3])('counts the %i-month bars to come by the calendar', (length) => {
+    const all = Array.from({ length: 120 }, (_, index) => ({ time: Date.UTC(2022, index * length, 1) }));
+    const count = (from: number, to: number, of: typeof all) =>
+      resolveUserDrawingDateRangeMetrics({ time: from, price: 1 }, { time: to, price: 1 }, of).barCount;
+    const now = all.slice(0, 60);
+    for (const [from, to] of [[59, 71], [61, 62], [59, 119], [70, 70], [40, 90]]) {
+      expect(count(all[from].time, all[to].time, now)).toBe(count(all[from].time, all[to].time, all));
+      expect(count(all[from].time + 1, all[to].time - 1, now)).toBe(count(all[from].time + 1, all[to].time - 1, all));
+    }
+  });
+
+  it('counts nothing to come for a time that is no date', () => {
+    const months = Array.from({ length: 6 }, (_, index) => ({ time: Date.UTC(2026, index, 1) }));
+    for (const time of [Number.NaN, Infinity, 9e15])
+      expect(
+        resolveUserDrawingDateRangeMetrics({ time: months[5].time, price: 1 }, { time, price: 1 }, months).barCount,
+      ).toBeLessThanOrEqual(1);
   });
 });

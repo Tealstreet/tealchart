@@ -42,14 +42,28 @@ function usualBarSpacing(bars: readonly Pick<Bar, 'time'>[]): number | null {
   return spacings[spacings.length >> 1] ?? null;
 }
 
+const monthOf = (time: number) => new Date(time).getUTCFullYear() * 12 + new Date(time).getUTCMonth();
+const monthStart = (month: number) => Date.UTC(Math.floor(month / 12), month % 12, 1);
+
+/** How many bars open after `last` and before `time`; months go by the calendar. */
+function barsOpeningBefore(time: number, last: number, spacing: number): number {
+  const months = spacing >= 28 * DAY ? Math.round(spacing / (30.4375 * DAY)) : 0;
+  let count = Math.ceil((time - last) / spacing) - 1;
+  if (months) {
+    count = Math.floor((monthOf(time) - monthOf(last)) / months);
+    const opensAt = last + monthStart(monthOf(last) + count * months) - monthStart(monthOf(last));
+    if (opensAt >= time) count -= 1;
+  }
+  return Number.isFinite(count) ? Math.max(0, count) : 0;
+}
+
 /** How many bars will open from `startTime` to `endTime`, after the last one there is. */
 function countBarsToCome(startTime: number, endTime: number, bars: readonly Pick<Bar, 'time'>[]): number {
   const last = bars.at(-1)?.time;
-  if (last === undefined || endTime <= last) return 0;
   const spacing = usualBarSpacing(bars);
-  if (spacing === null) return 0;
-  const first = Math.max(1, Math.ceil((startTime - last) / spacing));
-  return Math.max(0, Math.floor((endTime - last) / spacing) - first + 1);
+  if (last === undefined || spacing === null || !(endTime > last)) return 0;
+  // Times are whole milliseconds, so this takes in one that opens at the end itself.
+  return barsOpeningBefore(Math.floor(endTime) + 1, last, spacing) - barsOpeningBefore(startTime, last, spacing);
 }
 
 function resolveUserDrawingDateRangeBarCount(
