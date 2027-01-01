@@ -301,9 +301,13 @@ function mergeTvPlots(
   basePlots: TvPlot[] | undefined,
   styleOverrides: IndicatorInstance['styleOverrides'],
 ): TvPlot[] | undefined {
-  if (!styleOverrides?.length) {
-    return basePlots;
-  }
+  if (!styleOverrides) return basePlots;
+  // Reset: the styles the layout was loaded with must not come back (GLYDE-1743).
+  if (!styleOverrides.length)
+    return basePlots?.map(({ color: _color, linewidth: _linewidth, linestyle: _linestyle, ...plot }) => ({
+      ...plot,
+      visible: true,
+    }));
 
   const baseById = new Map<string, TvPlot>();
   for (const plot of basePlots ?? []) {
@@ -311,6 +315,7 @@ function mergeTvPlots(
     baseById.set(plot.id, plot);
   }
 
+  // What was loaded is in the overrides: what is missing from one was reset.
   return styleOverrides.map((override) => {
     const basePlot: Partial<TvPlot> = baseById.get(override.plotId) ?? {};
     return {
@@ -319,8 +324,8 @@ function mergeTvPlots(
       type: basePlot.type ?? 'line',
       color: override.color,
       linewidth: override.linewidth,
-      linestyle: override.lineStyle ? LINE_STYLE_TO_TV[override.lineStyle] : basePlot.linestyle,
-      visible: basePlot.visible ?? true,
+      linestyle: override.lineStyle ? LINE_STYLE_TO_TV[override.lineStyle] : undefined,
+      visible: ((override.display ?? 1) & 1) !== 0,
     };
   });
 }

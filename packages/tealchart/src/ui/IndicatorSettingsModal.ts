@@ -398,28 +398,11 @@ export class IndicatorSettingsModal extends Modal {
     }
     this.values = initialValues;
 
-    // Initialize style overrides
-    if (styleOverrides && styleOverrides.length > 0) {
-      this.styleOverrides = styleOverrides.filter((override) => plots.find((plot) => plot.id === override.plotId)?.editable !== false);
-    } else if (plots) {
-      this.styleOverrides = plots.filter((plot) => plot.editable !== false).map((plot) => {
-        let color: string | undefined;
-        if (typeof plot.color === 'string') {
-          color = plot.color;
-        } else if (Array.isArray(plot.color)) {
-          color = plot.color.find((c) => c !== null) ?? undefined;
-        }
-        return {
-          plotId: plot.id,
-          color,
-          linewidth: plot.linewidth ?? 1,
-          lineStyle: 'solid' as LineStyle,
-          opacity: 100,
-        };
-      });
-    } else {
-      this.styleOverrides = [];
-    }
+    // Only what the trader has set: a style taken from the plot would be saved over it, and
+    // one colour over a colour for each bar.
+    this.styleOverrides = (styleOverrides ?? []).filter(
+      (override) => this.plots.find((plot) => plot.id === override.plotId)?.editable !== false,
+    );
 
     this.openPopoverId = null;
 
@@ -860,7 +843,7 @@ export class IndicatorSettingsModal extends Modal {
 
     const currentColor = override?.color ?? baseColor;
     const currentLinewidth = override?.linewidth ?? plot.linewidth ?? 1;
-    const currentLineStyle = override?.lineStyle ?? 'solid';
+    const currentLineStyle = override?.lineStyle ?? plot.lineStyle ?? 'solid';
 
     const row = this.createElement('div', {
       style: {

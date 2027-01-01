@@ -309,9 +309,10 @@ function tvSourceToIndicator(source: TvSource): IndicatorInstance | null {
 
   // Extract style overrides from TV plots
   const styleOverrides = source.state?.plots
-    ?.filter((p) => p.color || p.linewidth || p.linestyle !== undefined)
+    ?.filter((p) => p.color || p.linewidth || p.linestyle !== undefined || p.visible === false)
     .map((p) => ({
       plotId: p.id,
+      ...(p.visible === false ? { display: 0 } : {}),
       color: p.color,
       linewidth: p.linewidth,
       lineStyle: p.linestyle !== undefined ? TV_TO_LINE_STYLE[p.linestyle] : undefined,

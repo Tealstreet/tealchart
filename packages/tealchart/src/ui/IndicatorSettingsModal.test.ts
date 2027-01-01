@@ -273,3 +273,45 @@ it.each([
   expect(onSave.mock.calls[0][0]).toMatchObject({ length: saved });
   modal.unmount();
 });
+
+// GLYDE-1743: Apply saved MACD's first bar colour over the whole histogram.
+describe('plot styles the trader left alone', () => {
+  const plots = [
+    { id: 'hist', title: 'Histogram', color: ['#00ff00', '#ff0000'], values: [1, -1], linewidth: 3 },
+    { id: 'line', title: 'MACD', color: '#2196f3', values: [1, 2], linewidth: 2 },
+  ] as never;
+  const openStyles = () => {
+    const modal = new IndicatorSettingsModal();
+    modal.mount(document.body);
+    const saved = vi.fn();
+    modal.openWith({ id: 'macd', name: 'MACD', inputs: {} }, [], plots, undefined, (_inputs, styles) => saved(styles));
+    return { modal, saved };
+  };
+
+  it('saves no style when nothing was changed', () => {
+    const { modal, saved } = openStyles();
+    fireEvent.click(screen.getByText('Apply'));
+    expect(saved).toHaveBeenCalledExactlyOnceWith([]);
+    modal.unmount();
+  });
+
+  it('saves only what was changed, so a histogram keeps its colour for each bar', () => {
+    const { modal, saved } = openStyles();
+    fireEvent.click(screen.getByText('Style'));
+    expect((screen.getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    fireEvent.click(screen.getByText('Apply'));
+    expect(saved).toHaveBeenCalledExactlyOnceWith([{ plotId: 'hist', display: 0 }]);
+    modal.unmount();
+  });
+
+  it('shows the line style the plot is drawn with', () => {
+    const modal = new IndicatorSettingsModal();
+    modal.mount(document.body);
+    const dashed = [{ id: 'line', title: 'Line', color: '#2196f3', values: [1], lineStyle: 'dashed' }] as never;
+    modal.openWith({ id: 'x', name: 'X', inputs: {} }, [], dashed, undefined, () => {});
+    fireEvent.click(screen.getByText('Style'));
+    expect(document.querySelector('svg line[stroke-width]')!.getAttribute('stroke-dasharray')).toBe('4,3');
+    modal.unmount();
+  });
+});

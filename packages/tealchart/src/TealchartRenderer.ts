@@ -5564,6 +5564,7 @@ export class TealchartRenderer {
     let isDrawing = false;
     let lastX = 0;
     let lastY = 0;
+    let runColor: string | null = null;
 
     for (let i = 0; i < bars.length && i < values.length; i++) {
       const value = values[i];
@@ -5595,13 +5596,16 @@ export class TealchartRenderer {
       const x = this.getPlotX(plot, bars, i, viewport, chartWidth, plotTime);
       const y = this.valueToY(value, pane);
 
-      // Handle per-bar colors (only if no override is set)
-      if (!override?.color && Array.isArray(color)) {
+      // Per-bar colors, unless one is set. A dash starts over with each path, so a run of one color is
+      // one; a solid line keeps a path for each bar, as TradingView paints it.
+      const ownPath = !isDrawing || rawBarColor !== runColor || effectiveLineStyle === 'solid';
+      if (!override?.color && Array.isArray(color) && ownPath) {
         if (isDrawing) {
           ctx.stroke();
           ctx.beginPath();
           ctx.moveTo(lastX, lastY);
         }
+        runColor = rawBarColor;
         ctx.strokeStyle = this.applyColorOpacity(rawBarColor, effectiveOpacity);
       }
 
@@ -5683,7 +5687,7 @@ export class TealchartRenderer {
 
     const pixelsPerMs = chartWidth / viewportTimeRange;
     const slotWidth = this.externalProjection?.barSpacingPx ?? barInterval * pixelsPerMs;
-    const barWidth = style === 'columns' ? Math.max(1, slotWidth * 0.6) : Math.max(1, linewidth);
+    const barWidth = style === 'columns' ? Math.max(1, slotWidth * 0.6) : Math.max(1, override?.linewidth ?? linewidth);
 
     const baselineY = this.valueToY(this.getPlotHistbase(plot), pane);
 
