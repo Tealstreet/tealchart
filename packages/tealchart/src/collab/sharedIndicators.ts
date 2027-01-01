@@ -23,8 +23,10 @@ export interface SharedIndicatorStyle {
 const COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{1,32}|(?:rgb|hsl)a?\([0-9a-z.,%/+\s-]{1,64}\))$/i;
 export const isPlainColor = (value: unknown): value is string => typeof value === 'string' && COLOR.test(value);
 
-/** A number without a limit of its own, so a period cannot keep everybody's chart busy. */
-const LARGEST_NUMBER = 10_000;
+/** For a script's number without a limit of its own, so a period cannot keep everybody's chart busy. */
+const LARGEST_SCRIPT_NUMBER = 10_000;
+/** The same for the ones drawn without a script, whose numbers can be a volume. */
+const LARGEST_NUMBER = 1e12;
 /** A list of numbers, the only text a built-in asks for that is not a choice. */
 const NUMBER_LIST = /^[\d.,\s]{1,64}$/;
 
@@ -72,8 +74,8 @@ const readScriptFields = (code: string): SharedIndicatorFields => {
     const options = /\boptions=\[([^\]]*)\]/.exec(args!)?.[1]?.match(/"[^"]*"/g);
     const rules = {
       type: type as JailbreakInputDefinition['type'],
-      min: readNumber('minval', args!),
-      max: readNumber('maxval', args!),
+      min: readNumber('minval', args!) ?? -LARGEST_SCRIPT_NUMBER,
+      max: readNumber('maxval', args!) ?? LARGEST_SCRIPT_NUMBER,
       options: options?.map((option) => option.slice(1, -1)),
     };
     inputs.set(`input_${title}`, createInputCheck(rules));
