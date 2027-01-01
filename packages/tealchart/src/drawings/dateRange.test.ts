@@ -65,4 +65,30 @@ describe('user drawing date range metrics', () => {
       label: '-3 bars, 1.5 minutes',
     });
   });
+
+  // GLYDE-1744: a range into the empty space counted only up to the last candle.
+  it('counts the bars still to come, by the spacing of the last ones', () => {
+    const HOUR = 3_600_000;
+    const bars = Array.from({ length: 30 }, (_, index) => ({ time: index * HOUR }));
+    const count = (from: number, to: number, of = bars) =>
+      resolveUserDrawingDateRangeMetrics({ time: from * HOUR, price: 1 }, { time: to * HOUR, price: 1 }, of).barCount;
+    expect(count(24, 33.4)).toBe(10);
+    expect(count(33.4, 24)).toBe(-10);
+    // As many as the same range has among candles.
+    expect(count(14, 23.4)).toBe(10);
+    expect(count(31, 33)).toBe(3);
+    expect(count(29.2, 29.8)).toBe(0);
+    // A missing candle is no change of interval.
+    expect(count(24, 33.4, bars.filter((_, index) => index !== 28))).toBe(9);
+    expect(count(24, 33.4, bars.slice(24, 25))).toBe(1);
+  });
+
+  it('counts the months to come as about a year, though they differ in length', () => {
+    const months = Array.from({ length: 24 }, (_, index) => ({ time: Date.UTC(2025, index, 1) }));
+    const last = months.at(-1)!.time;
+    expect(
+      resolveUserDrawingDateRangeMetrics({ time: last, price: 1 }, { time: Date.UTC(2027, 11, 1), price: 1 }, months)
+        .barCount,
+    ).toBe(12);
+  });
 });
