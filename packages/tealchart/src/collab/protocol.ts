@@ -4,6 +4,7 @@
  */
 
 import type { BarsPatternBarSnapshot, UserDrawing, UserDrawingKind, UserDrawingStyle } from '../drawings/types';
+import type { SharedIndicatorStyle, SharedInputValue } from './sharedIndicators';
 
 import {
   getRequiredAnchorCount,
@@ -14,10 +15,18 @@ import {
   USER_DRAWING_TREND_LINE_EXTENDS,
 } from '../drawings/types';
 import { RoomMemory } from './roomMemory';
+import { cleanIndicatorInputs, cleanIndicatorStyles, isPlainColor } from './sharedIndicators';
 
 export const SHARED_SESSION_VERSION = 1;
-/** The only pane whose drawings are shared. */
+/** The price pane, the only one whose drawings reach a connection without `indicators`. */
 export const SHARED_SESSION_PANE_ID = 'main';
+
+/**
+ * What a connection can take beyond the first messages of version 1, said in its `hello`. The server remembers it
+ * per connection, and gives one without `indicators` what `withoutIndicators` leaves.
+ */
+export const SHARED_ABILITIES = ['indicators'] as const;
+export type SharedAbility = (typeof SHARED_ABILITIES)[number];
 
 export const SHARED_SESSION_LIMITS = {
   /** UTF-8 size of one client message. A `welcome` holds the whole room, so server messages can be larger. */
@@ -25,7 +34,12 @@ export const SHARED_SESSION_LIMITS = {
   /** UTF-8 size of one preview, without the `memberId` the server adds. */
   previewBytes: 16 * 1024,
   drawings: 2_000,
-  /** UTF-8 size of every drawing in the room, each with its order key. */
+  /** Each one runs its script on everybody's device. */
+  indicators: 25,
+  /** UTF-8 size of one indicator. */
+  indicatorBytes: 16 * 1024,
+  indicatorFields: 64,
+  /** UTF-8 size of every drawing and indicator in the room, each with its order key. */
   roomBytes: 2 * 1024 * 1024,
   members: 50,
   previewsPerSecond: 10,
@@ -75,8 +89,9 @@ export type SharedSessionRole = (typeof SHARED_SESSION_ROLES)[number];
 
 /**
  * Why a room refuses a change. It then applies no part of it.
- * - `gone`: it edits a drawing the room does not have. `current` lacks those; the rest can be sent as a new change.
- * - `idTaken`: it creates a drawing with an id that was used before. The client gives its new drawings new ids.
+ * - `gone`: it edits something the room does not have. `current` lacks those; the rest can be sent as a new change.
+ * - `idTaken`: it creates something with an id that was used before. The client gives its new ones new ids.
+ * - `invalid`: it has a built-in indicator this room does not know, or one that is never shared.
  * - `rateLimited`: too many changes. The same change can be sent again later.
  */
 export const SHARED_CHANGE_REJECTIONS = [
@@ -87,6 +102,7 @@ export const SHARED_CHANGE_REJECTIONS = [
   'roomFull',
   'invalid',
   'rateLimited',
+  'tooManyIndicators',
 ] as const;
 export type SharedChangeRejection = (typeof SHARED_CHANGE_REJECTIONS)[number];
 
@@ -137,6 +153,41 @@ export interface SharedDrawingDelete {
   baseRev: number;
 }
 
+/**
+ * Where an indicator comes from. Nothing here or in `SharedIndicator` can hold its code.
+ * - `builtin`: part of the chart, so everybody can run it.
+ * - `listed`: `ref` and `name` are those of its public listing. Whoever may use it sees it.
+ * - `private`: anything else, such as one the user wrote. Nobody learns more than that it is there.
+ */
+export type SharedIndicatorSource =
+  { type: 'builtin'; id: string } | { type: 'listed'; ref: string; name: string } | { type: 'private' };
+
+export interface SharedIndicator {
+  id: string;
+  source: SharedIndicatorSource;
+  /** `main` or the id of its pane (`indicators/indicatorPanes.ts`). */
+  paneId: string;
+  visible: boolean;
+  /** Only for a built-in, as the settings of the others are their user's own. The room cleans both. */
+  inputs?: Readonly<Record<string, SharedInputValue>>;
+  styles?: readonly SharedIndicatorStyle[];
+}
+
+/** An indicator as the room holds it. The fields mean what they do for a drawing, and `z` orders the panes too. */
+export interface SharedIndicatorRecord {
+  indicator: SharedIndicator;
+  z: string;
+  rev: number;
+  by: string;
+}
+
+export interface SharedIndicatorUpsert {
+  indicator: SharedIndicator;
+  z: string;
+  baseRev: number;
+  restore?: boolean;
+}
+
 export interface SharedCursor {
   time: number;
   price: number;
@@ -162,6 +213,8 @@ export interface HelloMessage {
   v: typeof SHARED_SESSION_VERSION;
   clientId: string;
   lastSeq?: number;
+  /** `SHARED_ABILITIES` of this client. Ones the server does not know are ignored. */
+  can?: readonly string[];
 }
 
 export interface ChangeMessage {
@@ -173,6 +226,8 @@ export interface ChangeMessage {
   opId: string;
   upserts: readonly SharedDrawingUpsert[];
   deletes: readonly SharedDrawingDelete[];
+  indicatorUpserts?: readonly SharedIndicatorUpsert[];
+  indicatorDeletes?: readonly SharedDrawingDelete[];
 }
 
 export interface PreviewMessage {
@@ -207,6 +262,8 @@ export interface WelcomeMessage {
   market: string;
   drawings: readonly SharedDrawingRecord[];
   members: readonly SharedMember[];
+  /** Missing from a server that does not share indicators. */
+  indicators?: readonly SharedIndicatorRecord[];
 }
 
 /**
@@ -221,6 +278,8 @@ export interface ChangesMessage {
   /** Holds only what the change altered. */
   upserts: readonly SharedDrawingRecord[];
   deletes: readonly string[];
+  indicatorUpserts?: readonly SharedIndicatorRecord[];
+  indicatorDeletes?: readonly string[];
 }
 
 export interface RejectedMessage {
@@ -229,6 +288,8 @@ export interface RejectedMessage {
   reason: SharedChangeRejection;
   /** The room's version of each drawing the change named. One missing here is not in the room. */
   current: readonly SharedDrawingRecord[];
+  /** The same for indicators. */
+  currentIndicators?: readonly SharedIndicatorRecord[];
 }
 
 export interface MemberPreviewMessage extends PreviewMessage {
@@ -358,9 +419,11 @@ const ORDER_KEY = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
 const isOrderKey: Check = (value) =>
   typeof value === 'string' && value.length <= SHARED_SESSION_LIMITS.orderKeyLength && ORDER_KEY.test(value);
 
-/** Plain color values only, so that showing a drawing never loads anything from an address. */
-const COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{1,32}|(?:rgb|hsl)a?\([0-9a-z.,%/+\s-]{1,64}\))$/i;
-const isColor: Check = (value) => typeof value === 'string' && COLOR.test(value);
+const isColor: Check = isPlainColor;
+/** One that an indicator opened, as `createIndicatorPaneId` names it. */
+const isPaneId: Check = (value) =>
+  value === SHARED_SESSION_PANE_ID ||
+  (typeof value === 'string' && value.startsWith('pane:') && isId(value.slice('pane:'.length)));
 const STYLE_REQUIRED: Fields = {
   lineColor: isColor,
   lineWidth: isInRange(0, SHARED_SESSION_LIMITS.lineWidth),
@@ -547,7 +610,7 @@ const DRAWING_FIELDS = new Map<unknown, Fields>(
     const fields: Fields = {
       id: isId,
       kind: isString,
-      paneId: isOneOf([SHARED_SESSION_PANE_ID]),
+      paneId: isPaneId,
       visible: isBoolean,
       locked: isBoolean,
       createdAt: isTime,
@@ -578,6 +641,28 @@ export const parseSharedDrawing = (value: unknown): SharedParseResult<UserDrawin
 const isDrawing: Check = (value) => parseSharedDrawing(value).ok;
 
 const isRecordOfDrawing = isShape({ drawing: isDrawing, z: isOrderKey, rev: isCount, by: isId });
+
+const isListed = isShape({ type: isOneOf(['listed']), ref: isId, name: isName });
+const isBuiltin = isShape({ type: isOneOf(['builtin']), id: isId });
+const isPrivate = isShape({ type: isOneOf(['private']) });
+const isInputValue: Check = (value) =>
+  isFiniteNumber(value) || isBoolean(value) || isStringUpTo(SHARED_SESSION_LIMITS.tableCellLength)(value);
+const isInputs: Check = (value) =>
+  isRecord(value) &&
+  Object.keys(value).length <= SHARED_SESSION_LIMITS.indicatorFields &&
+  Object.values(value).every(isInputValue);
+const INDICATOR_FIELDS: Fields = { id: isId, paneId: isPaneId, visible: isBoolean };
+const isBuiltinIndicator = isShape(
+  { ...INDICATOR_FIELDS, source: isBuiltin },
+  { inputs: isInputs, styles: isListOf(isInputs, 0, SHARED_SESSION_LIMITS.indicatorFields) },
+);
+const isNamedIndicator = isShape({ ...INDICATOR_FIELDS, source: (value) => isListed(value) || isPrivate(value) });
+const isIndicator: Check = (value) =>
+  (isBuiltinIndicator(value) || isNamedIndicator(value)) &&
+  getUtf8Size(JSON.stringify(value)) <= SHARED_SESSION_LIMITS.indicatorBytes;
+const isRecordOfIndicator = isShape({ indicator: isIndicator, z: isOrderKey, rev: isCount, by: isId });
+const isIndicatorListOf = (check: Check): Check => isListOf(check, 0, SHARED_SESSION_LIMITS.indicators);
+
 const isMember = isShape({ memberId: isId, name: isName, role: isRole, guest: isBoolean });
 /** No honest list is longer than a full room. */
 const isRoomListOf = (check: Check): Check => isListOf(check, 0, SHARED_SESSION_LIMITS.drawings);
@@ -601,7 +686,10 @@ const PRESENCE_FIELDS: Fields = {
 type MessageShape = readonly [required: Fields, optional?: Fields];
 
 const CLIENT_MESSAGES = new Map<unknown, MessageShape>([
-  ['hello', [{ v: isOneOf([SHARED_SESSION_VERSION]), clientId: isId }, { lastSeq: isCount }]],
+  ['hello', [
+      { v: isOneOf([SHARED_SESSION_VERSION]), clientId: isId },
+      { lastSeq: isCount, can: isListOf(isText(32), 0, 16) },
+    ]],
   [
     'change',
     [
@@ -609,6 +697,12 @@ const CLIENT_MESSAGES = new Map<unknown, MessageShape>([
         opId: isId,
         upserts: isListOf(isShape({ drawing: isDrawing, z: isOrderKey, baseRev: isCount }, { restore: isBoolean })),
         deletes: isListOf(isShape({ id: isId, baseRev: isCount })),
+      },
+      {
+        indicatorUpserts: isIndicatorListOf(
+          isShape({ indicator: isIndicator, z: isOrderKey, baseRev: isCount }, { restore: isBoolean }),
+        ),
+        indicatorDeletes: isIndicatorListOf(isShape({ id: isId, baseRev: isCount })),
       },
     ],
   ],
@@ -630,13 +724,23 @@ const SERVER_MESSAGES = new Map<unknown, MessageShape>([
         drawings: isRoomListOf(isRecordOfDrawing),
         members: isListOf(isMember, 0, SHARED_SESSION_LIMITS.members),
       },
+      { indicators: isIndicatorListOf(isRecordOfIndicator) },
     ],
   ],
   [
     'changes',
-    [{ seq: isCount, opId: isId, by: isId, upserts: isRoomListOf(isRecordOfDrawing), deletes: isRoomListOf(isId) }],
+    [
+      { seq: isCount, opId: isId, by: isId, upserts: isRoomListOf(isRecordOfDrawing), deletes: isRoomListOf(isId) },
+      { indicatorUpserts: isIndicatorListOf(isRecordOfIndicator), indicatorDeletes: isIndicatorListOf(isId) },
+    ],
   ],
-  ['rejected', [{ opId: isId, reason: isOneOf(SHARED_CHANGE_REJECTIONS), current: isRoomListOf(isRecordOfDrawing) }]],
+  [
+    'rejected',
+    [
+      { opId: isId, reason: isOneOf(SHARED_CHANGE_REJECTIONS), current: isRoomListOf(isRecordOfDrawing) },
+      { currentIndicators: isIndicatorListOf(isRecordOfIndicator) },
+    ],
+  ],
   ['preview', [{ memberId: isId, drawing: isNullOr(isDrawing) }]],
   ['presence', [{ memberId: isId, ...PRESENCE_FIELDS }, { following: isId }]],
   ['bring', [{ memberId: isId }]],
@@ -649,6 +753,16 @@ const MEMBER_EVENTS = new Map<unknown, MessageShape>([
   ['role', [{ event: isString, memberId: isId, role: isRole }]],
   ['renamed', [{ event: isString, memberId: isId, name: isName }]],
 ]);
+
+const APPEARS_TWICE = 'a drawing or indicator appears twice in one change';
+const hasEachOnce = (ids: readonly string[]): boolean => new Set(ids).size === ids.length;
+/** Drawings and indicators share their ids, so one never has the id of the other. */
+const listChangedIds = ({ upserts, deletes, indicatorUpserts, indicatorDeletes }: ChangeMessage): string[] => [
+  ...upserts.map(({ drawing }) => drawing.id),
+  ...deletes.map(({ id }) => id),
+  ...(indicatorUpserts ?? []).map(({ indicator }) => indicator.id),
+  ...(indicatorDeletes ?? []).map(({ id }) => id),
+];
 
 const checkMessage = <T>(
   value: unknown,
@@ -663,13 +777,14 @@ const checkMessage = <T>(
     : { ok: false, error: `bad field "${bad.slice(0, 64)}" in ${String(value.type)}` };
 };
 
-/** Each drawing once per change, so the order inside a change never matters. Only creating has no `baseRev`. */
-const checkChange = ({ upserts, deletes }: ChangeMessage): string | null => {
+/** Each id once per change, so the order inside a change never matters. Only creating has no `baseRev`. */
+const checkChange = (change: ChangeMessage): string | null => {
+  const upserts = [...change.upserts, ...(change.indicatorUpserts ?? [])];
+  const deletes = [...change.deletes, ...(change.indicatorDeletes ?? [])];
   if (upserts.length + deletes.length === 0) return 'empty change';
   if (deletes.some(({ baseRev }) => baseRev === 0)) return 'a delete needs its baseRev';
   if (upserts.some(({ baseRev, restore }) => restore && baseRev === 0)) return 'a restore needs its baseRev';
-  const ids = [...upserts.map(({ drawing }) => drawing.id), ...deletes.map(({ id }) => id)];
-  return new Set(ids).size === ids.length ? null : 'a drawing appears twice in one change';
+  return hasEachOnce(listChangedIds(change)) ? null : APPEARS_TWICE;
 };
 
 const isPreviewTooLarge = ({ drawing }: PreviewMessage): boolean =>
@@ -690,8 +805,9 @@ const checkServerMessage = (message: SharedServerMessage): string | null => {
     case 'preview':
       return isPreviewTooLarge(message) ? 'preview too large' : null;
     case 'changes': {
-      const ids = [...message.upserts.map(({ drawing }) => drawing.id), ...message.deletes];
-      return new Set(ids).size === ids.length ? null : 'a drawing appears twice in one change';
+      const { upserts, deletes, indicatorUpserts = [], indicatorDeletes = [] } = message;
+      const changed = [...upserts.map(({ drawing }) => drawing.id), ...indicatorUpserts.map(({ indicator }) => indicator.id)];
+      return hasEachOnce([...changed, ...deletes, ...indicatorDeletes]) ? null : APPEARS_TWICE;
     }
     case 'welcome':
       return message.members.some(({ memberId }) => memberId === message.memberId)
@@ -808,6 +924,15 @@ export const compareSharedDrawings = (
   return a.drawing.id < b.drawing.id ? -1 : 1;
 };
 
+export const compareSharedIndicators = (
+  a: Pick<SharedIndicatorRecord, 'indicator' | 'z'>,
+  b: Pick<SharedIndicatorRecord, 'indicator' | 'z'>,
+): number => {
+  if (a.z !== b.z) return a.z < b.z ? -1 : 1;
+  if (a.indicator.id === b.indicator.id) return 0;
+  return a.indicator.id < b.indicator.id ? -1 : 1;
+};
+
 // ---------------------------------------------------------------------------------------------
 // The room.
 // ---------------------------------------------------------------------------------------------
@@ -820,6 +945,7 @@ export interface SharedAppliedChange {
   seq: number;
 }
 
+/** A deleted drawing or indicator. */
 export interface SharedDeletedDrawing {
   id: string;
   /** The person who deleted it. */
@@ -830,17 +956,20 @@ export interface SharedDeletedDrawing {
 export interface SharedRoomState {
   readonly seq: number;
   readonly drawings: ReadonlyMap<string, SharedDrawingRecord>;
-  /** Deleted drawings by id, oldest first. */
+  readonly indicators: ReadonlyMap<string, SharedIndicatorRecord>;
+  /** Deleted drawings and indicators by id, oldest first. */
   readonly deleted: RoomMemory<SharedDeletedDrawing>;
   /** Changes that altered the room, each under its author and id, oldest first. */
   readonly applied: RoomMemory<SharedAppliedChange>;
-  /** Kept in step with `drawings`, for the room limit. */
+  /** Kept in step with `drawings` and `indicators`, for the room limit. */
   readonly bytes: number;
 }
 
 export interface SharedRoomSnapshot {
   seq: number;
   drawings: readonly SharedDrawingRecord[];
+  /** Missing from a room stored before indicators were shared. */
+  indicators?: readonly SharedIndicatorRecord[];
   /** Both oldest first: the values of a room's `deleted` and `applied`. */
   deleted?: Iterable<SharedDeletedDrawing>;
   applied?: Iterable<SharedAppliedChange>;
@@ -848,13 +977,17 @@ export interface SharedRoomSnapshot {
 
 const getAppliedKey = (by: string, opId: string): string => JSON.stringify([by, opId]);
 
-const getRecordBytes = ({ drawing, z }: Pick<SharedDrawingRecord, 'drawing' | 'z'>): number =>
-  getUtf8Size(JSON.stringify(drawing)) + z.length;
+const getRecordBytes = (
+  record: Pick<SharedDrawingRecord, 'drawing' | 'z'> | Pick<SharedIndicatorRecord, 'indicator' | 'z'>,
+): number => getUtf8Size(JSON.stringify('drawing' in record ? record.drawing : record.indicator)) + record.z.length;
+const sumBytes = (records: readonly Parameters<typeof getRecordBytes>[0][]): number =>
+  records.reduce((bytes, record) => bytes + getRecordBytes(record), 0);
 
 /** An empty room, or one read back from storage. */
 export const createSharedRoom = (snapshot: SharedRoomSnapshot = { seq: 0, drawings: [] }): SharedRoomState => ({
   seq: snapshot.seq,
   drawings: new Map(snapshot.drawings.map((record) => [record.drawing.id, record])),
+  indicators: new Map(snapshot.indicators?.map((record) => [record.indicator.id, record])),
   deleted: RoomMemory.from(snapshot.deleted ?? [], ({ id }) => id, {
     perPerson: SHARED_SESSION_LIMITS.rememberedDeletes,
     total: SHARED_SESSION_LIMITS.roomRememberedDeletes,
@@ -866,13 +999,14 @@ export const createSharedRoom = (snapshot: SharedRoomSnapshot = { seq: 0, drawin
     // A client waits for each answer before it sends more, so this is the only one it can send again.
     kept: 1,
   }),
-  bytes: snapshot.drawings.reduce((bytes, record) => bytes + getRecordBytes(record), 0),
+  bytes: sumBytes([...snapshot.drawings, ...(snapshot.indicators ?? [])]),
 });
 
 /** The room as `createSharedRoom` reads it back. */
 export const createSharedSnapshot = (state: SharedRoomState): Required<SharedRoomSnapshot> => ({
   seq: state.seq,
   drawings: [...state.drawings.values()],
+  indicators: [...state.indicators.values()],
   deleted: [...state.deleted.values()],
   applied: [...state.applied.values()],
 });
@@ -907,9 +1041,18 @@ export const isSameSharedValue = (a: unknown, b: unknown): boolean => {
   return keys!.length === others!.length && keys!.every((key) => isSameSharedValue(a[key], b[key]));
 };
 
+/** The indicator with only what this built-in has, or null for one that is never shared or that nobody knows. */
+export const cleanSharedIndicator = (indicator: SharedIndicator): SharedIndicator | null => {
+  const { source, inputs, styles, ...rest } = indicator;
+  if (source.type !== 'builtin') return { ...rest, source };
+  const keptInputs = cleanIndicatorInputs(source.id, inputs ?? {});
+  const keptStyles = cleanIndicatorStyles(source.id, styles ?? []);
+  return keptInputs && keptStyles && { ...rest, source, inputs: keptInputs, styles: keptStyles };
+};
+
 /**
  * Applies one validated change, all of it or nothing. The last change to a drawing wins, whatever its `baseRev`,
- * but an edit never brings back a drawing the room does not have. The server checks the rate before it calls this.
+ * but an edit never brings back what the room does not have. The server checks the rate before it calls this.
  * The cost depends on the change and the drawings in the room, never on how much the room remembers.
  */
 export const applyChange = (
@@ -917,12 +1060,14 @@ export const applyChange = (
   author: Pick<SharedMember, 'memberId' | 'role'>,
   change: ChangeMessage,
 ): SharedChangeResult => {
-  const { opId } = change;
+  const { opId, indicatorDeletes = [] } = change;
   const by = author.memberId;
   const reject = (reason: SharedChangeRejection): SharedChangeResult => {
-    const ids = [...change.upserts.map(({ drawing }) => drawing.id), ...change.deletes.map(({ id }) => id)];
+    const ids = listChangedIds(change);
     const current = ids.flatMap((id) => state.drawings.get(id) ?? []);
-    return { type: 'rejected', state, message: { type: 'rejected', opId, reason, current } };
+    const currentIndicators = ids.flatMap((id) => state.indicators.get(id) ?? []);
+    const message: RejectedMessage = { type: 'rejected', opId, reason, current };
+    return { type: 'rejected', state, message: currentIndicators.length > 0 ? { ...message, currentIndicators } : message };
   };
   if (!canSendSharedMessage(author.role, 'change')) return reject('readOnly');
 
@@ -933,23 +1078,47 @@ export const applyChange = (
     return { type: 'duplicate', state, message };
   }
 
-  for (const { drawing, baseRev, restore } of change.upserts) {
-    const isKnown = state.drawings.has(drawing.id);
-    if (baseRev === 0 && (isKnown || state.deleted.has(drawing.id))) return reject('idTaken');
-    if (baseRev > 0 && !isKnown && !restore) return reject('gone');
+  const indicatorEdits: SharedIndicatorUpsert[] = [];
+  for (const edit of change.indicatorUpserts ?? []) {
+    const indicator = cleanSharedIndicator(edit.indicator);
+    if (!indicator) return reject('invalid');
+    indicatorEdits.push({ ...edit, indicator });
+  }
+  const findRefusal = (
+    id: string,
+    { baseRev, restore }: Pick<SharedDrawingUpsert, 'baseRev' | 'restore'>,
+    isKnown: boolean,
+    isOtherKind: boolean,
+  ): SharedChangeRejection | null => {
+    if (isOtherKind || (baseRev === 0 && (isKnown || state.deleted.has(id)))) return 'idTaken';
+    return baseRev > 0 && !isKnown && !restore ? 'gone' : null;
+  };
+  const { drawings: oldDrawings, indicators: oldIndicators } = state;
+  for (const edit of change.upserts) {
+    const { id } = edit.drawing;
+    const refusal = findRefusal(id, edit, oldDrawings.has(id), oldIndicators.has(id));
+    if (refusal) return reject(refusal);
+  }
+  for (const edit of indicatorEdits) {
+    const { id } = edit.indicator;
+    const refusal = findRefusal(id, edit, oldIndicators.has(id), oldDrawings.has(id));
+    if (refusal) return reject(refusal);
   }
 
   const next = state.seq + 1;
-  const drawings = new Map(state.drawings);
+  const drawings = new Map(oldDrawings);
+  const indicators = new Map(oldIndicators);
   let { bytes } = state;
-  const deletes: string[] = [];
-  for (const { id } of change.deletes) {
-    const existing = drawings.get(id);
-    if (!existing) continue;
-    bytes -= getRecordBytes(existing);
-    drawings.delete(id);
-    deletes.push(id);
-  }
+  const remove = (records: Map<string, Parameters<typeof getRecordBytes>[0]>, ids: readonly { id: string }[]): string[] =>
+    ids.flatMap(({ id }) => {
+      const existing = records.get(id);
+      if (!existing) return [];
+      bytes -= getRecordBytes(existing);
+      records.delete(id);
+      return id;
+    });
+  const deletes = remove(drawings, change.deletes);
+  const removedIndicators = remove(indicators, indicatorDeletes);
   const upserts: SharedDrawingRecord[] = [];
   for (const { drawing, z } of change.upserts) {
     const existing = drawings.get(drawing.id);
@@ -959,27 +1128,84 @@ export const applyChange = (
     drawings.set(drawing.id, record);
     upserts.push(record);
   }
+  const indicatorUpserts: SharedIndicatorRecord[] = [];
+  for (const { indicator, z } of indicatorEdits) {
+    const existing = indicators.get(indicator.id);
+    if (existing && existing.z === z && isSameSharedValue(existing.indicator, indicator)) continue;
+    const record: SharedIndicatorRecord = { indicator, z, rev: next, by };
+    bytes += getRecordBytes(record) - (existing ? getRecordBytes(existing) : 0);
+    indicators.set(indicator.id, record);
+    indicatorUpserts.push(record);
+  }
 
-  const { drawings: maxDrawings, roomBytes } = SHARED_SESSION_LIMITS;
-  if (drawings.size > maxDrawings && drawings.size > state.drawings.size) return reject('tooManyDrawings');
+  const { drawings: maxDrawings, indicators: maxIndicators, roomBytes } = SHARED_SESSION_LIMITS;
+  if (drawings.size > maxDrawings && drawings.size > oldDrawings.size) return reject('tooManyDrawings');
+  if (indicators.size > maxIndicators && indicators.size > oldIndicators.size) return reject('tooManyIndicators');
   if (bytes > roomBytes && bytes > state.bytes) return reject('roomFull');
 
-  if (upserts.length + deletes.length === 0) {
-    const message: ChangesMessage = { type: 'changes', seq: state.seq, opId, by, upserts, deletes };
-    return { type: 'unchanged', state, message };
-  }
+  const removed = [...deletes, ...removedIndicators];
+  const isUnchanged = upserts.length + indicatorUpserts.length + removed.length === 0;
+  const message: ChangesMessage = {
+    type: 'changes',
+    seq: isUnchanged ? state.seq : next,
+    opId,
+    by,
+    upserts,
+    deletes,
+    // Left out when empty, so a change of drawings reads as it always did.
+    ...(indicatorUpserts.length > 0 && { indicatorUpserts }),
+    ...(removedIndicators.length > 0 && { indicatorDeletes: removedIndicators }),
+  };
+  if (isUnchanged) return { type: 'unchanged', state, message };
   const applied = state.applied.update([{ opId, by, seq: next }]);
   const deleted = state.deleted.update(
-    deletes.map((id) => ({ id, by, seq: next })),
-    upserts.map(({ drawing }) => drawing.id),
+    removed.map((id) => ({ id, by, seq: next })),
+    [...upserts.map(({ drawing }) => drawing.id), ...indicatorUpserts.map(({ indicator }) => indicator.id)],
   );
-  const message: ChangesMessage = { type: 'changes', seq: next, opId, by, upserts, deletes };
-  return { type: 'applied', state: { seq: next, drawings, deleted, applied, bytes }, message };
+  return { type: 'applied', state: { seq: next, drawings, indicators, deleted, applied, bytes }, message };
 };
 
 /** The room as a `welcome` lists it, back to front. */
 export const listSharedDrawings = (state: SharedRoomState): SharedDrawingRecord[] =>
   [...state.drawings.values()].sort(compareSharedDrawings);
+
+/** The room's indicators as a `welcome` lists them, in the order of their panes. */
+export const listSharedIndicators = (state: SharedRoomState): SharedIndicatorRecord[] =>
+  [...state.indicators.values()].sort(compareSharedIndicators);
+
+/**
+ * A message for a connection that did not say `indicators`, in the words it knows. It hears nothing of indicators and
+ * of drawings on their panes. A change of only those still has to move its `seq`, or it would ask for the whole room
+ * each time. So it gets their ids as deleted: it never had them, and no drawing of the price pane has the same id.
+ */
+export const withoutIndicators = (message: SharedServerMessage): SharedServerMessage => {
+  const isOnPrice = ({ drawing }: SharedDrawingRecord): boolean => drawing.paneId === SHARED_SESSION_PANE_ID;
+  switch (message.type) {
+    case 'welcome': {
+      const { indicators: _indicators, ...rest } = message;
+      return { ...rest, drawings: message.drawings.filter(isOnPrice) };
+    }
+    case 'changes': {
+      const { indicatorUpserts = [], indicatorDeletes = [], ...rest } = message;
+      const unseen = message.upserts.filter((record) => !isOnPrice(record)).map(({ drawing }) => drawing.id);
+      const indicators = [...indicatorUpserts.map(({ indicator }) => indicator.id), ...indicatorDeletes];
+      return {
+        ...rest,
+        upserts: message.upserts.filter(isOnPrice),
+        // It ends its session on a list longer than a full room.
+        deletes: [...message.deletes, ...unseen, ...indicators].slice(0, SHARED_SESSION_LIMITS.drawings),
+      };
+    }
+    case 'rejected': {
+      const { currentIndicators: _currentIndicators, ...rest } = message;
+      return { ...rest, current: message.current.filter(isOnPrice) };
+    }
+    case 'preview':
+      return message.drawing && message.drawing.paneId !== SHARED_SESSION_PANE_ID ? { ...message, drawing: null } : message;
+    default:
+      return message;
+  }
+};
 
 // ---------------------------------------------------------------------------------------------
 // A client's copy of the room.
@@ -989,7 +1215,8 @@ export const listSharedDrawings = (state: SharedRoomState): SharedDrawingRecord[
 export interface SharedRoomCopy {
   readonly seq: number;
   readonly drawings: ReadonlyMap<string, SharedDrawingRecord>;
-  /** Kept in step with `drawings`, for the room limit. */
+  readonly indicators: ReadonlyMap<string, SharedIndicatorRecord>;
+  /** Kept in step with both, for the room limit. */
   readonly bytes: number;
 }
 
@@ -1005,8 +1232,8 @@ export interface SharedCopyResult {
 }
 
 const takeWithinLimits = (copy: SharedRoomCopy | null, next: SharedRoomCopy): SharedCopyResult => {
-  const { drawings, roomBytes } = SHARED_SESSION_LIMITS;
-  return next.drawings.size > drawings || next.bytes > roomBytes
+  const { drawings, indicators, roomBytes } = SHARED_SESSION_LIMITS;
+  return next.drawings.size > drawings || next.indicators.size > indicators || next.bytes > roomBytes
     ? { type: 'overLimit', copy }
     : { type: 'applied', copy: next };
 };
@@ -1017,28 +1244,36 @@ export const applyToSharedCopy = (
   message: WelcomeMessage | ChangesMessage,
 ): SharedCopyResult => {
   if (message.type === 'welcome') {
+    const records = message.indicators ?? [];
     const drawings = new Map(message.drawings.map((record) => [record.drawing.id, record]));
-    const bytes = message.drawings.reduce((sum, record) => sum + getRecordBytes(record), 0);
-    return takeWithinLimits(copy, { seq: message.seq, drawings, bytes });
+    const indicators = new Map(records.map((record) => [record.indicator.id, record]));
+    const bytes = sumBytes([...message.drawings, ...records]);
+    return takeWithinLimits(copy, { seq: message.seq, drawings, indicators, bytes });
   }
   if (copy && message.seq <= copy.seq) return { type: 'ignored', copy };
+  const { upserts, deletes, indicatorUpserts = [], indicatorDeletes = [] } = message;
   // A confirmation has no content, so one that is ahead tells of a change that never arrived.
-  const isConfirmation = message.upserts.length + message.deletes.length === 0;
+  const isConfirmation = upserts.length + deletes.length + indicatorUpserts.length + indicatorDeletes.length === 0;
   if (!copy || isConfirmation || message.seq > copy.seq + 1) return { type: 'gap', copy };
   const drawings = new Map(copy.drawings);
+  const indicators = new Map(copy.indicators);
   let { bytes } = copy;
-  const remove = (id: string): void => {
-    const existing = drawings.get(id);
+  const remove = (records: Map<string, Parameters<typeof getRecordBytes>[0]>, id: string): void => {
+    const existing = records.get(id);
     if (existing) bytes -= getRecordBytes(existing);
+    records.delete(id);
   };
-  for (const id of message.deletes) {
-    remove(id);
-    drawings.delete(id);
-  }
-  for (const record of message.upserts) {
-    remove(record.drawing.id);
-    bytes += getRecordBytes(record);
+  for (const id of deletes) remove(drawings, id);
+  for (const id of indicatorDeletes) remove(indicators, id);
+  for (const record of upserts) {
+    const existing = drawings.get(record.drawing.id);
+    bytes += getRecordBytes(record) - (existing ? getRecordBytes(existing) : 0);
     drawings.set(record.drawing.id, record);
   }
-  return takeWithinLimits(copy, { seq: message.seq, drawings, bytes });
+  for (const record of indicatorUpserts) {
+    const existing = indicators.get(record.indicator.id);
+    bytes += getRecordBytes(record) - (existing ? getRecordBytes(existing) : 0);
+    indicators.set(record.indicator.id, record);
+  }
+  return takeWithinLimits(copy, { seq: message.seq, drawings, indicators, bytes });
 };

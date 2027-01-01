@@ -3150,16 +3150,26 @@ drives the real widget, rail and `EventManager`.
 
 Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
 `applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
-`drawings/types.ts` and `roomMemory.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+`drawings/types.ts`, `roomMemory.ts` and `sharedIndicators.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
 The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
 
 - Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
   clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
   until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
-- Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
+- Only the kinds in `DRAWING_SHAPES` are shared. The protocol cannot tell who made a
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values, so showing a drawing never loads anything from an address. Images are not shared in
   this version: they stay on their owner's chart.
+- **Indicators (TEAL-1421) are version 1 plus an ability.** A client says `can: ['indicators']` in its `hello`, and the
+  server remembers that per connection. Anything for a connection without it goes through `withoutIndicators`, which
+  leaves the words such a page knows. A change of indicators only still moves its `seq`, as deletes of ids it never had.
+  A server from before this refuses `can`, so servers go first. `olderPage.test.ts` runs the session as it was then
+  (`test/fixtures/sharedSessionBeforeIndicators.js`, never to be updated) against a room with indicators.
+- An indicator's code has no field. A built-in goes by its id, a listed one by the id and name of its public listing, and
+  any other only as `private`. Settings go along for a built-in only, and the room keeps of them just what that built-in has
+  (`sharedIndicators.ts`), so they cannot carry text. One that shows the user's account (`showsAccount`) is refused.
+- Drawings and indicators share one set of ids, and the same rules for `rev`, `restore`, `gone` and `idTaken`. A drawing
+  whose pane is gone stays in the room. The chart does not draw it until the pane is back.
 - The limits apply on both sides. A client ends the session on a message that fails its check, on more than a room may
   hold (`overLimit`) and on a `memberId` the room did not introduce. A preview is at most 16 KB.
 - A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.

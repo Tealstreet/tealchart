@@ -5,6 +5,7 @@ import type {
   ChangesMessage,
   SharedClientMessage,
   SharedDrawingRecord,
+  SharedIndicator,
   SharedRoomState,
 } from './protocol';
 
@@ -23,6 +24,7 @@ import {
   encodeSharedClientMessage,
   getUtf8Size,
   listSharedDrawings,
+  listSharedIndicators,
   noteSharedPresence,
   parseSharedClientMessage,
   parseSharedDrawing,
@@ -30,6 +32,7 @@ import {
   SHARED_DRAWING_KINDS,
   SHARED_PING,
   SHARED_SESSION_LIMITS,
+  withoutIndicators,
 } from './protocol';
 import { assignOrderKeys } from './sharedDrawingOrder';
 
@@ -91,7 +94,12 @@ describe('drawings on the wire', () => {
   it('imports nothing but the drawing types, so a server can run it', () => {
     const source = readFileSync(new URL('./protocol.ts', import.meta.url), 'utf8');
     const imports = [...source.matchAll(/from '([^']+)'/g)].map((match) => match[1]);
-    expect(new Set(imports)).toEqual(new Set(['../drawings/types', './roomMemory']));
+    expect(new Set(imports)).toEqual(new Set(['../drawings/types', './roomMemory', './sharedIndicators']));
+    const indicators = readFileSync(new URL('./sharedIndicators.ts', import.meta.url), 'utf8');
+    const own = [...indicators.matchAll(/from '([^']+)'/g)].map((match) => match[1]);
+    expect(new Set(own)).toEqual(new Set(['../indicators/builtinIndicators']));
+    const builtins = readFileSync(new URL('../indicators/builtinIndicators.ts', import.meta.url), 'utf8');
+    expect(builtins).not.toMatch(/^import (?!type)/m);
     expect(readFileSync(new URL('./roomMemory.ts', import.meta.url), 'utf8')).not.toMatch(/^import|from '/m);
     expect(readFileSync(new URL('../drawings/types.ts', import.meta.url), 'utf8')).not.toMatch(/^import|from '/m);
   });
@@ -841,5 +849,166 @@ describe("a client's copy", () => {
     expect(Object.keys(counts).sort()).toEqual(['applied', 'duplicate', 'rejected', 'unchanged', 'welcomes']);
     expect(counts.welcomes).toBeGreaterThan(50);
     expect(state.bytes).toBe(createSharedRoom({ seq: 0, drawings: [...state.drawings.values()] }).bytes);
+  });
+});
+
+describe('indicators in a room', () => {
+  const ema = (id: string, parts: Partial<SharedIndicator> = {}): SharedIndicator => ({
+    id,
+    source: { type: 'builtin', id: 'ema' },
+    paneId: 'main',
+    visible: true,
+    inputs: { input_Length: 20 },
+    styles: [],
+    ...parts,
+  });
+  const put = (indicator: SharedIndicator, baseRev = 0, restore?: boolean) => ({
+    indicator,
+    z: 'V',
+    baseRev,
+    ...(restore === undefined ? {} : { restore }),
+  });
+  const isOk = (indicator: unknown) =>
+    parseSharedClientMessage(change('o', { indicatorUpserts: [put(indicator as SharedIndicator)] })).ok;
+  const onPane = (id: string): UserDrawing => ({ ...line(id), paneId: 'pane:rsi_1' }) as UserDrawing;
+
+  it('takes a built-in, a listed and a private one, and nothing that could be code or a name of its own', () => {
+    const { inputs: _inputs, styles: _styles, ...bare } = ema('a');
+    const listed = { ...bare, source: { type: 'listed', ref: 'listing-1', name: 'Squeeze' } };
+    const secret = { ...bare, source: { type: 'private' } };
+    expect([isOk(ema('a')), isOk(bare), isOk(listed), isOk(secret)]).toEqual([true, true, true, true]);
+    for (const bad of [
+      { ...ema('a'), code: 'plot(close)' },
+      { ...ema('a'), name: 'mine' },
+      { ...secret, inputs: {} },
+      { ...secret, source: { type: 'private', name: 'mine' } },
+      { ...secret, source: { type: 'private', ref: 'x' } },
+      { ...listed, styles: [] },
+      { ...listed, source: { type: 'listed', ref: 'listing-1' } },
+      { ...ema('a'), paneId: 'pane_1' },
+      { ...ema('a'), paneId: 'pane:' },
+      { ...ema('a'), inputs: { nested: { a: 1 } } },
+      { ...ema('a'), inputs: Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`i${index}`, 1])) },
+      { ...ema('a'), inputs: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`i${i}`, 'x'.repeat(500)])) },
+    ]) {
+      expect(isOk(bad), JSON.stringify(bad).slice(0, 120)).toBe(false);
+    }
+  });
+
+  it('keeps of a built-in only what it has, so no text travels in its settings', () => {
+    const inputs = { input_Length: 50, input_Note: 'hello', input_0: 3, __proto__x: 'hello' };
+    const styles = [
+      { plotId: 'plot_EMA', color: '#ff0000', note: 'hello' },
+      { plotId: 'hello', color: '#ff0000' },
+    ] as unknown as SharedIndicator['styles'];
+    const result = apply(createSharedRoom(), change('o', { indicatorUpserts: [put(ema('a', { inputs, styles }))] }));
+    expect(listSharedIndicators(result.state)[0]!.indicator).toEqual(
+      ema('a', { inputs: { input_Length: 50 }, styles: [{ plotId: 'plot_EMA', color: '#ff0000' }] }),
+    );
+    expect(JSON.stringify(result)).not.toContain('hello');
+  });
+
+  it('refuses one that shows an account, and one it does not know', () => {
+    for (const id of ['pnlCard', 'risk', 'nobody']) {
+      const message = change('o', { indicatorUpserts: [put(ema('a', { source: { type: 'builtin', id } }))] });
+      expect(apply(createSharedRoom(), message).message).toMatchObject({ type: 'rejected', reason: 'invalid' });
+    }
+  });
+
+  it('follows the rules of drawings: last one wins, deletes stay, a restore brings back, a repeat is applied once', () => {
+    const added = apply(createSharedRoom(), change('1', { indicatorUpserts: [put(ema('a'))] }));
+    const hide = change('2', { indicatorUpserts: [put(ema('a', { visible: false }), 1)] });
+    const hidden = apply(added.state, hide);
+    expect(hidden.message).toMatchObject({ seq: 2, upserts: [], deletes: [], indicatorUpserts: [{ rev: 2, by: 'ann' }] });
+    expect(apply(hidden.state, hide).type).toBe('duplicate');
+    expect(apply(hidden.state, { ...hide, opId: '3' }).type).toBe('unchanged');
+    const gone = apply(hidden.state, change('4', { indicatorDeletes: [{ id: 'a', baseRev: 2 }] }), other);
+    expect(gone.message).toMatchObject({ indicatorDeletes: ['a'] });
+    expect([gone.state.indicators.size, gone.state.bytes]).toEqual([0, 0]);
+    const reason = (edit: ReturnType<typeof put>) =>
+      (apply(gone.state, change('5', { indicatorUpserts: [edit] })).message as { reason?: string }).reason;
+    expect([reason(put(ema('a'), 2)), reason(put(ema('a')))]).toEqual(['gone', 'idTaken']);
+    expect(apply(gone.state, change('5', { indicatorUpserts: [put(ema('a'), 2, true)] })).type).toBe('applied');
+  });
+
+  it('never gives a drawing and an indicator one id', () => {
+    const { state } = apply(createSharedRoom(), change('1', { indicatorUpserts: [put(ema('a'))] }));
+    expect(apply(state, change('2', { upserts: [upsert(line('a'))] })).message).toMatchObject({ reason: 'idTaken' });
+    const withLine = apply(createSharedRoom(), change('1', { upserts: [upsert(line('b'))] })).state;
+    const taken = apply(withLine, change('2', { indicatorUpserts: [put(ema('b'))] }));
+    expect(taken.message).toMatchObject({ reason: 'idTaken', current: [{ drawing: { id: 'b' } }] });
+    const both = change('o', { upserts: [upsert(line('c'))], indicatorUpserts: [put(ema('c'))] });
+    expect(parseSharedClientMessage(both).ok).toBe(false);
+  });
+
+  it('holds the limit on indicators, and counts their size', () => {
+    const { indicators: most } = SHARED_SESSION_LIMITS;
+    const full = Array.from({ length: most }, (_, index) => put(ema(`i${index}`)));
+    const { state } = apply(createSharedRoom(), change('1', { indicatorUpserts: full }));
+    expect(state.bytes).toBeGreaterThan(0);
+    const more = change('2', { indicatorUpserts: [put(ema('more'))] });
+    expect(apply(state, more).message).toMatchObject({ reason: 'tooManyIndicators' });
+    expect(apply(state, { ...more, indicatorDeletes: [{ id: 'i0', baseRev: 1 }] }).type).toBe('applied');
+    expect(parseSharedClientMessage(change('3', { indicatorUpserts: [...full, put(ema('more'))] })).ok).toBe(false);
+  });
+
+  it('comes back from storage the same, and a room stored before indicators opens without any', () => {
+    const { state } = apply(createSharedRoom(), change('1', { indicatorUpserts: [put(ema('a'))], upserts: [upsert(line('b'))] }));
+    const snapshot = wire(createSharedSnapshot(state));
+    const reopened = createSharedRoom(snapshot);
+    expect([reopened.bytes, listSharedIndicators(reopened)]).toEqual([state.bytes, listSharedIndicators(state)]);
+    const { indicators: _indicators, ...older } = snapshot;
+    expect(createSharedRoom(older).indicators.size).toBe(0);
+  });
+
+  it('keeps a client copy equal to the room', () => {
+    const member = { memberId: 'ann', name: 'Ann', role: 'editor' as const, guest: false };
+    let state = createSharedRoom();
+    let copy = applyToSharedCopy(null, {
+      type: 'welcome',
+      memberId: 'ann',
+      role: 'editor',
+      seq: 0,
+      market: 'X:BTCUSD',
+      drawings: [],
+      indicators: [],
+      members: [member],
+    }).copy;
+    for (const message of [
+      change('1', { indicatorUpserts: [put(ema('a')), put(ema('b'))] }),
+      change('2', { indicatorUpserts: [put(ema('a', { visible: false }), 1)], upserts: [upsert(onPane('c'))] }),
+      change('3', { indicatorDeletes: [{ id: 'b', baseRev: 1 }] }),
+    ]) {
+      const result = apply(state, message);
+      state = result.state;
+      const taken = applyToSharedCopy(copy, result.message as ChangesMessage);
+      expect(taken.type).toBe('applied');
+      copy = taken.copy;
+    }
+    expect(copy).toEqual({
+      seq: state.seq,
+      bytes: state.bytes,
+      drawings: new Map(state.drawings),
+      indicators: new Map(state.indicators),
+    });
+  });
+
+  it('says in `hello` what it can, and a server ignores what it does not know', () => {
+    const hello = { type: 'hello', v: 1, clientId: 'c', can: ['indicators', 'later'] };
+    expect(parseSharedClientMessage(hello)).toEqual({ ok: true, value: hello });
+    expect(parseSharedClientMessage({ ...hello, can: 'indicators' }).ok).toBe(false);
+  });
+
+  it('leaves a message for an older client as it was when it has no indicators', () => {
+    const { message } = apply(createSharedRoom(), change('1', { upserts: [upsert(line('a'))] }));
+    expect(withoutIndicators(message)).toEqual(message);
+    expect(Object.keys(message).sort()).toEqual(['by', 'deletes', 'opId', 'seq', 'type', 'upserts']);
+  });
+
+  it('never gives an older client a list longer than it takes', () => {
+    const { drawings: most } = SHARED_SESSION_LIMITS;
+    const deletes = Array.from({ length: most }, (_, index) => `d${index}`);
+    const message = { type: 'changes', seq: 1, opId: 'o', by: 'ann', upserts: [], deletes, indicatorDeletes: ['a'] } as const;
+    expect(withoutIndicators(message)).toEqual({ type: 'changes', seq: 1, opId: 'o', by: 'ann', upserts: [], deletes });
   });
 });
