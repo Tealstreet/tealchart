@@ -418,6 +418,21 @@ describe('volume settings persistence', () => {
     widget.remove();
   });
 
+  it("keeps the market's price decimals when a saved layout arrives after the market", () => {
+    const datafeed = createMockDatafeed();
+    const widget = createWidget(datafeed);
+    completeInit(datafeed, undefined, { ...defaultSymbolInfo, pricescale: 10_000 });
+    const state = widget as unknown as {
+      _handleLoadLayout: (settings: ChartSettings, warnings: string[], id: string, name: string) => void;
+      _getCurrentSettings: () => ChartSettings;
+      _render: (dirty: number) => void;
+    };
+    state._handleLoadLayout(state._getCurrentSettings(), [], 'a', 'A');
+    state._render(DIRTY.OPTIONS);
+    expect(setRenderOptionsCalls.at(-1)).toMatchObject({ pricePrecision: 0.0001 });
+    widget.remove();
+  });
+
   it('persists a volume toggle applied through applyOverrides', () => {
     // applyOverrides only touched _renderOptions, so an override-hidden volume
     // still saved as visible and reappeared on the next load.

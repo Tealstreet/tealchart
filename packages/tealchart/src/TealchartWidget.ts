@@ -347,7 +347,10 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Render options derived from overrides
   private _renderOptions: Partial<RenderOptions> = {};
-  private _resolvedRenderMetadata: Partial<Pick<RenderOptions, 'exchange' | 'resolutionString' | 'symbol'>> = {};
+  /** What the market decides, kept apart so that rebuilding the options for a layout or theme never drops it. */
+  private _resolvedRenderMetadata: Partial<
+    Pick<RenderOptions, 'exchange' | 'pricePrecision' | 'resolutionString' | 'symbol'>
+  > = {};
 
   // Context menu
   private _contextMenuCallback: ContextMenuCallback | null = null;
@@ -544,6 +547,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       symbol: this._symbol,
       resolutionString: this._interval,
       exchange: ((symbolInfo as any).exchange || '').toLowerCase(),
+      // pricescale 100 is a price step of 0.01, 100000 one of 0.00001.
+      ...(symbolInfo.pricescale && symbolInfo.pricescale > 0 ? { pricePrecision: 1 / symbolInfo.pricescale } : {}),
     };
     this._setRenderOptions(this._renderOptions);
   }
@@ -937,10 +942,6 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (!this._acceptMarketRequest(resolvedRequest)) return;
         this._chartApi.setSymbolInfo(symbolInfo);
         this._setResolvedRenderMetadata(symbolInfo);
-        // Extract price precision from pricescale (e.g., 100 -> 0.01, 100000 -> 0.00001)
-        if (symbolInfo.pricescale && symbolInfo.pricescale > 0) {
-          this._mergeRenderOptions({ pricePrecision: 1 / symbolInfo.pricescale });
-        }
         this._ui?.setRenderOptions(this._renderOptions);
         this._ui?.setSupportedResolutions(resolveOfferedResolutions(this._nativeResolutions()));
         if (!this._isReady && !this._barsAreForRequestedMarket()) this._paintCachedBars();
