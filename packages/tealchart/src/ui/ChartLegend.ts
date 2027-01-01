@@ -1,11 +1,13 @@
 import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
+import type { HitPiece } from '../interaction/PriceLineManager';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 
 import { getTranslation } from '../i18n/defaults';
+import { subtractHitPiece } from '../interaction/PriceLineManager';
 import {
   computeTopLeftLegendRect,
   LEFT_TOOL_RAIL_ANIMATION_DURATION_MS,
@@ -118,6 +120,18 @@ function resolveLegendOrigin(
     top: `${origin?.y ?? 40}px`,
     left: `${origin?.x ?? 12}px`,
   };
+}
+
+/** Far past any chart, so a clip hides nothing but the labels' places. */
+const LEGEND_CLIP_EXTENT = 10000;
+
+/** The same area in boxes that don't overlap: an even-odd clip would show the legend again where two meet. */
+function withoutOverlaps(pieces: readonly HitPiece[]): HitPiece[] {
+  const apart: HitPiece[] = [];
+  for (const piece of pieces) {
+    apart.push(...apart.reduce((rest, taken) => rest.flatMap((part) => subtractHitPiece(part, taken)), [piece]));
+  }
+  return apart;
 }
 
 const defaultLegendOrigin = resolveLegendOrigin(false);
@@ -302,6 +316,7 @@ export class ChartLegend extends Component<ChartLegendState> {
   private statusDot: HTMLElement | null = null;
   /** Null until the host says: the plain green dot then claims nothing. */
   private dataLive: boolean | null = null;
+  private tradeLabels: HitPiece[] = [];
 
   constructor(options: ChartLegendOptions) {
     super('div', {
@@ -518,6 +533,25 @@ export class ChartLegend extends Component<ChartLegendState> {
     const origin = resolveLegendOrigin(Boolean(this.options.avoidLeftTools), this.options.chromeMetrics);
     this.el.style.top = origin.top;
     this.el.style.left = origin.left;
+    this.clipTradeLabels();
+  }
+
+  /**
+   * Keeps order and position labels in front: the legend is a DOM layer over the canvas
+   * they are drawn on, so it leaves out the places they take (GLYDE-1289).
+   */
+  setTradeLabels(pieces: readonly HitPiece[]): void {
+    this.tradeLabels = withoutOverlaps(pieces);
+    this.clipTradeLabels();
+  }
+
+  private clipTradeLabels(): void {
+    const left = Number.parseFloat(this.el.style.left);
+    const top = Number.parseFloat(this.el.style.top);
+    const box = (x0: number, y0: number, x1: number, y1: number) => `M${x0} ${y0}H${x1}V${y1}H${x0}Z`;
+    const holes = this.tradeLabels.map(({ x0, y0, x1, y1 }) => box(x0 - left, y0 - top, x1 - left, y1 - top));
+    const everything = box(-LEGEND_CLIP_EXTENT, -LEGEND_CLIP_EXTENT, LEGEND_CLIP_EXTENT, LEGEND_CLIP_EXTENT);
+    this.el.style.clipPath = holes.length > 0 ? `path(evenodd, "${everything}${holes.join('')}")` : '';
   }
 
   /**

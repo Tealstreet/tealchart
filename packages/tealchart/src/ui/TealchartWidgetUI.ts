@@ -684,6 +684,7 @@ export class TealchartWidgetUI {
         this.legend?.setPriceAxisWidth(priceAxisWidth);
         this.options.onPriceAxisWidthChange?.();
       },
+      onTradeLabelsPainted: (pieces) => this.legend?.setTradeLabels(pieces),
       onIndicatorReadoutTimeChange: (time) => {
         this.readoutTime = time;
         const index = resolveIndicatorReadoutSourceIndex(this.chartCore?.getBars() ?? [], time);

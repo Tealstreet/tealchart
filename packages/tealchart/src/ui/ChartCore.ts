@@ -34,6 +34,7 @@ import type {
   PlotTapResult,
 } from '../interaction/EventManager';
 import type { BracketScalePlotArea } from '../interaction/BracketScaleOverlay';
+import type { HitPiece } from '../interaction/PriceLineManager';
 import type { BracketDragPreviewState, BracketDragScale } from '../rendering/bracketDragPreview';
 import type { CanvasContext } from '../rendering/CanvasContext';
 import type { DirtyFlags } from '../rendering/RenderScheduler';
@@ -267,6 +268,8 @@ export interface ChartCoreOptions {
   onIndicatorReadoutTimeChange?: (time?: number) => void;
   /** Fires when measured labels widen the price axis, so overlays can keep clear of it. */
   onPriceAxisWidthChange?: (priceAxisWidth: number) => void;
+  /** Where order and position labels are painted, so overlays can leave them in view. */
+  onTradeLabelsPainted?: (pieces: HitPiece[]) => void;
   keepNewestCandleClearOfPriceAxis?: boolean;
   /** Called when pane heights change via divider drag */
   onPaneHeightsChange?: (heights: { paneId: string; heightRatio: number }[]) => void;
@@ -701,6 +704,7 @@ export class ChartCore {
           growPriceAxisTagWidth: (bound, text) =>
             this.renderer.growPriceLineAxisLabelWidth({ id: bound.lineId, type: bound.type }, text),
           onOrderMoving: (orderId, newPrice) => this.options.onOrderMoving?.(orderId, newPrice),
+          onTradeLabelsPainted: (pieces) => this.options.onTradeLabelsPainted?.(pieces),
           onOrderMoveEnd: (orderId, committed) => {
             // A rebuild waits for the drag to end, and a drop that starts no action brings no frame of its own.
             this.scheduleRender();

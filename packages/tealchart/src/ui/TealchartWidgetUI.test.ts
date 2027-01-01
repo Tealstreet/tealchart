@@ -8,7 +8,9 @@ import { getByRole, queryByRole } from '@testing-library/dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DIRTY } from '../rendering/RenderScheduler';
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, getChartStore } from '../state/chartState';
+import { getTealchartApiLineRenderSnapshot, TealchartApi } from '../TealchartApi';
 import { TealchartWidget } from '../TealchartWidget';
 import { toTvFormat } from '../transformer';
 import { DEFAULT_MARGINS } from '../types';
@@ -554,6 +556,36 @@ describe('TealchartWidgetUI failed-load legend', () => {
       ui.dispose();
     }
   });
+});
+
+// The legend is a DOM layer over the canvases, so it leaves out the places labels take (GLYDE-1289).
+it('leaves an order label in front of the legend, and the legend whole once the order goes', async () => {
+  stubCanvasContext();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const ui = new TealchartWidgetUI({
+    container, chartKey: 'legend-order-label', symbol: 'LABEL', interval: '60', showTopBar: false,
+  });
+  const { chartCore } = ui as unknown as { chartCore: { paint(dirty: number): void } };
+  const clipped = () => [...container.querySelectorAll<HTMLElement>('div')].filter((el) => el.style.clipPath);
+  const api = new TealchartApi('LABEL', '60');
+  try {
+    ui.setViewport({ startTime: 0, endTime: 3_600_000, priceMin: 0, priceMax: 100 });
+    ui.setBars([{ time: 60_000, open: 40, high: 80, low: 20, close: 60, volume: 1 }]);
+    (await api.createOrderLine()).setPrice(50).setText('Long').setQuantity('1');
+    ui.setOrderLines(getTealchartApiLineRenderSnapshot(api).orderLines);
+    chartCore.paint(DIRTY.FULL);
+    expect(clipped()).toHaveLength(1);
+    expect(clipped()[0].textContent).toContain('LABEL');
+    ui.setOrderLines([]);
+    chartCore.paint(DIRTY.FULL);
+    expect(clipped()).toEqual([]);
+  } finally {
+    ui.dispose();
+    container.remove();
+    vi.restoreAllMocks();
+  }
 });
 
 describe('TealchartWidgetUI legend layout', () => {

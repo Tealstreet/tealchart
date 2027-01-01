@@ -402,6 +402,9 @@ Web and native OHLC legends wrap between intact label/value pairs at narrow
 chart widths. Keep the web legend right-bounded and its main row content-sized;
 native wrapping stays within the existing plot-width bound. Preserve price
 formatting, field order, cached web text nodes and pointer/gesture behavior.
+The web legend is a DOM layer above the canvases, so `ChartLegend.setTradeLabels` cuts the places
+where resting order and position labels are painted out of it (`onTradeLabelsPainted`): they stay
+readable and pressable. The label that follows a TP/SL drag is not cut out.
 
 - **Canvas 2D API**: Candlesticks, volume, grid, time/price axes, crosshair (high-frequency updates)
 - **Konva.js**: Interactive trading geometry on web — order/position lines with draggable labels and controls
