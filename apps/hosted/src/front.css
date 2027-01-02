@@ -93,6 +93,10 @@
 #front-chart > a:focus-visible {
   outline-offset: -3px;
 }
+/* Only the drawing itself. The bar above has the name and the price, and on a phone the chart's own line covers candles. */
+#front-chart [data-tealchart-root] > :first-child > :nth-child(n + 2) {
+  display: none !important;
+}
 #front-chart [data-feed='reconnecting'] {
   opacity: 0.45;
 }
