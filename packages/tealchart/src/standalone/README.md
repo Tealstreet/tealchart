@@ -26,6 +26,9 @@ widget.onChartReady(() => void widget.activeChart().addBuiltinIndicator('rsi'));
 - It works under a strict Content-Security-Policy: the page needs no `'unsafe-eval'` or `'unsafe-inline'`. The worker
   does need `'unsafe-eval'`, because TealScript compiles indicators to JavaScript. A worker follows the policy its own
   file is served with, so send `script-src 'self' 'unsafe-eval'` with the `tealscript-worker` file only.
+- A page with one chart loads about 260 KB of script, gzip. Two parts are left out until an app asks for them:
+  `import '@tealstreet/tealchart/trade-lines'` before creating a chart that shows order or position lines, and
+  `import '@tealstreet/tealchart/sharing'` before `widget.startSharedSession()`.
 - Several charts on one page each need their own `chartKey`.
 - Layouts and a few view settings are kept in `localStorage` under keys that start with `tealchart:`. Set
   `storagePrefix` to change that, or pass a `save_load_adapter` to keep layouts on your server.

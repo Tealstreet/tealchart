@@ -3,6 +3,7 @@ import type { PositionLineRenderData } from '../types';
 import Konva from 'konva';
 
 import {
+  BRACKET_SCALE_GRABBER_SPACING,
   buildBracketScaleLadder,
   getBracketScaleCountRefusal,
   getOfferedBracketScale,
@@ -47,7 +48,6 @@ export interface BracketScaleOverlayOptions {
   onCursorChange?: (cursor: string) => void;
 }
 
-export const BRACKET_SCALE_GRABBER_SPACING = 40;
 const GRABBER_HIT_HEIGHT = 44;
 const DRAG_THRESHOLD = 5;
 

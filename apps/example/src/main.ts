@@ -3,8 +3,13 @@ import { createTealchartWidget } from '@tealstreet/tealchart';
 import { createBinanceFeed } from './binanceFeed';
 import { createDemoFeed } from './demoFeed';
 
-const isDemo = new URLSearchParams(location.search).has('demo');
+const params = new URLSearchParams(location.search);
+const isDemo = params.has('demo');
+const showsOrder = params.has('order');
 const container = document.getElementById('chart')!;
+
+// Only a chart with order or position lines needs this part, and before it is created.
+if (showsOrder) await import('@tealstreet/tealchart/trade-lines');
 
 const widget = createTealchartWidget({
   container,
@@ -21,8 +26,14 @@ const widget = createTealchartWidget({
   },
 });
 
-widget.onChartReady(() => {
-  const { status } = widget.activeChart().getAnalysisSnapshot();
-  container.dataset.chart = status;
-  void widget.activeChart().addBuiltinIndicator('rsi');
+widget.onChartReady(async () => {
+  const chart = widget.activeChart();
+  const snapshot = chart.getAnalysisSnapshot();
+  container.dataset.chart = snapshot.status;
+  void chart.addBuiltinIndicator('rsi');
+
+  if (showsOrder && snapshot.status === 'ready') {
+    const order = await chart.createOrderLine();
+    order.setPrice(snapshot.snapshot.bars.at(-1)!.close).setText('Limit').setQuantity('1');
+  }
 });

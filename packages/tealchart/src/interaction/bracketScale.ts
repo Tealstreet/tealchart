@@ -2,6 +2,8 @@ import type { PositionLineRenderData } from '../types';
 
 import { PARTIAL_BRACKET_MARKER_INTERVAL } from './partialBrackets';
 
+export const BRACKET_SCALE_GRABBER_SPACING = 40;
+
 /**
  * The scaled exit a TP/SL drag can turn into: release on "Scale", then drag one
  * of the count grabbers to a second price. Pure and worklet-safe, so web and

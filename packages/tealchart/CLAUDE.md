@@ -1765,6 +1765,14 @@ yarn lint             # ESLint
 - `jotai` / `jotai-optics` / `optics-ts` — legacy state helpers and nested updates
 - `@tealstreet/tealscript` — indicator scripting via Web Workers
 
+## The npm package
+
+`yarn build:package` builds `dist/` from `src/standalone/`. Order and position lines (with Konva) and shared sessions
+are left out of its main entry: `tsup.config.ts` swaps `interaction/tradeLineLayer` and `collab/SharedDrawingSession`
+for `standalone/optionalParts.ts` in `ChartCore` and `TealchartWidget`. So on web reach Konva, `PriceLineManager` and
+`BracketScaleOverlay` only through `getTradeLineLayer()`, and expect null. Without that layer the canvas draws the axis
+tags and keeps their countdown going. The package check in CI fails when a page loads 300 KB gzip or more.
+
 ## Web + Mobile Feature Parity
 
 **CRITICAL: All features must be implemented for BOTH web (canvas/HTML) and mobile (React Native/Skia).**

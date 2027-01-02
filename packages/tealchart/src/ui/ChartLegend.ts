@@ -1,6 +1,6 @@
 import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
-import type { HitPiece } from '../interaction/PriceLineManager';
+import type { HitPiece } from '../interaction/hitPiece';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { IndicatorInstance, PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
@@ -9,7 +9,7 @@ import type { ComponentOptions } from './Component';
 import { getTranslation } from '../i18n/defaults';
 import { getSharedNoticeLabel } from '../indicators/sharedNotice';
 import { LEGEND_BACKGROUND_OPACITY } from '../constants';
-import { subtractHitPiece } from '../interaction/PriceLineManager';
+import { subtractHitPiece } from '../interaction/hitPiece';
 import {
   computeTopLeftLegendRect,
   LEFT_TOOL_RAIL_ANIMATION_DURATION_MS,
