@@ -62,5 +62,6 @@ export function readSettings(text: string | null, defaults: Settings): Settings 
 export const loadSettings = async (store: DataStore, defaults: Settings): Promise<Settings> =>
   readSettings(await store.get(KEY).catch(() => null), defaults);
 
-export const saveSettings = (store: DataStore, settings: Settings): Promise<void> =>
-  store.update(KEY, () => JSON.stringify(settings)).catch(() => {});
+export const saveSettings = async (store: DataStore, settings: Settings): Promise<void> => {
+  await store.update(KEY, () => JSON.stringify(settings)).catch(() => {});
+};

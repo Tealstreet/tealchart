@@ -10,7 +10,9 @@ class MemoryStore implements DataStore {
   get = async (key: string) => this.entries.get(key) ?? null;
   update = async (key: string, change: (current: string | null) => string) => {
     this.written.push(key);
-    this.entries.set(key, change(this.entries.get(key) ?? null));
+    const value = change(this.entries.get(key) ?? null);
+    this.entries.set(key, value);
+    return value;
   };
   remove = async (key: string) => void this.entries.delete(key);
   keys = async (prefix: string) => [...this.entries.keys()].filter((key) => key.startsWith(prefix));

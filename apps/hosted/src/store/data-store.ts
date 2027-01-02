@@ -2,10 +2,10 @@
 export interface DataStore {
   get(key: string): Promise<string | null>;
   /**
-   * Stores what `change` makes of the value that is stored now. Nothing else can write in between, so a store on a server
-   * may have to call `change` again with a newer value.
+   * Stores what `change` makes of the value that is stored now, and returns it. Nothing else can write in between, so a
+   * store on a server may have to call `change` again with a newer value. It must only calculate.
    */
-  update(key: string, change: (current: string | null) => string): Promise<void>;
+  update(key: string, change: (current: string | null) => string): Promise<string>;
   remove(key: string): Promise<void>;
   /** All keys that start with this. */
   keys(prefix: string): Promise<string[]>;
@@ -27,7 +27,11 @@ export function createBrowserStore(onProblem: (problem: string) => void): DataSt
     get: (key) => attempt(() => localStorage.getItem(PREFIX + key)),
     // Reading and writing in one go: no other tab gets in between.
     update: (key, change) =>
-      attempt(() => localStorage.setItem(PREFIX + key, change(localStorage.getItem(PREFIX + key)))),
+      attempt(() => {
+        const value = change(localStorage.getItem(PREFIX + key));
+        localStorage.setItem(PREFIX + key, value);
+        return value;
+      }),
     remove: (key) => attempt(() => localStorage.removeItem(PREFIX + key)),
     keys: (prefix) =>
       attempt(() =>
