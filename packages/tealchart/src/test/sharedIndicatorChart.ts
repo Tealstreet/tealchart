@@ -69,6 +69,8 @@ export class IndicatorChart {
         onOwnDrawingsChange: () => {},
         onViewOnlyChange: () => {},
         onUndoChange: () => {},
+        getUnfinishedDrawing: () => null,
+        showUnfinishedDrawings: () => {},
         indicators: {
           // The native chart makes new objects each time it is asked.
           getIndicators: () => (own.copies ? structuredClone(this.indicators) : this.indicators),
