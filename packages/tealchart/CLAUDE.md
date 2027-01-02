@@ -1529,6 +1529,17 @@ leading edge only, nothing on leave), because hosts rely on it.
 - Only the price pane has a price that means the same to others: an axis, an indicator pane or the page is `left`.
 - The place is reported again when the chart moves under a still pointer.
 
+## Others' unfinished drawings, web + native
+
+In a shared session the others see a drawing while it is drawn: `SharedDrawingSession` sends it as the `preview` a drag of
+a finished drawing also uses, so at the same rate and never two at once.
+
+- What goes out is what the own chart paints (`resolveUserDrawingDraft`), a stroke thinned to 250 points.
+- On the other charts it is only painted (`othersDrafts`), faded like an own draft. It is in no list, so nothing can select,
+  save, undo or hit it. Its id starts with `unfinished:`, which tells it from the drag of a drawing someone deleted.
+- It goes when its maker finishes it, gives it up, leaves or becomes a viewer, and after 10 seconds without a sign of it.
+- Older clients ignore it, and get the drawing when it is finished.
+
 ## Market switch, web + native (`captureMarketSwitchPlacement`)
 
 Sam's rule (AGT-416, 2026-11-30), shared in `viewport/liveEdge.ts`, covers every

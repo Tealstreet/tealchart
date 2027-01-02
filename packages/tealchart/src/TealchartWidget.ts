@@ -134,6 +134,7 @@ import {
   normalizeUserDrawingFontSize,
   redoUserDrawingCommand as redoUserDrawingCommandHistory,
   resolveUserDrawingContextActionsAtPoint,
+  resolveUserDrawingDraft,
   resolveUserDrawingEditIntentAtPoint,
   resolveUserDrawingKeyboardAction,
   resolveUserDrawingObjectTreeDispatchActionCommands,
@@ -2384,6 +2385,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         }
       },
       onUserDrawingInput: (point) => this._handleUserDrawingInput(point),
+      onUserDrawingDraftMove: () => this._sharedSession?.handleUnfinishedChange(),
       onUserDrawingSelection: (point, spacesByPaneId, options) =>
         this._handleUserDrawingSelection(point, spacesByPaneId, options),
       userDrawingHitTest: this._getUserDrawingHitTestOptions(),
@@ -4158,6 +4160,12 @@ export class TealchartWidget implements ITealchartWebWidget {
         getHeldDrawingIds: () => this._getHeldUserDrawingIds(),
         getSelectedDrawingIds: () => getUserDrawingSelectionIds(this._userDrawingState.selection),
         showDrawings: (drawings) => this._showSharedDrawings(drawings),
+        getUnfinishedDrawing: () => {
+          const { draft } = this._userDrawingState;
+          const draftPreviewAnchor = this._ui?.getUserDrawingDraftPreviewAnchor() ?? undefined;
+          return draft && resolveUserDrawingDraft(draft, { draftPreviewAnchor });
+        },
+        showUnfinishedDrawings: (drawings) => this._ui?.setOthersUserDrawingDrafts(drawings),
         onActiveChange: () => {
           this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
           this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());

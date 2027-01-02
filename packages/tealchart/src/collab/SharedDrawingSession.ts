@@ -61,6 +61,10 @@ export interface SharedDrawingChart {
   getSelectedDrawingIds(): readonly string[];
   /** Shows these without a command event, an undo step or an unsaved edit. */
   showDrawings(drawings: readonly UserDrawing[]): void;
+  /** What the user is still drawing, as their chart paints it. Null without one. */
+  getUnfinishedDrawing(): UserDrawing | null;
+  /** What others are still drawing: to be painted, and nothing else. It is in no list, selection, layout or undo step. */
+  showUnfinishedDrawings(drawings: readonly UserDrawing[]): void;
   /** The room's drawings replaced the user's own, or the other way round. */
   onActiveChange(active: boolean): void;
   /** The user edited a drawing that is not shared, so the layout has something to save. */
@@ -143,6 +147,20 @@ export interface SharedSessionOptions {
   unsentEdits?: SharedUnsentEdits;
   onEvent?: (event: SharedSessionEvent) => void;
 }
+
+/** No drawing has such an id. So a drag of one that was deleted meanwhile is not taken for a new one. */
+const UNFINISHED_ID_PREFIX = 'unfinished:';
+const isUnfinished = ({ id }: UserDrawing): boolean => id.startsWith(UNFINISHED_ID_PREFIX);
+/** Keeps a long stroke far below `previewBytes`, as it is sent again with every part that is added. */
+const UNFINISHED_STROKE_POINTS = 250;
+
+const thinStroke = (drawing: UserDrawing): UserDrawing => {
+  if (!('points' in drawing) || drawing.points.length <= UNFINISHED_STROKE_POINTS) return drawing;
+  const { points } = drawing;
+  const step = Math.ceil((points.length - 1) / (UNFINISHED_STROKE_POINTS - 1));
+  const kept = (points as readonly unknown[]).filter((_, index) => index % step === 0 || index === points.length - 1);
+  return { ...drawing, points: kept } as UserDrawing;
+};
 
 /** Draws other members' drags at most once per frame. A test or a server has no frames. */
 const onNextFrame = (callback: () => void): void => {
@@ -367,7 +385,11 @@ export class SharedDrawingSession {
   private readonly _seenSender = new LatestSender<null>(SEEN_INTERVAL_MS, () => {
     if (this._ready) this._options.transport.send({ type: 'seen', chars: this._seenChars });
   });
-  private _isPreviewing = false;
+  /** What the last preview was made of. */
+  private _previewed: UserDrawing | null = null;
+  /** The drawing under the user's own drag, as it is now. */
+  private _dragged: UserDrawing | null = null;
+  private _shownUnfinished: readonly UserDrawing[] = [];
   private _isViewOnly = false;
   /** The room was sent a preview and not yet its end. */
   private _isPreviewShown = false;
@@ -503,7 +525,13 @@ export class SharedDrawingSession {
   handleChartChange(): void {
     if (!this._active || this._writing) return;
     this._captureEdits();
+    this._sharePreview();
     this._show();
+  }
+
+  /** The chart calls this when an unfinished drawing follows the pointer, which changes none of its drawings. */
+  handleUnfinishedChange(): void {
+    if (this._active && !this._writing) this._sharePreview();
   }
 
   /** The chart calls this when its market may have changed. A session never follows it to another one. */
@@ -713,9 +741,17 @@ export class SharedDrawingSession {
       const latest = this._getLatest(id, record.drawing);
       if (this._shown.get(id) !== latest) changed.set(id, latest);
     }
+    this._showUnfinished([...this._previews.values()].map(({ drawing }) => drawing).filter(isUnfinished));
     if (changed.size === 0) return;
     for (const [id, drawing] of changed) this._shown.set(id, drawing);
     this._write(current.map((drawing) => changed.get(drawing.id) ?? drawing));
+  }
+
+  private _showUnfinished(drawings: readonly UserDrawing[]): void {
+    const shown = this._shownUnfinished;
+    if (drawings.length === shown.length && drawings.every((drawing, index) => drawing === shown[index])) return;
+    this._shownUnfinished = drawings;
+    this._chart.showUnfinishedDrawings(drawings);
   }
 
   private _handleWelcome(message: WelcomeMessage): void {
@@ -911,8 +947,9 @@ export class SharedDrawingSession {
     let others: ChangedByOther[] = [];
     if (result.type === 'applied') {
       others = this._takeCopy(result.copy!, own, by);
-      const previewed = this._previews.get(by)?.drawing.id;
-      if (upserts.some(({ drawing }) => drawing.id === previewed)) this._setPreview(by, null);
+      const previewed = this._previews.get(by)?.drawing;
+      // A finished drawing comes under its own id, so it replaces whatever its maker was still drawing.
+      if (previewed && (isUnfinished(previewed) || upserts.some(({ drawing }) => drawing.id === previewed.id))) this._setPreview(by, null);
     }
     this._rebuildBase();
     this._show();
@@ -1057,7 +1094,8 @@ export class SharedDrawingSession {
     this._writing = true;
     try {
       this._previewSender.stop();
-      this._isPreviewing = false;
+      this._previewed = null;
+      this._dragged = null;
       this._isPreviewShown = false;
       if (isViewOnly) this._dropOpenStep();
       this._chart.onViewOnlyChange(isViewOnly);
@@ -1084,6 +1122,7 @@ export class SharedDrawingSession {
     if (this._active) {
       this._active = false;
       this._writing = true;
+      this._showUnfinished([]);
       this._chart.showDrawings(this._own);
       this._undoSteps = [];
       this._redoSteps = [];
@@ -1174,9 +1213,20 @@ export class SharedDrawingSession {
     }
     this._recordStep(items, this._captureOwnEdits(drawings), heldKey);
 
-    if (preview || this._isPreviewing) this._previewSender.push(preview);
-    this._isPreviewing = preview !== null;
+    this._dragged = preview;
     this._sendNextChange();
+  }
+
+  /** What the user's hand is on: a drag of a drawing, or one that is not finished. Only the newest is sent. */
+  private _sharePreview(): void {
+    if (this._isViewOnly) return;
+    const unfinished = this._dragged ? null : this._chart.getUnfinishedDrawing();
+    const isShared = unfinished?.paneId === SHARED_SESSION_PANE_ID;
+    const source = this._dragged ?? (isShared ? unfinished : null);
+    if (source === this._previewed) return;
+    this._previewed = source;
+    const id = `${UNFINISHED_ID_PREFIX}${this._clientId}`;
+    this._previewSender.push(source && isShared ? { ...thinStroke(source), id } : source);
   }
 
   /** Remembers one thing the user did. All that happens during one drag or text placement is one step. */

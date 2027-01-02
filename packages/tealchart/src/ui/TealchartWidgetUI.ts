@@ -7,6 +7,8 @@ import type {
   DrawingCoordinateSpace,
   DrawingScreenPoint,
   UpdateUserDrawingOptions,
+  UserDrawing,
+  UserDrawingAnchor,
   UserDrawingCommandAvailability,
   UserDrawingFavoriteToolbarPosition,
   UserDrawingHitTestOptions,
@@ -207,6 +209,7 @@ export interface TealchartWidgetUIOptions {
   onCrossHairMoved?: (price: number, time: number) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
+  onUserDrawingDraftMove?: () => void;
   /** How the host's selection hit-tests drawings; see ChartCore's option of the same name. */
   userDrawingHitTest?: UserDrawingHitTestOptions;
   /** Called when select-mode chart-surface input should select or clear a user drawing */
@@ -691,6 +694,7 @@ export class TealchartWidgetUI {
         if (index !== this.readoutSourceIndex) this.refreshIndicatorReadouts();
       },
       onUserDrawingInput: this.options.onUserDrawingInput,
+      onUserDrawingDraftMove: this.options.onUserDrawingDraftMove,
       onUserDrawingSelection: this.options.onUserDrawingSelection,
       userDrawingHitTest: this.options.userDrawingHitTest,
       onUserDrawingEditStart: (point, spacesByPaneId, options) => {
@@ -916,6 +920,14 @@ export class TealchartWidgetUI {
     this.chartCore?.setUserDrawingState(state);
     this.updateUserDrawingSelectionActionAnchor();
     this.renderUserDrawingTextEditor(state);
+  }
+
+  getUserDrawingDraftPreviewAnchor(): UserDrawingAnchor | null {
+    return this.chartCore?.getUserDrawingDraftPreviewAnchor() ?? null;
+  }
+
+  setOthersUserDrawingDrafts(drawings: readonly UserDrawing[]): void {
+    this.chartCore?.setOthersUserDrawingDrafts(drawings);
   }
 
   setUserDrawingCommandAvailability(availability: UserDrawingCommandAvailability): void {

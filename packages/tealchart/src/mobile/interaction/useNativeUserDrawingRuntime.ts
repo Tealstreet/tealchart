@@ -2,6 +2,7 @@ import type { SharedSessionOptions } from '../../collab/SharedDrawingSession';
 import type {
   DrawingCoordinateSpace,
   DrawingScreenPoint,
+  UserDrawing,
   UserDrawingAnchor,
   UserDrawingCommand,
   UserDrawingCommandAvailability,
@@ -43,6 +44,7 @@ import {
   hitTestUserDrawings,
   isUserDrawingLayoutStateEqual,
   redoUserDrawingCommand,
+  resolveUserDrawingDraft,
   resolveUserDrawingObjectTreeDispatchActionCommands,
   undoUserDrawingCommand,
 } from '../../drawings';
@@ -109,6 +111,8 @@ export interface NativeUserDrawingRuntime {
   undoNativeUserDrawingCommand: () => boolean;
   updateNativeUserDrawingEditDrag: (point: DrawingScreenPoint) => boolean;
   userDrawingCommandAvailability: UserDrawingCommandAvailability;
+  /** What others in a shared session are still drawing. */
+  othersUserDrawingDrafts: readonly UserDrawing[];
   startNativeSharedSession: (options: SharedSessionOptions) => SharedDrawingSession;
   /** What a layout keeps: in a shared session the user's own drawings, never the room's. */
   ownUserDrawingState: UserDrawingState;
@@ -373,6 +377,7 @@ export function useNativeUserDrawingRuntime({
   const onStateChangeRef = useRef(onUserDrawingStateChange);
   const onOwnDrawingsChangeRef = useRef(onOwnUserDrawingsChange);
   const sharedSessionRef = useRef<SharedDrawingSession | null>(null);
+  const [othersUserDrawingDrafts, setOthersUserDrawingDrafts] = useState<readonly UserDrawing[]>([]);
   const onViewOnlyChangeRef = useRef(onViewOnlyChange);
   /** The session's own drawings while it shows the room's; null otherwise. */
   const [ownDrawings, setOwnDrawings] = useState<UserDrawingState['drawings'] | null>(null);
@@ -569,6 +574,8 @@ export function useNativeUserDrawingRuntime({
             if (getHeldDrawingIds().some((id) => !ids.has(id))) endNativeUserDrawingEditDrag();
             setNativeUserDrawingState(replaceShownDrawings(stateRef.current, drawings));
           },
+          getUnfinishedDrawing: () => stateRef.current.draft && resolveUserDrawingDraft(stateRef.current.draft),
+          showUnfinishedDrawings: setOthersUserDrawingDrafts,
           onActiveChange: (active) => {
             historyRef.current = createUserDrawingCommandHistory({ capacity: historyRef.current.capacity });
             bumpHistoryRevision();
@@ -870,6 +877,7 @@ export function useNativeUserDrawingRuntime({
     endNativeUserDrawingEditDrag,
     getNativeUserDrawingState,
     handleNativeUserDrawingInput,
+    othersUserDrawingDrafts,
     ownUserDrawingState,
     redoNativeUserDrawingCommand,
     replaceNativeUserDrawingState,

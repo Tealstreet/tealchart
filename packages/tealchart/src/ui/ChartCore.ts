@@ -18,6 +18,7 @@ import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../co
 import type {
   DrawingCoordinateSpace,
   DrawingScreenPoint,
+  UserDrawing,
   UserDrawingAnchor,
   UserDrawingHitTestOptions,
   UserDrawingInputPoint,
@@ -220,6 +221,8 @@ export interface ChartCoreOptions {
   onMouseUp?: (event?: MouseEvent) => void;
   /** Called when a chart-surface click/tap resolves to a user drawing input point */
   onUserDrawingInput?: (point: UserDrawingInputPoint) => boolean;
+  /** The unfinished drawing follows the pointer between clicks. */
+  onUserDrawingDraftMove?: () => void;
   /**
    * How the host's selection hit-tests drawings (text measurement included). The layer engine
    * decides whether the drawings take a tap with the same test, so the two cannot disagree.
@@ -497,6 +500,7 @@ export class ChartCore {
   private userDrawingState: UserDrawingState | null = null;
   private userDrawingsViewOnly = false;
   private userDrawingDraftPreviewAnchor: UserDrawingAnchor | null = null;
+  private othersUserDrawingDrafts: readonly UserDrawing[] = [];
   private userDrawingMeasureLastPoint: UserDrawingInputPoint | null = null;
   private paneLayout: PaneLayout | undefined;
   private unifiedPaneLayout: UnifiedPaneLayout | undefined;
@@ -894,6 +898,7 @@ export class ChartCore {
             ? this.resolveConstrainedUserDrawingPlacementPoint(previewPoint, options).anchor
             : null;
           this.scheduleRender();
+          this.options.onUserDrawingDraftMove?.();
         }
         const price = this.renderer.publicYToPriceWithLayout(
           y,
@@ -1180,6 +1185,17 @@ export class ChartCore {
     if (!state.draft) this.userDrawingDraftPreviewAnchor = null;
     if (!state.measure) this.userDrawingMeasureLastPoint = null;
     // No scheduleRender — paint() is called by the widget after pushing state
+  }
+
+  /** Where the unfinished drawing would end if the pointer were clicked now. */
+  getUserDrawingDraftPreviewAnchor(): UserDrawingAnchor | null {
+    return this.userDrawingDraftPreviewAnchor;
+  }
+
+  /** What others in a shared session are still drawing. */
+  setOthersUserDrawingDrafts(drawings: readonly UserDrawing[]): void {
+    this.othersUserDrawingDrafts = drawings;
+    this.scheduleRender();
   }
 
   /**
@@ -3002,6 +3018,7 @@ export class ChartCore {
     if (this.userDrawingState) {
       renderUserDrawingLayer(this.canvasContext, this.userDrawingState, this.getUserDrawingSpaces(vp), {
         draftPreviewAnchor: this.userDrawingDraftPreviewAnchor ?? undefined,
+        othersDrafts: this.othersUserDrawingDrafts,
         onImageLoad: () => this.scheduleRender(),
       });
     }
