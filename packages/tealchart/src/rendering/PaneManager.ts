@@ -148,6 +148,21 @@ export class PaneManager {
     }
   }
 
+  /** The pane keeps its place, height, range and indicators. No pane may have the new id yet. */
+  renamePane(paneId: string, newId: string): void {
+    const pane = this.panes.find(({ id }) => id === paneId);
+    if (!pane) return;
+    pane.id = newId;
+    const { maximizedPaneId, savedHeightRatios } = this._maximizeState;
+    const rename = (id: string) => (id === paneId ? newId : id);
+    this._maximizeState = {
+      maximizedPaneId: maximizedPaneId && rename(maximizedPaneId),
+      savedHeightRatios:
+        savedHeightRatios &&
+        Object.fromEntries(Object.entries(savedHeightRatios).map(([id, height]) => [rename(id), height])),
+    };
+  }
+
   /**
    * Get the pane for an indicator (or null if overlay/on main pane)
    */

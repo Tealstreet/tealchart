@@ -4,7 +4,8 @@ import type { UserDrawing } from '../drawings/types';
 import type { IndicatorInstance } from '../state/chartState';
 
 import { createUserDrawingId } from '../drawings/drawingId';
-import { createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
+import { getIndicatorById } from '../indicators/builtinIndicators';
+import { assignIndicatorPanes, createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
 import { generateIndicatorId, UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
 import { createPaneNaming, isSameIndicator, toSharedIndicator } from './chartIndicators';
 import { isSameSharedValue, SHARED_SESSION_PANE_ID } from './protocol';
@@ -72,11 +73,13 @@ export const splitSharedChart = (
   indicators: readonly Readonly<IndicatorInstance>[],
   ownIndicators: readonly IndicatorInstance[],
 ): SharedChartEnd => {
-  const namePane = createPaneNaming(ownIndicators, new Set());
+  // A layout whose numbered panes cannot be read yet does not say them, and the chart has those indicators in one.
+  const placed = assignIndicatorPanes(ownIndicators, getIndicatorById);
+  const namePane = createPaneNaming(placed, new Set());
   const ownPanes = new Map([[SHARED_SESSION_PANE_ID, SHARED_SESSION_PANE_ID]]);
-  for (const { paneId } of ownIndicators) if (paneId !== undefined) ownPanes.set(namePane(paneId), paneId);
+  for (const { paneId } of placed) if (paneId !== undefined) ownPanes.set(namePane(paneId), paneId);
   const isMade = (shown: Readonly<IndicatorInstance>): boolean => {
-    const own = ownIndicators.find((candidate) => isSameIndicator(candidate, shown.id));
+    const own = placed.find((candidate) => isSameIndicator(candidate, shown.id));
     return !own || !isUnchanged(own, shown, namePane);
   };
   const kept: UserDrawing[] = [];

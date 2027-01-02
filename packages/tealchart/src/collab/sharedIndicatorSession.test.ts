@@ -362,6 +362,23 @@ describe('indicators in a shared session', () => {
     });
   });
 
+  it('shares a layout with numbered panes, and one it does not know, without changing either', async () => {
+    const numbered = { paneId: undefined };
+    const own = [indicatorOf('rsi', 'r', numbered), { ...ownScript, ...numbered }, indicatorOf('ema', 'e')];
+    const { ann, bob } = await startPair({ indicators: own, drawings: [lineOn('a', 'pane:r'), lineOn('b', 'pane_2')] });
+    expect(bob.indicators.map(({ builtinId, paneId, sharedNotice }) => [builtinId, paneId, sharedNotice])).toEqual([
+      ['rsi', 'pane:r', undefined],
+      ['', undefined, 'private'],
+      ['ema', undefined, undefined],
+    ]);
+    expect(bob.drawings.map(({ id }) => id)).toEqual(['a']);
+    expect(ann.indicators[1]).toMatchObject({ name: ownScript.name, sharedNotice: 'notAvailable' });
+    const { kept, offered } = splitSharedChart(ann.drawings, ann.indicators, ann.session.ownIndicators);
+    expect([kept.map(({ id }) => id), offered]).toEqual([['a'], { drawings: [], indicators: [] }]);
+    ann.session.leave();
+    expect(ann.indicators).toEqual(own);
+  });
+
   it.each([
     ['the host did not ask for it', {}, { indicators: undefined }],
     ['the room cannot', { sharesIndicators: false }, {}],

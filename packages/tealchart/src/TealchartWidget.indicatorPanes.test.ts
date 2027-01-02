@@ -1,4 +1,6 @@
-import type { ChartPane, ResolutionString, TealchartWidgetOptions } from './types';
+import type { PaneManager } from './rendering/PaneManager';
+import type { ViewportController } from './viewport/ViewportController';
+import type { ChartPane,ResolutionString, TealchartWidgetOptions } from './types';
 import type { CustomIndicatorEditorActions } from './ui/IndicatorsModal';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -396,16 +398,26 @@ describe('TealchartWidget indicator panes', () => {
     const settings: ChartSettings = {
       ...DEFAULT_CHART_SETTINGS,
       indicators: [savedCustom, savedIndicator('rsi', 2), savedIndicator('macd', 3)],
-      userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2')] }),
+      // The second one was drawn while the RSI was in the pane this chart guessed.
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2'), drawingOn('since', 'pane:rsi_2')] }),
     };
     internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
     await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve));
     expect(paneIds(widget)).toEqual(['pane:rsi_2', 'pane:macd_3']);
+    const panes = (widget as unknown as { _paneManager: PaneManager })._paneManager;
+    const view = (widget as unknown as { _viewportController: ViewportController })._viewportController;
+    panes.setPaneHeightRatios([{ paneId: 'pane:rsi_2', heightRatio: 0.33 }]);
+    panes.setPaneManualRange('pane:rsi_2', 20, 40);
+    view.disableAutoScale('pane:rsi_2');
     widget.setCustomTealscriptIndicators([{ ...custom(), yAxisRange: { min: 0, max: 100 } }]);
     const saved = internals(widget)._getCurrentSettings();
     expect(saved.indicators.map(({ paneId }) => paneId)).toEqual(['pane:custom_1', 'pane:custom_1', 'pane:macd_3']);
-    expect(panesOf(saved)).toEqual(['pane:macd_3']);
-    await vi.waitFor(() => expect([...paneIds(widget)].sort()).toEqual(['pane:custom_1', 'pane:macd_3']));
+    expect(panesOf(saved)).toEqual(['pane:macd_3', 'pane:custom_1']);
+    // The pane stays where it was, as high and scaled as before.
+    expect(paneIds(widget)).toEqual(['pane:custom_1', 'pane:macd_3']);
+    expect(panes.getIndicatorPanes()[0]).toMatchObject({ heightRatio: 0.33, yMin: 20, yMax: 40, autoScale: false });
+    expect(view.isAutoScale('pane:custom_1')).toBe(false);
     widget.remove();
   });
 

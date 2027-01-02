@@ -107,7 +107,11 @@ export const toChartIndicator = (
     const settings = { inputs: { ...inputs }, ...(styles?.length && { styleOverrides: styles.map((style) => ({ ...style })) }) };
     return { ...place, ...settings, name: local?.name ?? name, builtinId: source.id, sourceKind: 'builtin', createdAt: 0 };
   }
-  if (local && !local.sharedNotice) return { ...local, ...place };
+  if (local && !local.sharedNotice) {
+    return findIndicator(local.builtinId)
+      ? { ...local, ...place }
+      : { ...empty, name: local.name, sharedNotice: 'notAvailable' };
+  }
   if (source.type === 'private') return { ...empty, name: '', sharedNotice: 'private' };
   const ownId = host.findListed?.(source.ref);
   const definition = ownId ? findIndicator(ownId) : undefined;
