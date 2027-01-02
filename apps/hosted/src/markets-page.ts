@@ -8,8 +8,8 @@ import { searchMarkets } from './search';
 import './site/theme';
 
 const ROWS_AT_ONCE = 60;
-/** The rows outside of the screen get new numbers now and then. */
-const RELOAD_EVERY = 60_000;
+/** The rows outside of the screen have the numbers of the last load. After this time, another order needs new ones. */
+const OLD_AFTER = 60_000;
 /** Prices can come many times a second. Nobody can read that, and it would only cost battery. */
 const SHOW_EVERY = 1_000;
 
@@ -36,6 +36,7 @@ const lost = new Set<string>();
 let found: MarketQuote[] = [];
 let sortKey: SortKey = 'dayVolumeUsd';
 let isReversed = false;
+let loadedAt = Date.now();
 let loading = exchanges.names.length;
 
 const onScreen = new IntersectionObserver((entries) => {
@@ -134,11 +135,13 @@ async function load(id: string): Promise<void> {
   }
 }
 
-async function reload(): Promise<void> {
-  if (document.hidden) return;
+/** Shows what is there at once, and again if newer numbers were needed for it. */
+async function showChoice(): Promise<void> {
+  showList();
+  if (Date.now() - loadedAt < OLD_AFTER) return;
+  loadedAt = Date.now();
   await Promise.all(exchanges.names.map(({ id }) => load(id)));
-  for (const row of rows.values()) if (!row.stop) row.show(markets.get(exchanges.keyOf(row.market)) ?? row.market);
-  showMessage();
+  showList();
 }
 
 exchange.append(...exchanges.names.map(({ id, name }) => new Option(name, id)));
@@ -146,7 +149,7 @@ readChoice();
 for (const field of [search, exchange, kind]) {
   field.oninput = () => {
     keepChoice();
-    showList();
+    void showChoice();
   };
 }
 $<HTMLFormElement>('market-filter').onsubmit = (event) => event.preventDefault();
@@ -157,7 +160,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-sort]')
     sortKey = key;
     for (const head of document.querySelectorAll('th')) head.removeAttribute('aria-sort');
     button.closest('th')!.setAttribute('aria-sort', (key === 'name') === isReversed ? 'descending' : 'ascending');
-    showList();
+    void showChoice();
   };
 }
 setInterval(() => {
@@ -188,4 +191,3 @@ await Promise.all(
   }),
 );
 atEnd.observe($('about'));
-setInterval(() => void reload(), RELOAD_EVERY);

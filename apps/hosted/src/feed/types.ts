@@ -35,6 +35,7 @@ export interface Quote {
   /** NaN when nobody quotes the market. */
   price: number;
   dayChangePercent: number;
+  /** NaN when the exchange does not say how much was traded. */
   dayVolumeUsd: number;
 }
 

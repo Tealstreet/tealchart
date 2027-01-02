@@ -14,4 +14,4 @@ const compactUsd = new Intl.NumberFormat('en-US', {
   notation: 'compact',
   maximumSignificantDigits: 3,
 });
-export const formatUsd = (amount: number): string => compactUsd.format(amount);
+export const formatUsd = (amount: number): string => (Number.isNaN(amount) ? '-' : compactUsd.format(amount));

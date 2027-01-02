@@ -14,7 +14,7 @@ const CHART_TOOLS = `<select id="count" name="count" aria-label="Number of chart
       <span id="status" role="status">Connecting</span>`;
 
 /** As a sentence names them. */
-const EXCHANGES = 'Hyperliquid and OKX';
+const EXCHANGES = 'Hyperliquid, OKX and Bitget';
 
 const PAGES: Record<string, Page> = {
   'index.html': {

@@ -1,0 +1,173 @@
+{
+  "about": "Answers of Bitget to public questions, recorded on 2 January 2027 and shortened to a few markets.",
+  "contracts": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922719273,
+    "data": [
+      {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "pricePlace": "1",
+        "symbolStatus": "normal"
+      }
+    ]
+  },
+  "tickers": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922719939,
+    "data": [
+      {
+        "symbol": "BTCUSDT",
+        "lastPr": "47107.4",
+        "change24h": "-0.03658",
+        "baseVolume": "57695.4301",
+        "quoteVolume": "2720287380.86755",
+        "usdtVolume": "2720287380.86755"
+      }
+    ]
+  },
+  "usdcContracts": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922720331,
+    "data": [
+      {
+        "symbol": "BTCPERP",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDC",
+        "pricePlace": "1",
+        "symbolStatus": "normal"
+      }
+    ]
+  },
+  "usdcTickers": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922720669,
+    "data": [
+      {
+        "symbol": "BTCPERP",
+        "lastPr": "47087",
+        "change24h": "-0.03598",
+        "baseVolume": "749.7206",
+        "quoteVolume": "35283053.02759",
+        "usdtVolume": "35283053.02759"
+      }
+    ]
+  },
+  "pairs": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922720953,
+    "data": [
+      {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "pricePrecision": "2",
+        "status": "online",
+        "areaSymbol": "no"
+      },
+      {
+        "symbol": "ETHBTC",
+        "baseCoin": "ETH",
+        "quoteCoin": "BTC",
+        "pricePrecision": "5",
+        "status": "online",
+        "areaSymbol": "no"
+      },
+      {
+        "symbol": "BTCEUR",
+        "baseCoin": "BTC",
+        "quoteCoin": "EUR",
+        "pricePrecision": "2",
+        "status": "online",
+        "areaSymbol": "no"
+      },
+      {
+        "symbol": "RGOOGUSDT",
+        "baseCoin": "rGOOG",
+        "quoteCoin": "USDT",
+        "pricePrecision": "2",
+        "status": "online",
+        "areaSymbol": "yes"
+      }
+    ]
+  },
+  "spotTickers": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922721888,
+    "data": [
+      {
+        "symbol": "BTCUSDT",
+        "lastPr": "47148.22",
+        "change24h": "-0.03691",
+        "baseVolume": "9739.746916",
+        "quoteVolume": "459188382.839213",
+        "usdtVolume": "459188382.83921282"
+      },
+      {
+        "symbol": "ETHBTC",
+        "lastPr": "0.03186",
+        "change24h": "-0.03014",
+        "baseVolume": "73.7093",
+        "quoteVolume": "2.3732",
+        "usdtVolume": "111054.35332911119"
+      },
+      {
+        "symbol": "BTCEUR",
+        "lastPr": "44820.75",
+        "change24h": "-0.03585",
+        "baseVolume": "4.65634",
+        "quoteVolume": "208513.18805",
+        "usdtVolume": "219288.211123076799"
+      },
+      {
+        "symbol": "RGOOGUSDT",
+        "lastPr": "277.1",
+        "change24h": "-0.00324",
+        "baseVolume": "12554070.8843",
+        "quoteVolume": "3475360908.0065",
+        "usdtVolume": "3475360908.00642386"
+      }
+    ]
+  },
+  "candles": {
+    "code": "00000",
+    "msg": "success",
+    "requestTime": 1798922722514,
+    "data": [
+      [
+        "1798912800000",
+        "47190.3",
+        "47700",
+        "47174.9",
+        "47380.3",
+        "3501.1961",
+        "166289808.3403"
+      ],
+      [
+        "1798916400000",
+        "47380.3",
+        "47389.8",
+        "47027.3",
+        "47115.1",
+        "1320.4628",
+        "62303681.07475"
+      ],
+      [
+        "1798920000000",
+        "47115.1",
+        "47181.8",
+        "46973.1",
+        "47107.4",
+        "442.2736",
+        "20817688.22478"
+      ]
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 /** All exchanges of the app. To add one, write an `ExchangeFeed` and name it in `registry.ts`. */
+import { sortMarkets } from '../market-order';
 import type { ExchangeFeed, Listing, Market } from './types';
 
 export class Exchanges {
@@ -70,12 +71,12 @@ export class Exchanges {
     const listing = this.feedOf(exchange)
       .loadMarkets()
       .then((loaded) => {
-        loaded.markets.sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd);
-        for (const market of loaded.markets) {
+        const markets = sortMarkets(loaded.markets, 'dayVolumeUsd', false);
+        for (const market of markets) {
           this.remember(market);
           this.listed.add(this.keyOf(market));
         }
-        return loaded;
+        return { ...loaded, markets };
       })
       .finally(() => this.listings.delete(exchange));
     this.listings.set(exchange, listing);

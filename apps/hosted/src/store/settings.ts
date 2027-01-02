@@ -30,7 +30,7 @@ const isMarket = (value: any, hasExchange: (id: string) => boolean): value is Ma
   ['perp', 'spot'].includes(value.kind) &&
   Number.isInteger(value.priceDecimals) &&
   value.priceDecimals >= 0 &&
-  value.priceDecimals <= 12;
+  value.priceDecimals <= 20;
 
 /** The smallest number of charts that has room for this many. */
 export const countFor = (views: number): ChartCount => CHART_COUNTS.find((count) => count >= views) ?? 4;
