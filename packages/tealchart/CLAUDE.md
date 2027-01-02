@@ -1743,8 +1743,7 @@ mobile UI is an open parity gap.
 ## Commands
 
 ```bash
-yarn build-force      # Build with tsup
-yarn dev-force        # Watch mode
+yarn build:package    # Build dist/ as the npm package (entry: src/standalone/index.ts)
 yarn test             # Vitest
 yarn typecheck        # tsc --noEmit
 yarn lint             # ESLint

@@ -1,0 +1,37 @@
+# Builds the chart package, installs it in an empty project and opens it in Chrome. Nothing is published.
+name: Package
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: yarn
+      # The runner has Chrome already.
+      - run: yarn install --frozen-lockfile --network-timeout 600000
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: yarn build:package
+      - run: yarn workspace @tealstreet/tealchart-example build:app
+      - run: yarn workspace @tealstreet/tealchart-example check:package
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-package-screenshot
+          path: apps/example/dist/check-package.png
+          if-no-files-found: ignore

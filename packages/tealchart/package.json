@@ -21,12 +21,10 @@
     "./bracket-scale": "./src/interaction/bracketScale.ts"
   },
   "scripts": {
-    "build": "echo \"Unrequired and disabled when using tsconfig paths aliases, run 'build-force' to test a build.\"",
-    "build-force": "tsup",
+    "build": "echo \"Unrequired and disabled when using tsconfig paths aliases, run 'build:package' for the npm package.\"",
+    "build:package": "tsx scripts/build-package.ts",
     "build:mobile-tealscript-runtime": "tsx scripts/build-mobile-tealscript-webview-runtime.ts",
     "clean": "rimraf ./dist ./coverage ./tsconfig.tsbuildinfo",
-    "dev": "echo \"Unrequired and disabled when using tsconfig paths aliases, run 'dev-force' to watch a dev version.\"",
-    "dev-force": "tsup --watch",
     "fix-all-files": "eslint . --ext .ts,.tsx,.js,.jsx,.cjs,.mjs --fix",
     "lint": "eslint . --ext .ts,.tsx,.js,.jsx,.cjs,.mjs --cache --cache-location ../../.cache/eslint/tealchart.eslintcache",
     "test": "run-s test-unit",

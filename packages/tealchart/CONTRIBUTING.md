@@ -24,7 +24,7 @@ yarn test          # vitest
 yarn lint          # eslint
 yarn typecheck     # web tsconfig
 yarn typecheck:native  # native (React Native) tsconfig
-yarn build-force   # tsup build (for releases)
+yarn build:package # build dist/ as the npm package
 ```
 
 ## Scope
