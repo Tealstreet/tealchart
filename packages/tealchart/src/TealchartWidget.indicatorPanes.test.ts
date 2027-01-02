@@ -421,6 +421,49 @@ describe('TealchartWidget indicator panes', () => {
     widget.remove();
   });
 
+  it('gives two their own panes when they shared one only by guess', async () => {
+    const widget = createWidget({ customTealscriptIndicators: [{ ...custom(), yAxisRange: { min: 0, max: 100 } }] });
+    const late = { ...savedCustom, id: 'late_0', builtinId: 'late', sourceId: 'other' };
+    const settings = { ...DEFAULT_CHART_SETTINGS, indicators: [late, savedCustom, savedIndicator('rsi', 2)] };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(paneMembers(widget)).toEqual([2]);
+    const lateCustom = { ...custom(true), id: 'late', sourceId: 'other' };
+    widget.setCustomTealscriptIndicators([lateCustom, { ...custom(), yAxisRange: { min: 0, max: 1 } }]);
+    const saved = internals(widget)._getCurrentSettings();
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual([undefined, 'pane:custom_1', 'pane:rsi_2']);
+    expect(paneIds(widget)).toEqual(['pane:custom_1', 'pane:rsi_2']);
+    expect(paneMembers(widget)).toEqual([1, 1]);
+    widget.remove();
+  });
+
+  it('moves a drag and a stroke along, and knows the late indicator under a new catalog id', () => {
+    const widget = createWidget();
+    const startDrawing = drawingOn('dragged', 'pane_2');
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('macd', 2)],
+      userDrawingState: createUserDrawingState({ drawings: [startDrawing] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    const held = widget as unknown as {
+      _userDrawingEditDrag: unknown;
+      _userDrawingState: { draft: { paneId: string } | null };
+    };
+    held._userDrawingEditDrag = { selection: { drawingId: 'dragged' }, startDrawing, startDrawings: [startDrawing] };
+    held._userDrawingState = { ...held._userDrawingState, draft: { tool: 'brush', paneId: 'pane_1', anchors: [] } as never };
+    widget.setCustomTealscriptIndicators([{ ...custom(), id: 'renamed' }]);
+    expect(panesOf(internals(widget)._getCurrentSettings())).toEqual(['pane:macd_2']);
+    expect(held._userDrawingEditDrag).toMatchObject({
+      startDrawing: { paneId: 'pane:macd_2' },
+      startDrawings: [{ paneId: 'pane:macd_2' }],
+    });
+    expect(held._userDrawingState.draft!.paneId).toBe('pane:custom_1');
+    held._userDrawingEditDrag = null;
+    widget.remove();
+  });
+
   it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
     const widget = createWidget();
     const settings: ChartSettings = {
