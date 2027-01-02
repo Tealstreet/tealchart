@@ -2219,6 +2219,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     indicatorPlots: nativeIndicatorPlots,
     layoutName: nativeCurrentLayout.layoutName,
     layoutSelectorEnabled: nativeLayoutSelectorEnabled,
+    symbolEnabled: onSymbolClick !== undefined,
     leftToolRailCollapsed,
     liveMarket: nativeRenderLiveMarket,
     liveTail: nativeLiveTail,

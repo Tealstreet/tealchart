@@ -128,6 +128,7 @@ export interface NativeSkiaRenderModelInput {
   };
   layoutName?: string | null;
   layoutSelectorEnabled?: boolean;
+  symbolEnabled?: boolean;
   marginsBottom: number;
   indicatorsEnabled?: boolean;
   indicatorPaneInfo?: Readonly<Record<string, IndicatorOutputPaneInfo>>;
@@ -191,6 +192,7 @@ export function useNativeSkiaRenderModel({
   leftToolRailCollapsed,
   layoutName,
   layoutSelectorEnabled,
+  symbolEnabled,
   liveMarket,
   liveTail,
   lineSnapshot,
@@ -255,6 +257,7 @@ export function useNativeSkiaRenderModel({
             indicatorsEnabled,
             layoutName,
             layoutSelectorEnabled,
+            symbolEnabled,
             timeframeMenuEnabled: nativeTopBarMenuTimeframes.length > 1,
             undoEnabled: userDrawingCommandAvailability?.canUndo === true,
             redoEnabled: userDrawingCommandAvailability?.canRedo === true,
@@ -264,6 +267,7 @@ export function useNativeSkiaRenderModel({
       frame,
       layoutName,
       layoutSelectorEnabled,
+      symbolEnabled,
       nativeMutedTextColor,
       nativeTopBarMenuTimeframes.length,
       nativeTopBarTimeframes,
