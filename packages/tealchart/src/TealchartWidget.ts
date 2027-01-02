@@ -63,11 +63,12 @@ import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIn
 import {
   assignIndicatorPanes,
   createIndicatorPaneId,
-  findNumberedPanes,
+  findReadablePlaces,
   isUndrawnIndicator,
   moveDrawingsToNamedPanes,
   nameLayoutPanes,
 } from './indicators/indicatorPanes';
+import type { GetDefinition } from './indicators/indicatorPanes';
 import type { BuiltInContextMenuItem, BuiltInContextMenuItemProvider } from './interaction/contextMenuItems';
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
@@ -77,6 +78,7 @@ import type {
   ChartStore,
   ChartUiPreferences,
   IndicatorInstance,
+  IndicatorPlace,
   PlotStyleOverride,
 } from './state/chartState';
 import type { ChartThemeInput } from './theme';
@@ -486,7 +488,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _paneManager: PaneManager;
   private _stopReportingIndicators: () => void;
   /** The indicators of a loaded layout whose numbered panes this chart cannot read yet. */
-  private _unreadLayoutPanes: readonly IndicatorInstance[] | null = null;
+  private _unreadLayoutPanes: readonly IndicatorPlace[] | null = null;
   /** When each indicator added in this chart was asked for. No two have the same time. */
   private _indicatorAddTimes = new Map<string, number>();
   /** Saved indicators whose script is still loading, each with its latest start. */
@@ -495,6 +497,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _indicatorConfigMap = new Map<string, BuiltinIndicator>();
   private _indicatorDeclarationMap = new Map<string, IndicatorDeclarationMetadata>();
   private _customTealscriptIndicators: BuiltinIndicator[];
+  /** The host has given its own indicators, if only an empty list. */
+  /** The host said that its list is complete, so an indicator it lacks never comes. */
+  private _hasAllHostIndicators: boolean;
   private _customIndicatorEditor?: CustomIndicatorEditorActions;
   // Auto-save timer ID
   private _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -576,6 +581,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._container = container;
     this._options = resolveDefaultLayoutPersistence(options);
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
+    this._hasAllHostIndicators = options.customTealscriptIndicatorsComplete ?? false;
     this._datafeed = options.datafeed;
     this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._viewportController.setMainPaneCoverSource(() => this._ui?.getMainPaneCover() ?? null);
@@ -609,7 +615,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     const retainedSettings = this._chartStore.settings.get();
     let retainedDrawingState = retainedSettings.userDrawingState;
     if (hadPersistedStore) {
-      this._marketDrawings = readLayoutDrawings(this._nameLayoutPanes(retainedSettings));
+      const named = this._nameLayoutPanes(retainedSettings);
+      this._chartStore.settings.setKey('indicators', named.indicators);
+      this._marketDrawings = readLayoutDrawings(named);
       retainedDrawingState = createUserDrawingState({
         ...retainedDrawingState,
         drawings: this._takeMarketDrawings(),
@@ -2043,17 +2051,22 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._replaceRuntimeIndicators(indicators);
   }
 
-  private _nameLayoutPanes<T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>>(
-    settings: T,
-  ): T {
-    const getDefinition = (id: string) => this._getIndicatorById(id);
-    const indicators = settings.indicators ?? [];
-    this._unreadLayoutPanes = findNumberedPanes(indicators, getDefinition) === 'unknown' ? indicators : null;
-    return nameLayoutPanes(settings, getDefinition);
+  private _nameLayoutPanes<
+    T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'unreadPanes' | 'userDrawingState'>,
+  >(settings: T): T {
+    const named = nameLayoutPanes(settings, this._createPlaceLookup(), this._hasAllHostIndicators);
+    this._setUnreadPanes(named.unreadPanes);
+    return named;
+  }
+
+  /** In the store too, for a chart built again on it. */
+  private _setUnreadPanes(unreadPanes: readonly IndicatorPlace[] | undefined): void {
+    this._unreadLayoutPanes = unreadPanes ?? null;
+    this._chartStore?.settings.setKey('unreadPanes', unreadPanes);
   }
 
   private _assignPanes(indicators: readonly IndicatorInstance[]): IndicatorInstance[] {
-    return assignIndicatorPanes(indicators, (id) => this._getIndicatorById(id));
+    return assignIndicatorPanes(indicators, this._createPlaceLookup());
   }
 
   /**
@@ -2061,17 +2074,15 @@ export class TealchartWidget implements ITealchartWebWidget {
    * loaded: the user can have added and removed indicators since.
    */
   private _readPaneNumbers(): void {
-    const layout = this._unreadLayoutPanes?.map((instance) => {
-      if (!instance.sourceId || this._getIndicatorById(instance.builtinId)) return instance;
-      // The catalog can have given the same script another id since.
-      const known = this._customTealscriptIndicators.find(({ sourceId }) => sourceId === instance.sourceId);
-      return known ? { ...instance, builtinId: known.id } : instance;
-    });
-    if (!layout || layout.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
-    this._unreadLayoutPanes = null;
-    const indicators = this._assignPanes(layout);
-    const paneIds = new Map(indicators.map(({ id, paneId }) => [id, paneId]));
+    const unread = this._unreadLayoutPanes;
+    if (!unread) return;
     const { settings } = this._chartStore!;
+    const getDefinition = this._createPlaceLookup();
+    const layout = findReadablePlaces(unread, settings.get().indicators, getDefinition, this._hasAllHostIndicators);
+    if (!layout) return;
+    this._setUnreadPanes(undefined);
+    const indicators = assignIndicatorPanes(layout, getDefinition);
+    const paneIds = new Map(indicators.map(({ id, paneId }) => [id, paneId]));
     const placed = settings.get().indicators.map((instance) => {
       const paneId = instance.paneId ?? paneIds.get(instance.id);
       return instance.paneId === paneId ? instance : { ...instance, paneId };
@@ -2885,9 +2896,18 @@ export class TealchartWidget implements ITealchartWebWidget {
     return this._getIndicatorById(name) ?? this._getAvailableIndicators().find((entry) => entry.code === name);
   }
 
-  setCustomTealscriptIndicators(indicators: BuiltinIndicator[]): void {
+  /** For the panes of a saved layout. The load and a late list of the host have to read its numbers alike. */
+  private _createPlaceLookup(): GetDefinition {
+    const findBySource = (sourceId: string) => this._customTealscriptIndicators.find((custom) => custom.sourceId === sourceId);
+    return (id, sourceId) => this._getIndicatorById(id) ?? (sourceId ? findBySource(sourceId) : undefined);
+  }
+
+  /** Say `isComplete` only when no other indicator of the host can come later. See `nameLayoutPanes`. */
+  setCustomTealscriptIndicators(indicators: BuiltinIndicator[], { isComplete = false } = {}): void {
     if (this._disposed) return;
     const previous = this._customTealscriptIndicators;
+    // The widget calls this with its own list too.
+    if (indicators !== previous) this._hasAllHostIndicators = isComplete;
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(indicators);
     this._ui?.setAvailableIndicators(this._getAvailableIndicators());
     this._ui?.setAdditionalIndicatorCategories?.(this._getAdditionalIndicatorCategories());
@@ -6375,6 +6395,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           }
         : undefined,
       marketDrawings: Object.fromEntries(this._marketDrawings),
+      unreadPanes: this._unreadLayoutPanes ?? undefined,
       chartProperties: storeSettings?.chartProperties,
       preservedTvProperties: storeSettings?.preservedTvProperties,
       version: 1,
