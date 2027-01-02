@@ -108,10 +108,10 @@ export const toChartIndicator = (
     const settings = { inputs: { ...inputs }, ...(styles?.length && { styleOverrides: styles.map((style) => ({ ...style })) }) };
     return { ...place, ...settings, name: local?.name ?? name, builtinId: source.id, sourceKind: 'builtin', createdAt: 0 };
   }
-  if (local && !local.sharedNotice) {
-    return findIndicator(local.builtinId)
-      ? { ...local, ...place }
-      : { ...empty, name: local.name, sharedNotice: 'notAvailable' };
+  if (local && !isUndrawnIndicator(local)) {
+    // With its settings, which are on this chart only, also for a listed one that began with the default ones.
+    if (findIndicator(local.builtinId)) return { ...local, ...place };
+    if (!local.sharedNotice) return { ...empty, name: local.name, sharedNotice: 'notAvailable' };
   }
   if (source.type === 'private') return { ...empty, name: '', sharedNotice: 'private' };
   const ownId = host.findListed?.(source.ref);
