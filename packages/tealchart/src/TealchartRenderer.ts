@@ -404,6 +404,7 @@ export class TealchartRenderer {
 
   private externalProjection?: ExternalOverlayProjection;
   private secondsIntervalMs?: number;
+  private useUtcDates = false;
 
   constructor(ctx: CanvasContext, options: Partial<RenderOptions> = {}, margins: Partial<ChartMargins> = {}) {
     this.ctx = ctx;
@@ -1005,6 +1006,9 @@ export class TealchartRenderer {
       const x = this.timeToX(time, viewport, chartWidth);
       if (x < margins.left - overscanPx || x > options.width + overscanPx) continue;
       const label = this.formatTimeLabel(time, step, startsPeriod);
+      // No label rather than part of one. The settings button fills the corner, a square as high as the axis.
+      const halfWidth = ctx.measureText(label).width / 2;
+      if (x - halfWidth < -overscanPx || x + halfWidth > options.width - margins.bottom + overscanPx) continue;
       ctx.fillText(label, x, axisY);
     }
   }
@@ -2697,6 +2701,11 @@ export class TealchartRenderer {
     this.secondsIntervalMs = intervalMs;
   }
 
+  /** Names times by their UTC date, for bars of a day or more. */
+  setUseUtcDates(useUtcDates: boolean): void {
+    this.useUtcDates = useUtcDates;
+  }
+
   private barIntervalMs(bars: Bar[], viewportTimeRange: number): number {
     if (this.secondsIntervalMs !== undefined) return this.secondsIntervalMs;
     return bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / Math.max(bars.length, 1);
@@ -3443,10 +3452,11 @@ export class TealchartRenderer {
    */
   private formatCrosshairTime(time: number): string {
     const date = new Date(time);
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const day = date.getDate().toString().padStart(2, '0');
-    const hours = date.getHours().toString().padStart(2, '0');
-    const minutes = date.getMinutes().toString().padStart(2, '0');
+    const utc = this.useUtcDates;
+    const month = ((utc ? date.getUTCMonth() : date.getMonth()) + 1).toString().padStart(2, '0');
+    const day = (utc ? date.getUTCDate() : date.getDate()).toString().padStart(2, '0');
+    const hours = (utc ? date.getUTCHours() : date.getHours()).toString().padStart(2, '0');
+    const minutes = (utc ? date.getUTCMinutes() : date.getMinutes()).toString().padStart(2, '0');
     if (this.secondsIntervalMs === undefined) return `${month}/${day} ${hours}:${minutes}`;
     return `${month}/${day} ${hours}:${minutes}:${date.getSeconds().toString().padStart(2, '0')}`;
   }
@@ -3851,7 +3861,7 @@ export class TealchartRenderer {
    * Supports any zoom level - from seconds to decades
    */
   private generateTimeMarkers(viewport: Viewport, chartWidth: number): TimeAxisMarker[] {
-    return generateAxisTimeMarkers(viewport, chartWidth);
+    return generateAxisTimeMarkers(viewport, chartWidth, this.useUtcDates);
   }
 
   /**
@@ -3908,7 +3918,7 @@ export class TealchartRenderer {
    * Adapts format based on zoom level - from HH:MM to just year
    */
   private formatTimeLabel(time: number, step: number, startsPeriod = false): string {
-    return formatTimeAxisLabel(time, step, startsPeriod);
+    return formatTimeAxisLabel(time, step, startsPeriod, this.useUtcDates);
   }
 
   /**
@@ -4224,52 +4234,63 @@ export class TealchartRenderer {
       this.renderPaneTimeGrid(pane, viewport, passOptions?.timeAxisOverscanPx);
     }
 
-    const hideCandles = this.jailbreakManager?.hasSettingEnabled('hideCandles') ?? false;
+    // Open at the top, where candles run under the transparent top bar, and at the sides, for overscan.
+    const { ctx } = this;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-options.width, 0, options.width * 3, pane.bottom);
+    ctx.clip();
 
-    if (passes.has('main-price-base')) {
-      // Jailbreak indicators: draw behind candles
-      if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
-        const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
-        if (jailbreakArgs) {
-          this.jailbreakManager.drawBehindCandles(jailbreakArgs);
+    try {
+      const hideCandles = this.jailbreakManager?.hasSettingEnabled('hideCandles') ?? false;
+
+      if (passes.has('main-price-base')) {
+        // Jailbreak indicators: draw behind candles
+        if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
+          const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
+          if (jailbreakArgs) {
+            this.jailbreakManager.drawBehindCandles(jailbreakArgs);
+          }
+        }
+
+        // Draw candles (skip if a jailbreak indicator has hideCandles enabled)
+        if (!hideCandles && !passOptions?.suppressMainSeries) {
+          this.drawCandlesInPane(bars, viewport, pane, plots, passOptions?.timeContentOverscanPx);
         }
       }
 
-      // Draw candles (skip if a jailbreak indicator has hideCandles enabled)
-      if (!hideCandles && !passOptions?.suppressMainSeries) {
-        this.drawCandlesInPane(bars, viewport, pane, plots, passOptions?.timeContentOverscanPx);
+      if (passes.has('main-volume-content') && options.showVolume && !hideCandles) {
+        this.drawVolumeInPane(bars, viewport, pane, passOptions?.timeContentOverscanPx);
       }
-    }
 
-    if (passes.has('main-volume-content') && options.showVolume && !hideCandles) {
-      this.drawVolumeInPane(bars, viewport, pane, passOptions?.timeContentOverscanPx);
-    }
+      if (passes.has('main-price-overlay-content')) {
+        this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'price');
+      }
 
-    if (passes.has('main-price-overlay-content')) {
-      this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'price');
-    }
+      if (passes.has('main-overlay-content')) {
+        // Jailbreak indicators: draw after candles
+        if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
+          const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
+          if (jailbreakArgs) {
+            this.jailbreakManager.drawAfterCandles(jailbreakArgs);
+          }
+        }
 
-    if (passes.has('main-overlay-content')) {
-      // Jailbreak indicators: draw after candles
-      if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
-        const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
-        if (jailbreakArgs) {
-          this.jailbreakManager.drawAfterCandles(jailbreakArgs);
+        // Draw overlay indicator plots (plots that share main pane Y-axis)
+        this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'time');
+
+        this.placedFillMarkers = [];
+        if (executionLines && executionLines.length > 0) {
+          this.drawExecutionMarkersInPane(executionLines, viewport, pane, hideCandles ? [] : bars);
+        }
+
+        if (drawings && drawings.length > 0) {
+          const drawingPartition = partitionTealScriptDrawings(drawings);
+          this.renderTealScriptDrawings(drawingPartition, bars, viewport, pane);
         }
       }
-
-      // Draw overlay indicator plots (plots that share main pane Y-axis)
-      this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'time');
-
-      this.placedFillMarkers = [];
-      if (executionLines && executionLines.length > 0) {
-        this.drawExecutionMarkersInPane(executionLines, viewport, pane, hideCandles ? [] : bars);
-      }
-
-      if (drawings && drawings.length > 0) {
-        const drawingPartition = partitionTealScriptDrawings(drawings);
-        this.renderTealScriptDrawings(drawingPartition, bars, viewport, pane);
-      }
+    } finally {
+      ctx.restore();
     }
 
     if (passes.has('main-axis')) {

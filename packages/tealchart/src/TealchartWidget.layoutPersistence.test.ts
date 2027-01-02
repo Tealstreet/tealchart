@@ -2,9 +2,9 @@
 
 import type { TealchartWidgetOptions } from './types';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { clearChartStoreCache } from './state/chartState';
+import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { resolveDefaultLayoutPersistence } from './TealchartWidget';
 
 afterEach(() => {
@@ -58,8 +58,26 @@ describe('resolveDefaultLayoutPersistence', () => {
     expect(resolved.save_load_adapter).toBe(adapter);
   });
 
+  it('keeps default layouts under the storage prefix a host sets', async () => {
+    const { save_load_adapter: adapter } = resolveDefaultLayoutPersistence(baseOptions({ storagePrefix: 'acme' }));
+    await adapter!.saveChart({ name: 'Mine', symbol: 'BTCUSDT', resolution: '60', content: '{}' });
+    expect(localStorage.getItem('acme:layouts:index')).toContain('Mine');
+  });
+
   it('opts out of default persistence when disabled', () => {
     const resolved = resolveDefaultLayoutPersistence(baseOptions({ disable_default_layout_persistence: true }));
     expect(resolved.save_load_adapter).toBeUndefined();
+  });
+
+  it('falls back to memory where the browser forbids storage, and even reading it throws', () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Access is denied', 'SecurityError');
+    });
+    onTestFinished(() => void vi.restoreAllMocks());
+    const { currentLayout, uiPreferences } = getChartStore('forbidden-storage');
+    currentLayout.set({ layoutId: 'mine', layoutName: 'Mine' });
+    uiPreferences.setKey('leftToolRailCollapsed', true);
+    expect(getChartStore('forbidden-storage').currentLayout.get().layoutId).toBe('mine');
+    expect(resolveDefaultLayoutPersistence(baseOptions()).save_load_adapter).toBeUndefined();
   });
 });

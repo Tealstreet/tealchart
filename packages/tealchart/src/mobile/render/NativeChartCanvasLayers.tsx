@@ -30,7 +30,7 @@ import { memo } from 'react';
 
 import { Canvas, Group, Skia } from '@shopify/react-native-skia';
 
-import { isSubMinuteIntervalMs } from '../../utils/intervalMs';
+import { isSubMinuteIntervalMs, usesUtcDates } from '../../utils/intervalMs';
 import { NATIVE_PRICE_AXIS_TAG_SIZING } from '../../utils/priceAxisTagSizing';
 import { createNativeRaisedSeriesClip } from './nativePrimitiveClip';
 import { NativeCandleVolumeLayer } from './NativeCandleVolumeLayer';
@@ -154,6 +154,7 @@ export function NativeChartCanvasLayersImpl({
 }: NativeChartCanvasLayersProps) {
   const resolvedTradeAxisFont = tradeAxisFont ?? axisFont;
   const slotMs = isSubMinuteIntervalMs(barSlotGrid.intervalMs) ? barSlotGrid.intervalMs : undefined;
+  const useUtcDates = usesUtcDates(barSlotGrid.intervalMs);
   const resolvedTradeAxisTagHeight = tradeAxisTagHeight ?? NATIVE_PRICE_AXIS_TAG_SIZING.trade.height;
 
   return (
@@ -174,6 +175,7 @@ export function NativeChartCanvasLayersImpl({
             pricePrecision={pricePrecision}
             showAxisLabels={false}
             showGridLines={true}
+            useUtcDates={useUtcDates}
             staticProjection={staticProjection}
             sharedViewport={sharedViewport}
             textColor={textColor}
@@ -240,6 +242,7 @@ export function NativeChartCanvasLayersImpl({
             showAxisLabels={true}
             showGridLines={false}
             showSeconds={slotMs !== undefined}
+            useUtcDates={useUtcDates}
             staticProjection={staticProjection}
             sharedViewport={sharedViewport}
             textColor={textColor}

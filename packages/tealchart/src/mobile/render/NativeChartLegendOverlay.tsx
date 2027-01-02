@@ -25,8 +25,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { runOnJS } from 'react-native-worklets';
 
-import { getSharedNoticeLabel } from '../../indicators/sharedNotice';
 import {
+  LEGEND_BACKGROUND_OPACITY,
   LOADING_DOT_COUNT,
   LOADING_DOT_MAX_OPACITY,
   LOADING_DOT_MIN_OPACITY,
@@ -34,11 +34,13 @@ import {
   LOADING_DOT_STAGGER_MS,
 } from '../../constants';
 import { getTranslation } from '../../i18n/defaults';
+import { getSharedNoticeLabel } from '../../indicators/sharedNotice';
 import {
   getIndicatorOutputReadouts,
   resolveIndicatorReadoutSourceIndex,
 } from '../../rendering/indicatorOutputReadouts';
 import { getResolutionLabel } from '../../state/chartState';
+import { withColorAlpha } from '../../utils/colorAlpha';
 import { nativeCrosshairXToTime } from '../interaction/nativeCrosshairContextMenu';
 import { useNativeCallback } from '../interaction/useNativeCallback';
 import { formatNativeTradeLinePrice } from '../utils/tradeLineLayout';
@@ -504,10 +506,14 @@ function resolveNativeOhlc({
   return { valueColor, ohlcItems };
 }
 
-function renderNativeOhlc({ valueColor, ohlcItems }: ReturnType<typeof resolveNativeOhlc>, mutedTextColor: string) {
+function renderNativeOhlc(
+  { valueColor, ohlcItems }: ReturnType<typeof resolveNativeOhlc>,
+  mutedTextColor: string,
+  textGroundColor: string,
+) {
   return (
     ohlcItems.length > 0 && (
-      <View pointerEvents="none" style={styles.ohlcRow}>
+      <View pointerEvents="none" style={{ ...styles.ohlcRow, ...styles.textGround, backgroundColor: textGroundColor }}>
         {ohlcItems.map(([label, value]) => (
           <View key={label} style={styles.ohlcItem}>
             <Text
@@ -540,9 +546,11 @@ function equalNativeOhlc(left: ReturnType<typeof resolveNativeOhlc>, right: Retu
 function NativeLegendLiveOhlc({
   source,
   mutedTextColor,
+  textGroundColor,
   ...props
 }: NativeOhlcProps &
   Pick<NativeChartLegendOverlayProps, 'mutedTextColor'> & {
+    textGroundColor: string;
     source: NativeLegendLiveSource<NativeLiveTailBar | null>;
   }) {
   const { bars, sourceIndex, liveMarket, liveTailBar, pricePrecision, downColor, upColor } = props;
@@ -560,7 +568,7 @@ function NativeLegendLiveOhlc({
     [bars, sourceIndex, liveMarket, liveTailBar, pricePrecision, downColor, upColor],
   );
   const snapshot = useNativeLegendLiveValue(source, select, equalNativeOhlc);
-  return renderNativeOhlc(snapshot, mutedTextColor);
+  return renderNativeOhlc(snapshot, mutedTextColor, textGroundColor);
 }
 
 function renderNativeStatusReadouts(readouts: readonly IndicatorOutputReadout[]) {
@@ -689,6 +697,7 @@ function NativeChartLegendOverlayView({
     indicatorPaneInfo,
     pricePrecision,
   });
+  const textGroundColor = withColorAlpha(backgroundColor, LEGEND_BACKGROUND_OPACITY);
   const left = getNativeLegendLeft(frame, leftToolRailLayout);
   const maxWidth = Math.max(120, frame.priceAxisHitLeft - left - 8);
   const top = frame.mainPane.top + 6;
@@ -699,7 +708,7 @@ function NativeChartLegendOverlayView({
     <View pointerEvents="box-none" style={styles.root}>
       {isNativeMainPaneVisible(frame) ? (
         <View pointerEvents="box-none" style={[styles.legendBlock, { left, maxWidth, top }]}>
-          <View pointerEvents="none" style={styles.row}>
+          <View pointerEvents="none" style={[styles.row, styles.textGround, { backgroundColor: textGroundColor }]}>
             <Text
               maxFontSizeMultiplier={NATIVE_CHART_MAX_FONT_SIZE_MULTIPLIER}
               numberOfLines={1}
@@ -737,12 +746,14 @@ function NativeChartLegendOverlayView({
               downColor={downColor}
               upColor={upColor}
               mutedTextColor={mutedTextColor}
+              textGroundColor={textGroundColor}
               source={liveTailSource}
             />
           ) : (
             renderNativeOhlc(
               resolveNativeOhlc({ bars, liveMarket, liveTailBar, sourceIndex, pricePrecision, downColor, upColor }),
               mutedTextColor,
+              textGroundColor,
             )
           )}
           {overlayIndicators.map((indicator) =>
@@ -1142,6 +1153,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     marginBottom: 1,
+  },
+  // The margins take back what the padding adds, so the text stays where it was.
+  textGround: {
+    alignSelf: 'flex-start',
+    borderRadius: 3,
+    marginHorizontal: -3,
+    paddingHorizontal: 3,
   },
   statusDot: {
     borderRadius: 3,

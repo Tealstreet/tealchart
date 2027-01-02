@@ -1635,6 +1635,11 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   seconds history does not recentre on the first live bar as web does (**Empty history**).
   Regression tests: `src/mobile/nativeSecondsTimeframes.test.tsx`, whose minute-and-longer
   half passed unchanged before the seconds rules reached native.
+- Candles of a day or more are named by their UTC date on the axis and under the crosshair (`usesUtcDates`), shorter
+  ones in local time: west of UTC the local date at a daily open is the day before. Marks a month or more apart are on
+  the first of a month (`getTimeAxisMarkTime`, shared by web and native); a fixed 365-day step drifts off the year.
+  With a day or more between marks, the first mark and the first of a month read `31 Dec` on candles under a day and
+  `Dec '26` on longer ones.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`
@@ -1747,8 +1752,7 @@ mobile UI is an open parity gap.
 ## Commands
 
 ```bash
-yarn build-force      # Build with tsup
-yarn dev-force        # Watch mode
+yarn build:package    # Build dist/ as the npm package (entry: src/standalone/index.ts)
 yarn test             # Vitest
 yarn typecheck        # tsc --noEmit
 yarn lint             # ESLint
@@ -1760,6 +1764,14 @@ yarn lint             # ESLint
 - `nanostores` — per-chart state stores and subscriptions
 - `jotai` / `jotai-optics` / `optics-ts` — legacy state helpers and nested updates
 - `@tealstreet/tealscript` — indicator scripting via Web Workers
+
+## The npm package
+
+`yarn build:package` builds `dist/` from `src/standalone/`. Order and position lines (with Konva) and shared sessions
+are left out of its main entry: `tsup.config.ts` swaps `interaction/tradeLineLayer` and `collab/SharedDrawingSession`
+for `standalone/optionalParts.ts` in `ChartCore` and `TealchartWidget`. So on web reach Konva, `PriceLineManager` and
+`BracketScaleOverlay` only through `getTradeLineLayer()`, and expect null. Without that layer the canvas draws the axis
+tags and keeps their countdown going. The package check in CI fails when a page loads 300 KB gzip or more.
 
 ## Web + Mobile Feature Parity
 

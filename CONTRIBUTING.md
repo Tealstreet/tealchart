@@ -72,7 +72,7 @@ git branch -d feat/my-change
 ## Rules
 
 - Do not commit directly to `master`.
-- Do not add release or publish automation.
+- Do not add release or publish automation, except the chart's npm release (`tealchart-release.yml`).
 - If Git reports a conflict, stop and ask in the PR.
 - Keep PRs focused. A maintainer reviews and merges accepted changes.
 - Merged mirror PRs sync upstream automatically.

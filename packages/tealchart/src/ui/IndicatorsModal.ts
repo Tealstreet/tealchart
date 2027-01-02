@@ -178,6 +178,7 @@ export class IndicatorsModal extends Modal {
     // Search input
     this.searchInput = document.createElement('input');
     this.searchInput.type = 'text';
+    this.searchInput.name = 'tealchart-indicator-search';
     this.searchInput.placeholder = this.getTranslation('searchPlaceholder', 'Search...');
     Object.assign(this.searchInput.style, contentStyles.searchInput);
     this.searchInput.addEventListener('input', (e) => {

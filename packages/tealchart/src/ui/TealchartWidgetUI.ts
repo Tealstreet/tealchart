@@ -1,5 +1,3 @@
-import type { PeerCursorTrack } from '../rendering/peerCursors';
-import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, InputDefinition, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisRequestIntent } from '../analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
@@ -29,10 +27,10 @@ import type { BuiltinIndicator, IndicatorCategory } from '../indicators/builtinI
 import type { DrawingDragEventOptions } from '../interaction/EventManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
+import type { PeerCursorTrack } from '../rendering/peerCursors';
 import type { DirtyFlags } from '../rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from '../settings/chartSettingsControls';
 import type { ChartStore, PlotStyleOverride } from '../state/chartState';
-import type { PaneCover } from '../viewport/viewScale';
 import type {
   Awaitable,
   Bar,
@@ -48,6 +46,8 @@ import type {
   ResolutionString,
   Viewport,
 } from '../types';
+import type { ChartViewInsets } from '../viewport/viewFollower';
+import type { PaneCover } from '../viewport/viewScale';
 import type { IndicatorPaneInfo } from './ChartCore';
 import type { ActiveIndicator } from './ChartLegend';
 import type { CustomIndicatorEditorActions } from './IndicatorsModal';
@@ -137,6 +137,8 @@ export interface TealchartWidgetUIOptions {
   interval: ResolutionString;
   /** Show top bar */
   showTopBar?: boolean;
+  hideLegend?: boolean;
+  hideSettingsButton?: boolean;
   /** Enable the expandable indicator Data Window (default: false). */
   showDataWindow?: boolean;
   /** Render options */
@@ -512,6 +514,7 @@ export class TealchartWidgetUI {
       onRemoveIndicator: options.onRemoveIndicator,
       showVolume: options.showVolume,
       onToggleVolume: options.onToggleVolume,
+      onlyNotices: options.hideLegend,
     });
     // Use mount() instead of getElement() to trigger onMount/render
     this.legend.mount(this.chartArea);
@@ -534,14 +537,11 @@ export class TealchartWidgetUI {
     });
     for (let i = 0; i < LOADING_DOT_COUNT; i++) {
       const dot = span({ text: '•' });
-      dot.style.animation = `tc-pulse ${LOADING_DOT_PERIOD_MS}ms ease-in-out ${i * LOADING_DOT_STAGGER_MS}ms infinite`;
+      dot.animate?.(
+        { opacity: [LOADING_DOT_MIN_OPACITY, LOADING_DOT_MAX_OPACITY, LOADING_DOT_MIN_OPACITY], easing: 'ease-in-out' },
+        { duration: LOADING_DOT_PERIOD_MS, delay: i * LOADING_DOT_STAGGER_MS, iterations: Infinity },
+      );
       this.loadingDots.appendChild(dot);
-    }
-    if (!document.getElementById('tc-pulse-keyframes')) {
-      const style = document.createElement('style');
-      style.id = 'tc-pulse-keyframes';
-      style.textContent = `@keyframes tc-pulse { 0%, 100% { opacity: ${LOADING_DOT_MIN_OPACITY}; } 50% { opacity: ${LOADING_DOT_MAX_OPACITY}; } }`;
-      document.head.appendChild(style);
     }
     this.legend?.getElement()?.appendChild(this.loadingDots);
 
@@ -565,7 +565,7 @@ export class TealchartWidgetUI {
       this.chartSettingsModal = new ChartSettingsModal(this.options.chartSettingsContext);
       this.chartSettingsModal.setOverlayHost(options.overlayHost);
       this.chartSettingsModal.mount(this.rootEl);
-      this.chartArea.appendChild(this.createChartSettingsButton());
+      if (!this.options.hideSettingsButton) this.chartArea.appendChild(this.createChartSettingsButton());
     }
 
     // Mount layout selector modal to rootEl (if layout callbacks are provided)
@@ -1414,7 +1414,7 @@ export class TealchartWidgetUI {
       // A pane maximised away has no height, and its legend would otherwise sit
       // at the seam over the pane that took its place - so it goes with it, the
       // same way an emptied pane's does.
-      if (paneIndicators.length === 0 || paneHeight <= 0) {
+      if (paneIndicators.length === 0 || paneHeight <= 0 || this.options.hideLegend) {
         const existing = this.indicatorPaneLegends.get(pane.id);
         if (existing) {
           existing.unmount();

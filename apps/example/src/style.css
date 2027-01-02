@@ -1,0 +1,7 @@
+html,
+body,
+#chart {
+  height: 100%;
+  margin: 0;
+  background: #16171a;
+}

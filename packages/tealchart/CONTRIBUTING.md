@@ -24,8 +24,22 @@ yarn test          # vitest
 yarn lint          # eslint
 yarn typecheck     # web tsconfig
 yarn typecheck:native  # native (React Native) tsconfig
-yarn build-force   # tsup build (for releases)
+yarn build:package # build dist/ as the npm package
 ```
+
+## Releasing the npm package
+
+Maintainers only. Once the change is on `master` and its checks are green:
+
+```bash
+git fetch origin
+git tag tealchart-v0.1.0 origin/master
+git push origin tealchart-v0.1.0
+```
+
+The `tealchart release` workflow takes the version from the tag, builds the package, runs the package check and
+publishes it. Do not change the version in `package.json`. Before 1.0, raise the middle number for a change that can
+break an app, and the last one for everything else. What counts is what `src/standalone/` exports.
 
 ## Scope
 

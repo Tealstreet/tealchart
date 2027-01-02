@@ -16,18 +16,7 @@ describe('axis marker generation', () => {
 
     const markers = generatePriceMarkers(viewport, 360);
 
-    expect(markers).toEqual([
-      63_000,
-      63_200,
-      63_400,
-      63_600,
-      63_800,
-      64_000,
-      64_200,
-      64_400,
-      64_600,
-      64_800,
-    ]);
+    expect(markers).toEqual([63_000, 63_200, 63_400, 63_600, 63_800, 64_000, 64_200, 64_400, 64_600, 64_800]);
   });
 
   // 14.75 gaps over 380px is a 25.8px pitch, comfortably past the 24px minimum.
@@ -126,7 +115,7 @@ describe('axis marker generation', () => {
     expect(formatTimeAxisLabel(new Date(2026, 6, 24, 8, 0, 0).getTime(), 3_600_000)).toBe('8:00');
     expect(formatTimeAxisLabel(new Date(2026, 6, 24, 8, 0, 0).getTime(), 3_600_000, true)).toBe('24 Jul');
     expect(formatTimeAxisLabel(new Date(2026, 6, 24, 0, 0, 0).getTime(), 86_400_000)).toBe('24');
-    expect(formatTimeAxisLabel(new Date(2026, 6, 24, 0, 0, 0).getTime(), 86_400_000, true)).toBe("Jul '26");
+    expect(formatTimeAxisLabel(new Date(2026, 6, 24, 0, 0, 0).getTime(), 86_400_000, true)).toBe('24 Jul');
     expect(formatTimeAxisLabel(new Date(2026, 6, 1, 0, 0, 0).getTime(), 2_592_000_000)).toBe("Jul '26");
     expect(formatTimeAxisLabel(new Date(2026, 0, 1, 0, 0, 0).getTime(), 31_536_000_000)).toBe('2026');
   });
@@ -173,13 +162,76 @@ describe('hourly time axis in local time', () => {
     expect(nativeLabels(Date.parse(from), Date.parse(to))).toEqual(labels.split('|'));
   });
 
-  it('keeps naming only the month on a daily axis', () => {
+  it('names only the month on an axis of daily candles', () => {
     vi.stubEnv('TZ', 'UTC');
     const labels = ["Dec '26", '30', '31', "Jan '27", '2', '3'];
     const markers = generateTimeMarkers(
       { startTime: Date.parse('2026-12-29'), endTime: Date.parse('2027-01-03'), priceMin: 0, priceMax: 1 },
       400,
+      true,
     );
-    expect(markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod))).toEqual(labels);
+    expect(markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod, true))).toEqual(
+      labels,
+    );
+  });
+
+  it('keeps every day on a narrow axis of hourly candles', () => {
+    vi.stubEnv('TZ', 'UTC');
+    const markers = generateTimeMarkers(
+      {
+        startTime: Date.parse('2026-12-29T20:00Z'),
+        endTime: Date.parse('2027-01-03T20:00Z'),
+        priceMin: 0,
+        priceMax: 1,
+      },
+      390,
+    );
+    const labels = markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod));
+    expect(labels).toEqual(['30 Dec', '31', '1 Jan', '2', '3']);
+  });
+});
+
+describe('time axis of candles of a day or more', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const WEST_AND_EAST = ['UTC', 'America/Los_Angeles', 'Pacific/Auckland'];
+
+  function marks(from: string, to: string, chartWidth: number): { web: string[]; native: string[] } {
+    const startTime = Date.parse(from);
+    const endTime = Date.parse(to);
+    const show = ({ time, step, startsPeriod }: { time: number; step: number; startsPeriod: boolean }) =>
+      `${new Date(time).toISOString().slice(0, 10)} ${formatTimeAxisLabel(time, step, startsPeriod, true)}`;
+    return {
+      web: generateTimeMarkers({ startTime, endTime, priceMin: 0, priceMax: 1 }, chartWidth, true).map(show),
+      native: Array.from({ length: getNativeTimeGridSlotCount(chartWidth) }, (_, index) =>
+        getNativeTimeGridSlot({ index, startTime, endTime, chartWidth, useUtcDates: true }),
+      )
+        .filter((slot) => slot.visible)
+        .map(show),
+    };
+  }
+
+  it.each(WEST_AND_EAST)('puts a year on its first day in %s', (timeZone) => {
+    vi.stubEnv('TZ', timeZone);
+    const expected = ['2023-01-01 2023', '2024-01-01 2024', '2025-01-01 2025', '2026-01-01 2026', '2027-01-01 2027'];
+    const { web, native } = marks('2022-02-10', '2027-03-01', 500);
+    expect(web).toEqual(expected);
+    expect(native).toEqual(expected);
+  });
+
+  it.each(WEST_AND_EAST)('puts a month on its first day in %s', (timeZone) => {
+    vi.stubEnv('TZ', timeZone);
+    const expected = ["2026-11-01 Nov '26", "2026-12-01 Dec '26", "2027-01-01 Jan '27", "2027-02-01 Feb '27"];
+    const { web, native } = marks('2026-10-20', '2027-02-10', 350);
+    expect(web).toEqual(expected);
+    expect(native).toEqual(expected);
+  });
+
+  it.each(WEST_AND_EAST)('names a day by its UTC date in %s', (timeZone) => {
+    vi.stubEnv('TZ', timeZone);
+    const expected = ["2026-02-27 Feb '26", '2026-02-28 28', "2026-03-01 Mar '26", '2026-03-02 2'];
+    const { web, native } = marks('2026-02-27', '2026-03-02', 300);
+    expect(web).toEqual(expected);
+    expect(native).toEqual(expected);
   });
 });

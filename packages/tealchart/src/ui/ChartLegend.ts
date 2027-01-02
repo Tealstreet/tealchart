@@ -1,6 +1,6 @@
 import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
-import type { HitPiece } from '../interaction/PriceLineManager';
+import type { HitPiece } from '../interaction/hitPiece';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 import type { IndicatorInstance, PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
@@ -8,7 +8,8 @@ import type { ComponentOptions } from './Component';
 
 import { getTranslation } from '../i18n/defaults';
 import { getSharedNoticeLabel } from '../indicators/sharedNotice';
-import { subtractHitPiece } from '../interaction/PriceLineManager';
+import { LEGEND_BACKGROUND_OPACITY } from '../constants';
+import { subtractHitPiece } from '../interaction/hitPiece';
 import {
   computeTopLeftLegendRect,
   LEFT_TOOL_RAIL_ANIMATION_DURATION_MS,
@@ -71,6 +72,8 @@ export interface ChartLegendOptions extends ComponentOptions {
   showVolume?: boolean;
   /** Callback when volume visibility is toggled */
   onToggleVolume?: () => void;
+  /** Without symbol, prices, volume and indicators. A failed load and its Retry still show. */
+  onlyNotices?: boolean;
 }
 
 interface ChartLegendState {
@@ -142,6 +145,15 @@ const defaultLegendOrigin = resolveLegendOrigin(false);
 const LEGEND_PRICE_AXIS_GAP = 8;
 const legendRightInset = (priceAxisWidth: number) => `${priceAxisWidth + LEGEND_PRICE_AXIS_GAP}px`;
 
+/** Keeps the text readable over candles. */
+const textGround: Partial<CSSStyleDeclaration> = {
+  // Around the text, not in its way: the margins take back what the padding adds.
+  padding: '2px 4px',
+  margin: '-2px -4px',
+  borderRadius: '3px',
+  background: `color-mix(in srgb, var(--tc-canvas-bg, #131722) ${LEGEND_BACKGROUND_OPACITY * 100}%, transparent)`,
+};
+
 const styles = {
   container: {
     position: 'absolute',
@@ -172,6 +184,7 @@ const styles = {
   } as Partial<CSSStyleDeclaration>,
 
   symbolInfo: {
+    ...textGround,
     display: 'flex',
     flexWrap: 'wrap',
     minWidth: '0',
@@ -193,6 +206,7 @@ const styles = {
   } as Partial<CSSStyleDeclaration>,
 
   ohlcGroup: {
+    ...textGround,
     display: 'flex',
     // Wrap intact label/value pairs instead of squeezing prices or widening the chart.
     flexWrap: 'wrap',
@@ -560,6 +574,7 @@ export class ChartLegend extends Component<ChartLegendState> {
    * Update indicator list without full re-render
    */
   private updateIndicatorList(overlayIndicators: ActiveIndicator[]): void {
+    if (this.options.onlyNotices) return;
     // Remove old indicator list if it exists
     if (this.indicatorListElements.container) {
       this.indicatorListElements.container.remove();
@@ -649,6 +664,8 @@ export class ChartLegend extends Component<ChartLegendState> {
     // Clear cached indicator elements (will be rebuilt via setIndicators)
     this.indicatorListElements = { container: null, toggle: null, chevron: null, toggleLabel: null };
     this.lastIndicatorSignature = '';
+
+    if (this.options.onlyNotices) return;
 
     // Main row
     const mainRow = div({ style: styles.mainRow });
