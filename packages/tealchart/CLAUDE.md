@@ -643,7 +643,7 @@ line and the price scale (GLYDE-1347); the shared readout code still shows every
 legend reads the same after a reload (GLYDE-1349). An `input.source` default arrives as its price,
 so the legends leave it out.
 
-**Pane ids (`indicators/indicatorPanes.ts`, TEAL-1587).** A pane is `main` or `pane:<id of the indicator that opened
+**Pane ids (`indicators/indicatorPanes.ts`).** A pane is `main` or `pane:<id of the indicator that opened
 it>`. Each indicator in it saves that as `paneId`, so the pane keeps its id through a rebuild, a reload, on another device
 and when its opener is removed. `PaneManager` opens or joins the pane it is told to and decides nothing about sharing.
 Panes used to be numbered, and layouts hold drawings on `pane_2`. `nameLayoutPanes` gives a layout's indicators their panes
@@ -652,14 +652,18 @@ only while an indicator has no `paneId` yet, and only when this chart knows ever
 a number. Until then the layout is saved as it came, and where its indicators run is a guess nobody saves. On web they move when
 the host brings the missing one (`_readPaneNumbers`), by the layout as it was loaded. Native never learns of one, so it saves
 such a layout for a chart that does (`MobileIndicatorManager.setLoadedLayout`): an indicator it cannot open goes back as it
-came, and the others without a pane. The numbers go by the order the indicators were saved in, which `fromTvFormat` keeps. A drawing on a pane that is not there
+came, and the others without a pane. Until the numbers are read, `ChartSettings.unreadPanes` keeps the indicators they stand
+for, also those removed since; a build from before that drops it with its next save. On web a removed one that is still
+unknown is passed over only when the host says its list is complete (`customTealscriptIndicatorsComplete`, or `isComplete` of a
+later `setCustomTealscriptIndicators`). Without that word nothing is guessed. Every read finds a script by `sourceId` too
+(`_createPlaceLookup`), as a catalog can give it another id. The numbers go by the order the indicators were saved in, which `fromTvFormat` keeps. A drawing on a pane that is not there
 is kept and not drawn. A host that stores drawings outside layouts has to store the indicators' ids and `paneId`s too, as
 an indicator added again gets new ones; its drawings on numbered panes are not moved. An indicator's saved id is random (`generateIndicatorId`) and survives a
 native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only good until the next load. On web a study
 claims its pane before its script loads, or the order of the panes would be that of the loading. Builds from before this
 do not know the new ids: they show no drawings on those panes, but keep them when they save.
 
-**Indicator changes (TEAL-1587).** `TealchartApi.indicatorsChanged()` reports `added`, `settings`, `visibility`, `moved`
+**Indicator changes.** `TealchartApi.indicatorsChanged()` reports `added`, `settings`, `visibility`, `moved`
 and `removed`, and `getIndicators()` reads the list. One `IndicatorChangeReporter` compares what the layout would save
 before and after, once per task, so a new way to edit an indicator needs no event of its own: on web it has to write the
 chart store, on native to go through `MobileIndicatorManager._advanceIndicators`. Native loads a layout in several steps,
@@ -3207,7 +3211,7 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values, so showing a drawing never loads anything from an address. Images are not shared in
   this version: they stay on their owner's chart.
-- **Indicators (TEAL-1421) are version 1 plus an ability.** A client says `can: ['indicators']` in its `hello`, and the
+- **Indicators are version 1 plus an ability.** A client says `can: ['indicators']` in its `hello`, and the
   server remembers that per connection. Anything for a connection without it goes through `withoutIndicators`, which
   leaves the words such a page knows. A change of indicators only still moves its `seq`, as deletes of ids it never had.
   A server from before this refuses `can`, so servers go first. `olderPage.test.ts` runs the session as it was then
@@ -3267,6 +3271,10 @@ what it last put there, by reference, after every change. It never reads command
 - Each platform changes single running indicators (web `_showSharedIndicators`, native `nativeSharedIndicators.ts`): a new
   setting never starts a script again, except going back to a default. A script that was loading is brought up to date after.
 - "Save a copy" is `copySharedChart` and `TealchartApi.addSavedIndicators`: new ids, and nothing that was not drawn.
+- **A session never changes what somebody had saved.** At its end `splitSharedChart` gives an owner what to add at once
+  (`kept`: drawn by them in this session, changed by nobody else, on a pane their chart has) and what to ask about (`offered`,
+  all the rest as a copy). The room stores who changed a drawing last, not who made it, so `isOwnWork` goes by what this
+  session saw. After a reload it knows of none, and they are all offered. A host must read both before it calls `leave()`.
 - `changedByOther` tells the host when someone else changed or deleted a drawing the user made in this session or has
   selected, and who. One event covers all of one change.
 - A viewer's change of a shared drawing is undone. That, and a refused command (`reportViewOnly`), reach the host as

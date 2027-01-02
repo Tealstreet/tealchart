@@ -166,6 +166,7 @@ export function fromTvFormat(chartData: TvChartData | string): TransformResult<C
     indicators,
     userDrawingState: deserializeUserDrawingStateFromLayout(originalSettings?.userDrawingState),
     marketDrawings: originalSettings?.marketDrawings,
+    unreadPanes: originalSettings?.unreadPanes,
     // Merged per key rather than whole-blob: a real TradingView layout always
     // serializes candleStyle, so an all-or-nothing precedence would discard the
     // Tealstreet fallback entirely on the strength of one canonical hit.
