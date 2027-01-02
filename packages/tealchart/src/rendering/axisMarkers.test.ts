@@ -115,7 +115,7 @@ describe('axis marker generation', () => {
     expect(formatTimeAxisLabel(new Date(2026, 6, 24, 8, 0, 0).getTime(), 3_600_000)).toBe('8:00');
     expect(formatTimeAxisLabel(new Date(2026, 6, 24, 8, 0, 0).getTime(), 3_600_000, true)).toBe('24 Jul');
     expect(formatTimeAxisLabel(new Date(2026, 6, 24, 0, 0, 0).getTime(), 86_400_000)).toBe('24');
-    expect(formatTimeAxisLabel(new Date(2026, 6, 24, 0, 0, 0).getTime(), 86_400_000, true)).toBe("Jul '26");
+    expect(formatTimeAxisLabel(new Date(2026, 6, 24, 0, 0, 0).getTime(), 86_400_000, true)).toBe('24 Jul');
     expect(formatTimeAxisLabel(new Date(2026, 6, 1, 0, 0, 0).getTime(), 2_592_000_000)).toBe("Jul '26");
     expect(formatTimeAxisLabel(new Date(2026, 0, 1, 0, 0, 0).getTime(), 31_536_000_000)).toBe('2026');
   });
@@ -162,14 +162,32 @@ describe('hourly time axis in local time', () => {
     expect(nativeLabels(Date.parse(from), Date.parse(to))).toEqual(labels.split('|'));
   });
 
-  it('keeps naming only the month on a daily axis', () => {
+  it('names only the month on an axis of daily candles', () => {
     vi.stubEnv('TZ', 'UTC');
     const labels = ["Dec '26", '30', '31', "Jan '27", '2', '3'];
     const markers = generateTimeMarkers(
       { startTime: Date.parse('2026-12-29'), endTime: Date.parse('2027-01-03'), priceMin: 0, priceMax: 1 },
       400,
+      true,
     );
-    expect(markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod))).toEqual(labels);
+    expect(markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod, true))).toEqual(
+      labels,
+    );
+  });
+
+  it('keeps every day on a narrow axis of hourly candles', () => {
+    vi.stubEnv('TZ', 'UTC');
+    const markers = generateTimeMarkers(
+      {
+        startTime: Date.parse('2026-12-29T20:00Z'),
+        endTime: Date.parse('2027-01-03T20:00Z'),
+        priceMin: 0,
+        priceMax: 1,
+      },
+      390,
+    );
+    const labels = markers.map((marker) => formatTimeAxisLabel(marker.time, marker.step, marker.startsPeriod));
+    expect(labels).toEqual(['30 Dec', '31', '1 Jan', '2', '3']);
   });
 });
 
