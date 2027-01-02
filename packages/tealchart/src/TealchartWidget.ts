@@ -4273,7 +4273,10 @@ export class TealchartWidget implements ITealchartWebWidget {
         getHeldDrawingIds: () => this._getHeldUserDrawingIds(),
         getSelectedDrawingIds: () => getUserDrawingSelectionIds(this._userDrawingState.selection),
         showDrawings: (drawings) => this._showSharedDrawings(drawings),
-        onActiveChange: () => {
+        onActiveChange: (active) => {
+          const indicatorChanges = this._chartApi.indicatorsChanged();
+          indicatorChanges.unsubscribeAll(this);
+          if (active) indicatorChanges.subscribe(this, () => session.handleIndicatorChange());
           this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
           this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());
         },
@@ -4291,9 +4294,6 @@ export class TealchartWidget implements ITealchartWebWidget {
       options,
     );
     this._sharedSession = session;
-    const handleIndicatorChange = () => session.handleIndicatorChange();
-    this._chartApi.indicatorsChanged().unsubscribeAll(this);
-    this._chartApi.indicatorsChanged().subscribe(this, handleIndicatorChange);
     return session.connect();
   }
 

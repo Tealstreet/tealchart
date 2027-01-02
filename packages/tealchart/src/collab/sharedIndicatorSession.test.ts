@@ -91,6 +91,26 @@ describe('indicators in a shared session', () => {
     expect(ann.ids).toEqual(['e']);
   });
 
+  it('keeps the settings of a built-in one on a chart that cannot draw it, and lets that chart hide it', async () => {
+    const settings = { inputs: { input_Length: 7 }, styleOverrides: [{ plotId: 'plot_RSI', color: '#ff0000' }] };
+    const own = { indicators: [indicatorOf('rsi', 'r', settings), indicatorOf('ema', 'e')] };
+    const { room, ann, bob } = await startPair(own, { lacks: ['rsi'] });
+    expect(bob.get('r')).toMatchObject({ inputs: {}, sharedNotice: 'notAvailable' });
+    bob.edit('e', { isVisible: false });
+    await settle();
+    expect(ann.get('e')!.isVisible).toBe(false);
+    expect(ann.get('r')).toMatchObject(settings);
+    bob.edit('r', { isVisible: false });
+    await settle();
+    expect(ann.get('r')).toMatchObject({ ...settings, isVisible: false });
+
+    const viewer = new IndicatorChart(room.join('cat', 'viewer'), { lacks: ['rsi'] });
+    viewer.connection.open();
+    await settle();
+    expect(viewer.get('r')).toMatchObject({ sharedNotice: 'notAvailable' });
+    expect(rejections(viewer)).toEqual([]);
+  });
+
   it('ends with the last change for everyone when two people change one indicator at once, as with a drawing', async () => {
     const { ann, bob } = await startPair({ indicators: [indicatorOf('macd', 'm')] });
     ann.edit('m', { inputs: { 'input_Fast Length': 5 } });

@@ -1,4 +1,4 @@
-/** The native chart in a shared session with indicators (TEAL-1421), beside a chart that shares some it cannot draw. */
+/** The native chart in a shared session with indicators, beside a chart that shares some it cannot draw. */
 import type { UserDrawing } from '../drawings';
 import type { BuiltinIndicator } from '../indicators/builtinIndicators';
 import type { SkiaTealchartHandle } from '../SkiaTealchart';
