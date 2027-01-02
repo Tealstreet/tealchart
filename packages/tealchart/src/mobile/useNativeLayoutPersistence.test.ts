@@ -486,6 +486,18 @@ describe('a layout picked before the autosave', () => {
     return applied;
   }
 
+  /** Applies the first layout only once released. A timed wait can end early, as the fake clock also follows the real one. */
+  function holdFirstApply(chart: Awaited<ReturnType<typeof setup>>, fails = false) {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    chart.onApplyLayout.mockImplementationOnce(async () => {
+      await gate;
+      if (fails) throw new Error('not applied');
+    });
+    const started = () => vi.waitFor(() => expect(chart.onApplyLayout).toHaveBeenCalledTimes(1));
+    return { started, release: () => release() };
+  }
+
   it('applies one layout at a time when the current one is picked while startup waits', async () => {
     const chart = await setup('native-start-pick-current', 0.02);
     const applied = applySlowly(chart);
@@ -621,12 +633,13 @@ describe('a layout picked before the autosave', () => {
 
   it('applies what was written to a picked layout while another was being applied', async () => {
     const chart = await setup('native-pick-written-during-apply', 0);
-    applySlowly(chart);
+    const apply = holdFirstApply(chart);
     const first = chart.load(chart.current);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    await act(async () => void (await apply.started()));
     const second = chart.load(chart.a);
     await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
     await updateTealchartLayout(chart.a, at('15'), 'Renamed', chart.adapter);
+    apply.release();
     await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
     await act(async () => void (await Promise.all([first, second])));
 
@@ -636,16 +649,17 @@ describe('a layout picked before the autosave', () => {
 
   it('applies what was written to the startup layout while a failing pick was being applied', async () => {
     const chart = await setup('native-start-written-during-apply', 0);
-    applySlowly(chart, '5');
+    const apply = holdFirstApply(chart, true);
     const read = holdBack(chart.adapter, 'getAllCharts');
     const next = chart.swapStore();
     next.currentLayout.set({ layoutId: chart.current, layoutName: DEFAULT_LAYOUT_NAME });
     await vi.waitFor(() => expect(read.call).toHaveBeenCalled());
     const picking = chart.hook.result.current.loadNativeLayout(chart.a).catch((error: Error) => error);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(20)));
+    await act(async () => void (await apply.started()));
     read.release();
     await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
     await updateTealchartLayout(chart.current, at('15'), DEFAULT_LAYOUT_NAME, chart.adapter);
+    apply.release();
     await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
 
     expect(await picking).toBeInstanceOf(Error);
