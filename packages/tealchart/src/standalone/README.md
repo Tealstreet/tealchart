@@ -23,10 +23,9 @@ widget.onChartReady(() => void widget.activeChart().addBuiltinIndicator('rsi'));
 - There is no stylesheet or font to load, and React is not needed.
 - Indicators run in the worker, which is a file of its own. Without `createTealscriptWorker` the chart
   works but draws no indicators.
-- With a Content-Security-Policy, the page needs no `'unsafe-eval'`, but the worker does: TealScript compiles
-  indicators to JavaScript. A worker follows the policy its own file is served with, so send
-  `script-src 'self' 'unsafe-eval'` with the `tealscript-worker` file only. The chart adds `<style>` elements,
-  so the page's `style-src` needs `'unsafe-inline'`.
+- It works under a strict Content-Security-Policy: the page needs no `'unsafe-eval'` or `'unsafe-inline'`. The worker
+  does need `'unsafe-eval'`, because TealScript compiles indicators to JavaScript. A worker follows the policy its own
+  file is served with, so send `script-src 'self' 'unsafe-eval'` with the `tealscript-worker` file only.
 - Several charts on one page each need their own `chartKey`.
 - Layouts and a few view settings are kept in `localStorage` under keys that start with `tealchart:`. Set
   `storagePrefix` to change that, or pass a `save_load_adapter` to keep layouts on your server.

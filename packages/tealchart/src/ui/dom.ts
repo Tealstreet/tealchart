@@ -424,8 +424,7 @@ export const icons = {
         'stroke-linecap': 'round',
       }),
     ]);
-    // Add animation style
-    el.style.cssText = 'animation: tealchart-spin 1s linear infinite';
+    el.animate?.({ transform: ['rotate(0deg)', 'rotate(360deg)'] }, { duration: 1000, iterations: Infinity });
     return el;
   },
 
@@ -496,28 +495,24 @@ export function renderDrawingIcon(
   );
 }
 
-// Inject keyframes for spinner animation
-if (typeof document !== 'undefined') {
-  const styleId = 'tealchart-dom-styles';
-  if (!document.getElementById(styleId)) {
-    const style = document.createElement('style');
-    style.id = styleId;
-    style.textContent = `
-      @keyframes tealchart-spin {
-        to { transform: rotate(360deg); }
-      }
-      /* High-contrast themes replace the fills and text colours that mark what is selected. */
-      @media (forced-colors: active) {
-        .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]) {
-          outline: 2px solid Highlight;
-          outline-offset: -2px;
-        }
-        /* The rule above replaces the browser's own focus ring, so focus needs a look of its own. */
-        .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]):focus-visible {
-          outline: 5px double Highlight;
-        }
-      }
-    `;
-    document.head.appendChild(style);
+/** High-contrast themes replace the fills and text colours that mark what is selected. */
+export const HIGH_CONTRAST_STYLES = `
+  @media (forced-colors: active) {
+    .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    /* The rule above replaces the browser's own focus ring, so focus needs a look of its own. */
+    .tealchart-chrome :is([aria-pressed="true"], [aria-checked="true"]):focus-visible {
+      outline: 5px double Highlight;
+    }
   }
+`;
+
+// Not a <style> element, which a page's Content-Security-Policy may refuse. Every browser with high-contrast
+// themes can do this.
+if (typeof document !== 'undefined' && document.adoptedStyleSheets) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(HIGH_CONTRAST_STYLES);
+  document.adoptedStyleSheets.push(sheet);
 }

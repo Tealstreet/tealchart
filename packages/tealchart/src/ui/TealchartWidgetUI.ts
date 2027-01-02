@@ -1,5 +1,3 @@
-import type { PeerCursorTrack } from '../rendering/peerCursors';
-import type { ChartViewInsets } from '../viewport/viewFollower';
 import type { DrawingOutput, InputDefinition, PlotOutput } from '@tealstreet/tealscript';
 import type { AnalysisRequestIntent } from '../analysis/analysisSelection';
 import type { HistoryBackfillDirection, HistoryBackfillRequestHint } from '../core/historyBackfill';
@@ -29,10 +27,10 @@ import type { BuiltinIndicator, IndicatorCategory } from '../indicators/builtinI
 import type { DrawingDragEventOptions } from '../interaction/EventManager';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
+import type { PeerCursorTrack } from '../rendering/peerCursors';
 import type { DirtyFlags } from '../rendering/RenderScheduler';
 import type { ChartSettingsControlContext } from '../settings/chartSettingsControls';
 import type { ChartStore, PlotStyleOverride } from '../state/chartState';
-import type { PaneCover } from '../viewport/viewScale';
 import type {
   Awaitable,
   Bar,
@@ -48,6 +46,8 @@ import type {
   ResolutionString,
   Viewport,
 } from '../types';
+import type { ChartViewInsets } from '../viewport/viewFollower';
+import type { PaneCover } from '../viewport/viewScale';
 import type { IndicatorPaneInfo } from './ChartCore';
 import type { ActiveIndicator } from './ChartLegend';
 import type { CustomIndicatorEditorActions } from './IndicatorsModal';
@@ -534,14 +534,11 @@ export class TealchartWidgetUI {
     });
     for (let i = 0; i < LOADING_DOT_COUNT; i++) {
       const dot = span({ text: '•' });
-      dot.style.animation = `tc-pulse ${LOADING_DOT_PERIOD_MS}ms ease-in-out ${i * LOADING_DOT_STAGGER_MS}ms infinite`;
+      dot.animate?.(
+        { opacity: [LOADING_DOT_MIN_OPACITY, LOADING_DOT_MAX_OPACITY, LOADING_DOT_MIN_OPACITY], easing: 'ease-in-out' },
+        { duration: LOADING_DOT_PERIOD_MS, delay: i * LOADING_DOT_STAGGER_MS, iterations: Infinity },
+      );
       this.loadingDots.appendChild(dot);
-    }
-    if (!document.getElementById('tc-pulse-keyframes')) {
-      const style = document.createElement('style');
-      style.id = 'tc-pulse-keyframes';
-      style.textContent = `@keyframes tc-pulse { 0%, 100% { opacity: ${LOADING_DOT_MIN_OPACITY}; } 50% { opacity: ${LOADING_DOT_MAX_OPACITY}; } }`;
-      document.head.appendChild(style);
     }
     this.legend?.getElement()?.appendChild(this.loadingDots);
 

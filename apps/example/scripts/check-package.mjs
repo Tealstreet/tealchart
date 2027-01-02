@@ -18,9 +18,7 @@ const screenshot = resolve(example, 'dist/check-package.png');
 const READY_TIMEOUT_MS = 30_000;
 const MIN_CANDLE_PIXELS = 1000;
 const CONTENT_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-// The chart adds <style> elements, so styles need 'unsafe-inline'.
-const PAGE_POLICY =
-  "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:";
+const PAGE_POLICY = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:";
 // TealScript compiles indicators to JavaScript, and a worker follows the policy its own file is served with.
 const WORKER_POLICY = "default-src 'none'; script-src 'self' 'unsafe-eval'";
 
