@@ -1684,6 +1684,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     endNativeUserDrawingEditDrag,
     getNativeUserDrawingState,
     handleNativeUserDrawingInput,
+    othersUserDrawingDrafts,
     ownUserDrawingState,
     redoNativeUserDrawingCommand,
     replaceNativeUserDrawingState,
@@ -2852,8 +2853,15 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         drawings: nativeUserDrawingDrawings,
         measure: nativeUserDrawingMeasure,
         selection: nativeUserDrawingSelection,
+        options: { othersDrafts: othersUserDrawingDrafts },
       }),
-    [nativeUserDrawingDraft, nativeUserDrawingDrawings, nativeUserDrawingMeasure, nativeUserDrawingSelection],
+    [
+      nativeUserDrawingDraft,
+      nativeUserDrawingDrawings,
+      nativeUserDrawingMeasure,
+      nativeUserDrawingSelection,
+      othersUserDrawingDrafts,
+    ],
   );
   const nativeUserDrawingDraftAnchors = nativeUserDrawingDraft?.anchors ?? EMPTY_NATIVE_USER_DRAWING_ANCHORS;
   const nativeUserDrawingDraftAnchorColor = nativeUserDrawingDraft?.style.lineColor;

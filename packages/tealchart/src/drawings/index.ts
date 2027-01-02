@@ -362,6 +362,7 @@ export {
   resolveUserDrawingPressureStrokeSegments,
   resolveUserDrawingHandlePoints,
   resolveUserDrawingRenderEntries,
+  resolveUserDrawingDraft,
   resolveUserDrawingRenderEntriesFromSlices,
   resolveUserDrawingScreenBounds,
   resolveUserDrawingSelectionActionAnchor,
