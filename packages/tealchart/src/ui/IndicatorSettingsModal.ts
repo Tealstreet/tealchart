@@ -332,6 +332,7 @@ export class IndicatorSettingsModal extends Modal {
 
     this.settingsOptions = options;
     const defaults = document.createElement('select');
+    defaults.name = 'tealchart-indicator-defaults';
     defaults.setAttribute('aria-label', options.translations?.defaults || 'Defaults');
     Object.assign(defaults.style, contentStyles.select, {
       width: 'auto',
