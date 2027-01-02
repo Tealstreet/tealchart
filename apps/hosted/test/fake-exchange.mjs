@@ -22,6 +22,8 @@ export class FakeExchange {
   prices = { BTC: 50_000, ETH: 2_500, 'xyz:GOLD': 4_000, '@1': 25 };
   /** While true, the exchange takes no connections. */
   isDown = false;
+  /** This venue answers with an error. */
+  brokenVenue;
   requests = [];
   #sockets = new Map();
 
@@ -30,6 +32,7 @@ export class FakeExchange {
       if (this.isDown) return route.abort();
       const body = route.request().postDataJSON();
       this.requests.push(body);
+      if (body.dex && body.dex === this.brokenVenue) return route.fulfill({ status: 500 });
       return route.fulfill({ json: body.type === 'candleSnapshot' ? this.#history(body.req) : ANSWERS[body.type](body) });
     });
     await context.routeWebSocket('wss://api.hyperliquid.xyz/ws', (socket) => {
@@ -38,6 +41,8 @@ export class FakeExchange {
       this.#sockets.set(socket, subscriptions);
       socket.onMessage((text) => {
         const { method, subscription } = JSON.parse(text);
+        // Like Hyperliquid, which closes the whole connection for a coin that it does not know.
+        if (!(subscription.coin in this.prices)) return void this.#close(socket);
         if (method === 'subscribe') subscriptions.set(JSON.stringify(subscription), subscription);
         else subscriptions.delete(JSON.stringify(subscription));
       });
@@ -54,6 +59,11 @@ export class FakeExchange {
     this.isDown = true;
     await Promise.all([...this.#sockets.keys()].map((socket) => socket.close()));
     this.#sockets.clear();
+  }
+
+  async #close(socket) {
+    this.#sockets.delete(socket);
+    await socket.close();
   }
 
   restore() {

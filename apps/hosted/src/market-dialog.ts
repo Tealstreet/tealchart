@@ -1,4 +1,4 @@
-import type { Market, MarketQuote } from './feed/types';
+import type { Listing, Market, MarketQuote } from './feed/types';
 import { formatPercent, formatPrice, formatUsd } from './format';
 import { searchMarkets } from './search';
 
@@ -17,7 +17,7 @@ export class MarketDialog {
   private current = '';
 
   constructor(
-    private load: () => Promise<MarketQuote[]>,
+    private load: () => Promise<Listing>,
     private onChoose: (market: MarketQuote) => void,
   ) {
     this.search.oninput = () => this.show();
@@ -52,9 +52,10 @@ export class MarketDialog {
   private async refresh(): Promise<void> {
     if (!this.markets.length) this.message.textContent = 'Loading markets';
     try {
-      this.markets = await this.load();
-      this.message.textContent = '';
+      const { markets, problems } = await this.load();
+      this.markets = markets;
       this.show();
+      if (problems.length) this.message.textContent = problems.join(' ');
     } catch (error) {
       const retry = document.createElement('button');
       retry.type = 'button';

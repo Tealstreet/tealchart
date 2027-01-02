@@ -1,6 +1,6 @@
 import type { ResolutionString } from './chart';
 import { createTealchartWidget, StorageSaveLoadAdapter } from './chart';
-import type { ExchangeFeed, FeedStatus, Market, MarketQuote } from './feed/types';
+import type { ExchangeFeed, FeedStatus, Listing, Market } from './feed/types';
 import { ChartDatafeed } from './chart-datafeed';
 import { HyperliquidFeed } from './feed/hyperliquid';
 import { MarketDialog } from './market-dialog';
@@ -20,22 +20,23 @@ const store = createBrowserStore((problem) => {
   $('notice').textContent = `This browser does not keep your changes. ${problem}`;
   $('notice').hidden = false;
 });
+const DEFAULT_MARKET: Market = { id: 'BTC', symbol: 'BTC', name: 'BTC', kind: 'perp', priceDecimals: 0 };
 const settings = await loadSettings(store, {
-  market: { id: 'BTC', symbol: 'BTC', name: 'BTC', kind: 'perp', priceDecimals: 0 },
+  market: DEFAULT_MARKET,
   resolution: '60',
   theme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
 });
 
 const known = new Map<string, Market>([[settings.market.id, settings.market]]);
-let listing: Promise<MarketQuote[]> | undefined;
+let listing: Promise<Listing> | undefined;
 
 /** Everybody who asks while the list is on its way gets the same one. */
-function loadMarkets(): Promise<MarketQuote[]> {
+function loadMarkets(): Promise<Listing> {
   listing ??= feed
     .loadMarkets()
-    .then((markets) => {
-      for (const market of markets) known.set(market.id, market);
-      return markets;
+    .then((loaded) => {
+      for (const market of loaded.markets) known.set(market.id, market);
+      return loaded;
     })
     .finally(() => {
       listing = undefined;
@@ -46,6 +47,35 @@ function loadMarkets(): Promise<MarketQuote[]> {
 async function findMarket(id: string): Promise<Market | undefined> {
   if (!known.has(id)) await loadMarkets();
   return known.get(id);
+}
+
+/** Long enough for the candles to come first, which the visitor waits for. */
+const CHECK_AFTER = 2_000;
+let isMarketChecked = false;
+
+/**
+ * The chart starts with the market of the last visit, before the list is there. The exchange can have taken that market off
+ * its list since, and Hyperliquid closes the whole connection for a market that it does not know.
+ */
+async function checkSavedMarket(): Promise<void> {
+  const { market } = settings;
+  const loaded = await loadMarkets().catch(() => undefined);
+  // Without an answer, the next change of the connection tries again.
+  if (!loaded || isMarketChecked) return;
+  const listed = loaded.markets.find(({ id }) => id === market.id);
+  if (!listed && loaded.problems.length) return;
+  isMarketChecked = true;
+  if (market !== settings.market) return;
+  if (!listed) {
+    chooseMarket(known.get(DEFAULT_MARKET.id) ?? DEFAULT_MARKET);
+    $('notice').textContent = `${feed.name} does not list ${market.name} any more. This is ${settings.market.name}.`;
+    $('notice').hidden = false;
+  } else if (listed.priceDecimals !== market.priceDecimals) {
+    // The price has moved so far that the scale needs other steps.
+    settings.market = { ...market, priceDecimals: listed.priceDecimals };
+    void saveSettings(store, settings);
+    widget.activeChart().resetData();
+  }
 }
 
 const datafeed = new ChartDatafeed(feed, findMarket);
@@ -82,6 +112,7 @@ feed.onStatus((status) => {
   $('status').textContent = STATUS_TEXTS[status];
   $('status').dataset.status = status;
   widget.setDataLive(status === 'live');
+  if (!isMarketChecked) setTimeout(checkSavedMarket, CHECK_AFTER);
 });
 
 $('theme').onclick = () => {
@@ -94,6 +125,7 @@ $('theme').onclick = () => {
 function chooseMarket({ id, symbol, name, kind, venue, priceDecimals }: Market): void {
   settings.market = { id, symbol, name, kind, venue, priceDecimals };
   void saveSettings(store, settings);
+  $('notice').hidden = true;
   widget.setSymbol(datafeed.symbolOf(settings.market));
 }
 
