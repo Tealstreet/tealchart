@@ -65,7 +65,8 @@ export const NATIVE_LEFT_TOOL_RAIL_CATEGORY_COUNT = USER_DRAWING_TOOL_CATEGORY_D
 
 const ITEM_SIZE = 28;
 const ITEM_GAP = 2;
-const NATIVE_LEFT_TOOL_RAIL_ARROW_SIZE = 20;
+/** As easy to hit as a tool. Hit slop instead would take the taps for the tool beside it. */
+const NATIVE_LEFT_TOOL_RAIL_ARROW_SIZE = ITEM_SIZE;
 export const NATIVE_LEFT_TOOL_RAIL_TOGGLE_WIDTH = 10;
 export const NATIVE_LEFT_TOOL_RAIL_TOGGLE_HEIGHT = 42;
 export const NATIVE_LEFT_TOOL_RAIL_TOGGLE_BOTTOM_GAP = 10;

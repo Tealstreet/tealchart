@@ -971,6 +971,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private recentDrawingToolsByCategory: Record<string, UserDrawingTool | undefined> = {};
   /** The rail is built again with every change of the drawings, and stays where it was scrolled to. */
   private drawingRailScrollTop = 0;
+  /** From one tool of the rail to the next, as it was fitted last. */
+  private drawingRailPitch = DRAWING_RAIL_MIN_PITCH;
   private selectedActionSurfaceEl: HTMLElement | null = null;
   private selectedActionSurfaceCleanup: Array<() => void> = [];
   private selectedActionPopoverGroupId: string | null = null;
@@ -1322,7 +1324,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     arrow.addEventListener('click', (event) => {
       event.stopPropagation();
       // One tool of the old page stays in sight.
-      const page = Math.max(DRAWING_RAIL_MIN_PITCH, scroller.clientHeight - DRAWING_RAIL_MIN_PITCH);
+      const pitch = this.drawingRailPitch;
+      const page = Math.max(pitch, scroller.clientHeight - pitch);
       const isCalm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
       scroller.scrollBy({ top: direction === 'up' ? -page : page, behavior: isCalm ? 'auto' : 'smooth' });
     });
@@ -1377,6 +1380,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       const categories = fitDrawingRail({ ...sizes, available: available - lowerHeight, rows });
       const isLowerPinned = all.scrolls && categories.visibleRows >= DRAWING_RAIL_MIN_CATEGORY_ROWS;
       const { pitch } = all;
+      this.drawingRailPitch = pitch;
       const size = Math.min(34, pitch);
       const gap = pitch - size;
       const isRoomy = available >= (rows + lowerRows) * 36 + dividers.length * 11;
@@ -1392,6 +1396,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       const shown = isLowerPinned ? categories : all;
       const height = `${shown.visibleRows * pitch}px`;
       scroller.style.overflowY = all.scrolls ? 'auto' : 'visible';
+      // Beside `hidden`, the browser reads `visible` as `auto`, and the touch area of the last tool is enough to scroll.
+      scroller.style.overflowX = all.scrolls ? 'hidden' : 'clip';
       scroller.style.flexShrink = '0';
       scroller.style.height = all.scrolls ? height : 'auto';
       // The last tool has a gap below it too, so the end is a whole number of tools away as well. Its touch area, which

@@ -747,6 +747,19 @@ describe('ChartTopBar drawing toolbar', () => {
       onTestFinished(() => void vi.unstubAllGlobals());
       const rail = mountRail(height).read();
       expect([rail.scroller.style.overflowY, rail.up.style.display, rail.list.style.gap]).toEqual(['visible', 'none', '2px']);
+      // With `hidden` the browser would let it scroll all the same.
+      expect(rail.scroller.style.overflowX).toBe('clip');
+    });
+
+    it('goes on by whole tools with the arrow on a touch screen, where they are further apart', () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('coarse') }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const { down, scroller } = mountRail(500).read();
+      const scrollBy = vi.fn();
+      scroller.scrollBy = scrollBy as never;
+      down.click();
+      expect([scroller.style.height, scroller.style.overflowX]).toEqual([`${12 * 36}px`, 'hidden']);
+      expect(scrollBy.mock.lastCall![0].top).toBe(11 * 36);
     });
 
     it.each([
