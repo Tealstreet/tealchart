@@ -137,6 +137,8 @@ export interface TealchartWidgetUIOptions {
   interval: ResolutionString;
   /** Show top bar */
   showTopBar?: boolean;
+  hideLegend?: boolean;
+  hideSettingsButton?: boolean;
   /** Enable the expandable indicator Data Window (default: false). */
   showDataWindow?: boolean;
   /** Render options */
@@ -512,6 +514,7 @@ export class TealchartWidgetUI {
       onRemoveIndicator: options.onRemoveIndicator,
       showVolume: options.showVolume,
       onToggleVolume: options.onToggleVolume,
+      onlyNotices: options.hideLegend,
     });
     // Use mount() instead of getElement() to trigger onMount/render
     this.legend.mount(this.chartArea);
@@ -565,7 +568,7 @@ export class TealchartWidgetUI {
       this.chartSettingsModal = new ChartSettingsModal(this.options.chartSettingsContext);
       this.chartSettingsModal.setOverlayHost(options.overlayHost);
       this.chartSettingsModal.mount(this.rootEl);
-      this.chartArea.appendChild(this.createChartSettingsButton());
+      if (!this.options.hideSettingsButton) this.chartArea.appendChild(this.createChartSettingsButton());
     }
 
     // Mount layout selector modal to rootEl (if layout callbacks are provided)
@@ -1414,7 +1417,7 @@ export class TealchartWidgetUI {
       // A pane maximised away has no height, and its legend would otherwise sit
       // at the seam over the pane that took its place - so it goes with it, the
       // same way an emptied pane's does.
-      if (paneIndicators.length === 0 || paneHeight <= 0) {
+      if (paneIndicators.length === 0 || paneHeight <= 0 || this.options.hideLegend) {
         const existing = this.indicatorPaneLegends.get(pane.id);
         if (existing) {
           existing.unmount();

@@ -72,6 +72,8 @@ export interface ChartLegendOptions extends ComponentOptions {
   showVolume?: boolean;
   /** Callback when volume visibility is toggled */
   onToggleVolume?: () => void;
+  /** Without symbol, prices, volume and indicators. A failed load and its Retry still show. */
+  onlyNotices?: boolean;
 }
 
 interface ChartLegendState {
@@ -572,6 +574,7 @@ export class ChartLegend extends Component<ChartLegendState> {
    * Update indicator list without full re-render
    */
   private updateIndicatorList(overlayIndicators: ActiveIndicator[]): void {
+    if (this.options.onlyNotices) return;
     // Remove old indicator list if it exists
     if (this.indicatorListElements.container) {
       this.indicatorListElements.container.remove();
@@ -661,6 +664,8 @@ export class ChartLegend extends Component<ChartLegendState> {
     // Clear cached indicator elements (will be rebuilt via setIndicators)
     this.indicatorListElements = { container: null, toggle: null, chevron: null, toggleLabel: null };
     this.lastIndicatorSignature = '';
+
+    if (this.options.onlyNotices) return;
 
     // Main row
     const mainRow = div({ style: styles.mainRow });
