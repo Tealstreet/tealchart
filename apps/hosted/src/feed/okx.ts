@@ -11,6 +11,7 @@ import type {
   Quote,
 } from './types';
 import { ask, FeedError } from './ask';
+import { decimalsOf, dollarsFor } from './dollars';
 import { joinLists } from './join-lists';
 import { LiveSocket } from './live-socket';
 
@@ -56,18 +57,6 @@ interface Channel {
   instId: string;
 }
 
-const isDollar = (currency: string) => /^USD/.test(currency);
-const decimalsOf = (step: string) => step.split('.')[1]?.replace(/0+$/, '').length ?? 0;
-
-/** What one unit of a currency is worth in dollars, or NaN. */
-function dollarsFor(currency: string, prices: Map<string, number>): number {
-  if (isDollar(currency)) return 1;
-  // Coins have a price in dollars. For euros and the like, it is the other way round.
-  return (
-    prices.get(`${currency}-USDT`) ?? 1 / (prices.get(`USDT-${currency}`) ?? prices.get(`USDC-${currency}`) ?? NaN)
-  );
-}
-
 export function readQuote(ticker: OkxTicker, kind: Market['kind'], dollars: Map<string, number>): Quote {
   const price = Number(ticker.last) || NaN;
   const volume = Number(ticker.volCcy24h);
@@ -75,7 +64,10 @@ export function readQuote(ticker: OkxTicker, kind: Market['kind'], dollars: Map<
   return {
     price,
     dayChangePercent: Number(ticker.open24h) > 0 ? (price / Number(ticker.open24h) - 1) * 100 : NaN,
-    dayVolumeUsd: (kind === 'perp' ? volume * price : volume * dollarsFor(currency, dollars)) || 0,
+    dayVolumeUsd:
+      (kind === 'perp'
+        ? volume * price
+        : volume * dollarsFor(currency, (base, quote) => dollars.get(`${base}-${quote}`))) || 0,
   };
 }
 

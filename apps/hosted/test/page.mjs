@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { FakeBinance } from './fake-binance.mjs';
 import { FakeBitget } from './fake-bitget.mjs';
 import { FakeExchange } from './fake-exchange.mjs';
 import { FakeOkx } from './fake-okx.mjs';
@@ -57,6 +58,8 @@ async function usePage(browser, site, size, part) {
   await okx.install(context);
   const bitget = new FakeBitget();
   await bitget.install(context);
+  const binance = new FakeBinance();
+  await binance.install(context);
   const counter = await (await browser.newContext()).newPage();
   const page = await context.newPage();
   const problems = [];
@@ -413,6 +416,15 @@ async function usePage(browser, site, size, part) {
         await shows('BTC-USDT-SWAP · 1h');
       });
 
+      await step('the spot market of Binance', async () => {
+        await page.goto(`${url}?market=BINANCE:BTC-USDT&interval=1h`);
+        await shows('C 80,000.00');
+        binance.price = 80_321.55;
+        await shows('C 80,321.55');
+        await page.goto(`${url}?market=OKX:BTC-USDT-SWAP&interval=1h`);
+        await shows('BTC-USDT-SWAP · 1h');
+      });
+
       await step('an exchange that refuses the visitor says so', async () => {
         okx.isRefusing = true;
         await page.reload();
@@ -458,12 +470,12 @@ async function usePage(browser, site, size, part) {
         okx.price = 60_000;
         okx.changes.length = 0;
         await page.goto(`${site}markets`);
-        await count('159 markets');
+        await count('160 markets');
         assert.equal(await page.locator('#all-markets tbody tr').count(), 60);
         await page.locator('#about').scrollIntoViewIfNeeded();
         await waitUntil('more rows come', async () => (await page.locator('#all-markets tbody tr').count()) > 60);
         await page.getByLabel('Search markets').fill('btc');
-        await count('6 markets');
+        await count('7 markets');
         okx.price = 61_000;
         await row('BTC/USDT OKX, perp').filter({ hasText: '61,000.0' }).waitFor({ timeout: WAIT });
         exchange.prices.BTC = 51_234;

@@ -1,0 +1,165 @@
+{
+  "about": "Answers of Binance to public questions, recorded on 2 January 2027 and shortened to a few markets.",
+  "info": {
+    "symbols": [
+      {
+        "symbol": "ETHBTC",
+        "status": "TRADING",
+        "baseAsset": "ETH",
+        "quoteAsset": "BTC",
+        "filters": [
+          {
+            "filterType": "PRICE_FILTER",
+            "minPrice": "0.00001000",
+            "maxPrice": "922327.00000000",
+            "tickSize": "0.00001000"
+          }
+        ]
+      },
+      {
+        "symbol": "BTCUSDT",
+        "status": "TRADING",
+        "baseAsset": "BTC",
+        "quoteAsset": "USDT",
+        "filters": [
+          {
+            "filterType": "PRICE_FILTER",
+            "minPrice": "0.01000000",
+            "maxPrice": "1000000.00000000",
+            "tickSize": "0.01000000"
+          }
+        ]
+      },
+      {
+        "symbol": "BTCTRY",
+        "status": "TRADING",
+        "baseAsset": "BTC",
+        "quoteAsset": "TRY",
+        "filters": [
+          {
+            "filterType": "PRICE_FILTER",
+            "minPrice": "1.00000000",
+            "maxPrice": "19998638.00000000",
+            "tickSize": "1.00000000"
+          }
+        ]
+      },
+      {
+        "symbol": "USDTTRY",
+        "status": "TRADING",
+        "baseAsset": "USDT",
+        "quoteAsset": "TRY",
+        "filters": [
+          {
+            "filterType": "PRICE_FILTER",
+            "minPrice": "39.60000000",
+            "maxPrice": "59.40000000",
+            "tickSize": "0.01000000"
+          }
+        ]
+      }
+    ]
+  },
+  "tickers": [
+    {
+      "symbol": "ETHBTC",
+      "openPrice": "0.03284000",
+      "highPrice": "0.03293000",
+      "lowPrice": "0.03174000",
+      "lastPrice": "0.03188000",
+      "volume": "11354.21300000",
+      "quoteVolume": "367.32464844",
+      "openTime": 1798836770792,
+      "closeTime": 1798923170792,
+      "firstId": 537957926,
+      "lastId": 538006320,
+      "count": 48395
+    },
+    {
+      "symbol": "BTCUSDT",
+      "openPrice": "48900.00000000",
+      "highPrice": "48903.80000000",
+      "lowPrice": "46100.01000000",
+      "lastPrice": "47206.98000000",
+      "volume": "23372.30319000",
+      "quoteVolume": "1102509011.69033860",
+      "openTime": 1798836771985,
+      "closeTime": 1798923171985,
+      "firstId": 7102569602,
+      "lastId": 7108115750,
+      "count": 5546149
+    },
+    {
+      "symbol": "BTCTRY",
+      "openPrice": "2527651.00000000",
+      "highPrice": "2527651.00000000",
+      "lowPrice": "2388100.00000000",
+      "lastPrice": "2445302.00000000",
+      "volume": "189.32613000",
+      "quoteVolume": "462598836.09280000",
+      "openTime": 1798836771571,
+      "closeTime": 1798923171571,
+      "firstId": 84560549,
+      "lastId": 84581682,
+      "count": 21134
+    },
+    {
+      "symbol": "USDTTRY",
+      "openPrice": "51.71000000",
+      "highPrice": "51.83000000",
+      "lowPrice": "51.70000000",
+      "lastPrice": "51.80000000",
+      "volume": "19173205.00000000",
+      "quoteVolume": "992884828.74000000",
+      "openTime": 1798836770570,
+      "closeTime": 1798923170570,
+      "firstId": 350812453,
+      "lastId": 350866725,
+      "count": 54273
+    }
+  ],
+  "candles": [
+    [
+      1798912800000,
+      "47213.75000000",
+      "47700.00000000",
+      "47201.25000000",
+      "47406.84000000",
+      "885.28188000",
+      1798916399999,
+      "42045198.64418390",
+      209449,
+      "501.49961000",
+      "23814363.34976850",
+      "0"
+    ],
+    [
+      1798916400000,
+      "47406.84000000",
+      "47414.70000000",
+      "47059.74000000",
+      "47139.00000000",
+      "363.45204000",
+      1798919999999,
+      "17154308.36284600",
+      127549,
+      "151.38920000",
+      "7144732.14982510",
+      "0"
+    ],
+    [
+      1798920000000,
+      "47139.00000000",
+      "47220.27000000",
+      "47000.00000000",
+      "47200.98000000",
+      "363.69240000",
+      1798923599999,
+      "17134375.78423340",
+      100617,
+      "201.09336000",
+      "9473768.22333120",
+      "0"
+    ]
+  ]
+}
