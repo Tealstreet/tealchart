@@ -111,6 +111,11 @@ async function openInChrome(url) {
     const indicator = JSON.parse(await page.$eval('#chart', (element) => element.dataset.indicator));
     check((await page.evaluate(countCandlePixels)) > MIN_CANDLE_PIXELS, 'draws candles');
     check(indicator.status === 'ok' && indicator.plots > 0, 'the worker calculates an indicator');
+    const storageKeys = await page.evaluate(() => Object.keys(localStorage));
+    check(
+      storageKeys.length > 0 && storageKeys.every((key) => key.startsWith('tealchart:')),
+      'keeps its browser storage under its own name',
+    );
     check(problems.length === 0, 'logs no error, with unsafe-eval allowed for the worker file only');
   } finally {
     await browser.close();

@@ -58,6 +58,12 @@ describe('resolveDefaultLayoutPersistence', () => {
     expect(resolved.save_load_adapter).toBe(adapter);
   });
 
+  it('keeps default layouts under the storage prefix a host sets', async () => {
+    const { save_load_adapter: adapter } = resolveDefaultLayoutPersistence(baseOptions({ storagePrefix: 'acme' }));
+    await adapter!.saveChart({ name: 'Mine', symbol: 'BTCUSDT', resolution: '60', content: '{}' });
+    expect(localStorage.getItem('acme:layouts:index')).toContain('Mine');
+  });
+
   it('opts out of default persistence when disabled', () => {
     const resolved = resolveDefaultLayoutPersistence(baseOptions({ disable_default_layout_persistence: true }));
     expect(resolved.save_load_adapter).toBeUndefined();

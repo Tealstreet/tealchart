@@ -3,7 +3,16 @@
  * Everything exported here is public API; the source entry (`src/index.ts`) exports far more.
  */
 
-export { createTealchartWidget } from '../TealchartWidget';
+import type { TealchartWidget } from '../TealchartWidget';
+import type { TealchartWidgetOptions } from '../types';
+
+import { createTealchartWidget as createWidget } from '../TealchartWidget';
+
+/** Creates a chart in `options.container`. Its browser storage keys start with `tealchart:` unless told otherwise. */
+export function createTealchartWidget(options: TealchartWidgetOptions): TealchartWidget {
+  return createWidget({ ...options, storagePrefix: options.storagePrefix ?? 'tealchart' });
+}
+
 export type { TealchartWidget } from '../TealchartWidget';
 export type { TealchartApi } from '../TealchartApi';
 

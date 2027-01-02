@@ -1268,6 +1268,8 @@ export interface TealchartWidgetOptions {
   account?: string;
   /** Unique key for per-chart state persistence (e.g., panelId or tabId) */
   chartKey?: string;
+  /** Start of every browser storage key the chart writes, so it does not meet another app's keys. */
+  storagePrefix?: string;
   /** Whether to show the built-in top bar with timeframe selector (default: true) */
   showTopBar?: boolean;
   /** Hides the legend of every pane, as native's option does. A failed load and its Retry still show. */
