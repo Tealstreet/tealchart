@@ -86,6 +86,7 @@ import { AnalysisSelector } from './AnalysisSelector';
 import { ChartCore } from './ChartCore';
 import { ChartLegend } from './ChartLegend';
 import { ChartSettingsModal } from './ChartSettingsModal';
+import { ChoiceDialog, type ChoiceRequest } from './ChoiceDialog';
 import { ChartTopBar } from './ChartTopBar';
 import { applyChromeThemeVars } from './chromeTheme';
 import { div, icons, span } from './dom';
@@ -361,6 +362,7 @@ export class TealchartWidgetUI {
   private readoutSourceIndex: number | undefined;
   private indicatorsModal: IndicatorsModal | null = null;
   private settingsModal: IndicatorSettingsModal | null = null;
+  private readonly choiceDialog = new ChoiceDialog();
   private chartSettingsModal: ChartSettingsModal | null = null;
 
   // State (not used for rendering, just for API access)
@@ -572,6 +574,8 @@ export class TealchartWidgetUI {
     this.topBar?.getIndicatorTemplateSelector()?.mount(this.rootEl);
     this.topBar?.getTextInputDialog().setOverlayHost(options.overlayHost);
     this.topBar?.getTextInputDialog().mount(this.rootEl);
+    this.choiceDialog.setOverlayHost(options.overlayHost);
+    this.choiceDialog.mount(this.rootEl);
 
     // No loading overlay — empty canvas grid renders while bars load
   }
@@ -579,6 +583,11 @@ export class TealchartWidgetUI {
   /** Asks for text in the chart-contained dialog; null when cancelled or there is no top bar. */
   requestText(request: TextInputRequest): Promise<string | null> {
     return this.topBar?.getTextInputDialog().request(request) ?? Promise.resolve(null);
+  }
+
+  /** Asks which of a few things to do; null when the dialog is closed. */
+  requestChoice<T extends string>(request: ChoiceRequest<T>): Promise<T | null> {
+    return this.choiceDialog.request(request);
   }
 
   private openChartSettings(tabId?: string): void {
@@ -1490,6 +1499,7 @@ export class TealchartWidgetUI {
     this.indicatorsModal?.unmount();
     this.settingsModal?.unmount();
     this.chartSettingsModal?.unmount();
+    this.choiceDialog.unmount();
     if (!preserveDom) {
       this.rootEl.remove();
     }

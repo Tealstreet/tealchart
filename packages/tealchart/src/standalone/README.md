@@ -31,7 +31,33 @@ widget.onChartReady(() => void widget.activeChart().addBuiltinIndicator('rsi'));
   `import '@tealstreet/tealchart/sharing'` before `widget.startSharedSession()`.
 - Several charts on one page each need their own `chartKey`.
 - Layouts and a few view settings are kept in `localStorage` under keys that start with `tealchart:`. Set
-  `storagePrefix` to change that, or pass a `save_load_adapter` to keep layouts on your server.
+  `storagePrefix` to change that, or pass a `store` to keep layouts on your server.
+
+## Keeping layouts on a server
+
+Pass a `store` with four async methods, each for `'layout'` or `'template'`. Drawings and indicators are part of a layout.
+
+```ts
+import { StoreConflictError, type TealchartStore } from '@tealstreet/tealchart';
+
+const store: TealchartStore = {
+  list: (kind) => api.get(`/${kind}`), // [{ id, name, version, symbol }]
+  load: (kind, id) => api.get(`/${kind}/${id}`), // the same with `data`, a string; null when it is gone
+  async save(kind, item) {
+    const response = await api.put(`/${kind}`, item); // `id` and `version` are null for a new one
+    if (response.status === 409) throw new StoreConflictError();
+    return response.body; // { id, version }
+  },
+  delete: (kind, id) => api.delete(`/${kind}/${id}`),
+  onChange: (listener) => api.listen(listener), // optional: { kind, id, version } after every save; returns a stop function
+};
+```
+
+- The server makes up a new `version` with every save. It must refuse a save whose `version` is not the stored one, and
+  compare and write in one step.
+- When a save is refused, the chart writes nothing more to that layout and asks: load the newer one, or save a copy.
+- With `onChange`, a chart without unsaved edits loads a layout again when it was saved elsewhere.
+- Which layout a chart had open is still kept in the browser.
 
 A complete app is in [`apps/example`](https://github.com/Tealstreet/tealchart/tree/master/apps/example).
 

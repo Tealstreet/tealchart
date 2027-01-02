@@ -37,8 +37,14 @@ export interface ISaveLoadAdapter {
    */
   updateChart?(chartId: string | number, build: (content: string) => TvChartData): Promise<string>;
   getChartContent(chartId: string | number): Promise<string>;
-  getAllCharts(): Promise<Array<{ id: string | number; name: string; symbol: string }>>;
+  /** With `isTealchart` the chart does not read each layout just to find out whether it wrote it. */
+  getAllCharts(): Promise<Array<{ id: string | number; name: string; symbol: string; isTealchart?: boolean }>>;
   removeChart(id: string | number): Promise<void>;
+  /**
+   * Calls back when a layout changed elsewhere, and returns how to stop. A chart showing it without unsaved
+   * edits then loads it again.
+   */
+  onChartChanged?(listener: (chartId: string) => void): () => void;
   // TradingView's study-template methods, unchanged. Optional: an adapter
   // without all four simply has no indicator templates.
   getAllStudyTemplates?(): Promise<StudyTemplateMetaInfo[]>;
@@ -254,7 +260,7 @@ export async function getAllLayouts(adapter: ISaveLoadAdapter): Promise<LayoutMe
   for (const chart of charts) {
     // Try to determine if it's a custom chart layout
     // This is a lightweight check - we don't parse the full content
-    const isCustom = await isTealchartLayout(chart.id, adapter).catch(() => false);
+    const isCustom = chart.isTealchart ?? (await isTealchartLayout(chart.id, adapter).catch(() => false));
 
     layouts.push({
       id: chart.id,

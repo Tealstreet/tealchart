@@ -1,0 +1,88 @@
+import type { TvChartData } from '../transformer/types';
+
+import { expect, it, vi } from 'vitest';
+
+import { createMemoryStore } from '../test/memoryStore';
+import { getAllLayouts } from '../transformer/saveLoadIntegration';
+import { StoreConflictError } from '../transformer/storeConflict';
+import { createStoreAdapter } from './store';
+
+const layout = (content: string, id?: string): TvChartData => ({
+  id,
+  name: 'Main',
+  symbol: 'BTCUSDT',
+  resolution: '60',
+  content,
+});
+
+it('refuses a save over a newer one from another device, and writes nothing', async () => {
+  const { store, items } = createMemoryStore();
+  const here = createStoreAdapter(store);
+  const there = createStoreAdapter(store);
+  const id = await here.saveChart(layout('first'));
+  await there.getChartContent(id);
+  await there.updateChart!(id, () => layout('theirs', id));
+
+  await expect(here.updateChart!(id, () => layout('mine', id))).rejects.toThrow(StoreConflictError);
+  expect(items.get(`layout:${id}`)!.data).toBe('theirs');
+
+  await here.getChartContent(id);
+  await here.updateChart!(id, () => layout('mine', id));
+  expect(items.get(`layout:${id}`)!.data).toBe('mine');
+});
+
+it('goes on after its own save whose answer was lost', async () => {
+  const { store, items } = createMemoryStore();
+  const adapter = createStoreAdapter(store);
+  const id = await adapter.saveChart(layout('first'));
+  const { save } = store;
+  store.save = async (...args) => {
+    await save(...args);
+    store.save = save;
+    throw new Error('Connection lost');
+  };
+  await expect(adapter.updateChart!(id, () => layout('second', id))).rejects.toThrow('Connection lost');
+
+  await adapter.updateChart!(id, () => layout('third', id));
+  expect(items.get(`layout:${id}`)!.data).toBe('third');
+});
+
+it('lists layouts without reading them, so the list does not count as having seen a newer one', async () => {
+  const { store, calls } = createMemoryStore();
+  const here = createStoreAdapter(store);
+  const id = await here.saveChart(layout('first'));
+  const there = createStoreAdapter(store);
+  await there.updateChart!(id, () => layout('theirs', id));
+  calls.length = 0;
+
+  expect(await getAllLayouts(here)).toEqual([{ id, name: 'Main', symbol: 'BTCUSDT', isTealchart: true }]);
+  expect(calls).toEqual(['list layout']);
+  await expect(here.updateChart!(id, () => layout('mine', id))).rejects.toThrow(StoreConflictError);
+});
+
+it('reports changes from elsewhere, not its own', async () => {
+  const { store, listeners } = createMemoryStore();
+  const here = createStoreAdapter(store);
+  const there = createStoreAdapter(store);
+  const id = await here.saveChart(layout('first'));
+  const changed = vi.fn();
+  const stop = here.onChartChanged!(changed);
+  await here.updateChart!(id, () => layout('second', id));
+  expect(changed).not.toHaveBeenCalled();
+
+  await there.updateChart!(id, () => layout('theirs', id));
+  expect(changed).toHaveBeenCalledExactlyOnceWith(id);
+  stop();
+  expect(listeners.size).toBe(0);
+});
+
+it('keeps indicator templates by name', async () => {
+  const { store, items } = createMemoryStore();
+  const adapter = createStoreAdapter(store);
+  await adapter.saveStudyTemplate({ name: 'Trend', content: 'one' });
+  await adapter.saveStudyTemplate({ name: 'Trend', content: 'two' });
+  expect(await adapter.getAllStudyTemplates()).toEqual([{ name: 'Trend' }]);
+  expect(await adapter.getStudyTemplateContent({ name: 'Trend' })).toBe('two');
+  await adapter.removeStudyTemplate({ name: 'Trend' });
+  expect(items.size).toBe(0);
+});

@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import type { TealchartWidget } from './TealchartWidget';
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createStoreAdapter } from './standalone/store';
+import { getChartStore } from './state/chartState';
+import { createMemoryStore } from './test/memoryStore';
+import { openWebChart, setupWebChartEnvironment, teardownWebChartEnvironment } from './test/openWebChart';
+
+// The chart loads it on demand, which fake timers do not wait for.
+beforeAll(() => import('./transformer'));
+beforeEach(setupWebChartEnvironment);
+afterEach(teardownWebChartEnvironment);
+
+const settle = () => vi.advanceTimersByTimeAsync(3_000);
+
+/** The same saved layout open on two devices. */
+async function openTwice() {
+  const { store, items } = createMemoryStore();
+  const open = async (chartKey: string, layoutId?: string) => {
+    if (layoutId) getChartStore(chartKey).currentLayout.set({ layoutId, layoutName: 'Default' });
+    const { widget } = await openWebChart({
+      options: { chartKey, save_load_adapter: createStoreAdapter(store), auto_save_delay: 1 },
+    });
+    await settle();
+    return { widget, layout: () => getChartStore(chartKey).currentLayout.get() };
+  };
+  const here = await open('here');
+  addIndicator(here.widget, 'rsi');
+  await settle();
+  const id = String(here.layout().layoutId);
+  const there = await open('there', id);
+  return { here, there, id, items };
+}
+
+const addIndicator = (widget: TealchartWidget, builtinId: string) =>
+  widget
+    .activeChart()
+    .addSavedIndicators([
+      { id: `${builtinId}-1`, builtinId, name: builtinId, inputs: {}, isVisible: true, createdAt: 1 },
+    ]);
+const indicators = (widget: TealchartWidget) =>
+  widget
+    .activeChart()
+    .getIndicators()
+    .map(({ builtinId }) => builtinId);
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].filter(({ textContent }) => textContent === label);
+
+describe('a layout open on two devices', () => {
+  it('shows what the other device saved when nothing is unsaved here', async () => {
+    const { here, there } = await openTwice();
+    expect(indicators(there.widget)).toEqual(['rsi']);
+
+    addIndicator(there.widget, 'macd');
+    await settle();
+    expect(indicators(here.widget)).toEqual(['rsi', 'macd']);
+  });
+
+  /** Both edit at once; the other device saves first. */
+  async function openConflict() {
+    const opened = await openTwice();
+    addIndicator(opened.here.widget, 'atr');
+    addIndicator(opened.there.widget, 'macd');
+    return opened;
+  }
+
+  it('asks instead of writing over a newer save, and can load that one', async () => {
+    const { here, there, id, items } = await openConflict();
+    await settle();
+    const stored = items.get(`layout:${id}`)!.data;
+    const [load] = button('Load the newer one');
+    expect(load).toBeTruthy();
+
+    // Nothing more is written meanwhile, whatever is edited here.
+    const [loser, winner] =
+      indicators(here.widget).includes('atr') && stored.includes('macd') ? [here, there] : [there, here];
+    addIndicator(loser.widget, 'obv');
+    await settle();
+    expect(items.get(`layout:${id}`)!.data).toBe(stored);
+
+    load.click();
+    await settle();
+    expect(indicators(loser.widget)).toEqual(indicators(winner.widget));
+    expect(items.size).toBe(1);
+  });
+
+  it('can keep both, as a copy', async () => {
+    const { here, there, id, items } = await openConflict();
+    await settle();
+    const stored = items.get(`layout:${id}`)!.data;
+    button('Save mine as a copy')[0].click();
+    await settle();
+
+    expect(items.get(`layout:${id}`)!.data).toBe(stored);
+    expect([...items.values()].map(({ name }) => name)).toEqual(['Default', 'Default (copy)']);
+    const names = [here, there].map(({ layout }) => layout().layoutName);
+    expect(names.sort()).toEqual(['Default', 'Default (copy)']);
+  });
+});

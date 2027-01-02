@@ -188,6 +188,7 @@ import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
 import { chartThemeToRenderOptions, mergeChartThemeRenderOptions } from './theme';
 import { isLayoutWritePending, readAfterLayoutWrites } from './transformer/layoutWriteOrder';
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
+import { isStoreConflict } from './transformer/storeConflict';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
 import {
@@ -459,6 +460,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _userDrawingPlacementCounter = 0;
   private _textPlacement: TextPlacement | null = null;
   private _sharedSession: SharedDrawingSession | null = null;
+  /** The layout whose stored copy is newer than what this chart holds. */
+  private _layoutConflict: string | null = null;
+  private _stopListeningToStore?: () => void;
   /** Drawings are shown but take no input, and every command that would change one is refused. */
   private _userDrawingsViewOnly = false;
   private _textPlacementPressed = false;
@@ -709,6 +713,10 @@ export class TealchartWidget implements ITealchartWebWidget {
     if (options.overrides) {
       this.applyOverrides(options.overrides);
     }
+
+    this._stopListeningToStore = this._options.save_load_adapter?.onChartChanged?.((layoutId) =>
+      this._handleLayoutChangedElsewhere(layoutId),
+    );
 
     // Set up chart API callbacks
     this._chartApi.setOnSymbolChange((symbol) => this._handleSymbolChange(symbol));
@@ -3263,6 +3271,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
     // Saving now would replace a layout this chart has not read yet. Its load saves afterwards.
     if (this._isStartupLayoutOwed()) return;
+    // Asked already: only a choice or the Save button tries again.
+    if (this._layoutConflict === String(this._chartStore.currentLayout.get().layoutId)) return;
     // A pick writes these edits itself, and schedules this again if it leaves any.
     if (this._layoutSelectionPending) return;
     // Waits for the write still running, then saves everything edited since in one go.
@@ -3436,6 +3446,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (!this._chartStore || !isCurrent()) return false;
         this._chartStore.saveStatus.set('error');
         this._scheduler.markDirty(DIRTY.FULL);
+        if (savedOver != null && isStoreConflict(error)) void this._settleLayoutConflict(savedOver, layoutName);
         return false;
       })
       .finally(() => {
@@ -3443,6 +3454,35 @@ export class TealchartWidget implements ITealchartWebWidget {
       });
     this._layoutSave = running;
     return running;
+  }
+
+  /** The stored layout is newer than the one on the chart. Nothing is written over it until the user has chosen. */
+  private async _settleLayoutConflict(layoutId: string, layoutName: string): Promise<void> {
+    this._layoutConflict = layoutId;
+    const choice = await this._ui?.requestChoice({
+      title: 'This layout was changed elsewhere',
+      message: `"${layoutName}" was saved from another window or device after you opened it here. Your changes here are not saved yet.`,
+      choices: [
+        { id: 'load', label: 'Load the newer one' },
+        { id: 'copy', label: 'Save mine as a copy' },
+      ],
+    });
+    const held = this._chartStore?.currentLayout.get().layoutId;
+    if (this._disposed || held == null || String(held) !== layoutId) return;
+    if (choice === 'copy') this._handleSaveAsLayout(`${layoutName} (copy)`);
+    if (choice === 'load') {
+      this._settleUserDrawingText();
+      this._chartStore!.isDirty.set(false);
+      this._handleLoadLayoutById(layoutId);
+    }
+  }
+
+  /** Another window or device saved a layout. Unsaved edits here stay, and their save then asks what to do. */
+  private _handleLayoutChangedElsewhere(layoutId: string): void {
+    const held = this._chartStore?.currentLayout.get().layoutId;
+    if (this._disposed || held == null || String(held) !== layoutId) return;
+    if (this._isStartupLayoutOwed() || this._layoutSelectionPending || this._chartStore?.isDirty.get()) return;
+    this._handleLoadLayoutById(layoutId);
   }
 
   private _ownsChartStore(): boolean {
@@ -4154,6 +4194,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
     // Mark as disposed to invalidate all in-flight async callbacks
     this._disposed = true;
+    this._stopListeningToStore?.();
     this._clearQueuedLeftHistoryBackfill();
 
     // Unsubscribe from bars
@@ -6198,6 +6239,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         if (result.contentUnavailable) throw new Error(result.warnings.join('; '));
         this._initialLayoutLoaded = true;
         this._layoutSelectionRevision += 1;
+        this._layoutConflict = null;
         this._handleLoadLayout(result.data, result.warnings, layoutId, layoutName);
 
         // Update layout selector state
