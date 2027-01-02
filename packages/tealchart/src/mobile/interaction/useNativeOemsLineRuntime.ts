@@ -36,8 +36,10 @@ import {
   shouldRetireActiveNativeBracketDrag,
 } from './nativeOemsDragState';
 import {
+  NATIVE_MOVE_BEFORE_SCALE,
   NATIVE_MOVE_LINE_CHANGED,
   nativeBracketMoveKind,
+  nativeMissedMoveMessage,
   startNativeBracketMoveAction,
   startNativeOrderMoveAction,
   startNativeTradeLineAction,
@@ -370,6 +372,8 @@ export function useNativeOemsLineRuntime({
   // The newest touch whose release reached JS, for `isNativePreviewUnhandled`.
   const handledOrderTouchRef = useRef(0);
   const handledBracketTouchRef = useRef(0);
+  /** A released TP/SL move left to a later drag of its line, whose release is the next one to reach JS. */
+  const heldBackBracketMoveRef = useRef<Parameters<typeof oemsActions.reportRefusedMove>[0] | null>(null);
   const bracketHandoffSeqRef = useRef(0);
   // `resolveNativeDragBusyMask` as the UI thread last reported it. Idle drags with no
   // hand-off are skipped by the snapshot sync without reading their shared values.
@@ -524,7 +528,11 @@ export function useNativeOemsLineRuntime({
       const showsLine =
         bracketDragInteractionState.activeObjectId.value === objectId &&
         bracketDragInteractionState.activeObjectType.value === objectType;
-      if (!canBeginNativeMove(bracketDragInteractionState, gesture, showsLine)) return;
+      const key = nativeBracketLeaseKey(objectType, objectId, bracketType);
+      if (!canBeginNativeMove(bracketDragInteractionState, gesture, showsLine)) {
+        bracketMoveLease.begin(key, gesture, undefined);
+        return;
+      }
       const line = findNativeBracketLine(
         latestOrderLinesRef.current,
         latestPositionLinesRef.current,
@@ -539,7 +547,7 @@ export function useNativeOemsLineRuntime({
         !removed && nativeBracketMoveCallback(line, bracketType)
           ? { ...line!, callbacks: { ...line!.callbacks } }
           : undefined;
-      bracketMoveLease.begin(nativeBracketLeaseKey(objectType, objectId, bracketType), gesture, captured);
+      bracketMoveLease.begin(key, gesture, captured);
     },
     [bracketDragInteractionState, bracketMoveLease, bracketMoveLifetime, cancelBracketScale],
   );
@@ -549,7 +557,10 @@ export function useNativeOemsLineRuntime({
       if (!orderMoveLifetime.active) return;
       if (!hasNativeOrderTouchState(orderDragState)) return;
       const showsLine = orderDragState.activeObjectId.value === objectId && !orderDragState.touchArmed.value;
-      if (!canBeginNativeMove(orderDragState, gesture, showsLine)) return;
+      if (!canBeginNativeMove(orderDragState, gesture, showsLine)) {
+        orderMoveLease.begin(objectId, gesture, undefined);
+        return;
+      }
       const line = latestOrderLinesRef.current.find((candidate) => getNativeOrderObjectId(candidate) === objectId);
       const captured = line?.callbacks?.onMove ? { ...line, callbacks: { ...line.callbacks } } : undefined;
       orderMoveLease.begin(objectId, gesture, captured);
@@ -576,19 +587,24 @@ export function useNativeOemsLineRuntime({
         !orderDragState.active.value &&
         orderDragState.activeObjectId.value === objectId &&
         !isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current);
+      // The same line was dragged and let go again already, and that release is on its way: the later price counts.
+      // Sent, this one would only get the later one refused.
+      const replaced =
+        !orderDragState.active.value &&
+        orderDragState.activeObjectId.value === objectId &&
+        isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current);
       if (!captured) {
+        const missed = orderMoveLease.takeMissed(objectId, gesture);
         if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
+        if (missed && !replaced)
+          oemsActions.reportRefusedMove(
+            { objectType: 'order', objectId, kind: 'orderMove' },
+            nativeMissedMoveMessage(missed),
+          );
         return;
       }
       if (!canCommitNativeMove(orderDragState, objectId, gesture, sameTouch)) return;
-      // The same line was dragged and let go again already, and that release is on its way: the later price counts.
-      // Sent, this one would only get the later one refused.
-      if (
-        !orderDragState.active.value &&
-        orderDragState.activeObjectId.value === objectId &&
-        isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current)
-      )
-        return;
+      if (replaced) return;
       const current = latestOrderLinesRef.current.find((line) => getNativeOrderObjectId(line) === objectId);
       if (!current || current.callbacks?.onMove !== captured.callbacks?.onMove) {
         if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
@@ -637,7 +653,9 @@ export function useNativeOemsLineRuntime({
         return;
       }
       if (gesture) handledBracketTouchRef.current = Math.max(handledBracketTouchRef.current, gesture.sequence);
-      const captured = bracketMoveLease.consume(nativeBracketLeaseKey(objectType, objectId, bracketType), gesture);
+      const key = nativeBracketLeaseKey(objectType, objectId, bracketType);
+      const captured = bracketMoveLease.consume(key, gesture);
+      heldBackBracketMoveRef.current = null;
       const ownsTouch = sameTouch();
       const { active, activeBracketType, activeObjectId, activeObjectType } = bracketDragInteractionState;
       // As for an order move: after a tap elsewhere the preview is still this move's.
@@ -648,13 +666,21 @@ export function useNativeOemsLineRuntime({
         activeBracketType.value === bracketType;
       const unhandled = isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current);
       const ownsState = ownsTouch || (showsReleasedLine && !unhandled);
+      const move = { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) };
+      // As for an order move: a later drag of this line is on its way. It may end on Scale, which sends nothing.
+      const replaced = showsReleasedLine && unhandled;
       if (!captured) {
+        const missed = bracketMoveLease.takeMissed(key, gesture);
         if (ownsState) clearNativeBracketDrag();
+        if (missed && replaced) heldBackBracketMoveRef.current = move;
+        else if (missed) oemsActions.reportRefusedMove(move, nativeMissedMoveMessage(missed));
         return;
       }
       if (!canCommitNativeMove(bracketDragInteractionState, objectId, gesture, ownsTouch)) return;
-      // As for an order move: a later drag of this line is on its way.
-      if (showsReleasedLine && unhandled) return;
+      if (replaced) {
+        heldBackBracketMoveRef.current = move;
+        return;
+      }
       const current = findNativeBracketLine(
         latestOrderLinesRef.current,
         latestPositionLinesRef.current,
@@ -670,10 +696,7 @@ export function useNativeOemsLineRuntime({
         nativeBracketMoveCallback(current, bracketType) !== nativeBracketMoveCallback(captured, bracketType)
       ) {
         if (ownsState) clearNativeBracketDrag();
-        oemsActions.reportRefusedMove(
-          { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) },
-          NATIVE_MOVE_LINE_CHANGED,
-        );
+        oemsActions.reportRefusedMove(move, NATIVE_MOVE_LINE_CHANGED);
         return;
       }
       // Current line state with the captured callbacks: a TP/SL update during the
@@ -731,13 +754,23 @@ export function useNativeOemsLineRuntime({
     ) => {
       if (!bracketMoveLifetime.active) return;
       if (gesture) handledBracketTouchRef.current = Math.max(handledBracketTouchRef.current, gesture.sequence);
-      const captured = bracketMoveLease.consume(nativeBracketLeaseKey('position', objectId, bracketType), gesture);
+      const key = nativeBracketLeaseKey('position', objectId, bracketType);
+      const captured = bracketMoveLease.consume(key, gesture);
+      const missed = bracketMoveLease.takeMissed(key, gesture);
+      const heldBack = heldBackBracketMoveRef.current;
+      heldBackBracketMoveRef.current = null;
       const color = bracketDragInteractionState.activeLineColor.value;
       const line = latestPositionLinesRef.current.find((candidate) => getNativePositionObjectId(candidate) === objectId);
       if (!captured || !line || !holdBracketScaleLine(line, bracketType, price, x, color)) {
         clearNativeBracketDrag();
+        if (captured || missed || heldBack)
+          oemsActions.reportRefusedMove(
+            { objectType: 'position', objectId, kind: nativeBracketMoveKind('position', bracketType) },
+            nativeMissedMoveMessage(missed ?? 'changed'),
+          );
         return;
       }
+      if (heldBack) oemsActions.reportRefusedMove(heldBack, NATIVE_MOVE_BEFORE_SCALE);
       // The drag preview goes a frame late, once the held line is drawn over it.
       releaseNativeBracketDragAfterCommit({ objectId, objectType: 'position', seq: bracketHandoffSeqRef.current });
     },
@@ -747,6 +780,7 @@ export function useNativeOemsLineRuntime({
       bracketMoveLifetime,
       clearNativeBracketDrag,
       holdBracketScaleLine,
+      oemsActions,
       releaseNativeBracketDragAfterCommit,
     ],
   );

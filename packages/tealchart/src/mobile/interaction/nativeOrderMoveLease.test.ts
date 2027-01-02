@@ -31,6 +31,27 @@ describe('native order move touch lease', () => {
     expect(lease.consume('line', gesture)).toBeUndefined();
     expect(lease.begin('line', gesture, line)).toBe(false);
   });
+  it('says once why a touch has no line, and nothing of a repeated or unknown one', () => {
+    let now = 1000;
+    const lease = createNativeOrderMoveLease(() => now);
+    const touch = (sequence: number) => ({ sequence, startedAt: now });
+    const [gone, retired, sent] = [touch(1), touch(2), touch(3)];
+    lease.begin('line', gone, undefined);
+    expect(lease.takeMissed('other', gone)).toBeUndefined();
+    expect([lease.takeMissed('line', gone), lease.takeMissed('line', gone)]).toEqual(['changed', undefined]);
+    lease.begin('line', retired, line);
+    lease.retire();
+    expect(lease.takeMissed('line', retired)).toBe('changed');
+    lease.begin('line', sent, line);
+    lease.consume('line', sent);
+    lease.retire();
+    expect(lease.takeMissed('line', sent)).toBeUndefined();
+    const late = touch(4);
+    lease.begin('line', late, line);
+    now += NATIVE_ORDER_MOVE_MAX_AGE_MS;
+    lease.consume('line', late);
+    expect(lease.takeMissed('line', late)).toBe('late');
+  });
   it('does not let an old begin or commit steal a newer touch', () => {
     const lease = createNativeOrderMoveLease(() => 1000);
     const first = { sequence: 1, startedAt: 1000 },
