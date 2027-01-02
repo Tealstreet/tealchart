@@ -690,15 +690,16 @@ describe('ChartTopBar drawing toolbar', () => {
 
   describe('a drawing rail on a low chart', () => {
     /** Nothing is laid out here, so the rail's body has this height and what scrolls has that of its rows. */
-    const mountRail = (height: number, state: Partial<UserDrawingState> = {}) => {
+    const mountRail = (size: number | (() => number), state: Partial<UserDrawingState> = {}) => {
       vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-        return this.style.overflowY === 'auto' ? parseFloat(this.style.height) : height;
+        if (this.style.overflowY === 'auto') return parseFloat(this.style.height);
+        return typeof size === 'number' ? size : size();
       });
       vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
         return this.querySelectorAll('button[aria-pressed]').length * 30;
       });
       const topBar = new ChartTopBar({
-        chartKey: `rail-${height}`,
+        chartKey: `rail-${typeof size === 'number' ? size : 'any'}`,
         symbol: 'BTCUSDT',
         userDrawingState: { ...baseDrawingState, ...state },
       });
@@ -728,6 +729,9 @@ describe('ChartTopBar drawing toolbar', () => {
       [690, '34px', '1px'],
       [616, '31px', '0px'],
       [592, '30px', '0px'],
+      // No room for the dividers any more, but for every tool.
+      [583, '30px', '0px'],
+      [570, '30px', '0px'],
     ])('moves the tools closer together before it hides any: %i px', (height, tool, gap) => {
       const rail = mountRail(height).read();
       expect([rail.tool, rail.list.style.gap, rail.up.style.display, rail.down.style.display]).toEqual([
@@ -736,6 +740,83 @@ describe('ChartTopBar drawing toolbar', () => {
         'none',
         'none',
       ]);
+    });
+
+    it.each([697, 684])('shows every tool on a touch screen of %i px, without the dividers', (height) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('coarse') }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const rail = mountRail(height).read();
+      expect([rail.scroller.style.overflowY, rail.up.style.display, rail.list.style.gap]).toEqual(['visible', 'none', '2px']);
+    });
+
+    it.each([
+      ['mouse', 30],
+      ['touch', 36],
+    ])('has room for everything it shows at every height from 200 to 1200 px: %s', (pointer, tightest) => {
+      let height = 1_200;
+      let resize = () => {};
+      vi.stubGlobal('matchMedia', () => ({ matches: pointer === 'touch' }));
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const { button, read } = mountRail(() => height);
+      const { down, list, scroller, up } = read();
+      const lowerTool = button('Zoom in');
+      const toggles = lowerTool.parentElement!;
+      const divider = [...toggles.children].find((child) => child.tagName !== 'BUTTON') as HTMLElement;
+      const dividers = [...toggles.children].filter((child) => child.tagName !== 'BUTTON').length;
+      const px = (value: string) => parseFloat(value) || 0;
+      const column = (group: HTMLElement) => {
+        const count = group.children.length;
+        const { gap, marginTop, paddingBottom } = group.style;
+        const [above, , below] = divider.style.margin.split(' ');
+        const lines = group === toggles ? dividers : 0;
+        const tools = (count - lines) * px(lowerTool.style.height);
+        const spaces = px(marginTop) + px(paddingBottom) + px(gap) * (count - 1);
+        return tools + spaces + lines * (1 + px(above!) + px(below ?? above!));
+      };
+
+      for (; height >= 200; height--) {
+        resize();
+        const isScrolling = scroller.style.overflowY === 'auto';
+        const isLowerInside = scroller.contains(toggles);
+        const content = column(list) + (isLowerInside ? column(toggles) : 0);
+        const shown = isScrolling ? px(scroller.style.height) : content;
+        const arrows = isScrolling ? px(up.style.height) + px(down.style.height) : 0;
+        expect(shown + arrows + (isLowerInside ? 0 : column(toggles)), `${height} px`).toBeLessThanOrEqual(height);
+        expect([up.style.display, down.style.display], `${height} px`).toEqual(
+          isScrolling ? ['flex', 'flex'] : ['none', 'none'],
+        );
+        // The start, the end and so every stop between them show whole tools.
+        if (isScrolling) expect([shown % tightest, content % tightest, content > shown], `${height} px`).toEqual([0, 0, true]);
+      }
+    });
+
+    it('takes a pinned menu along with its tool, and closes any other', () => {
+      const { button, read } = mountRail(500);
+      const tool = button('Brushes drawing tools');
+      const menu = document.getElementById(tool.getAttribute('aria-controls')!)!;
+      let top = 200;
+      vi.spyOn(tool, 'getBoundingClientRect').mockImplementation(() => ({ top }) as DOMRect);
+      const scrollTo = (next: number) => {
+        top = next;
+        read().scroller.dispatchEvent(new Event('scroll'));
+      };
+      tool.click();
+      menu.querySelector<HTMLButtonElement>('button[aria-label="Pin drawing tools"]')!.click();
+      scrollTo(140);
+      expect([menu.style.display, menu.style.top]).toEqual(['block', '140px']);
+      menu.querySelector<HTMLButtonElement>('button[aria-label="Unpin drawing tools"]')!.click();
+      scrollTo(80);
+      expect(menu.style.display).toBe('none');
     });
 
     it.each([

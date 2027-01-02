@@ -75,7 +75,7 @@ editor in the same call, never a frame or microtask later: iOS Safari shows the 
 only for focus taken inside the tap's own event. Native has no text editor, so it only
 places the drawing.
 
-**A low chart's tool rail, web + native (`layout/drawingRailFit.ts`).** The tools move closer together first. When that is
+**A low chart's tool rail, web + native (`layout/drawingRailFit.ts`).** The tools move closer together first, then the dividers go. When that is
 not enough they scroll by whole tools, never showing part of one, with an arrow and a fade at each end that hides some. On
 web the lower group stays in place while five categories fit beside it, which is as far as the brushes; below that
 everything scrolls together. A touch screen keeps the web spacing, as the 44 px touch areas would cover each other. The web

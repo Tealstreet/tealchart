@@ -1384,8 +1384,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
 
       for (const button of buttons) button.style.height = `${size}px`;
       railList.style.gap = toggles.style.gap = toggles.style.marginTop = `${gap}px`;
-      // Without a height of their own while the rail scrolls, so that it stops at whole tools.
-      for (const divider of dividers) divider.style.margin = all.scrolls ? `0 0 ${-1 - gap}px` : `${margin}px 0`;
+      // Without a height of their own when there is no room for them, so a rail that scrolls stops at whole tools.
+      for (const divider of dividers) divider.style.margin = all.hasFixed ? `${margin}px 0` : `0 0 ${-1 - gap}px`;
       if (all.scrolls && !isLowerPinned) scroller.appendChild(toggles);
       else railBody.appendChild(toggles);
 
@@ -1394,12 +1394,14 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       scroller.style.overflowY = all.scrolls ? 'auto' : 'visible';
       scroller.style.flexShrink = '0';
       scroller.style.height = all.scrolls ? height : 'auto';
-      // The last tool has a gap below it too, so the end is a whole number of tools away as well.
+      // The last tool has a gap below it too, so the end is a whole number of tools away as well. Its touch area, which
+      // is taller than the tool, would put the end further down.
+      railList.style.overflowY = isLowerPinned ? 'clip' : 'visible';
       railList.style.paddingBottom = isLowerPinned ? `${gap}px` : '0px';
       toggles.style.paddingBottom = all.scrolls && !isLowerPinned ? `${gap}px` : '0px';
       for (const arrow of [scrollUp, scrollDown]) {
         arrow.style.display = all.scrolls ? 'flex' : 'none';
-        arrow.style.height = `${arrowSize}px`;
+        arrow.style.height = `${shown.arrowSize}px`;
       }
       scroller.scrollTop = this.drawingRailScrollTop;
       showEnds();
@@ -2091,6 +2093,14 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       pinButton.setAttribute('aria-pressed', pinned ? 'true' : 'false');
       Object.assign(pinButton.style, pinned ? styles.drawingButtonActive : styles.drawingToolPinButton);
     };
+    const placeFlyout = (button: HTMLElement, flyout: HTMLElement) => {
+      const railRect = rail.getBoundingClientRect();
+      const railHeight = railRect.height || Math.max(160, window.innerHeight - TIME_AXIS_HEIGHT);
+      const besideTool = Math.max(0, button.getBoundingClientRect().top - railRect.top);
+      const top = railHeight - besideTool < 160 ? Math.max(0, railHeight - 160) : besideTool;
+      flyout.style.top = `${top}px`;
+      flyout.style.maxHeight = `${Math.max(120, railHeight - top)}px`;
+    };
     const closeActiveFlyout = () => {
       if (!activeFlyout) return;
       activeFlyout.flyout.style.display = 'none';
@@ -2178,15 +2188,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
           this.pinnedDrawingToolCategoryId = null;
         }
         closeActiveFlyout();
-        const railRect = rail.getBoundingClientRect();
-        const buttonRect = categoryButton.getBoundingClientRect();
-        const railHeight = railRect.height || Math.max(160, window.innerHeight - TIME_AXIS_HEIGHT);
-        const rawFlyoutTop = Math.max(0, buttonRect.top - railRect.top);
-        const remainingHeight = Math.max(0, railHeight - rawFlyoutTop);
-        const flyoutTop = remainingHeight > 0 && remainingHeight < 160 ? Math.max(0, railHeight - 160) : rawFlyoutTop;
-        const flyoutHeight = Math.max(120, railHeight - flyoutTop);
-        flyout.style.top = `${flyoutTop}px`;
-        flyout.style.maxHeight = `${flyoutHeight}px`;
+        placeFlyout(categoryButton, flyout);
         flyout.style.display = 'block';
         categoryButton.setAttribute('aria-expanded', 'true');
         updatePinButton(pinButton, category.id);
@@ -2325,8 +2327,10 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     rail.appendChild(railBody);
     this.keepDrawingRailFitted({ railBody, railList, scroller, scrollDown, scrollUp, toggles });
     scroller.addEventListener('scroll', () => {
-      // A menu stays where it opened, so it would stand beside another tool.
-      if (activeFlyout && this.pinnedDrawingToolCategoryId !== activeFlyout.id) closeActiveFlyout();
+      if (!activeFlyout) return;
+      // A menu left where it opened would stand beside another tool, so a pinned one goes along.
+      if (this.pinnedDrawingToolCategoryId === activeFlyout.id) placeFlyout(activeFlyout.button, activeFlyout.flyout);
+      else closeActiveFlyout();
     });
 
     const closeOnOutsidePointer = (event: MouseEvent | TouchEvent) => {

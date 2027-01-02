@@ -100,14 +100,12 @@ export function createNativeLeftToolRailLayout(input: NativeLeftToolRailLayoutIn
 
   const rows = USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS.length;
   const regularPitch = ITEM_SIZE + ITEM_GAP;
-  // One tool is always in sight, so a tiny rail has smaller arrows.
-  const arrowSize = Math.min(NATIVE_LEFT_TOOL_RAIL_ARROW_SIZE, Math.floor((height - ITEM_SIZE) / 2));
-  const { pitch, scrolls, visibleRows } = fitDrawingRail({
+  const { arrowSize, pitch, scrolls, visibleRows } = fitDrawingRail({
     available: height,
     rows,
     regularPitch,
     minPitch: ITEM_SIZE,
-    arrowSize,
+    arrowSize: NATIVE_LEFT_TOOL_RAIL_ARROW_SIZE,
   });
   // The free row above the tools goes first when the chart is short.
   const firstItemTop = scrolls ? 0 : Math.min(regularPitch, height - rows * pitch);
