@@ -251,6 +251,7 @@ describe('user drawing command history', () => {
     expect(undo.changed).toBe(true);
     expect(undo.state.drawings).toHaveLength(0);
     expect(undo.state.draft).toBeNull();
+    expect(undo.state.activeTool).toBe('select');
     expect(undo.state.stayInDrawingMode).toBe(false);
     expect(undo.state.magnetMode).toBe('weak');
     expect(undo.state.favoriteTools).toEqual(['trendLine']);
@@ -304,6 +305,56 @@ describe('user drawing command history', () => {
     expect(redo.state.magnetMode).toBe('strong');
   });
 
+  describe('the tool in use', () => {
+    const placeTrendLine = (stayInDrawingMode: boolean) => {
+      let state = setUserDrawingTool(createUserDrawingState({ stayInDrawingMode }), 'trendLine');
+      let history = createUserDrawingCommandHistory();
+      for (const anchor of [anchorA, anchorB]) {
+        ({ state, history } = dispatchUserDrawingCommandWithHistory(state, history, {
+          type: 'handleInput',
+          point: { paneId: 'main', anchor },
+          options: { createId: () => 'line', now: () => 20, style },
+        }));
+      }
+      expect(state.drawings).toHaveLength(1);
+      return { state, history };
+    };
+
+    it('stays on through undo and redo while drawing mode is kept', () => {
+      const { state, history } = placeTrendLine(true);
+      const undo = undoUserDrawingCommand(state, history);
+      expect(undo.state).toMatchObject({ activeTool: 'trendLine', drawings: [], selection: null });
+      const redo = redoUserDrawingCommand(undo.state, undo.history);
+      expect(redo.state).toMatchObject({ activeTool: 'trendLine', selection: { drawingId: 'line' } });
+    });
+
+    it('is not brought back by an undo after the user put it away', () => {
+      const { state, history } = placeTrendLine(true);
+      const undo = undoUserDrawingCommand(setUserDrawingTool(state, 'select'), history);
+      expect(undo.state).toMatchObject({ activeTool: 'select', drawings: [] });
+    });
+
+    it.each([true, false])('is not put away by a redo, and selects nothing beside it (keep drawing: %s)', (stay) => {
+      const { state, history } = placeTrendLine(stay);
+      const undo = undoUserDrawingCommand(state, history);
+      const redo = redoUserDrawingCommand(setUserDrawingTool(undo.state, 'rectangle'), undo.history);
+      expect(redo.state.drawings).toHaveLength(1);
+      expect(redo.state).toMatchObject({ activeTool: 'rectangle', selection: null });
+    });
+
+    it('stays on when an undo brings a deleted drawing back, which is then not selected', () => {
+      const placed = placeTrendLine(false);
+      const deleted = dispatchUserDrawingCommandWithHistory(placed.state, placed.history, { type: 'delete' });
+      expect(deleted.state.drawings).toHaveLength(0);
+      const undo = undoUserDrawingCommand(setUserDrawingTool(deleted.state, 'rectangle'), deleted.history);
+      expect(undo.state.drawings).toHaveLength(1);
+      expect(undo.state).toMatchObject({ activeTool: 'rectangle', selection: null });
+
+      const selected = undoUserDrawingCommand(deleted.state, deleted.history);
+      expect(selected.state).toMatchObject({ activeTool: 'select', selection: { drawingId: 'line' } });
+    });
+  });
+
   it('clears redo when a new committed command is recorded', () => {
     let state = createUserDrawingState();
     let history = createUserDrawingCommandHistory();
@@ -329,7 +380,8 @@ describe('user drawing command history', () => {
     const undo = undoUserDrawingCommand(state, history);
     expect(undo.history.redoStack).toHaveLength(1);
 
-    const next = dispatchUserDrawingCommandWithHistory(undo.state, undo.history, {
+    const armed = setUserDrawingTool(undo.state, 'trendLine');
+    const next = dispatchUserDrawingCommandWithHistory(armed, undo.history, {
       type: 'handleInput',
       point: { paneId: 'main', anchor: anchorA },
       options: { createId: () => 'line-2', now: () => 22, style },
