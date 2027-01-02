@@ -20,6 +20,14 @@ export function secondsIntervalMs(resolution: ResolutionInput | undefined): numb
   return isSubMinuteIntervalMs(intervalMs) ? intervalMs : undefined;
 }
 
+/**
+ * Whether a bar is named by its UTC date, as venues cut days and longer bars in UTC. West of UTC the
+ * local date at the open is still the day before.
+ */
+export function usesUtcDates(intervalMs: number): boolean {
+  return intervalMs >= 24 * 60 * 60 * 1000;
+}
+
 /** Months in an UPPERCASE `M` resolution (`M`, `1M`, `3M`), or 0 for anything else. */
 function monthsInResolution(normalized: string): number {
   if (normalized === 'M') return 1;

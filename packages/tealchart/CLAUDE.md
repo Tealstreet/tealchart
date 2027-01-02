@@ -1631,6 +1631,9 @@ What each piece prevents (AGT-147 is the failure behind several of them):
   seconds history does not recentre on the first live bar as web does (**Empty history**).
   Regression tests: `src/mobile/nativeSecondsTimeframes.test.tsx`, whose minute-and-longer
   half passed unchanged before the seconds rules reached native.
+- Candles of a day or more are named by their UTC date on the axis and under the crosshair (`usesUtcDates`), shorter
+  ones in local time: west of UTC the local date at a daily open is the day before. Marks a month or more apart are on
+  the first of a month (`getTimeAxisMarkTime`, shared by web and native); a fixed 365-day step drifts off the year.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`

@@ -10,7 +10,7 @@ import type {
   Viewport,
 } from './types';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { DEFAULT_BUY_CANDLE_COLOR } from './constants';
 import { computePaneGeometry } from './layout/chartGeometry';
@@ -117,6 +117,16 @@ describe('TealchartRenderer crosshair time', () => {
     expect(renderer.formatCrosshairTimePublic(time)).toBe('07/24 08:05');
     renderer.setSecondsIntervalMs(1_000);
     expect(renderer.formatCrosshairTimePublic(time)).toBe('07/24 08:05:07');
+  });
+
+  it('shows the UTC date of candles of a day or more', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const renderer = new TealchartRenderer(createMockCtx());
+    const newYear = Date.parse('2027-01-01T00:00:00Z');
+    expect(renderer.formatCrosshairTimePublic(newYear)).toBe('12/31 16:00');
+    renderer.setUseUtcDates(true);
+    expect(renderer.formatCrosshairTimePublic(newYear)).toBe('01/01 00:00');
   });
 });
 

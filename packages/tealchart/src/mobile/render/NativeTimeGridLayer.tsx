@@ -52,6 +52,7 @@ export function resolveNativeTimeGridSlotModel({
   index,
   maxCharacters,
   showSeconds,
+  useUtcDates,
   startTime,
 }: {
   characterWidth: number;
@@ -61,6 +62,7 @@ export function resolveNativeTimeGridSlotModel({
   maxCharacters: number;
   /** The chart is on a seconds interval; a minute chart zoomed in keeps minute labels. */
   showSeconds?: boolean;
+  useUtcDates?: boolean;
   startTime: number;
 }): NativeTimeGridSlotModel {
   'worklet';
@@ -69,10 +71,16 @@ export function resolveNativeTimeGridSlotModel({
     startTime,
     endTime,
     chartWidth: frame.contentWidth,
+    useUtcDates,
   });
   const x = nativeTimeToXFromViewport({ endTime, frame, startTime, time: slot.time });
   const labelText = fitNativeAxisTextToCharacterCountWorklet(
-    formatTimeAxisLabel(slot.time, showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS), slot.startsPeriod),
+    formatTimeAxisLabel(
+      slot.time,
+      showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS),
+      slot.startsPeriod,
+      useUtcDates,
+    ),
     maxCharacters,
   );
 
@@ -97,6 +105,7 @@ function NativeAnimatedTimeGrid({
   showAxisLabels,
   showGridLines,
   showSeconds,
+  useUtcDates,
   textColor,
 }: {
   axisFont: ReturnType<typeof Skia.Font>;
@@ -109,6 +118,7 @@ function NativeAnimatedTimeGrid({
   showAxisLabels: boolean;
   showGridLines: boolean;
   showSeconds: boolean;
+  useUtcDates: boolean;
   textColor: string;
 }) {
   const model = useDerivedValue(() =>
@@ -119,6 +129,7 @@ function NativeAnimatedTimeGrid({
       index,
       maxCharacters,
       showSeconds,
+      useUtcDates,
       startTime: sharedViewport.startTime.value,
     }),
   );
@@ -150,6 +161,7 @@ function getNativeStaticTimeGridSlots({
   maxCharacters,
   projection,
   showSeconds,
+  useUtcDates,
   slotCount,
 }: {
   characterWidth: number;
@@ -157,6 +169,7 @@ function getNativeStaticTimeGridSlots({
   maxCharacters: number;
   projection: NativeChartProjection;
   showSeconds: boolean;
+  useUtcDates: boolean;
   slotCount: number;
 }): NativeStaticTimeGridSlot[] {
   return Array.from({ length: slotCount }, (_, index) => {
@@ -165,10 +178,16 @@ function getNativeStaticTimeGridSlots({
       startTime: projection.viewport.startTime,
       endTime: projection.viewport.endTime,
       chartWidth: frame.contentWidth,
+      useUtcDates,
     });
     const x = projection.timeToX(slot.time);
     const labelText = fitNativeAxisTextToCharacterCountWorklet(
-      formatTimeAxisLabel(slot.time, showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS), slot.startsPeriod),
+      formatTimeAxisLabel(
+        slot.time,
+        showSeconds ? slot.step : Math.max(slot.step, MINUTE_MS),
+        slot.startsPeriod,
+        useUtcDates,
+      ),
       maxCharacters,
     );
 
@@ -190,6 +209,7 @@ export function NativeTimeGridLayer({
   showAxisLabels = true,
   showGridLines = true,
   showSeconds = false,
+  useUtcDates = false,
   staticProjection,
   sharedViewport,
   textColor,
@@ -200,6 +220,7 @@ export function NativeTimeGridLayer({
   showAxisLabels?: boolean;
   showGridLines?: boolean;
   showSeconds?: boolean;
+  useUtcDates?: boolean;
   staticProjection?: NativeChartProjection | null;
   sharedViewport: NativeViewportSharedValues;
   textColor: string;
@@ -221,10 +242,11 @@ export function NativeTimeGridLayer({
             maxCharacters,
             projection: staticProjection,
             showSeconds,
+            useUtcDates,
             slotCount,
           })
         : null,
-    [characterWidth, frame, maxCharacters, showSeconds, staticProjection, slotCount],
+    [characterWidth, frame, maxCharacters, showSeconds, staticProjection, slotCount, useUtcDates],
   );
 
   if (staticSlots) {
@@ -263,6 +285,7 @@ export function NativeTimeGridLayer({
           showAxisLabels={showAxisLabels}
           showGridLines={showGridLines}
           showSeconds={showSeconds}
+          useUtcDates={useUtcDates}
           textColor={textColor}
         />
       ))}
