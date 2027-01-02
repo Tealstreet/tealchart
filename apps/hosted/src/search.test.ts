@@ -23,6 +23,7 @@ test('a venue and a kind narrow it down', () => {
   expect(names('', { place: 'HYPERLIQUID xyz' })).toEqual(['TSLA']);
   expect(names('tsla', { place: 'HYPERLIQUID' })).toEqual([]);
   expect(names('hyperliquid tsla')).toEqual(['TSLA']);
+  expect(names('hyper')).toEqual([]);
   expect(names('btc spot')).toEqual(['UBTC/USDC']);
   expect(names('', { kind: 'spot' })).toEqual(['UBTC/USDC']);
 });
