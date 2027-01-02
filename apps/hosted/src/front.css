@@ -117,20 +117,20 @@
   text-underline-offset: 3px;
 }
 
-#front-markets {
+.market-table {
   width: 100%;
   margin-top: 14px;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
-#front-markets th {
+.market-table th {
   padding: 8px 0;
   color: var(--muted);
   font-size: 13px;
   font-weight: 400;
   text-align: right;
 }
-#front-markets :is(th, td):first-child {
+.market-table :is(th, td):first-child {
   width: 16%;
   text-align: left;
 }
@@ -138,29 +138,30 @@
   width: 40%;
   text-align: left;
 }
-#front-markets tr {
+.market-table tr {
   position: relative;
 }
-#front-markets tbody tr {
+.market-table tbody tr {
   border-top: 1px solid var(--line);
 }
-#front-markets tbody tr:hover {
+.market-table tbody tr:hover {
   background: var(--raised);
 }
-#front-markets td {
+.market-table td {
   height: 52px;
   padding: 0 0 0 16px;
   text-align: right;
 }
-#front-markets td:first-child {
+.market-table td:first-child {
   padding-left: 0;
 }
 /* The whole row leads to the chart of its market. */
-#front-markets td a {
+.market-table td a {
+  color: var(--text);
   font-weight: 600;
   text-decoration: none;
 }
-#front-markets td a::after {
+.market-table td a::after {
   position: absolute;
   inset: 0;
   content: '';
@@ -177,7 +178,8 @@
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
-#front-markets[data-feed='reconnecting'] tbody {
+#front-markets[data-feed='reconnecting'] tbody,
+.market-table [data-old] {
   opacity: 0.45;
 }
 
@@ -202,12 +204,80 @@
   color: var(--muted);
 }
 
+/* A page that is a list, close to its heading. */
+.list-page {
+  padding: clamp(24px, 3.5vw, 48px) var(--column) clamp(36px, 5vw, 64px);
+}
+.list-page h1 {
+  font-size: clamp(28px, 3.4vw, 38px);
+}
+.list-page > p {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+#market-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+#market-filter :is(input, select) {
+  height: 40px;
+  padding: 0 10px;
+}
+#market-filter input {
+  flex: 1 1 200px;
+  max-width: 360px;
+}
+#found {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+#message:empty {
+  display: none;
+}
+.market-table th button {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.market-table [aria-sort] button {
+  color: var(--text);
+}
+.market-table [aria-sort='descending'] button::after {
+  /* Without words for a screen reader, which knows the order from `aria-sort`. */
+  content: ' \2193' / '';
+}
+.market-table [aria-sort='ascending'] button::after {
+  content: ' \2191' / '';
+}
+.market-table small {
+  color: var(--muted);
+  font-size: 13px;
+}
+#all-markets :is(th, td):first-child {
+  width: 40%;
+}
+
 @media (max-width: 800px) {
   .front dl {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 600px) {
+  #market-filter input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .market-table small {
+    display: block;
+    font-size: 12px;
+    line-height: 1.2;
+  }
   .main-button {
     width: 100%;
     text-align: center;
@@ -219,10 +289,10 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
-  #front-markets :is(th, td):last-child {
+  .market-table :is(th, td):last-child {
     display: none;
   }
-  #front-markets td {
+  .market-table td {
     padding-left: 10px;
   }
 }

@@ -12,8 +12,8 @@ export interface SocketLanguage<Channel> {
   url: string;
   /** The same for the same channel, and what `read` returns for its data. */
   keyOf(channel: Channel): string;
-  subscribe(channel: Channel): string;
-  unsubscribe(channel: Channel): string;
+  /** The messages for a change. An exchange can allow only so many of them, so several channels go together. */
+  change(method: 'subscribe' | 'unsubscribe', channels: Channel[]): string[];
   /**
    * What a message says. `alive` is for one without data that still shows that the connection works. Something has to come
    * every few seconds also when nobody trades, because silence counts as a lost connection: an answer to `ping`, or data.
@@ -31,6 +31,9 @@ interface Subscriber<Channel> {
 export class LiveSocket<Channel> {
   private socket?: WebSocket;
   private subscribers = new Set<Subscriber<Channel>>();
+  /** What the exchange was asked to send over this connection. */
+  private sent = new Map<string, Channel>();
+  private updateTimer?: number;
   private listeners = new Set<(status: FeedStatus) => void>();
   private status: FeedStatus = 'connecting';
   private hasStarted = false;
@@ -45,12 +48,12 @@ export class LiveSocket<Channel> {
   /** Connects with the first use. Some exchanges close the connection for a market that they do not list. */
   subscribe<T>(channel: Channel, onData: (data: T) => void): () => void {
     const subscriber = { channel, key: this.language.keyOf(channel), onData };
-    if (!this.isShared(subscriber.key)) this.send(this.language.subscribe(channel));
     this.subscribers.add(subscriber);
     this.start();
+    this.scheduleUpdate();
     return () => {
-      if (this.subscribers.delete(subscriber) && !this.isShared(subscriber.key))
-        this.send(this.language.unsubscribe(channel));
+      this.subscribers.delete(subscriber);
+      this.scheduleUpdate();
     };
   }
 
@@ -72,8 +75,22 @@ export class LiveSocket<Channel> {
     });
   }
 
-  private isShared(key: string): boolean {
-    return [...this.subscribers].some((subscriber) => subscriber.key === key);
+  /** Everything that changes at the same moment goes together. */
+  private scheduleUpdate(): void {
+    this.updateTimer ??= window.setTimeout(() => this.update());
+  }
+
+  /** Several subscribers of one channel share it, so it ends with the last of them. */
+  private update(): void {
+    window.clearTimeout(this.updateTimer);
+    this.updateTimer = undefined;
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    const wanted = new Map([...this.subscribers].map(({ key, channel }) => [key, channel]));
+    const gone = [...this.sent].filter(([key]) => !wanted.has(key)).map(([, channel]) => channel);
+    const added = [...wanted].filter(([key]) => !this.sent.has(key)).map(([, channel]) => channel);
+    if (gone.length) this.language.change('unsubscribe', gone).forEach((text) => this.send(text));
+    if (added.length) this.language.change('subscribe', added).forEach((text) => this.send(text));
+    this.sent = wanted;
   }
 
   private setStatus(status: FeedStatus): void {
@@ -88,8 +105,8 @@ export class LiveSocket<Channel> {
     this.socket = socket;
     this.connectedAt = this.lastData = Date.now();
     socket.onopen = () => {
-      const channels = new Map([...this.subscribers].map(({ key, channel }) => [key, channel]));
-      for (const channel of channels.values()) this.send(this.language.subscribe(channel));
+      this.sent.clear();
+      this.update();
       this.ping();
     };
     socket.onmessage = (event) => {

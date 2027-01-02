@@ -11,7 +11,10 @@ export interface Page {
 
 const SOURCE = 'https://github.com/Tealstreet/tealchart';
 /** A page gets its link when it is there. */
-const NAVIGATION = [{ path: '/chart', name: 'Chart' }];
+const NAVIGATION = [
+  { path: '/chart', name: 'Chart' },
+  { path: '/markets', name: 'Markets' },
+];
 
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
 

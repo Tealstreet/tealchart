@@ -1,5 +1,15 @@
 /** Hyperliquid's public market data, from the browser and without a key. */
-import type { Candle, CandleRange, ExchangeFeed, FeedStatus, Interval, Listing, Market, MarketQuote } from './types';
+import type {
+  Candle,
+  CandleRange,
+  ExchangeFeed,
+  FeedStatus,
+  Interval,
+  Listing,
+  Market,
+  MarketQuote,
+  Quote,
+} from './types';
 import { isCalendarInterval, joinDays, startOfPeriod, type CalendarInterval } from './calendar';
 import { ask as askExchange } from './ask';
 import { joinLists } from './join-lists';
@@ -48,8 +58,6 @@ export function priceDecimals(price: number, sizeDecimals: number, kind: Market[
   if (!(price > 0)) return most;
   return Math.min(Math.max(4 - Math.floor(Math.log10(price)), 0), most);
 }
-
-type Quote = Pick<MarketQuote, 'price' | 'dayChangePercent' | 'dayVolumeUsd'>;
 
 function readQuote(raw: RawStats): Quote {
   // Without a middle price nobody quotes the market, and the mark price can be very old.
@@ -139,8 +147,7 @@ export class HyperliquidFeed implements ExchangeFeed {
   private stream = new LiveSocket<Channel>({
     url: 'wss://api.hyperliquid.xyz/ws',
     keyOf,
-    subscribe: (subscription) => JSON.stringify({ method: 'subscribe', subscription }),
-    unsubscribe: (subscription) => JSON.stringify({ method: 'unsubscribe', subscription }),
+    change: (method, subscriptions) => subscriptions.map((subscription) => JSON.stringify({ method, subscription })),
     read(text) {
       const { channel, data } = JSON.parse(text);
       if (channel === 'error') console.error('Hyperliquid refused a subscription:', data);
@@ -183,7 +190,6 @@ export class HyperliquidFeed implements ExchangeFeed {
     return readPerps(meta.universe, stats);
   }
 
-  /** Price and numbers of the day, about once a second. */
   followQuote(market: Market, onQuote: (quote: Quote) => void): () => void {
     return this.stream.subscribe<{ ctx: RawStats }>({ type: 'activeAssetCtx', coin: market.symbol }, ({ ctx }) =>
       onQuote(readQuote(ctx)),

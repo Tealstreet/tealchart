@@ -34,9 +34,10 @@ export function createLazyFeed(
     loadMarkets: async (signal) => (await connector()).loadMarkets(signal),
     loadCandles: async (...question) => (await connector()).loadCandles(...question),
     followCandles: (...question) => start((loaded) => loaded.followCandles(...question)),
-    onStatus(listener) {
+    followQuote: (...question) => start((loaded) => loaded.followQuote(...question)),
+    onStatus(listener, of) {
       listener('connecting');
-      return start((loaded) => loaded.onStatus(listener));
+      return start((loaded) => loaded.onStatus(listener, of));
     },
   };
 }

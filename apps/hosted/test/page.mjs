@@ -382,6 +382,56 @@ async function usePage(browser, site, size) {
       okx.isRefusing = false;
     });
 
+    await step('the list of all markets', async () => {
+      const row = (text) => page.locator('#all-markets tbody tr', { hasText: text });
+      const count = (text) => page.locator('#found', { hasText: text }).waitFor({ timeout: WAIT });
+      okx.price = 60_000;
+      okx.changes.length = 0;
+      await page.goto(`${site}markets`);
+      await count('156 markets');
+      assert.equal(await page.locator('#all-markets tbody tr').count(), 60);
+      await page.locator('#about').scrollIntoViewIfNeeded();
+      await waitUntil('more rows come', async () => (await page.locator('#all-markets tbody tr').count()) > 60);
+      await page.getByLabel('Search markets').fill('btc');
+      await count('3 markets');
+      okx.price = 61_000;
+      await row('BTC/USDT OKX, perp').filter({ hasText: '61,000.0' }).waitFor({ timeout: WAIT });
+      exchange.prices.BTC = 51_234;
+      await row('BTC Hyperliquid, perp').filter({ hasText: '51,234' }).waitFor({ timeout: WAIT });
+      assert.ok(okx.changes.length < 12, `OKX got ${okx.changes.length} messages.`);
+      await exchange.cut();
+      await page
+        .locator('#message', { hasText: 'Hyperliquid is offline, its prices are old.' })
+        .waitFor({ timeout: WAIT });
+      assert.equal(
+        await page.locator('#all-markets tr[data-old]').count(),
+        1,
+        'Only the prices of Hyperliquid are old.',
+      );
+      exchange.restore();
+      await waitUntil('no price is old', async () => (await page.locator('#all-markets tr[data-old]').count()) === 0);
+
+      await page.getByLabel('Search markets').fill('');
+      await page.getByLabel('Exchange').selectOption('Hyperliquid');
+      await count('4 markets');
+      await page.getByRole('button', { name: 'Market', exact: true }).click();
+      assert.match(await page.locator('#all-markets tbody tr').first().innerText(), /^BTC/);
+      await page.getByRole('button', { name: 'Market', exact: true }).click();
+      assert.match(await page.locator('#all-markets tbody tr').first().innerText(), /^HYPE/);
+      assert.equal(await page.locator('th[aria-sort]').getAttribute('aria-sort'), 'descending');
+
+      await page.getByLabel('Exchange').selectOption('OKX');
+      await page.getByLabel('Kind of market').selectOption('Perpetuals');
+      await page.reload();
+      await count('1 market');
+      await row('BTC/USDT').click();
+      await page.waitForURL(/\/chart\?market=OKX:BTC-USDT-SWAP/);
+      await shows('BTC-USDT-SWAP · 1h');
+      exchange.prices.BTC = 50_777;
+      await page.goto(`${url}?market=BTC&interval=1m`);
+      await shows('C 50,777');
+    });
+
     await step('light colors', async () => {
       await page.locator('#theme').click();
       await waitUntil('the page is light', async () => (await countDots(page, counter, [255, 255, 255])) > 100_000);

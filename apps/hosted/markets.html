@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- head -->
+    <link rel="preconnect" href="https://api.hyperliquid.xyz" crossorigin />
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <link rel="stylesheet" href="/src/front.css" />
+    <script type="module" src="/src/markets-page.ts"></script>
+  </head>
+  <body class="front">
+    <!-- header -->
+    <main class="list-page">
+      <h1>Markets</h1>
+      <p>
+        Every perpetual and spot market on <!-- exchanges -->. The prices on your screen are live. Choose a market to open
+        its chart.
+      </p>
+      <form id="market-filter" role="search">
+        <input id="search" name="search" type="search" placeholder="Search" aria-label="Search markets" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <select id="exchange" name="exchange" aria-label="Exchange">
+          <option value="">All exchanges</option>
+        </select>
+        <select id="kind" name="kind" aria-label="Kind of market">
+          <option value="">Perpetuals and spot</option>
+          <option value="perp">Perpetuals</option>
+          <option value="spot">Spot</option>
+        </select>
+        <output id="found"></output>
+      </form>
+      <p id="message" role="status"></p>
+      <table id="all-markets" class="market-table">
+        <thead>
+          <tr>
+            <th scope="col"><button type="button" data-sort="name">Market</button></th>
+            <th scope="col"><button type="button" data-sort="price">Price</button></th>
+            <th scope="col"><button type="button" data-sort="dayChangePercent">24h change</button></th>
+            <th scope="col" aria-sort="descending"><button type="button" data-sort="dayVolumeUsd">24h volume</button></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <noscript><p>The prices need JavaScript.</p></noscript>
+    </main>
+    <!-- footer -->
+  </body>
+</html>

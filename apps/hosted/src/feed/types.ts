@@ -31,12 +31,14 @@ export interface Market {
   priceDecimals: number;
 }
 
-export interface MarketQuote extends Market {
+export interface Quote {
   /** NaN when nobody quotes the market. */
   price: number;
   dayChangePercent: number;
   dayVolumeUsd: number;
 }
+
+export type MarketQuote = Market & Quote;
 
 export interface Listing {
   markets: MarketQuote[];
@@ -71,8 +73,10 @@ export interface FeedConnector {
   loadCandles(market: Market, interval: Interval, range: CandleRange, signal?: AbortSignal): Promise<Candle[]>;
   /** Calls back with the whole candle each time it changes. What happens while disconnected is not sent later. */
   followCandles(market: Market, interval: Interval, onCandle: (candle: Candle) => void): () => void;
-  /** Calls back at once, and then whenever the status changes. */
-  onStatus(listener: (status: FeedStatus) => void): () => void;
+  /** Price and numbers of the day, each time they change. */
+  followQuote(market: Market, onQuote: (quote: Quote) => void): () => void;
+  /** Calls back at once, and then whenever the status changes. Candles and quotes can have connections of their own. */
+  onStatus(listener: (status: FeedStatus) => void, of?: 'candles' | 'quotes'): () => void;
 }
 
 export interface ExchangeFeed extends FeedConnector {

@@ -1,5 +1,15 @@
 /** OKX's public market data, from the browser and without a key: https://www.okx.com/docs-v5/en/ */
-import type { Candle, CandleRange, FeedConnector, FeedStatus, Interval, Listing, Market, MarketQuote } from './types';
+import type {
+  Candle,
+  CandleRange,
+  FeedConnector,
+  FeedStatus,
+  Interval,
+  Listing,
+  Market,
+  MarketQuote,
+  Quote,
+} from './types';
 import { ask, FeedError } from './ask';
 import { joinLists } from './join-lists';
 import { LiveSocket } from './live-socket';
@@ -58,15 +68,26 @@ function dollarsFor(currency: string, prices: Map<string, number>): number {
   );
 }
 
+export function readQuote(ticker: OkxTicker, kind: Market['kind'], dollars: Map<string, number>): Quote {
+  const price = Number(ticker.last) || NaN;
+  const volume = Number(ticker.volCcy24h);
+  const currency = ticker.instId.split('-')[1];
+  return {
+    price,
+    dayChangePercent: Number(ticker.open24h) > 0 ? (price / Number(ticker.open24h) - 1) * 100 : NaN,
+    dayVolumeUsd: (kind === 'perp' ? volume * price : volume * dollarsFor(currency, dollars)) || 0,
+  };
+}
+
+export const readPrices = (tickers: OkxTicker[]) => new Map(tickers.map(({ instId, last }) => [instId, Number(last)]));
+
 export function readMarkets(kind: Market['kind'], instruments: OkxInstrument[], tickers: OkxTicker[]): MarketQuote[] {
-  const prices = new Map(tickers.map(({ instId, last }) => [instId, Number(last)]));
+  const prices = readPrices(tickers);
   const tickerOf = new Map(tickers.map((ticker) => [ticker.instId, ticker]));
   return instruments.flatMap(({ instId, tickSz, state }) => {
     const ticker = tickerOf.get(instId);
     if (state !== 'live' || !ticker) return [];
     const [base, quote] = instId.split('-');
-    const price = Number(ticker.last) || NaN;
-    const volume = Number(ticker.volCcy24h);
     return {
       exchange: 'OKX',
       id: instId,
@@ -74,9 +95,7 @@ export function readMarkets(kind: Market['kind'], instruments: OkxInstrument[], 
       name: `${base}/${quote}`,
       kind,
       priceDecimals: decimalsOf(tickSz),
-      price,
-      dayChangePercent: Number(ticker.open24h) > 0 ? (price / Number(ticker.open24h) - 1) * 100 : NaN,
-      dayVolumeUsd: (kind === 'perp' ? volume * price : volume * dollarsFor(quote, prices)) || 0,
+      ...readQuote(ticker, kind, prices),
     };
   });
 }
@@ -93,15 +112,13 @@ async function askOkx<T>(path: string, signal?: AbortSignal): Promise<T[]> {
   return data;
 }
 
-const message = (op: string, channel: Channel) => JSON.stringify({ op, args: [channel] });
 const keyOf = ({ channel, instId }: Channel) => `${channel} ${instId}`;
 
-export class OkxConnector implements FeedConnector {
-  private socket = new LiveSocket<Channel>({
-    url: 'wss://ws.okx.com/ws/v5/business',
+const createSocket = (path: string) =>
+  new LiveSocket<Channel>({
+    url: `wss://ws.okx.com/ws/v5/${path}`,
     keyOf,
-    subscribe: (channel) => message('subscribe', channel),
-    unsubscribe: (channel) => message('unsubscribe', channel),
+    change: (op, args) => [JSON.stringify({ op, args })],
     ping: 'ping',
     read(text) {
       if (text === 'pong') return 'alive';
@@ -111,6 +128,13 @@ export class OkxConnector implements FeedConnector {
     },
   });
 
+export class OkxConnector implements FeedConnector {
+  /** OKX has candles and prices at two addresses. Each one connects only when it is needed. */
+  private candles = createSocket('business');
+  private quotes = createSocket('public');
+  /** In dollars, of the currencies in which spot pairs are counted. */
+  private dollars = new Map<string, number>();
+
   async loadMarkets(signal?: AbortSignal): Promise<Listing> {
     const load = async (kind: Market['kind']) => {
       const query = `instType=${kind === 'perp' ? 'SWAP' : 'SPOT'}`;
@@ -118,6 +142,7 @@ export class OkxConnector implements FeedConnector {
         askOkx<OkxInstrument>(`public/instruments?${query}`, signal),
         askOkx<OkxTicker>(`market/tickers?${query}`, signal),
       ]);
+      if (kind === 'spot') this.dollars = readPrices(tickers);
       return readMarkets(kind, instruments, tickers);
     };
     return joinLists(['Perpetuals', 'Spot'], await Promise.allSettled([load('perp'), load('spot')]));
@@ -140,12 +165,18 @@ export class OkxConnector implements FeedConnector {
 
   followCandles(market: Market, interval: Interval, onCandle: (candle: Candle) => void): () => void {
     const channel = { channel: `candle${BARS[interval]}`, instId: market.symbol };
-    return this.socket.subscribe<OkxCandle[]>(channel, (candles) => {
+    return this.candles.subscribe<OkxCandle[]>(channel, (candles) => {
       for (const raw of candles) onCandle(readCandle(raw, market.kind));
     });
   }
 
-  onStatus(listener: (status: FeedStatus) => void): () => void {
-    return this.socket.onStatus(listener);
+  followQuote(market: Market, onQuote: (quote: Quote) => void): () => void {
+    return this.quotes.subscribe<OkxTicker[]>({ channel: 'tickers', instId: market.symbol }, ([ticker]) =>
+      onQuote(readQuote(ticker, market.kind, this.dollars)),
+    );
+  }
+
+  onStatus(listener: (status: FeedStatus) => void, of: 'candles' | 'quotes' = 'candles'): () => void {
+    return this[of].onStatus(listener);
   }
 }
