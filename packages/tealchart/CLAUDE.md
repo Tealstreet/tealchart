@@ -638,7 +638,8 @@ and when its opener is removed. `PaneManager` opens or joins the pane it is told
 Panes used to be numbered, and layouts hold drawings on `pane_2`. `nameLayoutPanes` gives a layout's indicators their panes
 and moves those drawings to the pane that had the number; every path that loads a layout must go through it. They move once:
 only while an indicator has no `paneId` yet, and only when this chart knows every indicator, as an unknown one may have had
-a number. On web they move when the host brings the missing one (`_readPaneNumbers`). A drawing on a pane that is not there
+a number. Until then the layout is saved as it came, and where its indicators run is a guess nobody saves. On web they move when
+the host brings the missing one (`_readPaneNumbers`), by the layout as it was loaded. A drawing on a pane that is not there
 is kept and not drawn. A host that stores drawings outside layouts has to store the indicators' ids and `paneId`s too, as
 an indicator added again gets new ones; its drawings on numbered panes are not moved. An indicator's saved id is random (`generateIndicatorId`) and survives a
 native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only good until the next load. On web a study

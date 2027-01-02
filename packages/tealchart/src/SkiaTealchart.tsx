@@ -23,7 +23,7 @@ import type {
 } from './drawings';
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
-import { nameLayoutPanes } from './indicators/indicatorPanes';
+import { assignIndicatorPanes, nameLayoutPanes } from './indicators/indicatorPanes';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
@@ -1706,7 +1706,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         for (const study of chartApi.getAllStudies()) {
           chartApi.removeStudy(study.id);
         }
-        for (const indicator of settings.indicators ?? []) {
+        for (const indicator of assignIndicatorPanes(settings.indicators ?? [], getIndicatorById)) {
           const builtinIndicator = getIndicatorById(indicator.builtinId);
           if (!builtinIndicator) continue;
           const studyApi = await chartApi.createStudy(

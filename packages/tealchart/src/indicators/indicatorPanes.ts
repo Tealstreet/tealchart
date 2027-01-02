@@ -71,16 +71,20 @@ export const moveDrawingsToNamedPanes = <T extends Pick<UserDrawing, 'paneId'>>(
 
 /**
  * A saved layout with its panes named. Its drawings move only out of a layout that still has numbered panes, and only
- * when every number can be read. Later a number means nothing, so a drawing left on one stays there.
+ * when every number can be read. Later a number means nothing, so a drawing left on one stays there. A layout whose
+ * numbers cannot be read stays as it was saved, for a chart that can. Until then `assignIndicatorPanes` says where its
+ * indicators go, and nothing of that is saved.
  */
 export const nameLayoutPanes = <T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>>(
   settings: T,
   getDefinition: GetDefinition,
 ): T => {
   const saved = settings.indicators ?? [];
+  const numbered = findNumberedPanes(saved, getDefinition);
+  if (numbered === 'unknown') return settings;
   const indicators = assignIndicatorPanes(saved, getDefinition);
   const named = { ...settings, indicators };
-  if (findNumberedPanes(saved, getDefinition) !== 'yes') return named;
+  if (numbered === 'no') return named;
   const { marketDrawings, userDrawingState } = settings;
   // What a store hands back is not checked yet at this point.
   const move = (drawings: UserDrawing[]) =>
