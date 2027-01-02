@@ -34,8 +34,8 @@ export interface JailbreakIndicatorMeta {
   palette?: Record<string, { name: string; defaultColor: string }>;
   /** Whether to render behind candles by default */
   behindCandles?: boolean;
-  /** Shows the user's own positions, orders or balance, so it never enters a shared session. */
-  showsAccount: boolean;
+  /** Whether it shows the user's own positions, orders or balance. Only one that says `false` enters a shared session. */
+  showsAccount?: boolean;
 }
 
 export interface BuiltinIndicator {

@@ -2,7 +2,7 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import type { UserDrawingTool } from '../../drawings';
 import type { NativeLeftToolRailItem, NativeLeftToolRailLayout } from '../utils/leftToolRailLayout';
 
-import React from 'react';
+import React, { useReducer, useRef } from 'react';
 
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -23,7 +23,25 @@ const TOOL_DRAWER_HEADER_HEIGHT = 40;
 const TOOL_DRAWER_ROW_HEIGHT = 38;
 const TOOL_DRAWER_MIN_HEIGHT = 104;
 const TOOL_DRAWER_VERTICAL_PADDING = 8;
-const nativeLeftToolRailScrollOffsets = new WeakMap<NativeLeftToolRailLayout, number>();
+const FADE_STRIPS = [0.75, 0.5, 0.25];
+const FADE_STRIP_HEIGHT = 3;
+
+/** How far the tools are scrolled. It outlives a change of the layout, as the scroll view does. */
+export interface NativeLeftToolRailScroll {
+  offsetY: number;
+  ref?: React.Ref<React.ComponentRef<typeof ScrollView>>;
+  onScroll: (offsetY: number) => void;
+  scrollBy: (distance: number) => void;
+}
+
+/** Which ends of the rail hide tools. */
+export function resolveNativeLeftToolRailEnds(
+  { scrollArea, scrollContentHeight, scrolls }: NativeLeftToolRailLayout,
+  offsetY: number,
+): { above: boolean; below: boolean } {
+  if (!scrolls) return { above: false, below: false };
+  return { above: offsetY > 1, below: offsetY + scrollArea.height < scrollContentHeight - 1 };
+}
 
 export interface NativeLeftToolRailOverlayProps {
   activeBackgroundColor: string;
@@ -70,9 +88,36 @@ export function NativeLeftToolRailOverlayImpl({
   onCategoryOpenChange,
   onToolSelect,
   onToggleCollapsed,
+  railScroll,
   toggleBackgroundColor,
-}: NativeLeftToolRailOverlayProps) {
+}: NativeLeftToolRailOverlayProps & { railScroll: NativeLeftToolRailScroll }) {
   const railWidth = leftToolRailLayout.railRect.width;
+  const { pitch, scrollArea, scrolls } = leftToolRailLayout;
+  const scrollOffsetY = scrolls ? railScroll.offsetY : 0;
+  const ends = resolveNativeLeftToolRailEnds(leftToolRailLayout, scrollOffsetY);
+  // One tool of the old page stays in sight.
+  const page = Math.max(pitch, scrollArea.height - pitch);
+  const arrows = [
+    {
+      isShown: ends.above,
+      label: 'Show the drawing tools above',
+      distance: -page,
+      rotation: '180deg',
+      top: 0,
+      fades: FADE_STRIPS.map((opacity, index) => ({ opacity, top: scrollArea.top + index * FADE_STRIP_HEIGHT })),
+    },
+    {
+      isShown: ends.below,
+      label: 'Show more drawing tools below',
+      distance: page,
+      rotation: '0deg',
+      top: scrollArea.top + scrollArea.height,
+      fades: FADE_STRIPS.map((opacity, index) => ({
+        opacity,
+        top: scrollArea.top + scrollArea.height - (index + 1) * FADE_STRIP_HEIGHT,
+      })),
+    },
+  ].filter(({ isShown }) => isShown);
   const railProgress = useSharedValue(leftToolRailLayout.collapsed ? 0 : 1);
 
   useAnimatedReaction(
@@ -99,11 +144,7 @@ export function NativeLeftToolRailOverlayImpl({
     ? null
     : categoryItems.find((item) => item.categoryId === openCategoryId && item.tools?.length);
   const drawerFrame = openCategoryItem
-    ? resolveToolDrawerFrame(
-        leftToolRailLayout,
-        openCategoryItem,
-        nativeLeftToolRailScrollOffsets.get(leftToolRailLayout) ?? 0,
-      )
+    ? resolveToolDrawerFrame(leftToolRailLayout, openCategoryItem, scrollOffsetY)
     : null;
 
   if (!toggleItem) return null;
@@ -154,8 +195,11 @@ export function NativeLeftToolRailOverlayImpl({
           bounces={false}
           keyboardShouldPersistTaps="handled"
           onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
-            nativeLeftToolRailScrollOffsets.set(leftToolRailLayout, event.nativeEvent.contentOffset.y);
+            railScroll.onScroll(event.nativeEvent.contentOffset.y);
           }}
+          ref={railScroll.ref}
+          scrollEnabled={scrolls}
+          snapToInterval={pitch}
           onScrollBeginDrag={() => {
             if (openCategoryId) onCategoryOpenChange(null);
           }}
@@ -164,9 +208,9 @@ export function NativeLeftToolRailOverlayImpl({
           style={[
             styles.railScrollArea,
             {
-              height: leftToolRailLayout.railRect.height,
+              height: scrollArea.height,
               left: 0,
-              top: 0,
+              top: scrollArea.top,
               width: leftToolRailLayout.railRect.width,
             },
           ]}
@@ -187,7 +231,7 @@ export function NativeLeftToolRailOverlayImpl({
                 {
                   height: item.height,
                   left: 0,
-                  top: item.y - leftToolRailLayout.railRect.y,
+                  top: item.y - leftToolRailLayout.railRect.y - scrollArea.top,
                   width: leftToolRailLayout.railRect.width,
                 },
               ];
@@ -225,6 +269,28 @@ export function NativeLeftToolRailOverlayImpl({
             })}
           </View>
         </ScrollView>
+        {arrows.map(({ distance, fades, label, rotation, top }) => (
+          <React.Fragment key={label}>
+            {fades.map((fade) => (
+              <View
+                key={fade.opacity}
+                pointerEvents="none"
+                style={[styles.fade, { backgroundColor, opacity: fade.opacity, top: fade.top, width: railWidth }]}
+              />
+            ))}
+            <Pressable
+              accessibilityLabel={label}
+              accessibilityRole="button"
+              onPress={() => {
+                if (openCategoryId) onCategoryOpenChange(null);
+                railScroll.scrollBy(distance);
+              }}
+              style={[styles.arrow, { height: scrollArea.top, top, transform: [{ rotate: rotation }], width: railWidth }]}
+            >
+              <NativeDrawingIcon name="chevronDown" size={16} color={mutedTextColor} strokeWidth={2} />
+            </Pressable>
+          </React.Fragment>
+        ))}
         {openCategoryItem && drawerFrame && (
           <View
             accessibilityLabel={`${openCategoryItem.categoryLabel ?? 'Drawing'} tools`}
@@ -336,10 +402,43 @@ export function NativeLeftToolRailOverlayImpl({
   );
 }
 
-export const NativeLeftToolRailOverlay = React.memo(NativeLeftToolRailOverlayImpl);
+export const NativeLeftToolRailOverlay = React.memo((props: NativeLeftToolRailOverlayProps) => {
+  const { leftToolRailLayout } = props;
+  const ref = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const offsetRef = useRef(0);
+  const [, showEnds] = useReducer((count: number) => count + 1, 0);
+  const railScroll: NativeLeftToolRailScroll = {
+    offsetY: offsetRef.current,
+    ref,
+    // Only an arrow that comes or goes is worth a render.
+    onScroll: (offsetY) => {
+      const before = resolveNativeLeftToolRailEnds(leftToolRailLayout, offsetRef.current);
+      const after = resolveNativeLeftToolRailEnds(leftToolRailLayout, offsetY);
+      offsetRef.current = offsetY;
+      if (before.above !== after.above || before.below !== after.below) showEnds();
+    },
+    scrollBy: (distance) => {
+      const { scrollArea, scrollContentHeight } = leftToolRailLayout;
+      const y = clampNumber(offsetRef.current + distance, 0, scrollContentHeight - scrollArea.height);
+      ref.current?.scrollTo({ y, animated: true });
+    },
+  };
+  return <NativeLeftToolRailOverlayImpl {...props} railScroll={railScroll} />;
+});
 NativeLeftToolRailOverlay.displayName = 'NativeLeftToolRailOverlay';
 
 const styles = StyleSheet.create({
+  arrow: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    left: 0,
+    position: 'absolute',
+  },
+  fade: {
+    height: FADE_STRIP_HEIGHT,
+    left: 0,
+    position: 'absolute',
+  },
   item: {
     alignItems: 'center',
     justifyContent: 'center',

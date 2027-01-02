@@ -142,8 +142,31 @@ describe('native left tool rail layout', () => {
     expect(layout?.items.length).toBe(NATIVE_LEFT_TOOL_RAIL_CATEGORY_COUNT + 1);
     expect(layout?.scrollContentHeight).toBeGreaterThan(layout!.railRect.height);
     const lastItem = layout!.items.at(-1)!;
-    expect(lastItem.y + lastItem.height).toBeLessThan(layout!.railRect.y + layout!.scrollContentHeight);
+    const contentTop = layout!.railRect.y + layout!.scrollArea.top;
+    expect(lastItem.y + lastItem.height).toBe(contentTop + layout!.scrollContentHeight);
     expect(lastItem.y + lastItem.height).toBeGreaterThan(layout!.y + layout!.height);
+  });
+
+  it('gives up the free row and the gaps before it hides a tool, and never shows part of one', () => {
+    const rows = NATIVE_LEFT_TOOL_RAIL_CATEGORY_COUNT;
+    for (let railHeight = 28; railHeight <= 400; railHeight++) {
+      const { items, pitch, railRect, scrollArea, scrollContentHeight, scrolls } = createNativeLeftToolRailLayout({
+        height: railHeight + 44,
+        bottomInset: 0,
+        topBarHeight: 36,
+      })!;
+      const tools = items.slice(1);
+      expect([railRect.height, scrolls]).toEqual([railHeight, railHeight < rows * 28]);
+      expect(scrollArea.top + scrollArea.height).toBeLessThanOrEqual(railHeight);
+      if (scrolls) {
+        expect([scrollArea.height % pitch, scrollArea.height >= 28, scrollContentHeight]).toEqual([0, true, rows * 28]);
+      } else {
+        expect(tools.at(-1)!.y + 28).toBeLessThanOrEqual(railRect.y + railHeight);
+      }
+    }
+    // A chart with room looks as it always did.
+    const roomy = createNativeLeftToolRailLayout({ height: 520, bottomInset: 32, topBarHeight: 36 })!;
+    expect([roomy.pitch, roomy.items[1]!.y - roomy.railRect.y]).toEqual([30, 30]);
   });
 
   it('omits the rail when there is no room for a touch-sized item', () => {
