@@ -464,6 +464,96 @@ describe('TealchartWidget indicator panes', () => {
     widget.remove();
   });
 
+  it.each(['in another chart', 'on the same store'])(
+    'keeps what the numbers mean after an indicator was removed and the layout saved, read %s',
+    async (where) => {
+      const store = getChartStore('removed');
+      const widget = createWidget({ chartKey: 'removed' });
+      const drawings = [drawingOn('onRsi', 'pane_1'), drawingOn('onCustom', 'pane_2'), drawingOn('onMacd', 'pane_3')];
+      const settings: ChartSettings = {
+        ...DEFAULT_CHART_SETTINGS,
+        indicators: [savedIndicator('rsi', 0), savedCustom, savedIndicator('stochastic', 2), savedIndicator('macd', 3)],
+        userDrawingState: createUserDrawingState({ drawings }),
+      };
+      internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+      await vi.waitFor(() => expect(addedScripts).toHaveLength(3));
+      await new Promise((resolve) => setTimeout(resolve));
+      const handler = widget as unknown as { _handleRemoveIndicator: (id: string) => void };
+      handler._handleRemoveIndicator(widget.activeChart().getAllStudies()[0]!.id);
+      const saved = saveAndReload(internals(widget)._getCurrentSettings());
+      expect(saved.indicators.map(({ builtinId }) => builtinId)).toEqual(['custom', 'stochastic', 'macd']);
+      widget.remove();
+
+      const isSameStore = where === 'on the same store';
+      if (isSameStore) store.settings.setKey('userDrawingState', saved.userDrawingState);
+      else clearChartStoreCache();
+      const other = createWidget({ chartKey: 'removed', customTealscriptIndicators: [custom()] });
+      if (isSameStore) (other as unknown as { _restorePersistedIndicators(): void })._restorePersistedIndicators();
+      else internals(other)._handleLoadLayout(saved, [], 'layout-1', 'Default');
+      const read = internals(other)._getCurrentSettings();
+      expect(panesOf(read)).toEqual(['pane:rsi_0', 'pane:custom_1', 'pane:macd_3']);
+      // The one that shared the pane of the removed one stays in it.
+      expect(read.indicators.map(({ paneId }) => paneId)).toEqual(['pane:custom_1', 'pane:rsi_0', 'pane:macd_3']);
+      expect([read.unreadPanes, 'unreadPanes' in JSON.parse(JSON.stringify(read))]).toEqual([undefined, false]);
+      other.remove();
+    },
+  );
+
+  it.each(['with the chart', 'after the layout'])(
+    'reads past a removed indicator that no chart will know again, once the host said its list is complete %s',
+    (when) => {
+      const isLate = when === 'after the layout';
+      const widget = createWidget(isLate ? {} : { customTealscriptIndicatorsComplete: true });
+      const settings = {
+        ...DEFAULT_CHART_SETTINGS,
+        indicators: [savedIndicator('rsi', 0), savedIndicator('macd', 2)],
+        // The last two are what a damaged store could hold.
+        unreadPanes: [savedIndicator('rsi', 0), savedIndicator('macd', 2), savedCustom, null, 'text'],
+        userDrawingState: createUserDrawingState({ drawings: [drawingOn('a', 'pane_1'), drawingOn('b', 'pane_2')] }),
+      } as unknown as ChartSettings;
+      internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+      if (isLate) {
+        const unread = internals(widget)._getCurrentSettings();
+        expect([panesOf(unread), unread.unreadPanes?.length]).toEqual([['pane_1', 'pane_2'], 3]);
+        widget.setCustomTealscriptIndicators([], { isComplete: true });
+      }
+      const read = internals(widget)._getCurrentSettings();
+      expect([panesOf(read), read.unreadPanes]).toEqual([['pane:rsi_0', 'pane:macd_2'], undefined]);
+      widget.remove();
+    },
+  );
+
+  const removedCustom = (): ChartSettings => ({
+    ...DEFAULT_CHART_SETTINGS,
+    indicators: [savedIndicator('macd', 2)],
+    unreadPanes: [savedCustom, savedIndicator('macd', 2)],
+    userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2')] }),
+  });
+
+  it.each(['in the options', 'later'])('waits for the whole list when the host gives an empty one first, %s', (when) => {
+    const isLater = when === 'later';
+    const widget = createWidget(isLater ? {} : { customTealscriptIndicators: [] });
+    internals(widget)._handleLoadLayout(removedCustom(), [], 'layout-1', 'Default');
+    if (isLater) widget.setCustomTealscriptIndicators([]);
+    const unread = internals(widget)._getCurrentSettings();
+    expect([panesOf(unread), unread.unreadPanes?.length]).toEqual([['pane_2'], 2]);
+    widget.setCustomTealscriptIndicators([custom()], { isComplete: true });
+    const read = internals(widget)._getCurrentSettings();
+    expect([panesOf(read), read.unreadPanes]).toEqual([['pane:macd_2'], undefined]);
+    widget.remove();
+  });
+
+  it('knows a removed script under a new catalog id at once when the layout loads', () => {
+    const widget = createWidget({
+      customTealscriptIndicators: [{ ...custom(), id: 'renamed' }],
+      customTealscriptIndicatorsComplete: true,
+    });
+    internals(widget)._handleLoadLayout(removedCustom(), [], 'layout-1', 'Default');
+    const read = internals(widget)._getCurrentSettings();
+    expect([panesOf(read), read.unreadPanes]).toEqual([['pane:macd_2'], undefined]);
+    widget.remove();
+  });
+
   it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
     const widget = createWidget();
     const settings: ChartSettings = {
