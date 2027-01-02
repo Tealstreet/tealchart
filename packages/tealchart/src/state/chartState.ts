@@ -113,6 +113,9 @@ export interface PreservedTradingViewStudy {
 // Chart Settings Interface
 // ============================================================================
 
+/** What decides which pane an indicator opens or joins. */
+export type IndicatorPlace = Pick<IndicatorInstance, 'id' | 'builtinId' | 'sourceId' | 'ownPane' | 'paneId'>;
+
 export interface ChartSettings {
   /** Current interval/timeframe */
   interval: ResolutionString;
@@ -137,6 +140,11 @@ export interface ChartSettings {
   };
   /** Persisted indicators. They belong to the layout and follow the chart across markets. */
   indicators: IndicatorInstance[];
+  /**
+   * The indicators that the numbered panes of `userDrawingState` and `marketDrawings` stand for, as long as no chart
+   * could read the numbers. Also those removed since. Omitted once the drawings are on named panes.
+   */
+  unreadPanes?: readonly IndicatorPlace[];
   /** Persisted drawing preferences, with the drawings of `symbol`. */
   userDrawingState?: UserDrawingState;
   /** Drawings for the other markets in this layout. A bare key is waiting for its venue. */

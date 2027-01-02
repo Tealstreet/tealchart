@@ -1323,6 +1323,11 @@ export interface TealchartWidgetOptions {
    */
   customTealscriptIndicators?: BuiltinIndicator[];
   /**
+   * These are all the host has, so one that a saved layout names and the list lacks is gone for good. Leave it out
+   * while the list is still loading: old drawings could move to another pane. Later lists say it for themselves.
+   */
+  customTealscriptIndicatorsComplete?: boolean;
+  /**
    * Host-supplied indicator categories for custom indicator catalogs.
    * Tealchart renders them only when matching indicators are available.
    */
