@@ -57,7 +57,7 @@ async function usePage(browser, url, size) {
   });
   page.on('pageerror', (error) => problems.push(error.stack ?? error.message));
 
-  const chartText = async () => (await page.locator('#chart').innerText()).replace(/\s+/g, ' ');
+  const chartText = async () => (await page.locator('#charts').innerText()).replace(/\s+/g, ' ');
   const shows = (expected) =>
     waitUntil(`the chart shows ${expected}`, async () => {
       const text = await chartText();
@@ -91,7 +91,7 @@ async function usePage(browser, url, size) {
       await exchange.cut();
       await page.locator('#status', { hasText: 'old prices' }).waitFor({ timeout: WAIT });
       await waitUntil('the chart is dimmed', () =>
-        page.locator('#chart').evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
+        page.locator('#charts').evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
       );
       assert.equal(await page.title(), 'BTC · Tealchart', 'The title must not show an old price.');
       exchange.prices.BTC = 50_777;
@@ -109,7 +109,7 @@ async function usePage(browser, url, size) {
       await page.getByLabel('Search markets').fill('hype');
       await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).click();
       await shows('25.00');
-      await page.locator('#chart').getByText('1m', { exact: true }).click();
+      await page.locator('#charts').getByText('1m', { exact: true }).click();
       await shows('HYPE/USDC · 1m');
       await saved('"resolution":"1"');
       await waitUntil('its candles are loaded', () =>
@@ -125,7 +125,7 @@ async function usePage(browser, url, size) {
       await shows('C 26.00');
       assert.ok(!exchange.requests.some(({ req }) => req?.interval === '1M'), 'The months of the exchange have 30 days.');
       exchange.prices['@1'] = 25;
-      await page.locator('#chart').getByText('1m', { exact: true }).click();
+      await page.locator('#charts').getByText('1m', { exact: true }).click();
       await shows('HYPE/USDC · 1m');
       await shows('C 25.00');
     });
@@ -145,7 +145,7 @@ async function usePage(browser, url, size) {
       });
       await step('an indicator, calculated in the worker', async () => {
         await page.getByRole('button', { name: 'Indicators' }).first().click();
-        await page.locator('#chart').getByText('Relative Strength Index').click();
+        await page.locator('#charts').getByText('Relative Strength Index').click();
         await page.keyboard.press('Escape');
         await shows(CALCULATED_RSI);
         await saved('STD;RSI');
@@ -183,6 +183,30 @@ async function usePage(browser, url, size) {
       await shows('Retry');
       exchange.restore();
       await isLive();
+      await shows('C 25.00');
+    });
+
+    await step('four charts, over one connection', async () => {
+      await page.goto(`${url}?market=BTC&interval=1h&market=ETH&interval=1m&market=xyz.GOLD&interval=1h&market=HYPE/USDC&interval=1d`);
+      if (size === 'phone') {
+        await shows('BTC · 1h');
+        assert.equal(await page.locator('#charts section').count(), 1);
+        await page.getByRole('button', { name: 'ETH 1m' }).click();
+      }
+      await shows('ETH · 1m');
+      await shows('C 2,500.0');
+      if (size === 'desktop') {
+        for (const text of ['BTC · 1h', 'GOLD · 1h', 'HYPE/USDC · 1D', 'C 4,000.0', 'C 25.00']) await shows(text);
+        await page.locator('#charts section').nth(1).click({ position: { x: 300, y: 150 } });
+      }
+      await waitUntil('the title is that of the chart in use', async () => (await page.title()) === 'ETH 2,500.0 · Tealchart');
+      assert.equal(exchange.connections, 1);
+      await page.reload();
+      await shows('ETH · 1m');
+      await page.locator('#count').selectOption('1');
+      await waitUntil('one chart is left', async () => (await page.locator('#charts section').count()) === 1);
+      assert.equal(new URL(page.url()).searchParams.getAll('market').join(), 'BTC');
+      await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
       await shows('C 25.00');
     });
 

@@ -37,6 +37,7 @@ body {
   color: var(--text);
 }
 button,
+select,
 input {
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -44,7 +45,8 @@ input {
   color: inherit;
   font: inherit;
 }
-button {
+button,
+select {
   cursor: pointer;
 }
 :focus-visible {
@@ -70,13 +72,58 @@ button {
   margin-left: 8px;
   padding: 2px 10px;
 }
-#chart {
-  position: relative;
+#tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+#tabs button {
   flex: 1;
+  min-width: 0;
+  padding: 9px 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#tabs [aria-pressed='true'] {
+  background: var(--raised);
+  color: var(--text);
+}
+#charts {
+  display: grid;
+  flex: 1;
+  gap: 1px;
   min-height: 0;
+  background: var(--line);
+}
+[data-charts='2'] #charts,
+[data-charts='4'] #charts {
+  grid-template-columns: 1fr 1fr;
+}
+[data-charts='4'] #charts {
+  grid-template-rows: 1fr 1fr;
+}
+#charts section {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+/* Which of several charts was used last. Above the chart, which fills its place. */
+body:not([data-charts='1']) #charts [data-active]::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border: 1px solid var(--muted);
+  content: '';
+  pointer-events: none;
 }
 /* Old prices must not look live. After a moment, so that a short drop does not flicker. */
-[data-feed='reconnecting'] #chart {
+[data-feed='reconnecting'] #charts {
   opacity: 0.45;
   transition: opacity 0.3s 1.5s;
 }
@@ -90,7 +137,8 @@ footer {
   color: var(--muted);
   font-size: 12px;
 }
-footer button {
+footer button,
+footer select {
   padding: 2px 8px;
 }
 #status {
@@ -215,6 +263,10 @@ footer a {
   }
   footer,
   footer nav {
-    gap: 10px;
+    gap: 8px;
+  }
+  /* No room. It is also in the repository that "Source" opens. */
+  footer [href='/LICENSE.txt'] {
+    display: none;
   }
 }

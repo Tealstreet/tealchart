@@ -23,9 +23,15 @@
   <body data-feed="connecting">
     <h1 class="unseen">Tealchart</h1>
     <p id="notice" role="status" hidden></p>
-    <main id="chart"><noscript>Tealchart needs JavaScript.</noscript></main>
+    <div id="tabs" role="group" aria-label="Charts" hidden></div>
+    <main id="charts"><noscript>Tealchart needs JavaScript.</noscript></main>
     <footer>
       <button id="theme" type="button">Light</button>
+      <select id="count" name="count" aria-label="Number of charts">
+        <option value="1">1 chart</option>
+        <option value="2">2 charts</option>
+        <option value="4">4 charts</option>
+      </select>
       <span id="status" role="status">Connecting</span>
       <nav>
         <a href="https://github.com/Tealstreet/tealchart" target="_blank" rel="noopener">Source</a>

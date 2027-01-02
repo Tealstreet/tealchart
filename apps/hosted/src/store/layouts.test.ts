@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { ChartLayouts, withResolution } from './layouts';
+import { StorageSaveLoadAdapter } from '../chart';
+import { layoutsForChart, withResolution } from './layouts';
 
 const content = JSON.stringify({ sources: [{ type: 'Volume', state: {} }, { type: 'MainSeries', state: { interval: '60' } }] });
 const intervalIn = (text: string) => JSON.parse(text).sources[1].state.interval;
@@ -11,7 +12,7 @@ test('only the first layout gets the interval of the page', async () => {
     setItem: (key: string, value: string) => void entries.set(key, value),
     removeItem: (key: string) => void entries.delete(key),
   };
-  const layouts = new ChartLayouts(store, '15');
+  const layouts = layoutsForChart(new StorageSaveLoadAdapter(store), '15');
   expect(intervalIn(await layouts.getChartContent('a'))).toBe('15');
   expect(intervalIn(await layouts.getChartContent('a'))).toBe('60');
 });

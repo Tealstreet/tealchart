@@ -3,3 +3,4 @@ export { createTealchartWidget } from '@tealstreet/tealchart/src/TealchartWidget
 export { StorageSaveLoadAdapter } from '@tealstreet/tealchart/src/transformer/storageSaveLoadAdapter';
 export type { TealchartKeyValueStorage } from '@tealstreet/tealchart/src/transformer/storageSaveLoadAdapter';
 export type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from '@tealstreet/tealchart/src/types';
+export type { ISaveLoadAdapter } from '@tealstreet/tealchart/src/transformer/saveLoadIntegration';

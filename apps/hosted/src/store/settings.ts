@@ -1,14 +1,26 @@
-/** What the page itself remembers. The chart saves its indicators and drawings in layouts of its own. */
+/** What the page itself remembers. Each chart saves its indicators and drawings in a layout of its own. */
 import type { TealchartKeyValueStorage } from '../chart';
 import type { Market } from '../feed/types';
 
 export type Theme = 'dark' | 'light';
 
-export interface Settings {
-  /** All of it, so that the chart can load before the list of markets is there. */
+/** What one chart shows. */
+export interface View {
+  /** All of the market, so that the chart can load before the list of markets is there. */
   market: Market;
   /** As the chart writes it, such as `60` or `1D`. */
   resolution: string;
+}
+
+export const CHART_COUNTS = [1, 2, 4] as const;
+export type ChartCount = (typeof CHART_COUNTS)[number];
+
+export interface Settings {
+  /** One for each chart that there can be, also for those that are not shown. */
+  views: View[];
+  count: ChartCount;
+  /** The chart that was used last. A phone shows only this one. */
+  active: number;
   theme: Theme;
 }
 
@@ -21,6 +33,9 @@ const isMarket = (value: any): value is Market =>
   value.priceDecimals >= 0 &&
   value.priceDecimals <= 12;
 
+/** The smallest number of charts that has room for this many. */
+export const countFor = (views: number): ChartCount => CHART_COUNTS.find((count) => count >= views) ?? 4;
+
 export function readSettings(text: string | null, defaults: Settings): Settings {
   let saved: any;
   try {
@@ -28,9 +43,17 @@ export function readSettings(text: string | null, defaults: Settings): Settings 
   } catch {
     return defaults;
   }
+  const count = CHART_COUNTS.find((count) => count === saved?.count) ?? defaults.count;
   return {
-    market: isMarket(saved?.market) ? saved.market : defaults.market,
-    resolution: typeof saved?.resolution === 'string' ? saved.resolution : defaults.resolution,
+    views: defaults.views.map((view, index) => {
+      const savedView = saved?.views?.[index];
+      return {
+        market: isMarket(savedView?.market) ? savedView.market : view.market,
+        resolution: typeof savedView?.resolution === 'string' ? savedView.resolution : view.resolution,
+      };
+    }),
+    count,
+    active: Number.isInteger(saved?.active) && saved.active >= 0 && saved.active < count ? saved.active : 0,
     theme: saved?.theme === 'dark' || saved?.theme === 'light' ? saved.theme : defaults.theme,
   };
 }

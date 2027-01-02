@@ -22,6 +22,7 @@ export class ChartDatafeed implements IBasicDataFeed {
   private following?: Following;
   private resets = new Map<string, () => void>();
   private stops = new Map<string, () => void>();
+  private stopStatus: () => void;
 
   /** `findMarket` may take as long as the exchange needs to list its markets. */
   constructor(
@@ -30,10 +31,16 @@ export class ChartDatafeed implements IBasicDataFeed {
     private onNewest: (market: Market, candle: Candle) => void = () => {},
   ) {
     let wasLost = false;
-    feed.onStatus((status) => {
+    this.stopStatus = feed.onStatus((status) => {
       if (status === 'live' && wasLost) this.reload();
       wasLost = status === 'reconnecting';
     });
+  }
+
+  /** For a chart that is taken away. */
+  close(): void {
+    this.stopStatus();
+    this.stopFollowing();
   }
 
   /** The name of a market in the chart and in its saved drawings. */

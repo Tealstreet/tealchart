@@ -1,4 +1,4 @@
-/** The address of a view, such as `/?market=ETH&interval=15m`. */
+/** The address of a view, such as `/?market=ETH&interval=15m`. Several charts repeat both, in their order. */
 
 const MINUTES = /^\d+$/;
 const LONGER = /^(\d*)([SDWM])$/;
@@ -25,21 +25,29 @@ export function resolutionOfInterval(interval: string): string | undefined {
   return `${count}${unit.toUpperCase()}`;
 }
 
-export interface Link {
+/** A part is missing if the link does not have it, or has something that makes no sense. */
+export interface LinkedView {
   marketId?: string;
   resolution?: string;
 }
 
-export function readLink(query: string): Link {
+const MOST_CHARTS = 4;
+
+export function readLink(query: string): LinkedView[] {
   const parameters = new URLSearchParams(query);
-  return {
-    marketId: parameters.get('market') || undefined,
-    resolution: resolutionOfInterval(parameters.get('interval') ?? ''),
-  };
+  const markets = parameters.getAll('market');
+  const intervals = parameters.getAll('interval');
+  return Array.from({ length: Math.min(Math.max(markets.length, intervals.length), MOST_CHARTS) }, (_, index) => ({
+    marketId: markets[index] || undefined,
+    resolution: resolutionOfInterval(intervals[index] ?? ''),
+  }));
 }
 
-export function writeLink({ marketId, resolution }: Required<Link>): string {
-  // A slash may stand in a query as it is, and `HYPE/USDC` reads better than `HYPE%2FUSDC`.
-  const market = encodeURIComponent(marketId).replaceAll('%2F', '/');
-  return `?market=${market}&interval=${intervalOfResolution(resolution)}`;
+export function writeLink(views: readonly Required<LinkedView>[]): string {
+  const parts = views.map(({ marketId, resolution }) => {
+    // A slash may stand in a query as it is, and `HYPE/USDC` reads better than `HYPE%2FUSDC`.
+    const market = encodeURIComponent(marketId).replaceAll('%2F', '/');
+    return `market=${market}&interval=${intervalOfResolution(resolution)}`;
+  });
+  return `?${parts.join('&')}`;
 }

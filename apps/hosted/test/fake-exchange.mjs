@@ -19,7 +19,7 @@ const ANSWERS = {
 };
 
 export class FakeExchange {
-  prices = { BTC: 50_000, ETH: 2_500, 'xyz:GOLD': 4_000, '@1': 25 };
+  prices = { BTC: 50_000, ETH: 2_500, SOL: 80, HYPE: 30, 'xyz:GOLD': 4_000, '@1': 25 };
   /** While true, the exchange takes no connections. */
   isDown = false;
   requests = [];
@@ -44,6 +44,10 @@ export class FakeExchange {
       socket.onClose(() => this.#sockets.delete(socket));
     });
     this.timer = setInterval(() => this.#send(), 250);
+  }
+
+  get connections() {
+    return this.#sockets.size;
   }
 
   stop() {
