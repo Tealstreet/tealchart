@@ -15,7 +15,8 @@ tealchart mirror docs or license files.
 - Read the nearest relevant `CLAUDE.md` before changing package code.
 - Keep edits scoped to the requested package or workflow.
 - Do not commit directly to `master`.
-- Do not add release or publish automation, except the hosted app's deploy workflow.
+- Do not add release or publish automation, except the hosted app's deploy workflow and the chart's npm release
+  (`tealchart-release.yml`).
 
 ## Workflow
 
