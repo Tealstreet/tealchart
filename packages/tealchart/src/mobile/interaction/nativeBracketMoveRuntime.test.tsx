@@ -226,6 +226,23 @@ describe('a TP or SL move that is not sent is always told', () => {
     expect(f.onTPMoveEnd).not.toHaveBeenCalled();
     expect(f.failures).toMatchObject([{ objectId: 'order-1', kind: 'orderTpMove', reason: 'refused' }]);
   });
+
+  it('once for two drags of a line that is already gone', () => {
+    const f = watched();
+    const one = f.touch(1);
+    f.lift();
+    const two = f.touch(2);
+    f.lift();
+    f.state.activeBracketType.value = 'tp';
+    replaceOrder();
+    f.rerender({ ...f.input, onOemsActionFailed: (failure: unknown) => void f.failures.push(failure) } as never);
+    for (const [gesture, price] of [[one, 112], [two, 115]] as const) {
+      act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', gesture));
+      act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', price, undefined, gesture));
+    }
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.failures).toMatchObject([{ objectId: 'order-1', kind: 'orderTpMove', reason: 'refused' }]);
+  });
 });
 
 describe('native bracket move hook admission', () => {

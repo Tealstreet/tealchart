@@ -587,10 +587,16 @@ export function useNativeOemsLineRuntime({
         !orderDragState.active.value &&
         orderDragState.activeObjectId.value === objectId &&
         !isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current);
+      // The same line was dragged and let go again already, and that release is on its way: the later price counts.
+      // Sent, this one would only get the later one refused.
+      const replaced =
+        !orderDragState.active.value &&
+        orderDragState.activeObjectId.value === objectId &&
+        isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current);
       if (!captured) {
         const missed = orderMoveLease.takeMissed(objectId, gesture);
         if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
-        if (missed)
+        if (missed && !replaced)
           oemsActions.reportRefusedMove(
             { objectType: 'order', objectId, kind: 'orderMove' },
             nativeMissedMoveMessage(missed),
@@ -598,14 +604,7 @@ export function useNativeOemsLineRuntime({
         return;
       }
       if (!canCommitNativeMove(orderDragState, objectId, gesture, sameTouch)) return;
-      // The same line was dragged and let go again already, and that release is on its way: the later price counts.
-      // Sent, this one would only get the later one refused.
-      if (
-        !orderDragState.active.value &&
-        orderDragState.activeObjectId.value === objectId &&
-        isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current)
-      )
-        return;
+      if (replaced) return;
       const current = latestOrderLinesRef.current.find((line) => getNativeOrderObjectId(line) === objectId);
       if (!current || current.callbacks?.onMove !== captured.callbacks?.onMove) {
         if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
@@ -667,20 +666,19 @@ export function useNativeOemsLineRuntime({
         activeBracketType.value === bracketType;
       const unhandled = isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current);
       const ownsState = ownsTouch || (showsReleasedLine && !unhandled);
+      const move = { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) };
+      // As for an order move: a later drag of this line is on its way. It may end on Scale, which sends nothing.
+      const replaced = showsReleasedLine && unhandled;
       if (!captured) {
         const missed = bracketMoveLease.takeMissed(key, gesture);
         if (ownsState) clearNativeBracketDrag();
-        if (missed)
-          oemsActions.reportRefusedMove(
-            { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) },
-            nativeMissedMoveMessage(missed),
-          );
+        if (missed && replaced) heldBackBracketMoveRef.current = move;
+        else if (missed) oemsActions.reportRefusedMove(move, nativeMissedMoveMessage(missed));
         return;
       }
       if (!canCommitNativeMove(bracketDragInteractionState, objectId, gesture, ownsTouch)) return;
-      // As for an order move: a later drag of this line is on its way. It may end on Scale, which sends nothing.
-      if (showsReleasedLine && unhandled) {
-        heldBackBracketMoveRef.current = { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) };
+      if (replaced) {
+        heldBackBracketMoveRef.current = move;
         return;
       }
       const current = findNativeBracketLine(
@@ -698,10 +696,7 @@ export function useNativeOemsLineRuntime({
         nativeBracketMoveCallback(current, bracketType) !== nativeBracketMoveCallback(captured, bracketType)
       ) {
         if (ownsState) clearNativeBracketDrag();
-        oemsActions.reportRefusedMove(
-          { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) },
-          NATIVE_MOVE_LINE_CHANGED,
-        );
+        oemsActions.reportRefusedMove(move, NATIVE_MOVE_LINE_CHANGED);
         return;
       }
       // Current line state with the captured callbacks: a TP/SL update during the

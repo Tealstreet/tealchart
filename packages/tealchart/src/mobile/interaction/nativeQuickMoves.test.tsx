@@ -204,16 +204,20 @@ describe('two quick moves', () => {
     expect(f.failures).toMatchObject([{ objectId: 'b', kind: 'orderMove', reason: 'refused' }]);
   });
 
-  it('reports two drags of one line once when its order has a new ID before the second start', () => {
+  it.each(['first', 'second'])('reports two drags of one line once when its order has a new ID before the %s start', (start) => {
     const f = fixture();
+    const renew = () => {
+      source.orders = source.orders.map((order) => (order.id === 'a' ? { ...order, id: 'a2' } : order));
+      f.rerender(f.input);
+    };
     const one = f.down('a');
-    f.begin('a', one);
     f.up();
     const two = f.down('a');
     f.up();
+    if (start === 'first') renew();
+    f.begin('a', one);
     f.commit('a', 110, one);
-    source.orders = source.orders.map((order) => (order.id === 'a' ? { ...order, id: 'a2' } : order));
-    f.rerender(f.input);
+    if (start === 'second') renew();
     f.begin('a', two);
     f.commit('a', 120, two);
     expect(f.sent).toEqual([]);
