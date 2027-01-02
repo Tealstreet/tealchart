@@ -25,6 +25,7 @@ class TestFeed implements ExchangeFeed {
       this.send = undefined;
     };
   }
+  followQuote = () => () => {};
   onStatus(listener: (status: FeedStatus) => void) {
     this.setStatus = listener;
     listener('connecting');

@@ -6,6 +6,8 @@ export class FakeOkx {
   /** Answers like an exchange that does not serve the visitor's country. */
   isRefusing = false;
   loads = 0;
+  /** Each message that changes what the exchange sends. OKX allows 480 of them in an hour. */
+  changes = [];
 
   async install(context) {
     await context.route('https://www.okx.com/api/v5/**', (route) => {
@@ -13,28 +15,39 @@ export class FakeOkx {
       if (this.isRefusing) return route.fulfill({ status: 451 });
       const url = new URL(route.request().url());
       const isPerp = url.searchParams.get('instType') === 'SWAP';
-      const instId = isPerp ? 'BTC-USDT-SWAP' : 'BTC-USDT';
-      const ticker = { instId, last: `${this.price}`, open24h: '50000', volCcy24h: '1000' };
+      const names = isPerp
+        ? ['BTC-USDT-SWAP']
+        : ['BTC-USDT', ...Array.from({ length: 150 }, (_, index) => `COIN${index}-USDT`)];
       const data = {
-        instruments: [{ instId, tickSz: '0.1', state: 'live' }],
-        tickers: [ticker],
+        instruments: names.map((instId) => ({ instId, tickSz: '0.1', state: 'live' })),
+        tickers: names.map((instId) => this.#ticker(instId)),
         'history-candles': url.searchParams.has('after') ? [] : [0, 1, 2, 3, 4].map((back) => this.#candle(back)),
       }[url.pathname.split('/').at(-1)];
       return route.fulfill({ json: { code: '0', msg: '', data } });
     });
-    await context.routeWebSocket('wss://ws.okx.com/ws/v5/business', (socket) => {
-      let channel;
-      const timer = setInterval(
-        () => channel && socket.send(JSON.stringify({ arg: channel, data: [this.#candle(0)] })),
-        250,
-      );
+    await context.routeWebSocket(/^wss:\/\/ws\.okx\.com\/ws\/v5\//, (socket) => {
+      const channels = new Map();
+      const timer = setInterval(() => {
+        for (const arg of channels.values()) {
+          const data = arg.channel === 'tickers' ? [this.#ticker(arg.instId)] : [this.#candle(0)];
+          socket.send(JSON.stringify({ arg, data }));
+        }
+      }, 250);
       socket.onMessage((text) => {
         if (text === 'ping') return socket.send('pong');
         const { op, args } = JSON.parse(text);
-        channel = op === 'subscribe' ? args[0] : undefined;
+        this.changes.push({ op, channels: args.length });
+        for (const arg of args) {
+          if (op === 'subscribe') channels.set(JSON.stringify(arg), arg);
+          else channels.delete(JSON.stringify(arg));
+        }
       });
       socket.onClose(() => clearInterval(timer));
     });
+  }
+
+  #ticker(instId) {
+    return { instId, last: `${this.price}`, open24h: '50000', volCcy24h: '1000' };
   }
 
   #candle(back) {

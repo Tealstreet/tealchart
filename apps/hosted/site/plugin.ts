@@ -15,18 +15,24 @@ const CHART_TOOLS = `<select id="count" name="count" aria-label="Number of chart
       </select>
       <span id="status" role="status">Connecting</span>`;
 
+/** As a sentence names them. */
+const EXCHANGES = 'Hyperliquid and OKX';
+
 const PAGES: Record<string, Page> = {
   'index.html': {
     path: '/',
     title: 'Tealchart: live charts for crypto markets',
-    description:
-      'Live charts for every perpetual and spot market on Hyperliquid and OKX, with indicators and drawing tools. Free, open source and without an account.',
+    description: `Live charts for every perpetual and spot market on ${EXCHANGES}, with indicators and drawing tools. Free, open source and without an account.`,
   },
   'chart.html': {
     path: '/chart',
     title: 'Chart · Tealchart',
-    description:
-      'A live chart for every perpetual and spot market on Hyperliquid and OKX, with indicators and drawing tools.',
+    description: `A live chart for every perpetual and spot market on ${EXCHANGES}, with indicators and drawing tools.`,
+  },
+  'markets.html': {
+    path: '/markets',
+    title: 'Markets · Tealchart',
+    description: `Price, change and volume of every perpetual and spot market on ${EXCHANGES}, live.`,
   },
 };
 export const PAGE_FILES = [...Object.keys(PAGES), '404.html'];
@@ -60,6 +66,7 @@ export function createSite(): Plugin {
           .replace('<!-- head -->', () => renderHead(page))
           .replace('<!-- header -->', () => header)
           .replace('<!-- footer -->', renderFooter)
+          .replaceAll('<!-- exchanges -->', EXCHANGES)
           .replaceAll('<!-- indicator count -->', String(OFFERED.length));
       },
     },
