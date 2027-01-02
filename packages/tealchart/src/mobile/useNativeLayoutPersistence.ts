@@ -236,10 +236,28 @@ export function useNativeLayoutPersistence({
   } | null>(null);
   // Names still being written, by layout, so that a save queued behind one does not put the old name back.
   const renamesRef = useRef(new Map<string, string>());
+  // Draws asked for by `settingsDrawn`, counted, and who waits for which.
+  const [draw, setDraw] = useState(0);
+  const drawCountRef = useRef(0);
+  const drawWaitersRef = useRef(new Map<number, () => void>());
 
   useEffect(() => {
     latestSettingsRef.current = currentSettings;
   }, [currentSettings]);
+
+  useEffect(() => {
+    for (const [wanted, drawn] of drawWaitersRef.current) {
+      if (wanted > draw) continue;
+      drawWaitersRef.current.delete(wanted);
+      drawn();
+    }
+  }, [draw]);
+
+  // A chart that goes draws nothing more.
+  useEffect(() => {
+    const waiters = drawWaitersRef.current;
+    return () => waiters.forEach((drawn) => drawn());
+  }, []);
 
   useEffect(() => {
     onApplyLayoutRef.current = onApplyLayout;
@@ -293,6 +311,17 @@ export function useNativeLayoutPersistence({
   const layoutsApplied = useCallback(async (): Promise<void> => {
     while (applyRunRef.current) await applyRunRef.current.catch(() => undefined);
   }, []);
+
+  /** Ends once the chart has drawn what was set on it until now: `latestSettingsRef` only has it then. */
+  const settingsDrawn = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        drawCountRef.current += 1;
+        drawWaitersRef.current.set(drawCountRef.current, resolve);
+        setDraw(drawCountRef.current);
+      }),
+    [],
+  );
 
   /**
    * Puts one layout on the chart at a time, as two at once would mix their indicators.
@@ -654,6 +683,13 @@ export function useNativeLayoutPersistence({
       const normalizedName = layoutName.trim();
       if (!normalizedName) return;
       const session = sessionRef.current;
+      // Until then the chart holds parts of two layouts, and the one being applied would take it back.
+      while (applyRunRef.current) {
+        setNativeSaveStatus('saving');
+        await layoutsApplied();
+        if (session === sessionRef.current) await settingsDrawn();
+        if (session !== sessionRef.current) throw new Error('Layout not saved: the chart was closed or changed');
+      }
       selectionRevisionRef.current += 1;
       try {
         await createNativeLayout(normalizedName, saveLoadAdapter, false);
@@ -661,7 +697,7 @@ export function useNativeLayoutPersistence({
         resumeAutoSave(session);
       }
     },
-    [createNativeLayout, resumeAutoSave, saveLoadAdapter],
+    [createNativeLayout, layoutsApplied, resumeAutoSave, saveLoadAdapter, setNativeSaveStatus, settingsDrawn],
   );
 
   const renameNativeLayout = useCallback(
