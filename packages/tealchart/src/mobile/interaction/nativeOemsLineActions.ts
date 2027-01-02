@@ -20,6 +20,10 @@ export interface NativeOemsDragCommitResult extends NativeOemsCommitResult {
   clearDrag: boolean;
 }
 
+export const NATIVE_MOVE_UNANSWERED =
+  'The last change to this order has no answer yet, so this move was not made. Try again in a moment.';
+export const NATIVE_MOVE_LINE_CHANGED = 'The order changed while you were moving it, so it was not moved.';
+
 export function startNativeOrderMoveAction({
   manager,
   orderLines,
@@ -62,11 +66,24 @@ export function startNativeOrderMoveAction({
     },
   });
 
+  // The manager refuses a second click quietly; a move is seen to jump back, so the trader is told (TEAL-1599).
+  if (result.reason === 'conflicting-action')
+    manager.reportRefusedMove({ objectType: 'order', objectId, kind: 'orderMove' }, NATIVE_MOVE_UNANSWERED);
+
   return {
     clearDrag: !result.accepted || result.completedSynchronously,
     forceUpdate: !result.accepted || result.completedSynchronously,
   };
 }
+
+export const nativeBracketMoveKind = (objectType: NativeTradeLineObjectType, bracketType: NativeTradeLineBracketType) =>
+  objectType === 'order'
+    ? bracketType === 'tp'
+      ? ('orderTpMove' as const)
+      : ('orderSlMove' as const)
+    : bracketType === 'tp'
+      ? ('positionTpMove' as const)
+      : ('positionSlMove' as const);
 
 export function startNativeBracketMoveAction({
   manager,
@@ -100,17 +117,11 @@ export function startNativeBracketMoveAction({
     : getNativePositionLineState(line);
   const existingBracketPrice = bracketType === 'tp' ? originalState.takeProfit : originalState.stopLoss;
   const callback = bracketType === 'tp' ? line.callbacks?.onTPMoveEnd : line.callbacks?.onSLMoveEnd;
+  const kind = nativeBracketMoveKind(objectType, bracketType);
   const result = manager.startAction({
     objectType,
     objectId,
-    kind:
-      objectType === 'order'
-        ? bracketType === 'tp'
-          ? 'orderTpMove'
-          : 'orderSlMove'
-        : bracketType === 'tp'
-          ? 'positionTpMove'
-          : 'positionSlMove',
+    kind,
     originalState,
     optimisticState: {
       ...originalState,
@@ -119,6 +130,8 @@ export function startNativeBracketMoveAction({
     settleOnCallback: typeof existingBracketPrice !== 'number',
     callback: () => callback?.(price, partialPercent),
   });
+  if (result.reason === 'conflicting-action')
+    manager.reportRefusedMove({ objectType, objectId, kind }, NATIVE_MOVE_UNANSWERED);
 
   return {
     clearDrag: !result.accepted || result.completedSynchronously,

@@ -1804,6 +1804,11 @@ The lease and native-hook regression suites ship beside the implementation;
 consumer checkouts must not supply untracked copies of this financial guard.
 Capture depends on the required `onMove` callback; the optional `onMoving`
 preview notification never decides whether an admitted order may commit.
+A released move whose next touch already owns the drag state still goes out, and
+leaves that state alone: the UI thread numbers a touch before JS has delivered the
+last release (TEAL-1599). A move the chart drops, because the line changed under the
+finger or its last change has no answer yet, is reported through
+`onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
 
 `setBracketsEditable(editable)` is a Tealstreet order-line extension. Omitted
 keeps the old behaviour (the tag's TP/SL handles drag, the lines do not); `true`

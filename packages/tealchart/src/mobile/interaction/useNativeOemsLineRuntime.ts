@@ -35,6 +35,8 @@ import {
   shouldRetireActiveNativeBracketDrag,
 } from './nativeOemsDragState';
 import {
+  NATIVE_MOVE_LINE_CHANGED,
+  nativeBracketMoveKind,
   startNativeBracketMoveAction,
   startNativeOrderMoveAction,
   startNativeTradeLineAction,
@@ -174,6 +176,23 @@ function nativeBracketMoveCallback(
 
 function nativeBracketField(bracketType: NativeTradeLineBracketType) {
   return bracketType === 'tp' ? 'takeProfit' : 'stopLoss';
+}
+
+/** Whether a captured, released move may go out. Its touch either still owns the drag state, or a newer one does. */
+function canCommitNativeMove(
+  state: {
+    active: { value: boolean };
+    activeObjectId: { value: string };
+    touchSequence: { value: number };
+  },
+  objectId: string,
+  gesture: NativeOrderMoveGesture,
+  ownsState: boolean,
+): boolean {
+  if (!ownsState) return state.touchSequence.value > gesture.sequence;
+  // An earlier move's answer can have cleared the preview since the release.
+  const shown = state.activeObjectId.value;
+  return !state.active.value && (!shown || shown === objectId);
 }
 
 function nativeBracketLeaseKey(
@@ -516,29 +535,21 @@ export function useNativeOemsLineRuntime({
         return;
       }
       const captured = orderMoveLease.consume(objectId, gesture);
+      const sameTouch =
+        !!gesture &&
+        orderDragState.touchSequence.value === gesture.sequence &&
+        orderDragState.touchStartedAt.value === gesture.startedAt;
       if (!captured) {
-        if (
-          gesture &&
-          orderDragState.touchSequence.value === gesture.sequence &&
-          orderDragState.touchStartedAt.value === gesture.startedAt
-        )
-          clearNativeOrderDrag();
+        if (sameTouch) clearNativeOrderDrag();
         return;
       }
-      if (
-        orderDragState.touchSequence.value !== gesture.sequence ||
-        orderDragState.touchStartedAt.value !== gesture.startedAt ||
-        orderDragState.activeObjectId.value !== objectId ||
-        orderDragState.active.value
-      )
-        return;
+      // The next finger can land before this release is delivered. The state is that touch's then, so the move
+      // goes out and leaves the state alone (TEAL-1599).
+      if (!canCommitNativeMove(orderDragState, objectId, gesture, sameTouch)) return;
       const current = latestOrderLinesRef.current.find((line) => getNativeOrderObjectId(line) === objectId);
       if (!current || current.callbacks?.onMove !== captured.callbacks?.onMove) {
-        if (
-          orderDragState.touchSequence.value === gesture.sequence &&
-          orderDragState.touchStartedAt.value === gesture.startedAt
-        )
-          clearNativeOrderDrag();
+        if (sameTouch) clearNativeOrderDrag();
+        oemsActions.reportRefusedMove({ objectType: 'order', objectId, kind: 'orderMove' }, NATIVE_MOVE_LINE_CHANGED);
         return;
       }
       const result = startNativeOrderMoveAction({
@@ -547,9 +558,9 @@ export function useNativeOemsLineRuntime({
         objectId,
         nextPrice,
       });
-      if (result.clearDrag) {
+      if (sameTouch && result.clearDrag) {
         clearNativeOrderDrag();
-      } else {
+      } else if (sameTouch) {
         const seq = orderHandoffSeqRef.current + 1;
         orderHandoffSeqRef.current = seq;
         orderHandoffRef.current = { objectId, seq };
@@ -585,13 +596,8 @@ export function useNativeOemsLineRuntime({
         if (sameTouch()) clearNativeBracketDrag();
         return;
       }
-      if (
-        !sameTouch() ||
-        bracketDragInteractionState.activeObjectId.value !== objectId ||
-        bracketDragInteractionState.activeObjectType.value !== objectType ||
-        bracketDragInteractionState.active.value
-      )
-        return;
+      const ownsState = sameTouch();
+      if (!canCommitNativeMove(bracketDragInteractionState, objectId, gesture, ownsState)) return;
       const current = findNativeBracketLine(
         latestOrderLinesRef.current,
         latestPositionLinesRef.current,
@@ -606,7 +612,11 @@ export function useNativeOemsLineRuntime({
         removedUnderDrag ||
         nativeBracketMoveCallback(current, bracketType) !== nativeBracketMoveCallback(captured, bracketType)
       ) {
-        clearNativeBracketDrag();
+        if (ownsState) clearNativeBracketDrag();
+        oemsActions.reportRefusedMove(
+          { objectType, objectId, kind: nativeBracketMoveKind(objectType, bracketType) },
+          NATIVE_MOVE_LINE_CHANGED,
+        );
         return;
       }
       // Current line state with the captured callbacks: a TP/SL update during the
@@ -622,10 +632,10 @@ export function useNativeOemsLineRuntime({
         price,
         partialPercent,
       });
-      if (result.clearDrag) {
+      if (ownsState && result.clearDrag) {
         bracketHandoffRef.current = null;
         clearNativeBracketDrag();
-      } else {
+      } else if (ownsState) {
         // Sequenced so a second drag voids the first drag's timeout: without it
         // a re-drag of the same object inherits a timer that fires mid-gesture
         // and drops the edit.
