@@ -404,6 +404,7 @@ export class TealchartRenderer {
 
   private externalProjection?: ExternalOverlayProjection;
   private secondsIntervalMs?: number;
+  private useUtcDates = false;
 
   constructor(ctx: CanvasContext, options: Partial<RenderOptions> = {}, margins: Partial<ChartMargins> = {}) {
     this.ctx = ctx;
@@ -2697,6 +2698,11 @@ export class TealchartRenderer {
     this.secondsIntervalMs = intervalMs;
   }
 
+  /** Names times by their UTC date, for bars of a day or more. */
+  setUseUtcDates(useUtcDates: boolean): void {
+    this.useUtcDates = useUtcDates;
+  }
+
   private barIntervalMs(bars: Bar[], viewportTimeRange: number): number {
     if (this.secondsIntervalMs !== undefined) return this.secondsIntervalMs;
     return bars.length >= 2 ? bars[1].time - bars[0].time : viewportTimeRange / Math.max(bars.length, 1);
@@ -3443,10 +3449,11 @@ export class TealchartRenderer {
    */
   private formatCrosshairTime(time: number): string {
     const date = new Date(time);
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const day = date.getDate().toString().padStart(2, '0');
-    const hours = date.getHours().toString().padStart(2, '0');
-    const minutes = date.getMinutes().toString().padStart(2, '0');
+    const utc = this.useUtcDates;
+    const month = ((utc ? date.getUTCMonth() : date.getMonth()) + 1).toString().padStart(2, '0');
+    const day = (utc ? date.getUTCDate() : date.getDate()).toString().padStart(2, '0');
+    const hours = (utc ? date.getUTCHours() : date.getHours()).toString().padStart(2, '0');
+    const minutes = (utc ? date.getUTCMinutes() : date.getMinutes()).toString().padStart(2, '0');
     if (this.secondsIntervalMs === undefined) return `${month}/${day} ${hours}:${minutes}`;
     return `${month}/${day} ${hours}:${minutes}:${date.getSeconds().toString().padStart(2, '0')}`;
   }
@@ -3851,7 +3858,7 @@ export class TealchartRenderer {
    * Supports any zoom level - from seconds to decades
    */
   private generateTimeMarkers(viewport: Viewport, chartWidth: number): TimeAxisMarker[] {
-    return generateAxisTimeMarkers(viewport, chartWidth);
+    return generateAxisTimeMarkers(viewport, chartWidth, this.useUtcDates);
   }
 
   /**
@@ -3908,7 +3915,7 @@ export class TealchartRenderer {
    * Adapts format based on zoom level - from HH:MM to just year
    */
   private formatTimeLabel(time: number, step: number, startsPeriod = false): string {
-    return formatTimeAxisLabel(time, step, startsPeriod);
+    return formatTimeAxisLabel(time, step, startsPeriod, this.useUtcDates);
   }
 
   /**

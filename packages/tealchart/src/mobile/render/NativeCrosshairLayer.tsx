@@ -12,7 +12,7 @@ import { DashPathEffect, Group, RoundedRect, Skia, Line as SkiaLine } from '@sho
 import { useDerivedValue } from 'react-native-reanimated';
 
 import { formatTimeAxisLabel } from '../../rendering/axisMarkers';
-import { isSubMinuteIntervalMs } from '../../utils/intervalMs';
+import { isSubMinuteIntervalMs, usesUtcDates } from '../../utils/intervalMs';
 import { withPriceAxisTagBackgroundAlpha } from '../../utils/priceAxisTagStyle';
 import {
   isNativeCrosshairOverMainPane,
@@ -111,6 +111,7 @@ export function NativeCrosshairLayerImpl({
   const timeTextX = useDerivedValue(() => timeLabelX.value + 8);
   const timeTextY = frame.timeAxisTop + NATIVE_CROSSHAIR_TEXT_BASELINE_OFFSET;
   const showSeconds = isSubMinuteIntervalMs(barSlotGrid.intervalMs);
+  const useUtcDates = usesUtcDates(barSlotGrid.intervalMs);
   const timeText = useDerivedValue(() => {
     // Snapped again: the trip through pixels can land just under the slot, which prints the second before.
     if (showSeconds) {
@@ -122,6 +123,8 @@ export function NativeCrosshairLayerImpl({
     return formatTimeAxisLabel(
       nativeCrosshairXToTime(snappedX.value, sharedViewport, frame),
       Math.max(timeStep, 60_000),
+      false,
+      useUtcDates,
     );
   });
   const contextButtonLayout = useDerivedValue(() =>

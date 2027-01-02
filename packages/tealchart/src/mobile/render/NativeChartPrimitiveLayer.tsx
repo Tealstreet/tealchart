@@ -16,6 +16,7 @@ export function NativeChartPrimitiveLayerImpl({
   showAxisLabels = true,
   showGridLines = true,
   showSeconds = false,
+  useUtcDates,
   staticProjection,
   pricePrecision,
   sharedViewport,
@@ -27,6 +28,7 @@ export function NativeChartPrimitiveLayerImpl({
   showAxisLabels?: boolean;
   showGridLines?: boolean;
   showSeconds?: boolean;
+  useUtcDates?: boolean;
   staticProjection?: NativeChartProjection | null;
   pricePrecision: number;
   sharedViewport: NativeViewportSharedValues;
@@ -55,6 +57,7 @@ export function NativeChartPrimitiveLayerImpl({
         showAxisLabels={showAxisLabels}
         showGridLines={showGridLines}
         showSeconds={showSeconds}
+        useUtcDates={useUtcDates}
         staticProjection={staticProjection}
         sharedViewport={sharedViewport}
         textColor={textColor}

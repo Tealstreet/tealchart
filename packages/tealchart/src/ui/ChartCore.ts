@@ -116,7 +116,7 @@ import {
   Viewport,
 } from '../types';
 import { dedupeBarsByTime } from '../utils/dedupeBars';
-import { secondsIntervalMs } from '../utils/intervalMs';
+import { secondsIntervalMs, usesUtcDates } from '../utils/intervalMs';
 import { resolveWebPriceAxisLaneTagLayout } from '../utils/priceAxisTagSizing';
 import { safeNum, safeToFixed } from '../utils/safeNumber';
 import { tradingLineToBracketLines } from '../utils/tradeLineBrackets';
@@ -1046,7 +1046,9 @@ export class ChartCore {
   }
 
   private syncRendererInterval(): void {
-    this.renderer.setSecondsIntervalMs(secondsIntervalMs(this.options.interval));
+    const { interval } = this.options;
+    this.renderer.setSecondsIntervalMs(secondsIntervalMs(interval));
+    this.renderer.setUseUtcDates(interval !== undefined && usesUtcDates(intervalToMs(interval)));
   }
 
   /**
