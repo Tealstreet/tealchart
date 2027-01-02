@@ -8,6 +8,7 @@ import type { ComponentOptions } from './Component';
 
 import { getTranslation } from '../i18n/defaults';
 import { getSharedNoticeLabel } from '../indicators/sharedNotice';
+import { LEGEND_BACKGROUND_OPACITY } from '../constants';
 import { subtractHitPiece } from '../interaction/PriceLineManager';
 import {
   computeTopLeftLegendRect,
@@ -142,6 +143,15 @@ const defaultLegendOrigin = resolveLegendOrigin(false);
 const LEGEND_PRICE_AXIS_GAP = 8;
 const legendRightInset = (priceAxisWidth: number) => `${priceAxisWidth + LEGEND_PRICE_AXIS_GAP}px`;
 
+/** Keeps the text readable over candles. */
+const textGround: Partial<CSSStyleDeclaration> = {
+  // Around the text, not in its way: the margins take back what the padding adds.
+  padding: '2px 4px',
+  margin: '-2px -4px',
+  borderRadius: '3px',
+  background: `color-mix(in srgb, var(--tc-canvas-bg, #131722) ${LEGEND_BACKGROUND_OPACITY * 100}%, transparent)`,
+};
+
 const styles = {
   container: {
     position: 'absolute',
@@ -172,6 +182,7 @@ const styles = {
   } as Partial<CSSStyleDeclaration>,
 
   symbolInfo: {
+    ...textGround,
     display: 'flex',
     flexWrap: 'wrap',
     minWidth: '0',
@@ -193,6 +204,7 @@ const styles = {
   } as Partial<CSSStyleDeclaration>,
 
   ohlcGroup: {
+    ...textGround,
     display: 'flex',
     // Wrap intact label/value pairs instead of squeezing prices or widening the chart.
     flexWrap: 'wrap',

@@ -84,3 +84,6 @@ export const LOADING_DOT_PERIOD_MS = 1400;
 export const LOADING_DOT_STAGGER_MS = 150;
 export const LOADING_DOT_MIN_OPACITY = 0.15;
 export const LOADING_DOT_MAX_OPACITY = 0.8;
+
+/** How much of the candles the background behind the O H L C line hides, web and native. */
+export const LEGEND_BACKGROUND_OPACITY = 0.5;

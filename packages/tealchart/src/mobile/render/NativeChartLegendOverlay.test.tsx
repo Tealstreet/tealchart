@@ -120,6 +120,7 @@ describe('NativeChartLegendOverlay system text scaling', () => {
       .at(-1);
 
     expect(ohlcRow?.props.style).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    expect(ohlcRow?.props.style.backgroundColor).toMatch(/^rgba\(.*, 0\.5\)$/);
   });
 });
 
