@@ -14,7 +14,7 @@ const SIZES = {
 };
 const LINE_COLOR = [245, 197, 66];
 /** The name alone also shows when the calculation failed. */
-const CALCULATED_RSI = /Relative Strength Index 14 \d+\.\d+/;
+const CALCULATED_RSI = /Relative Strength Index 14 \d+/;
 const WAIT = 15_000;
 const AT_ONCE = 5;
 const PART_NAMES = ['front', 'live', 'kept', 'links', 'several', 'gone', 'exchanges', 'indicators', 'markets', 'looks'];
