@@ -59,8 +59,16 @@ let problemChart: number | undefined;
 for (const { market } of settings.views) exchanges.remember(market);
 
 const dialog = new MarketDialog(exchanges, chooseMarket);
+// Read before the address changes, so that a reload does not add it again.
+const added = new URLSearchParams(location.search).get('add');
 await openLink();
 showCharts();
+if (added) {
+  panes
+    .get(settings.active)!
+    .addIndicator(added)
+    .catch(() => showNotice('market', `The chart has no indicator "${added}".`));
+}
 smallScreen.onchange = showCharts;
 
 onTheme((theme) => {

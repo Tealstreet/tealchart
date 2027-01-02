@@ -48,6 +48,7 @@ export class ChartPane {
   status: FeedStatus = 'connecting';
   private market: Market;
   private datafeed!: ChartDatafeed;
+  private isReady: Promise<void>;
   private widget!: ReturnType<typeof createTealchartWidget>;
 
   constructor(private options: ChartPaneOptions) {
@@ -64,6 +65,8 @@ export class ChartPane {
       onProblem: options.onProblem,
     });
     getChartStore(options.key, { defaultUiPreferences: options.isCompact ? COMPACT : ROOMY });
+    const layouts = new ChartLayouts(options.store, view.resolution);
+    const hadLayout = Boolean(getChartStore(options.key).currentLayout.get().layoutId);
     this.widget = createTealchartWidget({
       container,
       symbol: exchanges.keyOf(view.market),
@@ -74,7 +77,7 @@ export class ChartPane {
       showTopBar: !options.isPicture,
       autosize: true,
       keepNewestCandleClearOfPriceAxis: true,
-      save_load_adapter: new ChartLayouts(options.store, view.resolution),
+      save_load_adapter: layouts,
       auto_save_delay: AUTO_SAVE_SECONDS,
       // The feed notices a lost connection itself and then reloads the chart. Silence alone only means that nobody trades.
       gapDetection: { enabled: false },
@@ -86,6 +89,8 @@ export class ChartPane {
       const changes = this.widget.activeChart().onIntervalChanged();
       changes.subscribe(null, options.onResolution);
     });
+    const chartReady = new Promise<void>((resolve) => this.widget.onChartReady(resolve));
+    this.isReady = Promise.all([chartReady, hadLayout && layouts.firstRead]).then();
     this.showStatus(this.status);
   }
 
@@ -103,6 +108,13 @@ export class ChartPane {
   setCompact(isCompact: boolean): void {
     const { uiPreferences } = getChartStore(this.options.key);
     uiPreferences.set({ ...uiPreferences.get(), ...(isCompact ? COMPACT : ROOMY) });
+  }
+
+  /** Adds one of the chart's own indicators. Not before the saved layout is there, which would replace it. */
+  async addIndicator(id: string): Promise<void> {
+    await this.isReady;
+    await new Promise((resolve) => setTimeout(resolve));
+    if (!(await this.widget.activeChart().addBuiltinIndicator(id))) throw new Error('The chart did not take it.');
   }
 
   setTheme(theme: Theme): void {

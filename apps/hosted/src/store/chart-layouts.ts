@@ -49,6 +49,11 @@ export function withResolution(content: string, resolution: string): string {
 export class ChartLayouts implements ISaveLoadAdapter {
   private known = new Map<string, Drawings>();
   private isFirstRead = true;
+  private endFirstRead!: () => void;
+  /** When the chart has got the layout of the last visit, if it had one. */
+  readonly firstRead = new Promise<void>((resolve) => {
+    this.endFirstRead = resolve;
+  });
 
   /** The first layout that a chart reads is that of the last visit. The page's own interval counts for it. */
   constructor(
@@ -74,7 +79,7 @@ export class ChartLayouts implements ISaveLoadAdapter {
     const id = String(chartId);
     const wasFirst = this.isFirstRead;
     this.isFirstRead = false;
-    const stored = await this.read(id);
+    const stored = await this.read(id).finally(this.endFirstRead);
     if (!stored) return '';
     // The list of layouts reads them too, without giving them to the chart. So a second read says nothing.
     if (!this.known.has(id)) this.known.set(id, stored.drawings);
