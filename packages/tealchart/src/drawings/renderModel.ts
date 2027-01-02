@@ -28,6 +28,8 @@ export interface UserDrawingRenderEntry {
 export interface ResolveUserDrawingRenderEntriesOptions {
   draftPreviewAnchor?: UserDrawingAnchor;
   draftId?: string;
+  /** What other people in a shared session are still drawing. Painted like the own draft, and never a target. */
+  othersDrafts?: readonly UserDrawing[];
   now?: number;
 }
 
@@ -150,8 +152,17 @@ export function resolveUserDrawingRenderEntriesFromSlices({
     }
   }
 
-  if (!draft) return entries;
+  for (const drawing of options.othersDrafts ?? []) entries.push({ drawing, phase: 'draft', selected: false });
+  const draftDrawing = draft && resolveUserDrawingDraft(draft, options);
+  if (draftDrawing) entries.push({ drawing: draftDrawing, phase: 'draft', selected: false });
+  return entries;
+}
 
+/** The unfinished drawing as it is painted, or null while it has too few points to show. */
+export function resolveUserDrawingDraft(
+  draft: NonNullable<UserDrawingState['draft']>,
+  options: ResolveUserDrawingRenderEntriesOptions = {},
+): UserDrawing | null {
   const requiredAnchorCount = getRequiredAnchorCount(draft.tool);
   const placementMode = getUserDrawingPlacementMode(draft.tool);
   let draftAnchors = draft.anchors;
@@ -178,7 +189,7 @@ export function resolveUserDrawingRenderEntriesFromSlices({
     ];
   }
 
-  const draftDrawing = createUserDrawingFromDraft(
+  return createUserDrawingFromDraft(
     {
       ...draft,
       anchors: draftAnchors,
@@ -188,17 +199,6 @@ export function resolveUserDrawingRenderEntriesFromSlices({
       now: options.now ?? draft.startedAt,
     },
   );
-
-  if (!draftDrawing) return entries;
-
-  return [
-    ...entries,
-    {
-      drawing: draftDrawing,
-      phase: 'draft',
-      selected: false,
-    },
-  ];
 }
 
 export function resolveUserDrawingHandlePoints(
