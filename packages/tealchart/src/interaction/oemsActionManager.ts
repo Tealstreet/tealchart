@@ -45,8 +45,8 @@ export interface OemsAction<TState extends OemsActionState = OemsActionState> {
   bracketRemoved: boolean;
   /** A later action took the line. This one only waits for its echo: the line is not pending on it. */
   overtaken: boolean;
-  /** The host already showed this price, from before an earlier move it has yet to show. Not an echo. */
-  matchesStaleHost: boolean;
+  /** What the host shows, then the earlier moves it has yet to show. None of these is this action's echo. */
+  behind: readonly TState[];
 }
 
 export interface OemsActionStartArgs<TState extends OemsActionState = OemsActionState> {
@@ -134,7 +134,7 @@ const NO_ACTIONS: readonly never[] = [];
 /** How long a moved TP or SL may be missing from the host's line: an amend can be a cancel and a place. */
 export const OEMS_REMOVED_BRACKET_WAIT_MS = 2000;
 
-/** How long an accepted move back to the price the host still shows waits for the earlier move's echo. */
+/** How long an accepted move waits for its echo when the host already shows its price from before it. */
 export const OEMS_STALE_ECHO_WAIT_MS = 2000;
 
 export function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
@@ -380,11 +380,12 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       }
       if (!this.showsChanges(action, confirmedState)) {
         // A price that is only missing, mid-amend, is not another one.
-        const isMissing = [...action.changes].some((key) => !confirmedState[key]);
-        if (!isMissing) this.setMatchesStaleHost(action, false);
-        return false;
+        if ([...action.changes].some((key) => !confirmedState[key])) return false;
       }
-      return !action.matchesStaleHost;
+      // The first that fits, as an echo skipped costs a short wait and one taken too early moves the line back.
+      const shown = action.behind.findIndex((earlier) => this.isEarlierPrice(action, earlier, confirmedState));
+      this.setBehind(action, shown < 0 ? [] : action.behind.slice(shown));
+      return shown < 0 && this.showsChanges(action, confirmedState);
     });
   }
 
@@ -465,12 +466,13 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
       settleOnCallback: Boolean(args.settleOnCallback),
       bracketRemoved: false,
       overtaken: false,
-      matchesStaleHost: false,
+      behind: [args.originalState],
     };
-    const isBehindEarlierMove = this.getObjectActions(args.objectType, args.objectId).some((earlier) =>
-      [...earlier.changes].some((key) => changes.has(key)),
+    const earlier = this.getObjectActions(args.objectType, args.objectId).filter((other) =>
+      [...other.changes].some((key) => changes.has(key)),
     );
-    action.matchesStaleHost = isBehindEarlierMove && this.showsChanges(action, args.originalState);
+    const last = earlier[earlier.length - 1];
+    if (last) action.behind = [...(last.behind.length > 0 ? last.behind : action.behind), last.optimisticState];
     actionRef.current = action;
     return action;
   }
@@ -478,7 +480,12 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
   private advancePastCallback(action: OemsAction<TState>): void {
     if (!this.isCurrent(action)) return;
     action.phase = 'awaitingConfirmation';
-    if (action.bracketRemoved || action.matchesStaleHost) this.rearmTimeout(action);
+    // Dropped where it was, so there is nothing to wait for.
+    if (action.changes.size > 0 && action.behind.length === 1 && this.changesNothing(action)) {
+      this.settleAction(action, 'confirmed');
+      return;
+    }
+    if (action.bracketRemoved || this.matchesStaleHost(action)) this.rearmTimeout(action);
     this.onChange?.();
   }
 
@@ -502,10 +509,29 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     return this.stateEquals(expected, state);
   }
 
-  private setMatchesStaleHost(action: OemsAction<TState>, matches: boolean): void {
-    if (action.matchesStaleHost === matches) return;
-    action.matchesStaleHost = matches;
-    if (action.phase === 'awaitingConfirmation') this.rearmTimeout(action);
+  /** Whether `state` shows an earlier price rather than this action's, where the two are close. */
+  private isEarlierPrice(action: OemsAction<TState>, earlier: TState, state: TState): boolean {
+    return [...action.changes].every((key) => {
+      const [was, next, now] = [earlier[key], action.optimisticState[key], state[key]];
+      if (typeof was !== 'number' || typeof next !== 'number' || typeof now !== 'number') return Object.is(was, now);
+      return this.stateEquals({ [key]: was } as TState, state) && Math.abs(now - was) <= Math.abs(now - next);
+    });
+  }
+
+  /** The host shows this action's price, but from before it. */
+  private matchesStaleHost(action: OemsAction<TState>): boolean {
+    return action.behind.length > 0 && this.showsChanges(action, action.behind[0]);
+  }
+
+  private changesNothing(action: OemsAction<TState>): boolean {
+    return [...action.changes].every((key) => Object.is(action.optimisticState[key], action.behind[0][key]));
+  }
+
+  private setBehind(action: OemsAction<TState>, behind: readonly TState[]): void {
+    if (behind.length === action.behind.length) return;
+    const matched = this.matchesStaleHost(action);
+    action.behind = behind;
+    if (action.phase === 'awaitingConfirmation' && matched !== this.matchesStaleHost(action)) this.rearmTimeout(action);
   }
 
   private rearmTimeout(action: OemsAction<TState>): void {
@@ -514,7 +540,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     const wait = Math.min(
       left,
       action.bracketRemoved ? OEMS_REMOVED_BRACKET_WAIT_MS : Infinity,
-      action.matchesStaleHost ? OEMS_STALE_ECHO_WAIT_MS : Infinity,
+      this.matchesStaleHost(action) ? OEMS_STALE_ECHO_WAIT_MS : Infinity,
     );
     action.timeoutId = this.setTimer(() => this.timeOutAction(action), wait);
   }
@@ -529,7 +555,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     if (action.phase !== 'awaitingConfirmation') this.settleAction(action, 'timedOut');
     else if (action.bracketRemoved) this.settleAction(action, 'abandoned');
     // Accepted, and the host shows its price: the earlier move's echo was skipped.
-    else this.settleAction(action, action.matchesStaleHost ? 'confirmed' : 'timedOut');
+    else this.settleAction(action, this.matchesStaleHost(action) ? 'confirmed' : 'timedOut');
   }
 
   private settleMatching(
