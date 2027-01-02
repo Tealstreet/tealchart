@@ -1270,6 +1270,8 @@ export interface TealchartWidgetOptions {
   chartKey?: string;
   /** Start of every browser storage key the chart writes, so it does not meet another app's keys. */
   storagePrefix?: string;
+  /** Where the open layout and view settings such as a folded tool rail are kept. Defaults to localStorage. */
+  settingsStorage?: import('./state/chartState').ChartSettingsStorage;
   /** Whether to show the built-in top bar with timeframe selector (default: true) */
   showTopBar?: boolean;
   /** Enable the expandable indicator Data Window (default: false). */

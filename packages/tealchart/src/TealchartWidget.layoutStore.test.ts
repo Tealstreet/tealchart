@@ -5,7 +5,7 @@ import type { ResolutionString } from './types';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createStoreAdapter } from './standalone/store';
-import { getChartStore } from './state/chartState';
+import { clearChartStoreCache, getChartStore } from './state/chartState';
 import { createMemoryStore } from './test/memoryStore';
 import {
   MINUTE,
@@ -164,5 +164,56 @@ describe('a layout open on two devices', () => {
     expect([...items.values()].map(({ name }) => name)).toEqual(['Default', 'Default (copy)']);
     const names = [here, there].map(({ layout }) => layout().layoutName);
     expect(names.sort()).toEqual(['Default', 'Default (copy)']);
+  });
+});
+
+describe('which layout was open, kept in the store', () => {
+  async function openAgain(answer: (stored: string | null) => Promise<string | null>) {
+    const { store, items } = createMemoryStore();
+    const settings = new Map<string, string>();
+    const open = (getItem: (key: string) => Promise<string | null>) =>
+      openWebChart({
+        options: {
+          chartKey: 'main',
+          save_load_adapter: createStoreAdapter(store),
+          auto_save_delay: 1,
+          settingsStorage: { getItem, setItem: async (key, value) => void settings.set(key, value) },
+        },
+      });
+    const first = await open(async () => null);
+    await settle();
+    addLine(first.widget, 'saved');
+    await settle();
+    first.widget.remove();
+    // Another browser of the same user.
+    clearChartStoreCache();
+    localStorage.clear();
+    const second = await open((key) => answer(settings.get(key) ?? null));
+    return { items, settings, widget: second.widget };
+  }
+
+  it('waits for the answer, and then keeps what was drawn meanwhile', async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const { items, widget } = await openAgain((stored) => answered.then(() => stored));
+    addLine(widget, 'early');
+    await settle();
+    expect(lines(widget)).toEqual(['early']);
+    expect(items.size).toBe(1);
+
+    answer();
+    await settle();
+    expect(lines(widget).sort()).toEqual(['early', 'saved']);
+    expect(items.size).toBe(1);
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
+  it('starts a new layout when the answer fails, so the work is saved', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { items, widget } = await openAgain(() => Promise.reject(new Error('offline')));
+    addLine(widget, 'mine');
+    await settle();
+    expect(items.size).toBe(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('which layout was open'), expect.any(Error));
   });
 });

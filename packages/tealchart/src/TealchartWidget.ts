@@ -436,6 +436,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _loadBarsRequestId = 0;
   private _resolveSymbolRequestId = 0;
   private _initialLayoutLoaded = false;
+  /** True until a storage that answers later has said which layout was open. */
+  private _awaitsCurrentLayout = false;
   private _initialLayoutRequest:
     | { layoutId: string | number; generation: number; marketSymbol: string; ownerMarket: string }
     | undefined;
@@ -621,7 +623,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._chartStore = getChartStore(this._chartKey, {
       defaultUiPreferences: resolveWebChartUiDefaults(container.ownerDocument?.defaultView),
       storagePrefix: options.storagePrefix,
+      ...(options.settingsStorage && {
+        currentLayoutStorage: options.settingsStorage,
+        uiPreferencesStorage: options.settingsStorage,
+      }),
     });
+    this._waitForCurrentLayout();
     chartStoreOwners.set(this._chartStore, this);
     const retainedSettings = this._chartStore.settings.get();
     let retainedDrawingState = retainedSettings.userDrawingState;
@@ -1028,7 +1035,7 @@ export class TealchartWidget implements ITealchartWebWidget {
    * If no layoutId stored or adapter unavailable, chart starts with defaults.
    */
   private _loadLayoutFromAdapter(request: MarketRequest): void {
-    if (this._initialLayoutLoaded || this._layoutSelectionPending) return;
+    if (this._initialLayoutLoaded || this._layoutSelectionPending || this._awaitsCurrentLayout) return;
     const adapter = this._options.save_load_adapter;
     const layoutStore = this._chartStore?.currentLayout;
     if (!adapter || !layoutStore || !this._isCurrentLayoutMarket(request)) return;
@@ -1091,7 +1098,23 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _isStartupLayoutOwed(): boolean {
-    return !this._initialLayoutLoaded && Boolean(this._chartStore?.currentLayout.get().layoutId);
+    if (this._initialLayoutLoaded) return false;
+    return this._awaitsCurrentLayout || Boolean(this._chartStore?.currentLayout.get().layoutId);
+  }
+
+  /** Nothing is loaded or saved before it is known which layout was open, or a save would start a second one. */
+  private _waitForCurrentLayout(): void {
+    const read = this._chartStore?.currentLayoutRead;
+    if (!read) return;
+    this._awaitsCurrentLayout = true;
+    void read.then(() => {
+      this._awaitsCurrentLayout = false;
+      if (this._disposed) return;
+      const { layoutId, layoutName } = this._chartStore!.currentLayout.get();
+      this._ui?.setCurrentLayout(layoutId, layoutName);
+      if (this._symbolInfoIsRequested()) this._loadLayoutFromAdapter(this._captureMarketRequest(this._symbolInfoSource));
+      if (this._chartStore?.isDirty.get()) this._scheduleAutoSave();
+    });
   }
 
   // Number of bars to request initially - enough to fill viewport with buffer
