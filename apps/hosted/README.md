@@ -1,7 +1,7 @@
 # Tealchart, the hosted app
 
-The chart at https://tealchart.flowstack.build: every market on Hyperliquid, live, with indicators and drawings.
-It uses the packages of this repository and runs on [Flowstack](https://flowstack.build).
+The site at https://tealchart.flowstack.build: a front page, and the chart at `/chart`. It uses the packages of this
+repository and runs on [Flowstack](https://flowstack.build).
 
 ```sh
 cd apps/hosted
@@ -15,7 +15,7 @@ yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange
 
 | Path                    | What                                                                                                                                                                                                                                                                 |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`           | Connects the parts. Start reading here.                                                                                                                                                                                                                              |
+| `src/chart-page.ts`     | Connects the parts. Start reading here.                                                                                                                                                                                                                              |
 | `src/feed/`             | Market data. `types.ts` is all that the app knows about an exchange. To add one, write a connector with recorded answers as its test, name it in `registry.ts`, and allow its addresses in `public/_headers`. Its code loads only when somebody opens that exchange. |
 | `src/chart-pane.ts`     | One chart. All charts share one connection to the exchange.                                                                                                                                                                                                          |
 | `src/chart-datafeed.ts` | Gives the chart the candles of a feed, and lets it fill what a lost connection missed                                                                                                                                                                                |

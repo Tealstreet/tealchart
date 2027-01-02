@@ -45,7 +45,8 @@ async function countDots(page, counter, [red, green, blue]) {
   );
 }
 
-async function usePage(browser, url, size) {
+async function usePage(browser, site, size) {
+  const url = `${site}chart`;
   const exchange = new FakeExchange();
   const context = await browser.newContext({ ...SIZES[size], colorScheme: 'dark' });
   await exchange.install(context);
@@ -71,7 +72,7 @@ async function usePage(browser, url, size) {
     waitUntil(`the browser has saved ${text}`, () =>
       page.evaluate((text) => Object.values(localStorage).some((value) => value.includes(text)), text),
     );
-  const isLive = () => page.locator('#status', { hasText: /^Live$/ }).waitFor({ timeout: WAIT });
+  const isLive = () => page.locator('#status', { hasText: /^Live$/ }).waitFor({ state: 'attached', timeout: WAIT });
   const chooseInterval = async (name) => {
     await page.getByLabel('Select interval').click();
     await page.getByText(name, { exact: true }).click();
@@ -82,8 +83,34 @@ async function usePage(browser, url, size) {
   };
 
   try {
+    await step('the front page has its text without scripts, and live prices with them', async () => {
+      const plain = await browser.newContext({ javaScriptEnabled: false });
+      const text = await plain.newPage();
+      await text.goto(site);
+      assert.match(await text.locator('main').innerText(), /Live charts for crypto markets[^]*Open source/);
+      await plain.close();
+      await page.goto(site);
+      await page
+        .locator('#front-markets tbody tr', { hasText: 'BTC' })
+        .filter({ hasText: '50,000' })
+        .waitFor({ timeout: WAIT });
+      exchange.prices.BTC = 50_001;
+      await page.locator('#front-price', { hasText: '50,001' }).waitFor({ timeout: WAIT });
+      await waitUntil('the chart is drawn', async () => (await countDots(page, counter, [14, 203, 129])) > 200);
+      assert.equal(exchange.connections, 1);
+      exchange.prices.BTC = 50_000;
+    });
+
+    await step('an unknown address says so', async () => {
+      const answer = await page.request.get(`${site}nothing`);
+      assert.equal(answer.status(), 404);
+      assert.match(await answer.text(), /There is no such page/);
+    });
+
     await step('candles appear', async () => {
-      await page.goto(url);
+      await page.goto(site);
+      await page.getByRole('link', { name: 'Open the chart', exact: true }).click();
+      await page.waitForURL(/\/chart\?market=BTC/);
       await isLive();
       await shows('50,000');
       await waitUntil('candles are drawn', async () => (await countDots(page, counter, [14, 203, 129])) > 200);
@@ -353,6 +380,13 @@ async function usePage(browser, url, size) {
       await page.reload();
       await shows('50,777');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      await page.goto(site);
+      assert.equal(
+        await page.locator('html').getAttribute('data-theme'),
+        'light',
+        'The whole site has the same colors.',
+      );
+      await page.goto(url);
     });
 
     await step('a browser that forbids to keep anything still shows the chart', async () => {

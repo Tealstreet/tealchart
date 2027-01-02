@@ -4,9 +4,10 @@ import { createExchanges } from './feed/registry';
 import { formatPrice } from './format';
 import { intervalOfResolution, readLink, writeLink } from './link';
 import { MarketDialog } from './market-dialog';
+import { currentTheme, onTheme } from './site/theme';
 import { replaceBlockedStorage } from './store/blocked-storage';
 import { createBrowserStore } from './store/data-store';
-import { countFor, loadSettings, saveSettings, type ChartCount, type Theme } from './store/settings';
+import { countFor, loadSettings, saveSettings, type ChartCount } from './store/settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const notices = new Map<string, string>();
@@ -15,7 +16,7 @@ const STATUS_TEXTS: Record<FeedStatus, string> = {
   live: 'Live',
   reconnecting: 'Offline, old prices',
 };
-/** Here only one chart is on the screen, and only that one exists. The same width as in style.css. */
+/** Here only one chart is on the screen, and only that one exists. The same width as in chart.css. */
 const smallScreen = matchMedia('(max-width: 600px)');
 
 /** The candles come first, which the visitor waits for. */
@@ -48,7 +49,6 @@ const settings = await loadSettings(
     })),
     count: 1,
     active: 0,
-    theme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
   },
   (exchange) => exchanges.has(exchange),
 );
@@ -59,16 +59,19 @@ let problemChart: number | undefined;
 for (const { market } of settings.views) exchanges.remember(market);
 
 const dialog = new MarketDialog(exchanges, chooseMarket);
-showTheme(settings.theme);
 await openLink();
 showCharts();
 smallScreen.onchange = showCharts;
 
-$('theme').onclick = () => {
-  settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
-  showTheme(settings.theme);
-  for (const pane of panes.values()) pane.setTheme(settings.theme);
-  void saveSettings(store, settings);
+onTheme((theme) => {
+  for (const pane of panes.values()) pane.setTheme(theme);
+});
+
+// Escape ends it, and brings back the header. An iPhone has no full screen for pages.
+$('full-screen').hidden = !document.fullscreenEnabled;
+$('full-screen').onclick = () => {
+  $('menu').hidePopover();
+  void document.documentElement.requestFullscreen();
 };
 
 $<HTMLSelectElement>('count').onchange = ({ target }) => {
@@ -138,7 +141,7 @@ function createPane(index: number): ChartPane {
     key: index ? `chart-${index + 1}` : 'main',
     view,
     isCompact: isCompact(),
-    theme: settings.theme,
+    theme: currentTheme(),
     exchanges,
     store,
     onMarketClick: () => {
@@ -251,10 +254,4 @@ function showNotice(kind: 'storage' | 'market' | 'candles', text?: string): void
   else notices.delete(kind);
   $('notice').textContent = [...notices.values()].join(' ');
   $('notice').hidden = notices.size === 0;
-}
-
-function showTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
-  $('theme').textContent = theme === 'dark' ? 'Light' : 'Dark';
-  document.querySelector('meta[name="theme-color"]')!.setAttribute('content', theme === 'dark' ? '#16171a' : '#ffffff');
 }

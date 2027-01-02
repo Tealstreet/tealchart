@@ -1,0 +1,193 @@
+:root {
+  --background: #16171a;
+  --raised: #202124;
+  --text: #e4e5e7;
+  --muted: #9ba0a8;
+  --line: #2b2d31;
+  --up: #2ebd85;
+  --down: #f6465d;
+  --warning: #e0a030;
+  --accent: #2dd4bf;
+  --on-accent: #06201d;
+  --header: 40px;
+  color-scheme: dark;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}
+:root[data-theme='light'] {
+  --background: #fff;
+  --raised: #f1f1f3;
+  --text: #18181b;
+  --muted: #63636b;
+  --line: #e1e1e5;
+  --up: #0b7d55;
+  --down: #c5283d;
+  --warning: #8a5a00;
+  --accent: #0f766e;
+  --on-accent: #fff;
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+button,
+select,
+input {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+}
+button,
+select {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-direction='up'] {
+  color: var(--up);
+}
+[data-direction='down'] {
+  color: var(--down);
+}
+
+#site {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  height: var(--header);
+  padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+#site a {
+  color: var(--muted);
+  text-decoration: none;
+}
+#site a:hover,
+#site [aria-current] {
+  color: var(--text);
+}
+#site .logo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.logo svg {
+  color: var(--accent);
+}
+#site > nav {
+  display: flex;
+  gap: 16px;
+}
+#site > nav a {
+  padding-block: 10px;
+}
+#site button,
+#site select {
+  height: 26px;
+  padding: 0 8px;
+}
+#site .end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+#site .credit {
+  font-size: 12px;
+}
+#account:empty {
+  display: none;
+}
+#menu {
+  inset: calc(var(--header) + 4px) max(8px, env(safe-area-inset-right)) auto auto;
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+}
+#menu nav {
+  display: grid;
+}
+#menu :is(a, button) {
+  height: auto;
+  padding: 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+#menu :is(a, button):hover {
+  background: var(--background);
+}
+
+#about {
+  padding: 24px max(5vw, 16px) 32px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+#about nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  max-width: 1240px;
+  margin: auto;
+}
+#about a {
+  padding-block: 8px;
+  color: var(--muted);
+}
+
+@media (min-width: 801px) {
+  /* Everything in it is in the header or the footer already. */
+  body:not(.app) #menu-button {
+    display: none;
+  }
+  .app #menu a[href^='/chart'] {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  #site {
+    gap: 10px;
+  }
+  #site > nav,
+  #site .credit {
+    display: none;
+  }
+}
+@media (max-width: 375px) {
+  .app .logo span {
+    display: none;
+  }
+}

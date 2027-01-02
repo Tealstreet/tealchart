@@ -49,7 +49,9 @@ export function priceDecimals(price: number, sizeDecimals: number, kind: Market[
   return Math.min(Math.max(4 - Math.floor(Math.log10(price)), 0), most);
 }
 
-function readQuote(raw: RawStats): Pick<MarketQuote, 'price' | 'dayChangePercent' | 'dayVolumeUsd'> {
+type Quote = Pick<MarketQuote, 'price' | 'dayChangePercent' | 'dayVolumeUsd'>;
+
+function readQuote(raw: RawStats): Quote {
   // Without a middle price nobody quotes the market, and the mark price can be very old.
   const price = Number(raw.midPx) > 0 ? Number(raw.midPx) : NaN;
   const before = Number(raw.prevDayPx);
@@ -173,6 +175,19 @@ export class HyperliquidFeed implements ExchangeFeed {
     const { names, results } =
       venues.status === 'fulfilled' ? venues.value : { names: ['Other venues'], results: [venues] };
     return joinLists(['Perpetuals', 'Spot', ...names], [perps, spot, ...results]);
+  }
+
+  /** Only the perpetuals of Hyperliquid itself. One request, instead of one for each venue. */
+  async loadOwnPerps(signal?: AbortSignal): Promise<MarketQuote[]> {
+    const [meta, stats] = await ask<[{ universe: RawPerp[] }, RawStats[]]>({ type: 'metaAndAssetCtxs' }, signal);
+    return readPerps(meta.universe, stats);
+  }
+
+  /** Price and numbers of the day, about once a second. */
+  followQuote(market: Market, onQuote: (quote: Quote) => void): () => void {
+    return this.stream.subscribe<{ ctx: RawStats }>({ type: 'activeAssetCtx', coin: market.symbol }, ({ ctx }) =>
+      onQuote(readQuote(ctx)),
+    );
   }
 
   /** Hyperliquid's own `1M` is always 30 days, and its `1w` starts on Thursdays. So both are joined from days here. */

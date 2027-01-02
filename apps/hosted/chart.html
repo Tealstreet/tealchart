@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- head -->
+    <link rel="preconnect" href="https://api.hyperliquid.xyz" crossorigin />
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <link rel="stylesheet" href="/src/chart.css" />
+    <script type="module" src="/src/chart-page.ts"></script>
+  </head>
+  <body class="app">
+    <!-- header -->
+    <h1 class="unseen">Tealchart</h1>
+    <p id="notice" role="status" hidden></p>
+    <div id="tabs" role="group" aria-label="Charts" hidden></div>
+    <main id="charts"><noscript>The chart needs JavaScript.</noscript></main>
+
+    <dialog id="markets" aria-label="Markets">
+      <form method="dialog">
+        <input id="market-search" name="market-search" type="search" placeholder="Search markets" aria-label="Search markets" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button>Close</button>
+      </form>
+      <div id="market-kinds" role="group" aria-label="Kind of market">
+        <button type="button" data-kind="" aria-pressed="true">All</button>
+        <button type="button" data-kind="perp" aria-pressed="false">Perps</button>
+        <button type="button" data-kind="spot" aria-pressed="false">Spot</button>
+        <select id="market-place" name="market-place" aria-label="Who runs the market"></select>
+      </div>
+      <p id="market-message" role="status"></p>
+      <ul id="market-list"></ul>
+    </dialog>
+  </body>
+</html>

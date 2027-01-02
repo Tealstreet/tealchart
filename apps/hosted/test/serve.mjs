@@ -46,13 +46,12 @@ export async function serveDist() {
   const server = createServer(async (request, response) => {
     const path = normalize(new URL(request.url, 'http://localhost').pathname);
     for (const [name, value] of headersFor(path, rules)) response.setHeader(name, value);
-    try {
-      const body = await readFile(join(DIST, path === '/' ? 'index.html' : path));
-      response.setHeader('content-type', TYPES[extname(path)] ?? TYPES['.html']);
-      response.end(body);
-    } catch {
-      response.writeHead(404).end('Not found');
-    }
+    // As the live site: `/chart` is `chart.html`, and an unknown address gets the page for that.
+    const file = path === '/' ? 'index.html' : extname(path) ? path : `${path}.html`;
+    const body = await readFile(join(DIST, file)).catch(() => undefined);
+    if (!body) response.statusCode = 404;
+    response.setHeader('content-type', TYPES[extname(body ? file : '404.html')] ?? 'application/octet-stream');
+    response.end(body ?? (await readFile(join(DIST, '404.html'))));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return { url: `http://127.0.0.1:${server.address().port}/`, stop: () => server.close() };
