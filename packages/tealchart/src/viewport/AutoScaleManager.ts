@@ -63,8 +63,15 @@ export class AutoScaleManager {
     this._paneAutoScale.set(paneId, true);
   }
 
+  renamePane(paneId: string, newId: string): void {
+    const setting = this._paneAutoScale.get(paneId);
+    if (setting === undefined) return;
+    this._paneAutoScale.delete(paneId);
+    this._paneAutoScale.set(newId, setting);
+  }
+
   /**
-   * Re-enable auto-scale for ALL panes (e.g., when user clicks reset button).
+   * Re-enable auto-scale for ALL panes(e.g., when user clicks reset button).
    */
   resetAll(): void {
     this._mainPriceHeld = false;
