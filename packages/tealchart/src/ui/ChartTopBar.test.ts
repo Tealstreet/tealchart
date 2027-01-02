@@ -9,7 +9,7 @@ import { resolveDrawingToolIconName } from '../drawings';
 import { isChartChromeTarget } from '../interaction/chartChrome';
 import { clearChartStoreCache, getChartStore } from '../state/chartState';
 import { ChartTopBar } from './ChartTopBar';
-import { renderDrawingIcon } from './dom';
+import { HIGH_CONTRAST_STYLES, renderDrawingIcon } from './dom';
 import { Modal } from './Modal';
 
 // The heaviest file in the suite: each case builds the whole toolbar DOM, and
@@ -276,7 +276,7 @@ describe('ChartTopBar drawing toolbar', () => {
     });
     topBar.mount(document.body);
     topBar.setSupportedResolutions(['1', '5', '15', '60']);
-    const rule = document.getElementById('tealchart-dom-styles')!.textContent!;
+    const rule = HIGH_CONTRAST_STYLES;
     const [, selector] = /@media \(forced-colors: active\) \{\s*([^{]+?)\s*\{[^}]*outline:[^}]*Highlight/.exec(rule)!;
     const marked = () => [...document.querySelectorAll(selector)].map((element) => element.textContent?.trim());
 
