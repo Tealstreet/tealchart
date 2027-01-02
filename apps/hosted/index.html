@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Tealchart</title>
+    <meta name="description" content="Live charts for every market on Hyperliquid, with indicators and drawings." />
+    <meta name="theme-color" content="#16171a" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://api.hyperliquid.xyz" crossorigin />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <h1 class="unseen">Tealchart</h1>
+    <p id="notice" role="status" hidden></p>
+    <main id="chart"><noscript>Tealchart needs JavaScript.</noscript></main>
+    <footer>
+      <button id="theme" type="button">Light</button>
+      <span id="status" data-status="connecting">Connecting</span>
+      <nav>
+        <a href="https://github.com/Tealstreet/tealchart" target="_blank" rel="noopener">Source</a>
+        <a href="/LICENSE.txt" target="_blank">License</a>
+        <a href="https://flowstack.build" target="_blank" rel="noopener">Built on Flowstack</a>
+      </nav>
+    </footer>
+
+    <dialog id="markets" aria-label="Markets">
+      <form method="dialog">
+        <input id="market-search" type="search" placeholder="Search markets" aria-label="Search markets" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button>Close</button>
+      </form>
+      <div id="market-kinds" role="group" aria-label="Kind of market">
+        <button type="button" data-kind="" aria-pressed="true">All</button>
+        <button type="button" data-kind="perp" aria-pressed="false">Perps</button>
+        <button type="button" data-kind="spot" aria-pressed="false">Spot</button>
+      </div>
+      <p id="market-message" role="status"></p>
+      <ul id="market-list"></ul>
+    </dialog>
+  </body>
+</html>

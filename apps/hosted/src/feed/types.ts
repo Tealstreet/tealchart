@@ -1,0 +1,54 @@
+/** What the app needs from an exchange. Everything else in the app knows only this file, never an exchange. */
+
+export type Interval = '1m' | '3m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | '8h' | '12h' | '1d' | '3d' | '1w' | '1M';
+
+export interface Market {
+  /** Names the market in saved drawings and settings, so it must never change. Without a colon. */
+  id: string;
+  /** What the exchange calls it in requests. */
+  symbol: string;
+  name: string;
+  kind: 'perp' | 'spot';
+  /** Who runs the market, when it is not the exchange itself. */
+  venue?: string;
+  priceDecimals: number;
+}
+
+export interface MarketQuote extends Market {
+  /** NaN when nobody quotes the market. */
+  price: number;
+  dayChangePercent: number;
+  dayVolumeUsd: number;
+}
+
+export interface Candle {
+  /** When the candle opened, in milliseconds. */
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface CandleRange {
+  from: number;
+  /** Left out for "until now": a device whose clock is behind would otherwise miss the newest candles. */
+  to?: number;
+}
+
+/** `live` only while data arrives. An open connection that stays silent counts as `reconnecting`. */
+export type FeedStatus = 'connecting' | 'live' | 'reconnecting';
+
+export interface ExchangeFeed {
+  readonly id: string;
+  readonly name: string;
+  readonly intervals: readonly Interval[];
+  loadMarkets(signal?: AbortSignal): Promise<MarketQuote[]>;
+  /** Oldest first. */
+  loadCandles(market: Market, interval: Interval, range: CandleRange, signal?: AbortSignal): Promise<Candle[]>;
+  /** Calls back with the whole candle each time it changes. What happens while disconnected is not sent later. */
+  followCandles(market: Market, interval: Interval, onCandle: (candle: Candle) => void): () => void;
+  /** Calls back at once, and then whenever the status changes. */
+  onStatus(listener: (status: FeedStatus) => void): () => void;
+}
