@@ -15,8 +15,10 @@ import {
   decodeSharedClientMessage,
   encodeSharedClientMessage,
   listSharedDrawings,
+  listSharedIndicators,
   SHARED_PING,
   SHARED_PONG,
+  withoutIndicators,
 } from '../collab/protocol';
 
 export interface FakeNetwork {
@@ -66,6 +68,7 @@ export class FakeSharedRoom {
         const members = [...this._clients.values()].map(({ member }) => member);
         const drawings = listSharedDrawings(this.state);
         const { role } = client.member;
+        client.sharesIndicators = message.can?.includes('indicators') ?? false;
         client.isWelcome = true;
         client.deliver({
           type: 'welcome',
@@ -75,6 +78,7 @@ export class FakeSharedRoom {
           market: this.market,
           drawings,
           members,
+          indicators: listSharedIndicators(this.state),
         });
         this.broadcast({ type: 'member', event: 'joined', member: client.member }, memberId);
         return;
@@ -103,6 +107,8 @@ export class FakeSharedRoom {
 export class FakeConnection implements SharedSessionTransport {
   isWelcome = false;
   isClosed = false;
+  /** Said in the `hello` of this connection. */
+  sharesIndicators = false;
   answersPings = true;
   /** What the client last said it has read. */
   seen = 0;
@@ -146,7 +152,8 @@ export class FakeConnection implements SharedSessionTransport {
 
   deliver(message: SharedServerMessage): void {
     if (!this.isWelcome) return;
-    this._downUntil = this._travel(this._downUntil, JSON.stringify(message), (text) => this.push(text));
+    const known = this.sharesIndicators ? message : withoutIndicators(message);
+    this._downUntil = this._travel(this._downUntil, JSON.stringify(known), (text) => this.push(text));
   }
 
   /** Hands the client a message past the network. */

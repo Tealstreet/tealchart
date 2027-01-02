@@ -34,6 +34,8 @@ export interface JailbreakIndicatorMeta {
   palette?: Record<string, { name: string; defaultColor: string }>;
   /** Whether to render behind candles by default */
   behindCandles?: boolean;
+  /** Shows the user's own positions, orders or balance, so it never enters a shared session. */
+  showsAccount: boolean;
 }
 
 export interface BuiltinIndicator {
@@ -85,6 +87,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'globalOpacity', name: 'Global Opacity', type: 'float', defval: 1, min: 0.05, max: 1, step: 0.01 },
         { id: 'lineWidth', name: 'Line Width', type: 'float', defval: 1, min: 1, max: 5, step: 0.5 },
@@ -138,6 +141,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'globalOpacity', name: 'Global Opacity', type: 'float', defval: 1, min: 0.05, max: 1, step: 0.01 },
         { id: 'borderWidth', name: 'Border Width', type: 'float', defval: 1, min: 0, max: 4, step: 0.5 },
@@ -236,6 +240,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'show3', name: 'Show 3-Candle Fractals', type: 'bool', defval: true },
         { id: 'show5', name: 'Show 5-Candle Fractals', type: 'bool', defval: true },
@@ -267,6 +272,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: true,
       inputs: [
         {
           id: 'selectedTemplate',
@@ -360,6 +366,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'length', name: 'Length', type: 'int', defval: 10, min: 1, max: 100 },
         { id: 'showWicks', name: 'Show Wicks', type: 'bool', defval: true },
@@ -400,6 +407,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'length', name: 'Length', type: 'int', defval: 10, min: 1, max: 100 },
         { id: 'showVolume', name: 'Show Volume', type: 'bool', defval: true },
@@ -432,6 +440,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [{ id: 'length', name: 'Length', type: 'int', defval: 10, min: 1, max: 100 }],
       defaults: {
         length: 10,
@@ -454,6 +463,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         {
           id: 'colorScheme',
@@ -583,6 +593,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: true,
       inputs: [],
       defaults: {},
     },
@@ -595,6 +606,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'globalOpacity', name: 'Global Opacity', type: 'float', defval: 1, min: 0.1, max: 1, step: 0.1 },
         {
@@ -660,6 +672,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'globalOpacity', name: 'Global Opacity', type: 'float', defval: 1, min: 0.05, max: 1, step: 0.01 },
         { id: 'minVol', name: 'Minimum Volume USD', type: 'int', defval: 75000 },
@@ -718,6 +731,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'globalOpacity', name: 'Global Opacity', type: 'float', defval: 1, min: 0.05, max: 1, step: 0.01 },
         { id: 'leverages', name: 'Leverages (CSV)', type: 'string', defval: '100,50,25,10' },
@@ -785,6 +799,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'globalOpacity', name: 'Global Opacity', type: 'float', defval: 1, min: 0.05, max: 1, step: 0.01 },
         { id: 'showDelta', name: 'Show Delta', type: 'bool', defval: true },
@@ -881,6 +896,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         {
           id: 'ltf',
@@ -920,6 +936,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         { id: 'imbalanceRatio', name: 'Imbalance Ratio', type: 'float', defval: 3, min: 1.1, max: 20, step: 0.1 },
         { id: 'consecutiveLevels', name: 'Consecutive Levels', type: 'int', defval: 3, min: 2, max: 10, step: 1 },
@@ -968,6 +985,7 @@ const TEALSTREET_INDICATORS: BuiltinIndicator[] = [
     overlay: true,
     code: '',
     jailbreak: {
+      showsAccount: false,
       inputs: [
         {
           id: 'detection',
