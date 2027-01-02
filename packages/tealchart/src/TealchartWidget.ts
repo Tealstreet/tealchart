@@ -63,6 +63,7 @@ import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIn
 import {
   assignIndicatorPanes,
   createIndicatorPaneId,
+  findNumberedPanes,
   moveDrawingsToNamedPanes,
   nameLayoutPanes,
 } from './indicators/indicatorPanes';
@@ -478,6 +479,10 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Pane management for non-overlay indicators
   private _paneManager: PaneManager;
+  /** The layout's drawings are on numbered panes that this chart could not read yet. */
+  private _hasUnreadPaneNumbers = false;
+  /** Which indicator was asked for first, for those added in this chart. */
+  private _indicatorAddOrder = new Map<string, number>();
   // Map from study ID to indicator config (for pane lookup)
   private _indicatorConfigMap = new Map<string, BuiltinIndicator>();
   private _indicatorDeclarationMap = new Map<string, IndicatorDeclarationMetadata>();
@@ -2017,7 +2022,25 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _nameLayoutPanes<T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>>(
     settings: T,
   ): T {
-    return nameLayoutPanes(settings, (id) => this._getIndicatorById(id));
+    const getDefinition = (id: string) => this._getIndicatorById(id);
+    this._hasUnreadPaneNumbers = findNumberedPanes(settings.indicators ?? [], getDefinition) === 'unknown';
+    return nameLayoutPanes(settings, getDefinition);
+  }
+
+  /** The host's own indicators can come after the layout. Then the panes it was saved with are known at last. */
+  private _readPaneNumbers(): void {
+    const { indicators } = this._chartStore!.settings.get();
+    if (!this._hasUnreadPaneNumbers || indicators.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
+    this._hasUnreadPaneNumbers = false;
+    for (const [market, drawings] of this._marketDrawings) {
+      this._marketDrawings.set(market, moveDrawingsToNamedPanes(drawings, indicators));
+    }
+    this._runWithOwnDrawings(() => {
+      const state = this._userDrawingState;
+      const drawings = moveDrawingsToNamedPanes(state.drawings, indicators);
+      if (drawings.every((drawing, index) => drawing === state.drawings[index])) return;
+      this.setUserDrawingState({ ...state, drawings }, { markLayoutDirty: true, notifyCommand: false, source: 'layout' });
+    });
   }
 
   private _clearRuntimeIndicators(): void {
@@ -2709,8 +2732,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       );
       if (!definition) return instance;
 
-      const paneId =
-        definition.overlay || definition.jailbreak ? undefined : (instance.paneId ?? createIndicatorPaneId(instance.id));
+      let { paneId } = instance;
       const studyId = this._indicatorStudyMap.get(instance.id);
       const config = studyId ? this._indicatorConfigMap.get(studyId) : undefined;
       if (studyId && config) {
@@ -2726,10 +2748,11 @@ export class TealchartWidget implements ITealchartWebWidget {
             indicatorId: studyId,
             overlay: definition.overlay,
             yAxisRange: definition.yAxisRange,
-            paneId,
+            paneId: paneId ?? createIndicatorPaneId(instance.id),
           });
           changed = true;
         }
+        paneId = this._paneManager.getPaneForIndicator(studyId)?.id;
         if (config.code !== definition.code && this._tealScriptManager) {
           const inputs = this._chartApi.getStudyById(studyId)?.getInputs() ?? instance.inputs;
           this._indicatorDeclarationMap.delete(studyId);
@@ -2762,11 +2785,13 @@ export class TealchartWidget implements ITealchartWebWidget {
         paneId,
       };
     });
-    if (changed) {
-      this._chartStore.settings.setKey('indicators', instances);
+    const placed = assignIndicatorPanes(instances, (id) => this._getIndicatorById(id));
+    if (changed || placed.some((instance, index) => instance !== instances[index])) {
+      this._chartStore.settings.setKey('indicators', placed);
       this._markDirty();
       this._scheduler.markDirty(DIRTY.FULL);
     }
+    this._readPaneNumbers();
   }
 
   setCustomIndicatorEditor(actions: CustomIndicatorEditorActions | undefined): void {
@@ -2829,6 +2854,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Generate a persistent instance ID
     const instanceId = generateIndicatorId(indicator.id);
+    this._indicatorAddOrder.set(instanceId, this._indicatorAddOrder.size);
     const restoreGeneration = this._indicatorRestoreGeneration;
 
     try {
@@ -2898,6 +2924,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     const instanceId = generateIndicatorId(indicator.id);
+    this._indicatorAddOrder.set(instanceId, this._indicatorAddOrder.size);
     const barsIndicator = factory();
     const settings = this._buildJailbreakSettings(indicator, {});
     const behindCandles = indicator.jailbreak.behindCandles ?? false;
@@ -3270,7 +3297,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     };
     const [placed] = assignIndicatorPanes([newInstance], () => indicator);
 
-    this._chartStore.settings.setKey('indicators', [...currentIndicators, placed!]);
+    // In the order they were asked for, as their panes are, whichever script loads first.
+    const order = this._indicatorAddOrder.get(instanceId) ?? Infinity;
+    const later = currentIndicators.findIndex(({ id }) => (this._indicatorAddOrder.get(id) ?? -1) > order);
+    const indicators = [...currentIndicators];
+    indicators.splice(later < 0 ? indicators.length : later, 0, placed!);
+    this._chartStore.settings.setKey('indicators', indicators);
     this._markDirty();
   }
 
@@ -4116,9 +4148,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _importUserDrawingState(state?: UserDrawingState | null): boolean {
     this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
     const previousState = this._userDrawingState;
-    const saved = deserializeUserDrawingStateFromLayout(state) ?? createUserDrawingState();
-    const indicators = this._chartStore?.settings.get().indicators ?? [];
-    const nextState = { ...saved, drawings: moveDrawingsToNamedPanes(saved.drawings, indicators) };
+    const nextState = deserializeUserDrawingStateFromLayout(state) ?? createUserDrawingState();
     this.setUserDrawingState(nextState, {
       markLayoutDirty: false,
       notifyCommand: true,
@@ -4721,7 +4751,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   getUserDrawingObjectTreeModel(options: UserDrawingObjectTreeOptions = {}): UserDrawingObjectTreeModel {
-    return resolveUserDrawingObjectTreeModel(this._userDrawingState, options);
+    const paneIds = this._paneManager.getIndicatorPanes().map(({ id }) => id);
+    return resolveUserDrawingObjectTreeModel(this._userDrawingState, { paneIds, ...options });
   }
 
   openUserDrawingObjectTree(options: UserDrawingObjectTreeOptions = {}): UserDrawingObjectTreeModel {

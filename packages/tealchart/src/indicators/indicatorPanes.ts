@@ -35,6 +35,27 @@ export const assignIndicatorPanes = (
 /** Panes used to be numbered in the order a load opened them. */
 const NUMBERED_PANE = /^pane_([1-9]\d*)$/;
 
+/**
+ * Whether a layout's drawings can be on numbered panes, which is when an indicator has no `paneId` yet. `unknown` is
+ * yes, but the numbers cannot be read: an indicator this chart does not know may have had one of them.
+ */
+export type NumberedPanes = 'no' | 'yes' | 'unknown';
+
+type GetDefinition = (builtinId: string) => BuiltinIndicator | undefined;
+
+export const findNumberedPanes = (
+  indicators: readonly IndicatorInstance[],
+  getDefinition: GetDefinition,
+): NumberedPanes => {
+  const definitions = indicators.map(({ builtinId }) => getDefinition(builtinId));
+  const isUnnamed = indicators.some(({ paneId }, index) => {
+    const definition = definitions[index];
+    return paneId === undefined && (!definition || hasPane(definition));
+  });
+  if (!isUnnamed) return 'no';
+  return definitions.every(Boolean) ? 'yes' : 'unknown';
+};
+
 /** Moves drawings on a numbered pane to the pane that had that number. Others keep their own objects. */
 export const moveDrawingsToNamedPanes = <T extends Pick<UserDrawing, 'paneId'>>(
   drawings: readonly T[],
@@ -42,32 +63,33 @@ export const moveDrawingsToNamedPanes = <T extends Pick<UserDrawing, 'paneId'>>(
 ): T[] => {
   const paneIds = [...new Set(indicators.flatMap(({ paneId }) => paneId ?? []))];
   return drawings.map((drawing) => {
-    const number = NUMBERED_PANE.exec(drawing.paneId)?.[1];
+    const number = NUMBERED_PANE.exec(drawing?.paneId)?.[1];
     const paneId = number && paneIds[Number(number) - 1];
     return paneId ? { ...drawing, paneId } : drawing;
   });
 };
 
-/** A saved layout with every pane named, in its indicators and its drawings. */
-export const nameLayoutPanes = <
-  T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>,
->(
+/**
+ * A saved layout with its panes named. Its drawings move only out of a layout that still has numbered panes, and only
+ * when every number can be read. Later a number means nothing, so a drawing left on one stays there.
+ */
+export const nameLayoutPanes = <T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>>(
   settings: T,
-  getDefinition: (builtinId: string) => BuiltinIndicator | undefined,
+  getDefinition: GetDefinition,
 ): T => {
-  const indicators = assignIndicatorPanes(settings.indicators ?? [], getDefinition);
+  const saved = settings.indicators ?? [];
+  const indicators = assignIndicatorPanes(saved, getDefinition);
+  const named = { ...settings, indicators };
+  if (findNumberedPanes(saved, getDefinition) !== 'yes') return named;
   const { marketDrawings, userDrawingState } = settings;
   // What a store hands back is not checked yet at this point.
-  const move = (drawings: readonly UserDrawing[]) =>
-    Array.isArray(drawings)
-      ? drawings.map((drawing) =>
-          typeof drawing?.paneId === 'string' ? moveDrawingsToNamedPanes([drawing], indicators)[0]! : drawing,
-        )
-      : drawings;
+  const move = (drawings: UserDrawing[]) =>
+    Array.isArray(drawings) ? moveDrawingsToNamedPanes(drawings, indicators) : drawings;
   return {
-    ...settings,
-    indicators,
-    ...(userDrawingState && { userDrawingState: { ...userDrawingState, drawings: move(userDrawingState.drawings) } }),
+    ...named,
+    ...(userDrawingState && {
+      userDrawingState: { ...userDrawingState, drawings: move(userDrawingState.drawings as UserDrawing[]) },
+    }),
     ...(marketDrawings && {
       marketDrawings: Object.fromEntries(
         Object.entries(marketDrawings).map(([market, drawings]) => [market, move(drawings)]),
