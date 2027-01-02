@@ -57,8 +57,8 @@ function appliedWidget() {
     _options: {},
     _disposed: false,
     _indicatorRestoreGeneration: 0,
-    _indicatorAddOrder: new Map(),
-    _hasUnreadPaneNumbers: false,
+    _indicatorAddTimes: new Map(),
+    _unreadLayoutPanes: null,
     _jailbreakInstanceIds: new Set(),
     _tealScriptManager: manager,
     _chartApi: {

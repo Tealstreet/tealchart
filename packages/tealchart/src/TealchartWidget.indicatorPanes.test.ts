@@ -374,14 +374,58 @@ describe('TealchartWidget indicator panes', () => {
     internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
     const saved = internals(widget)._getCurrentSettings();
     expect(panesOf(saved)).toEqual(['pane_1', 'pane_2']);
-    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual([undefined, 'pane:macd_2']);
-    // Saved like that and opened by a chart that knows it, the numbers can be read.
-    clearChartStoreCache();
-    const other = createWidget({ customTealscriptIndicators: [custom()] });
-    internals(other)._handleLoadLayout(saved, [], 'layout-1', 'Default');
-    expect(panesOf(internals(other)._getCurrentSettings())).toEqual(['pane:custom_1', 'pane:macd_2']);
+    // Nothing it only guessed is saved.
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual([undefined, undefined]);
+    expect(saved.indicators.every((indicator) => !('paneId' in indicator))).toBe(true);
     widget.remove();
-    other.remove();
+    // Saved like that and opened by a chart that knows it, the numbers can be read.
+    for (const [overlay, expected] of [
+      [false, ['pane:custom_1', 'pane:macd_2']],
+      [true, ['pane:macd_2', 'pane_2']],
+    ] as const) {
+      clearChartStoreCache();
+      const other = createWidget({ customTealscriptIndicators: [custom(overlay)] });
+      internals(other)._handleLoadLayout(saveAndReload(saved), [], 'layout-1', 'Default');
+      expect(panesOf(internals(other)._getCurrentSettings())).toEqual(expected);
+      other.remove();
+    }
+  });
+
+  it('keeps the shared pane of an indicator that comes after the layout', async () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('rsi', 2), savedIndicator('macd', 3)],
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2')] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    expect(paneIds(widget)).toEqual(['pane:rsi_2', 'pane:macd_3']);
+    widget.setCustomTealscriptIndicators([{ ...custom(), yAxisRange: { min: 0, max: 100 } }]);
+    const saved = internals(widget)._getCurrentSettings();
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual(['pane:custom_1', 'pane:custom_1', 'pane:macd_3']);
+    expect(panesOf(saved)).toEqual(['pane:macd_3']);
+    await vi.waitFor(() => expect([...paneIds(widget)].sort()).toEqual(['pane:custom_1', 'pane:macd_3']));
+    widget.remove();
+  });
+
+  it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('macd', 2)],
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2')] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve));
+    const handler = widget as unknown as { _handleRemoveIndicator: (id: string) => void };
+    handler._handleRemoveIndicator(widget.activeChart().getAllStudies()[0]!.id);
+    await widget.activeChart().addBuiltinIndicator('rsi');
+    widget.setCustomTealscriptIndicators([custom()]);
+    expect(panesOf(internals(widget)._getCurrentSettings())).toEqual(['pane:macd_2']);
+    expect(paneIds(widget)).not.toContain('pane:macd_2');
+    widget.remove();
   });
 
   it.each([
@@ -452,7 +496,7 @@ describe('TealchartWidget indicator panes', () => {
     const widget = createWidget();
     scriptDelays.push(20, 0);
     await Promise.all(['rsi', 'macd'].map((id) => widget.activeChart().addBuiltinIndicator(id)));
-    const { indicators } = internals(widget)._getCurrentSettings();
+    const { indicators } = saveAndReload(internals(widget)._getCurrentSettings());
     expect(indicators.map(({ builtinId }) => builtinId)).toEqual(['rsi', 'macd']);
     expect(indicators.map(({ paneId }) => paneId)).toEqual(paneIds(widget));
     widget.remove();

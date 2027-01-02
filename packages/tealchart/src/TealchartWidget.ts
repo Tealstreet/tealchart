@@ -479,10 +479,10 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Pane management for non-overlay indicators
   private _paneManager: PaneManager;
-  /** The layout's drawings are on numbered panes that this chart could not read yet. */
-  private _hasUnreadPaneNumbers = false;
-  /** Which indicator was asked for first, for those added in this chart. */
-  private _indicatorAddOrder = new Map<string, number>();
+  /** The indicators of a loaded layout whose numbered panes this chart cannot read yet. */
+  private _unreadLayoutPanes: readonly IndicatorInstance[] | null = null;
+  /** When each indicator added in this chart was asked for. No two have the same time. */
+  private _indicatorAddTimes = new Map<string, number>();
   // Map from study ID to indicator config (for pane lookup)
   private _indicatorConfigMap = new Map<string, BuiltinIndicator>();
   private _indicatorDeclarationMap = new Map<string, IndicatorDeclarationMetadata>();
@@ -2023,15 +2023,34 @@ export class TealchartWidget implements ITealchartWebWidget {
     settings: T,
   ): T {
     const getDefinition = (id: string) => this._getIndicatorById(id);
-    this._hasUnreadPaneNumbers = findNumberedPanes(settings.indicators ?? [], getDefinition) === 'unknown';
+    const indicators = settings.indicators ?? [];
+    this._unreadLayoutPanes = findNumberedPanes(indicators, getDefinition) === 'unknown' ? indicators : null;
     return nameLayoutPanes(settings, getDefinition);
   }
 
-  /** The host's own indicators can come after the layout. Then the panes it was saved with are known at last. */
+  private _assignPanes(indicators: readonly IndicatorInstance[]): IndicatorInstance[] {
+    return assignIndicatorPanes(indicators, (id) => this._getIndicatorById(id));
+  }
+
+  /**
+   * The host's own indicators can come after the layout. Then the panes it was saved with are known at last, as it was
+   * loaded: the user can have added and removed indicators since.
+   */
   private _readPaneNumbers(): void {
-    const { indicators } = this._chartStore!.settings.get();
-    if (!this._hasUnreadPaneNumbers || indicators.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
-    this._hasUnreadPaneNumbers = false;
+    const layout = this._unreadLayoutPanes;
+    if (!layout || layout.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
+    this._unreadLayoutPanes = null;
+    const indicators = this._assignPanes(layout);
+    const paneIds = new Map(indicators.map(({ id, paneId }) => [id, paneId]));
+    const { settings } = this._chartStore!;
+    const placed = settings.get().indicators.map((instance) => {
+      const paneId = instance.paneId ?? paneIds.get(instance.id);
+      if (paneId === undefined) return instance;
+      this._movePane(instance, paneId);
+      return instance.paneId === paneId ? instance : { ...instance, paneId };
+    });
+    settings.setKey('indicators', placed);
+    this._markDirty();
     for (const [market, drawings] of this._marketDrawings) {
       this._marketDrawings.set(market, moveDrawingsToNamedPanes(drawings, indicators));
     }
@@ -2041,6 +2060,15 @@ export class TealchartWidget implements ITealchartWebWidget {
       if (drawings.every((drawing, index) => drawing === state.drawings[index])) return;
       this.setUserDrawingState({ ...state, drawings }, { markLayoutDirty: true, notifyCommand: false, source: 'layout' });
     });
+  }
+
+  private _movePane({ id }: IndicatorInstance, paneId: string): void {
+    const studyId = this._indicatorStudyMap.get(id);
+    const config = studyId ? this._indicatorConfigMap.get(studyId) : undefined;
+    if (!studyId || !config || this._paneManager.getPaneForIndicator(studyId)?.id === paneId) return;
+    this._paneManager.removeIndicator(studyId);
+    this._paneManager.addIndicator({ indicatorId: studyId, overlay: false, yAxisRange: config.yAxisRange, paneId });
+    this._scheduler.markDirty(DIRTY.FULL);
   }
 
   private _clearRuntimeIndicators(): void {
@@ -2074,7 +2102,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       return;
     }
 
-    for (const instance of indicators) {
+    for (const instance of this._assignPanes(indicators)) {
       // Look up the built-in indicator by ID
       const builtinIndicator = this._getIndicatorById(instance.builtinId);
       if (!builtinIndicator) {
@@ -2115,6 +2143,9 @@ export class TealchartWidget implements ITealchartWebWidget {
 
             // Store indicator config for pane lookup
             this._indicatorConfigMap.set(studyId, builtinIndicator);
+            // The layout's panes may have been read while the script was loading.
+            const saved = this._chartStore?.settings.get().indicators.find(({ id }) => id === instance.id);
+            if (saved?.paneId) this._movePane(saved, saved.paneId);
 
             // Apply visibility state
             if (!instance.isVisible) {
@@ -2752,7 +2783,8 @@ export class TealchartWidget implements ITealchartWebWidget {
           });
           changed = true;
         }
-        paneId = this._paneManager.getPaneForIndicator(studyId)?.id;
+        // While the layout's panes cannot be read, where it runs is a guess that must not be saved.
+        if (!this._unreadLayoutPanes) paneId = this._paneManager.getPaneForIndicator(studyId)?.id;
         if (config.code !== definition.code && this._tealScriptManager) {
           const inputs = this._chartApi.getStudyById(studyId)?.getInputs() ?? instance.inputs;
           this._indicatorDeclarationMap.delete(studyId);
@@ -2785,7 +2817,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         paneId,
       };
     });
-    const placed = assignIndicatorPanes(instances, (id) => this._getIndicatorById(id));
+    const placed = this._unreadLayoutPanes ? instances : this._assignPanes(instances);
     if (changed || placed.some((instance, index) => instance !== instances[index])) {
       this._chartStore.settings.setKey('indicators', placed);
       this._markDirty();
@@ -2854,7 +2886,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     // Generate a persistent instance ID
     const instanceId = generateIndicatorId(indicator.id);
-    this._indicatorAddOrder.set(instanceId, this._indicatorAddOrder.size);
+    this._noteIndicatorRequest(instanceId);
     const restoreGeneration = this._indicatorRestoreGeneration;
 
     try {
@@ -2924,7 +2956,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     const instanceId = generateIndicatorId(indicator.id);
-    this._indicatorAddOrder.set(instanceId, this._indicatorAddOrder.size);
+    this._noteIndicatorRequest(instanceId);
     const barsIndicator = factory();
     const settings = this._buildJailbreakSettings(indicator, {});
     const behindCandles = indicator.jailbreak.behindCandles ?? false;
@@ -3273,6 +3305,12 @@ export class TealchartWidget implements ITealchartWebWidget {
     return getIndicatorById(indicator.id) === indicator ? getIndicatorInstanceName(indicator.id) : indicator.name;
   }
 
+  /** The saved format sorts by this time, so it has to follow the requests and not the loading of the scripts. */
+  private _noteIndicatorRequest(instanceId: string): void {
+    const last = Math.max(0, ...this._indicatorAddTimes.values());
+    this._indicatorAddTimes.set(instanceId, Math.max(Date.now(), last + 1));
+  }
+
   /**
    * Persist a new indicator to settings
    */
@@ -3293,13 +3331,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       ...newState,
       inputs: { ...newState.inputs, ...indicator.jailbreak?.defaults },
       isVisible: true,
-      createdAt: Date.now(),
+      createdAt: this._indicatorAddTimes.get(instanceId) ?? Date.now(),
     };
     const [placed] = assignIndicatorPanes([newInstance], () => indicator);
 
     // In the order they were asked for, as their panes are, whichever script loads first.
-    const order = this._indicatorAddOrder.get(instanceId) ?? Infinity;
-    const later = currentIndicators.findIndex(({ id }) => (this._indicatorAddOrder.get(id) ?? -1) > order);
+    const later = currentIndicators.findIndex(
+      ({ id }) => (this._indicatorAddTimes.get(id) ?? -Infinity) > newInstance.createdAt,
+    );
     const indicators = [...currentIndicators];
     indicators.splice(later < 0 ? indicators.length : later, 0, placed!);
     this._chartStore.settings.setKey('indicators', indicators);
@@ -6106,7 +6145,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _applyStudyTemplate(template: unknown): ReadStudyTemplateResult {
     const read = readTvStudyTemplate(template, this._customTealscriptIndicators);
     if (!read) throw new Error('This is not an indicator template.');
-    const result = { ...read, indicators: assignIndicatorPanes(read.indicators, (id) => this._getIndicatorById(id)) };
+    const result = { ...read, indicators: this._assignPanes(read.indicators) };
 
     // A template saved with its interval switches to it, like TradingView. The
     // symbol is not applied: the host owns which market a chart shows.
