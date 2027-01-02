@@ -1,5 +1,7 @@
 import type { Options } from 'tsup';
 
+import { resolve } from 'node:path';
+
 import { defineConfig } from 'tsup';
 
 type EsbuildPlugin = NonNullable<Options['esbuildPlugins']>[number];
@@ -23,6 +25,23 @@ const dropUnusedTealscript: EsbuildPlugin = {
   },
 };
 
+/** Leaves out what an app has to ask for. The source stays as it is for the apps that use it. */
+const leaveOutOptionalParts: EsbuildPlugin = {
+  name: 'leave-out-optional-parts',
+  setup(build) {
+    const users = /[\\/](TealchartWidget|ui[\\/]ChartCore)\.ts$/;
+    build.onResolve({ filter: /\/(SharedDrawingSession|tradeLineLayer)$/ }, ({ importer }) =>
+      users.test(importer) ? { path: resolve(import.meta.dirname, 'src/standalone/optionalParts.ts') } : undefined,
+    );
+  },
+};
+
+const entry = {
+  index: 'src/standalone/index.ts',
+  sharing: 'src/standalone/sharing.ts',
+  'trade-lines': 'src/standalone/tradeLines.ts',
+};
+
 const shared: Options = {
   format: ['esm'],
   platform: 'browser',
@@ -36,10 +55,10 @@ const shared: Options = {
 export default defineConfig([
   {
     ...shared,
-    entry: { index: 'src/standalone/index.ts' },
-    esbuildPlugins: [dropUnusedTealscript],
+    entry,
+    esbuildPlugins: [leaveOutOptionalParts, dropUnusedTealscript],
     metafile: true,
-    dts: { entry: { index: 'src/standalone/index.ts', tealscript: '../tealscript/src/index.ts' } },
+    dts: { entry: { ...entry, tealscript: '../tealscript/src/index.ts' } },
   },
   {
     ...shared,

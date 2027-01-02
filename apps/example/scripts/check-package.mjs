@@ -17,6 +17,8 @@ const packageDir = resolve(example, '../../packages/tealchart/dist');
 const screenshot = resolve(example, 'dist/check-package.png');
 const READY_TIMEOUT_MS = 30_000;
 const MIN_CANDLE_PIXELS = 1000;
+/** Scripts of a page with one chart, gzip. The worker is a file of its own and not counted. */
+const MAX_PAGE_SCRIPT_KB = 300;
 const CONTENT_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const PAGE_POLICY = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:";
 // TealScript compiles indicators to JavaScript, and a worker follows the policy its own file is served with.
@@ -87,7 +89,17 @@ function countCandlePixels() {
   return count;
 }
 
-async function openInChrome(url) {
+/** Runs in the page: whether the layer for order and position lines shows anything. */
+function hasPaintedOrderLine() {
+  const canvas = document.querySelector('.konvajs-content canvas');
+  if (!canvas?.width) return false;
+  return canvas
+    .getContext('2d')
+    .getImageData(0, 0, canvas.width, canvas.height)
+    .data.some((value) => value > 0);
+}
+
+async function openInChrome(url, root) {
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH });
   try {
     const page = await browser.newPage();
@@ -114,6 +126,20 @@ async function openInChrome(url) {
       storageKeys.length > 0 && storageKeys.every((key) => key.startsWith('tealchart:')),
       'keeps its browser storage under its own name',
     );
+    const scripts = await page.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .map(({ name }) => new URL(name).pathname)
+        .filter((path) => path.endsWith('.js') && !path.includes('tealscript-worker')),
+    );
+    const scriptKb = Math.round(
+      scripts.reduce((sum, path) => sum + gzipSync(readFileSync(join(root, path))).length, 0) / 1024,
+    );
+    check(scriptKb > 0 && scriptKb < MAX_PAGE_SCRIPT_KB, `loads ${scriptKb} KB gzip, under ${MAX_PAGE_SCRIPT_KB}`);
+
+    await page.goto(`${url}&order`);
+    await page.waitForFunction(hasPaintedOrderLine, { timeout: READY_TIMEOUT_MS });
+    console.log('ok  shows an order line once its part is imported');
     check(problems.length === 0, 'logs no error, with unsafe-eval allowed for the worker file only');
   } finally {
     await browser.close();
@@ -126,7 +152,7 @@ try {
   installInEmptyProject(project);
   build(project);
   server = await serve(join(project, 'dist'));
-  await openInChrome(`http://127.0.0.1:${server.address().port}/?demo`);
+  await openInChrome(`http://127.0.0.1:${server.address().port}/?demo`, join(project, 'dist'));
 } finally {
   server?.close();
   rmSync(project, { recursive: true, force: true });

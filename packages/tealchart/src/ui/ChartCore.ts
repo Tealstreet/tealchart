@@ -35,13 +35,16 @@ import type {
   PlotTapResult,
 } from '../interaction/EventManager';
 import type { BracketScalePlotArea } from '../interaction/BracketScaleOverlay';
-import type { HitPiece } from '../interaction/PriceLineManager';
+import type { BracketScaleOverlay } from '../interaction/BracketScaleOverlay';
+import type { HitPiece } from '../interaction/hitPiece';
+import type { PriceLineManager } from '../interaction/PriceLineManager';
+import type { TradeLineLayer } from '../interaction/tradeLineLayer';
 import type { BracketDragPreviewState, BracketDragScale } from '../rendering/bracketDragPreview';
 import type { CanvasContext } from '../rendering/CanvasContext';
 import type { DirtyFlags } from '../rendering/RenderScheduler';
 import type { PlotStyleOverride } from '../state/chartState';
 
-import Konva from 'konva';
+import type Konva from 'konva';
 
 import {
   DEFAULT_BUY_CANDLE_COLOR,
@@ -61,8 +64,11 @@ import {
   userDrawingsClaimTapAtPoint,
 } from '../drawings';
 import { withFingerReach } from '../drawings/hitTesting';
-import { DEFAULT_BRACKET_SCALE_LABELS, getOfferedBracketScale } from '../interaction/bracketScale';
-import { BRACKET_SCALE_GRABBER_SPACING, BracketScaleOverlay } from '../interaction/BracketScaleOverlay';
+import {
+  BRACKET_SCALE_GRABBER_SPACING,
+  DEFAULT_BRACKET_SCALE_LABELS,
+  getOfferedBracketScale,
+} from '../interaction/bracketScale';
 import { createBarSlotGrid, snapPriceToTick, snapTimeToBarSlot } from '../interaction/crosshairSnap';
 import { CHART_CHROME_ATTR } from '../interaction/chartChrome';
 import { EventManager } from '../interaction/EventManager';
@@ -74,7 +80,7 @@ import {
   POSITION_LINE_CONTEXT_MENU_LABEL,
 } from '../interaction/orderLineContextMenu';
 import { OemsTradingRuntime } from '../interaction/OemsTradingRuntime';
-import { PriceLineManager } from '../interaction/PriceLineManager';
+import { getTradeLineLayer } from '../interaction/tradeLineLayer';
 import {
   CANDLE_TARGET_MIN_SPACING,
   plotHoverShowsPointer,
@@ -530,6 +536,8 @@ export class ChartCore {
   // Bracket drag preview state (TP/SL drag visualization on crosshair canvas)
   private _bracketDragState: BracketDragPreviewState | null = null;
   private bracketScale: BracketScaleOverlay | null = null;
+  private hasReportedMissingTradeLines = false;
+  private canvasCountdownTimer: ReturnType<typeof setInterval> | null = null;
 
   // Collision offset cache — keyed by geometry (IDs + prices + viewport).
   // Stores only the de-overlap offset per line, NOT label content.
@@ -680,12 +688,13 @@ export class ChartCore {
     );
     this.syncRendererInterval();
 
-    this.initKonvaInteractiveLines();
+    const tradeLineLayer = getTradeLineLayer();
+    if (tradeLineLayer) this.initKonvaInteractiveLines(tradeLineLayer.Konva);
 
-    if (this.stage) {
+    if (tradeLineLayer && this.stage) {
       const layer = this.stage.getLayers()[0];
       if (layer) {
-        this.priceLineManager = new PriceLineManager({
+        this.priceLineManager = new tradeLineLayer.PriceLineManager({
           renderOptions: this.options.renderOptions,
           overlayHost: this.options.overlayHost,
           layer,
@@ -752,7 +761,7 @@ export class ChartCore {
           // A drag or button press ends asking for the crosshair; the pointer may still be on a target.
           onCursorChange: (cursor) => this.applyCursor(cursor === 'crosshair' ? this.eventManager.getHoverCursor() : cursor),
         });
-        this.bracketScale = new BracketScaleOverlay({
+        this.bracketScale = new tradeLineLayer.BracketScaleOverlay({
           layer,
           container: this.chartContainer,
           getPosition: (lineId) => this.findPositionLine(lineId),
@@ -1063,6 +1072,7 @@ export class ChartCore {
    * Taken during a drag too: the host sends each change once.
    */
   setOrderLines(lines: OrderLineRenderData[]): void {
+    this.reportMissingTradeLineLayer(lines);
     this.updateLinesUnderDrag(() => this.tradingRuntime.setOrderLines(lines));
     // An order that filled or went pending under its open menu takes the menu with it.
     const menuLineId = this.orderLineContextMenu?.lineId;
@@ -1075,11 +1085,26 @@ export class ChartCore {
    * Reference equality check - skip if same array
    */
   setPositionLines(lines: PositionLineRenderData[]): void {
+    this.reportMissingTradeLineLayer(lines);
     this.updateLinesUnderDrag(() => this.tradingRuntime.setPositionLines(lines));
     this.bracketScale?.sync();
     const menuLineId = this.orderLineContextMenu?.lineId;
     if (menuLineId && !hasOrderLineContextMenu(this.findContextMenuLine(menuLineId))) this.closeOrderLineContextMenu();
     // No scheduleRender — paint() is called by the widget after pushing state
+  }
+
+  private tickCanvasCountdown(hasCountdown: boolean): void {
+    if (hasCountdown === (this.canvasCountdownTimer !== null)) return;
+    if (this.canvasCountdownTimer !== null) clearInterval(this.canvasCountdownTimer);
+    this.canvasCountdownTimer = hasCountdown ? setInterval(() => this.scheduleRender(), 1000) : null;
+  }
+
+  private reportMissingTradeLineLayer(lines: readonly unknown[]): void {
+    if (lines.length === 0 || this.priceLineManager || this.hasReportedMissingTradeLines) return;
+    this.hasReportedMissingTradeLines = true;
+    console.error(
+      "Tealchart cannot show order and position lines: `import '@tealstreet/tealchart/trade-lines'` before it is created.",
+    );
   }
 
   /** Ends a drag, unsent, when an update takes away its line or changes what its release would mean. */
@@ -1499,7 +1524,7 @@ export class ChartCore {
     }
   }
 
-  private initKonvaInteractiveLines(): void {
+  private initKonvaInteractiveLines(Konva: TradeLineLayer['Konva']): void {
     // Konva stops redrawing a layer's hit graph while anything on it is being
     // dragged, so every hit test taken during a trading-line drag reads the
     // graph as it was before the drag started. The crosshair's own hit test is
@@ -1814,6 +1839,7 @@ export class ChartCore {
     this.eventManager.dispose();
     this.tradingRuntime.dispose();
     this.bracketScale?.dispose();
+    this.tickCanvasCountdown(false);
     this.priceLineManager?.dispose();
     this.stage?.destroy();
     if (!preserveDom) {
@@ -2988,9 +3014,14 @@ export class ChartCore {
       }
     }
 
-    const canvasLabelBounds = dragLineId
-      ? this.labelBoundsCache.filter((bound) => bound.lineId !== dragLineId)
-      : this.labelBoundsCache;
+    let canvasLabelBounds = this.labelBoundsCache;
+    if (!this.priceLineManager) {
+      // Nothing lies over the canvas to draw the axis tags, so it draws them itself.
+      canvasLabelBounds = canvasLabelBounds.map((bound) => ({ ...bound, renderLineOnCanvas: false }));
+      this.tickCanvasCountdown(canvasLabelBounds.some((bound) => bound.countdownToTime !== undefined));
+    } else if (dragLineId) {
+      canvasLabelBounds = canvasLabelBounds.filter((bound) => bound.lineId !== dragLineId);
+    }
 
     // Render candles, grid, axes, volume, indicators, price lines on main canvas
     // Crosshair is NOT drawn here — it goes on the overlay canvas
