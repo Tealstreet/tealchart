@@ -91,6 +91,26 @@ describe('indicators in a shared session', () => {
     expect(ann.ids).toEqual(['e']);
   });
 
+  it('keeps the settings of a built-in one on a chart that cannot draw it, and lets that chart hide it', async () => {
+    const settings = { inputs: { input_Length: 7 }, styleOverrides: [{ plotId: 'plot_RSI', color: '#ff0000' }] };
+    const own = { indicators: [indicatorOf('rsi', 'r', settings), indicatorOf('ema', 'e')] };
+    const { room, ann, bob } = await startPair(own, { lacks: ['rsi'] });
+    expect(bob.get('r')).toMatchObject({ inputs: {}, sharedNotice: 'notAvailable' });
+    bob.edit('e', { isVisible: false });
+    await settle();
+    expect(ann.get('e')!.isVisible).toBe(false);
+    expect(ann.get('r')).toMatchObject(settings);
+    bob.edit('r', { isVisible: false });
+    await settle();
+    expect(ann.get('r')).toMatchObject({ ...settings, isVisible: false });
+
+    const viewer = new IndicatorChart(room.join('cat', 'viewer'), { lacks: ['rsi'] });
+    viewer.connection.open();
+    await settle();
+    expect(viewer.get('r')).toMatchObject({ sharedNotice: 'notAvailable' });
+    expect(rejections(viewer)).toEqual([]);
+  });
+
   it('ends with the last change for everyone when two people change one indicator at once, as with a drawing', async () => {
     const { ann, bob } = await startPair({ indicators: [indicatorOf('macd', 'm')] });
     ann.edit('m', { inputs: { 'input_Fast Length': 5 } });
@@ -351,6 +371,29 @@ describe('indicators in a shared session', () => {
       expect(pnl!.isVisible).toBe(false);
     });
 
+    it('keeps the own drawings as the session left them, each once, and offers no copy of a hidden indicator', async () => {
+      const drawings = [lineOn('moved'), lineOn('deleted'), lineOn('onRsi', 'pane:r'), lineOn('unread', 'pane_9')];
+      const { ann, bob } = await startPair({ ...own, drawings });
+      bob.draw([lineOn('moved', 'main', 250), lineOn('onRsi', 'pane:r', 40), lineOn('new')]);
+      bob.edit('r', { isVisible: false });
+      await settle();
+      const { kept, offered } = end(ann);
+      expect(offered).toEqual({ drawings: [], indicators: [] });
+      // As a host puts them on the chart: what the session deleted was shared, and is not shown any more.
+      const shared = new Set(['moved', 'deleted', 'onRsi']);
+      const untouched = ann.session.ownDrawings.filter(({ id }) => !shared.has(id));
+      ann.session.leave();
+      expect(ann.drawings).toEqual(drawings);
+      const result = [...kept, ...untouched].map((drawing) => [drawing.id, drawing.paneId, 'price' in drawing && drawing.price]);
+      expect(result).toEqual([
+        ['moved', 'main', 250],
+        ['onRsi', 'pane:r', 40],
+        ['new', 'main', 100],
+        ['unread', 'pane_9', 100],
+      ]);
+      expect(ann.get('r')!.isVisible).toBe(true);
+    });
+
     it('counts only what a copy can hold, not somebody else’s private indicator', async () => {
       const { ann, bob } = await startPair({ indicators: [] }, { custom: [secret] });
       bob.add(ownScript);
@@ -374,7 +417,8 @@ describe('indicators in a shared session', () => {
     expect(bob.drawings.map(({ id }) => id)).toEqual(['a']);
     expect(ann.indicators[1]).toMatchObject({ name: ownScript.name, sharedNotice: 'notAvailable' });
     const { kept, offered } = splitSharedChart(ann.drawings, ann.indicators, ann.session.ownIndicators);
-    expect([kept.map(({ id }) => id), offered]).toEqual([['a'], { drawings: [], indicators: [] }]);
+    expect(kept.map(({ id, paneId }) => [id, paneId])).toEqual([['a', 'pane:r']]);
+    expect(offered).toEqual({ drawings: [], indicators: [] });
     ann.session.leave();
     expect(ann.indicators).toEqual(own);
   });

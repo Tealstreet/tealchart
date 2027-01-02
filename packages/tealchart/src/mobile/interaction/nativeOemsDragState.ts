@@ -27,6 +27,8 @@ export interface NativeOrderDragInteractionState extends NativeOrderDragSharedVa
   touchObjectId?: SharedValue<string>;
   touchSequence?: SharedValue<number>;
   touchStartedAt?: SharedValue<number>;
+  /** The `touchSequence` of the drag on screen, as for brackets: a second drag of one line has the same object id. */
+  activeTouchSequence?: SharedValue<number>;
   active: SharedValue<boolean>;
   startPrice: SharedValue<number>;
   pricePerPixel: SharedValue<number>;
@@ -142,6 +144,15 @@ export function clearNativeOrderDragState(state: NativeOrderDragInteractionState
   if (!state.active.value && !state.activeObjectId.value) return;
   state.activeObjectId.value = '';
   state.active.value = false;
+}
+
+/**
+ * Takes down the preview of a finished drag and nothing else: a live drag keeps drawing, and a finger that has
+ * landed since stays armed. Disarmed, its drag would never start, and its move would be lost without a word.
+ */
+export function clearNativeOrderDragPreview(state: NativeOrderDragInteractionState): void {
+  'worklet';
+  if (!state.active.value) state.activeObjectId.value = '';
 }
 
 /**

@@ -228,6 +228,8 @@ export function createNativeOrderDragGesture({
       if (!zone) return;
       // Claim the native state before either JS notification can rerender the chart.
       beginNativeOrderDragState(orderDragState, zone, getLiveNativePricePerPixel(sharedViewport, frame));
+      if (orderDragState.activeTouchSequence)
+        orderDragState.activeTouchSequence.value = orderDragState.touchSequence.value;
       if (onSelectTradeLine) {
         runOnJS(onSelectTradeLine)('order', zone.objectId);
       }

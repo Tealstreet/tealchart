@@ -321,6 +321,27 @@ describe('web text drawing placement', () => {
     expect(widget.canUndoUserDrawingCommand()).toBe(false);
   });
 
+  it('selects an older label with the click after undoing a new one', async () => {
+    pickLabelTool();
+    await click(300, 200);
+    type('older');
+    await click(600, 400);
+    pickLabelTool();
+    await click(500, 300);
+    type('newer');
+    await click(600, 400);
+    expect(texts()).toEqual(['older', 'newer']);
+    const [older] = widget.getUserDrawingState().drawings;
+
+    expect(widget.undoUserDrawingCommand()).toBe(true);
+    expect(texts()).toEqual(['older']);
+    expect(widget.getUserDrawingState().activeTool).toBe('select');
+    await click(302, 200);
+    expect(texts()).toEqual(['older']);
+    expect(editor()).toBeNull();
+    expect(widget.getUserDrawingState().selection).toMatchObject({ drawingId: older!.id });
+  });
+
   it('fills and deletes a new label through the selection API', async () => {
     pickLabelTool();
     await click(300, 200);

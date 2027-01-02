@@ -3,6 +3,7 @@ import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../utils/tradeLineLayout';
 import type { NativeTradeLineBracketType } from './nativeOemsDragState';
 import type { NativeOemsTradingLineState } from './nativeOemsLineState';
+import type { NativeMissedMove } from './nativeOrderMoveLease';
 
 import { isPromiseLike, OemsActionRefusedError } from '../../interaction/oemsActionManager';
 import { getNativeOrderObjectId, getNativePositionObjectId } from '../utils/tradeLineLayout';
@@ -19,6 +20,15 @@ export interface NativeOemsCommitResult {
 export interface NativeOemsDragCommitResult extends NativeOemsCommitResult {
   clearDrag: boolean;
 }
+
+export const NATIVE_MOVE_UNANSWERED =
+  'The last change to this order has no answer yet, so this move was not made. Try again in a moment.';
+export const NATIVE_MOVE_LINE_CHANGED = 'The order changed while you were moving it, so it was not moved.';
+export const NATIVE_MOVE_TOO_LATE = 'The app was busy for too long, so this move was not made. Try again.';
+export const NATIVE_MOVE_BEFORE_SCALE =
+  'The line went to Scale before its first move was sent, so that move was not made. Drag the line again to move it.';
+export const nativeMissedMoveMessage = (why: NativeMissedMove) =>
+  why === 'late' ? NATIVE_MOVE_TOO_LATE : NATIVE_MOVE_LINE_CHANGED;
 
 export function startNativeOrderMoveAction({
   manager,
@@ -62,11 +72,24 @@ export function startNativeOrderMoveAction({
     },
   });
 
+  // The manager refuses a second click quietly; a move is seen to jump back, so the trader is told.
+  if (result.reason === 'conflicting-action')
+    manager.reportRefusedMove({ objectType: 'order', objectId, kind: 'orderMove' }, NATIVE_MOVE_UNANSWERED);
+
   return {
     clearDrag: !result.accepted || result.completedSynchronously,
     forceUpdate: !result.accepted || result.completedSynchronously,
   };
 }
+
+export const nativeBracketMoveKind = (objectType: NativeTradeLineObjectType, bracketType: NativeTradeLineBracketType) =>
+  objectType === 'order'
+    ? bracketType === 'tp'
+      ? ('orderTpMove' as const)
+      : ('orderSlMove' as const)
+    : bracketType === 'tp'
+      ? ('positionTpMove' as const)
+      : ('positionSlMove' as const);
 
 export function startNativeBracketMoveAction({
   manager,
@@ -100,17 +123,11 @@ export function startNativeBracketMoveAction({
     : getNativePositionLineState(line);
   const existingBracketPrice = bracketType === 'tp' ? originalState.takeProfit : originalState.stopLoss;
   const callback = bracketType === 'tp' ? line.callbacks?.onTPMoveEnd : line.callbacks?.onSLMoveEnd;
+  const kind = nativeBracketMoveKind(objectType, bracketType);
   const result = manager.startAction({
     objectType,
     objectId,
-    kind:
-      objectType === 'order'
-        ? bracketType === 'tp'
-          ? 'orderTpMove'
-          : 'orderSlMove'
-        : bracketType === 'tp'
-          ? 'positionTpMove'
-          : 'positionSlMove',
+    kind,
     originalState,
     optimisticState: {
       ...originalState,
@@ -119,6 +136,8 @@ export function startNativeBracketMoveAction({
     settleOnCallback: typeof existingBracketPrice !== 'number',
     callback: () => callback?.(price, partialPercent),
   });
+  if (result.reason === 'conflicting-action')
+    manager.reportRefusedMove({ objectType, objectId, kind }, NATIVE_MOVE_UNANSWERED);
 
   return {
     clearDrag: !result.accepted || result.completedSynchronously,

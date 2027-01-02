@@ -200,6 +200,39 @@ describe('native scaled exit', () => {
     expect(f.state.activeObjectId.value).toBe('');
   });
 
+  // UI thread: drag the TP, lift, drag it again onto Scale, lift. Only then does JS get the first release.
+  it.each(['held', 'position closed'])('tells that the first of two TP drags was not sent when the second ends on Scale: %s', (end) => {
+    const f = fixture();
+    const failures: unknown[] = [];
+    const input = { ...f.input, onOemsActionFailed: (failure: unknown) => void failures.push(failure) };
+    f.rerender(input);
+    const state = Object.assign(f.state, { activeTouchSequence: shared(1) });
+    const gesture = (sequence: number) => ({ sequence, startedAt: Date.now() });
+    const release = (of: ReturnType<typeof gesture>) => {
+      state.touchSequence.value = of.sequence;
+      state.touchStartedAt.value = of.startedAt;
+      state.activeTouchSequence.value = of.sequence;
+      state.activeObjectId.value = 'position-1';
+      state.activeObjectType.value = 'position';
+      state.activeBracketType.value = 'tp';
+    };
+    const [one, two] = [gesture(1), gesture(2)];
+    release(one);
+    act(() => f.result.current.beginBracketMove('position', 'position-1', 'tp', one));
+    release(two);
+    act(() => f.result.current.commitBracketMove('position', 'position-1', 'tp', 120, 100, one));
+    expect(failures).toEqual([]);
+    act(() => f.result.current.beginBracketMove('position', 'position-1', 'tp', two));
+    if (end === 'position closed') {
+      source.positions = [];
+      f.rerender(input);
+    }
+    act(() => f.result.current.holdBracketScale('position-1', 'tp', 140, 255, two));
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.scale().held === null).toBe(end === 'position closed');
+    expect(failures).toMatchObject([{ objectId: 'position-1', kind: 'positionTpMove', reason: 'refused' }]);
+  });
+
   it('holds nothing on a release over Scale above the price scale', () => {
     const f = fixture();
     f.dragChip(55, -110);

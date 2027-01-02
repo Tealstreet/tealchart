@@ -72,8 +72,12 @@ function createHistorySnapshot(state: UserDrawingState): UserDrawingState {
 }
 
 function applyHistorySnapshot(snapshot: UserDrawingState, currentState: UserDrawingState): UserDrawingState {
+  const { activeTool } = currentState;
   return createUserDrawingState({
     ...snapshot,
+    activeTool,
+    // As when a tool is chosen: nothing stays selected, except what that same tool just placed.
+    selection: activeTool === 'select' || activeTool === snapshot.activeTool ? snapshot.selection : null,
     stayInDrawingMode: currentState.stayInDrawingMode !== false,
     magnetMode: currentState.magnetMode ?? 'off',
     favoriteTools: currentState.favoriteTools ?? [],

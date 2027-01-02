@@ -43,7 +43,14 @@ export class IndicatorChart {
 
   constructor(
     readonly connection: FakeConnection,
-    own: { drawings?: UserDrawing[]; indicators?: IndicatorInstance[]; custom?: BuiltinIndicator[]; copies?: boolean } = {},
+    own: {
+      drawings?: UserDrawing[];
+      indicators?: IndicatorInstance[];
+      custom?: BuiltinIndicator[];
+      copies?: boolean;
+      /** Built-in ones this chart cannot draw. */
+      lacks?: string[];
+    } = {},
     options: Partial<SharedSessionOptions> = {},
   ) {
     this.drawings = own.drawings ?? [];
@@ -70,7 +77,10 @@ export class IndicatorChart {
             // A chart reports in a later task what it was given too.
             queueMicrotask(() => this.session.handleIndicatorChange());
           },
-          findIndicator: (id) => getIndicatorById(id) ?? own.custom?.find((indicator) => indicator.id === id),
+          findIndicator: (id) =>
+            own.lacks?.includes(id)
+              ? undefined
+              : (getIndicatorById(id) ?? own.custom?.find((indicator) => indicator.id === id)),
           onOwnIndicatorsChange: () => this.ownChanges++,
         },
       },
