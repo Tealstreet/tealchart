@@ -249,5 +249,36 @@ describe('native chart in a shared session', () => {
     act(() => room.setRole(link, 'owner'));
     await settle();
     expect(rail()).not.toBeNull();
+
+    // The host reads what is shown, and its own edit reaches the room like the user's.
+    const shownIds = () => chart.current!.getUserDrawingState().drawings.map(({ id }) => id);
+    const add = (id: string) => {
+      const state = chart.current!.getUserDrawingState();
+      return chart.current!.setUserDrawingState({ ...state, drawings: [...state.drawings, line(id)] });
+    };
+    act(() => expect([add('b'), shownIds()]).toEqual([true, ['a', 'b']]));
+    await settle();
+    expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'b']);
+    act(() => expect(chart.current!.setUserDrawingState(chart.current!.getUserDrawingState())).toBe(false));
+
+    // After the session it stays on this chart, also when the host sets it as it hears of the end.
+    act(() => {
+      const session = chart.current!.startSharedSession({ transport: room.join('ann', 'owner') });
+      session.subscribe((event) => {
+        if (event.type === 'ended') add('kept');
+      });
+      session.leave();
+    });
+    await settle();
+    expect([shownIds(), room.drawings.length]).toEqual([['a', 'kept'], 2]);
+  });
+
+  it("marks the host's edit as its own, so a layout saves it, and a loaded layout's not", () => {
+    const onUserDrawingCommand = vi.fn();
+    const { result } = renderHook(() => useNativeUserDrawingRuntime({ onUserDrawingCommand }));
+    const state = (id: string) => createUserDrawingState({ drawings: [line(id)] });
+    act(() => void result.current.replaceNativeUserDrawingState(state('loaded')));
+    act(() => void result.current.setNativeUserDrawingStateFromHost(state('edited')));
+    expect(onUserDrawingCommand.mock.calls.map(([event]) => event.source)).toEqual(['layout', 'api']);
   });
 });
