@@ -9,6 +9,8 @@ const widget = createTealchartWidget({
   container: document.getElementById('chart')!,
   symbol: 'BTCUSDT',
   interval: '60',
+  autosize: true, // follow the container's size
+  theme: 'Dark', // or 'Light', or a theme of your own
   datafeed, // your IBasicDataFeed
   createTealscriptWorker: () =>
     new Worker(new URL('@tealstreet/tealchart/tealscript-worker', import.meta.url), { type: 'module' }),

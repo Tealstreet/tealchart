@@ -8,6 +8,7 @@ const container = document.getElementById('chart')!;
 
 const widget = createTealchartWidget({
   container,
+  autosize: true,
   chartKey: 'example',
   symbol: isDemo ? 'DEMO' : 'BTCUSDT',
   interval: '60',
