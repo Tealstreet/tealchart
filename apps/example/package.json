@@ -6,8 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "echo \"Needs the chart package: run 'yarn build:package' at the root, then 'build:app' here.\"",
-    "build:app": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build",
     "check:package": "node scripts/check-package.mjs"
   },
   "dependencies": {

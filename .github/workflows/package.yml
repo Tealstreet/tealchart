@@ -20,13 +20,22 @@ jobs:
         with:
           node-version: 22
           cache: yarn
+          cache-dependency-path: |
+            yarn.lock
+            apps/example/yarn.lock
       # The runner has Chrome already.
       - run: yarn install --frozen-lockfile --network-timeout 600000
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
       - run: yarn build:package
-      - run: yarn workspace @tealstreet/tealchart-example build:app
-      - run: yarn workspace @tealstreet/tealchart-example check:package
+      - run: yarn install --frozen-lockfile --network-timeout 600000
+        working-directory: apps/example
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: yarn build
+        working-directory: apps/example
+      - run: yarn check:package
+        working-directory: apps/example
         env:
           CHROME_PATH: /usr/bin/google-chrome
       - uses: actions/upload-artifact@v4
