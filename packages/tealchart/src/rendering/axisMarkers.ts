@@ -156,7 +156,11 @@ export function formatTimeAxisLabel(time: number, step: number, startsPeriod = f
 
   if (step >= YEAR_STEP_MS) return year;
   if (step >= MONTH_STEP_MS) return monthOfYear;
-  if (step >= DAY_MS) return startsPeriod ? monthOfYear : day.toString();
+  if (step >= DAY_MS) {
+    if (!startsPeriod) return day.toString();
+    // Under a day per candle the axis shows few days, so none of them gives way to its month.
+    return useUtc ? monthOfYear : `${day} ${month}`;
+  }
   if (step >= 3_600_000) return startsPeriod ? `${day} ${month}` : clock;
   return step < 60_000 ? `${clock}:${date.getSeconds().toString().padStart(2, '0')}` : clock;
 }
