@@ -2,8 +2,8 @@
 # `master` is live at https://tealchart.flowstack.build, a branch called `hosted/...` gets a preview.
 #
 # It runs on pushes only, never for pull requests: code from a fork must not get a token.
-# The code of the repository and its packages runs in `test`, which has no token either.
-# `deploy` only sends the files that passed there.
+# The code of the repository and its packages runs in `test`, which cannot ask for the token that Flowstack checks.
+# `deploy` can, and it has only the built files: no source, no package.json, and so nothing that it could install or run.
 name: Hosted app
 
 on:
@@ -61,12 +61,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # `master` goes live only with packages that passed their own checks. A preview does not wait for that.
+  packages:
+    if: github.event_name == 'push' && github.repository == 'Tealstreet/tealchart' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: node apps/hosted/test/packages-passed.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
   deploy:
-    needs: test
+    needs: [test, packages]
     if: >-
       !cancelled() && github.repository == 'Tealstreet/tealchart' && (
         (github.event_name == 'delete' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'hosted/')) ||
-        (needs.test.result == 'success' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/hosted/')))
+        (needs.test.result == 'success' && (
+          (github.ref == 'refs/heads/master' && needs.packages.result == 'success') ||
+          startsWith(github.ref, 'refs/heads/hosted/')
+        ))
       )
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -74,25 +93,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
-        if: github.event_name != 'delete'
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        if: github.event_name != 'delete'
-        with:
-          node-version: '24'
-          package-manager-cache: false
       - uses: actions/download-artifact@v8
         if: github.event_name != 'delete'
         with:
           name: hosted-app
-          path: apps/hosted/dist
-      - uses: flowstack-build/deploy-action@v1
-        id: deploy
+          path: dist
+      - uses: flowstack-build/deploy-action@fa8356cf965d169f3eece59126f75e2adb5f26cd # v1.40.0
         with:
-          working-directory: apps/hosted
-          # Already built and tested above.
-          build-command: 'true'
           output-dir: dist
           server: none

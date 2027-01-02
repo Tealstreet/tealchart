@@ -13,7 +13,7 @@ class TestFeed implements ExchangeFeed {
   send?: (candle: Candle) => void;
   setStatus!: (status: FeedStatus) => void;
   ranges: CandleRange[] = [];
-  loadMarkets = async () => [];
+  loadMarkets = async () => ({ markets: [], problems: [] });
   loadCandles = async (_market: Market, _interval: string, range: CandleRange) => {
     this.ranges.push(range);
     return [candle(1)];

@@ -1,5 +1,5 @@
 /** Hyperliquid's public market data, from the browser and without a key. */
-import type { Candle, CandleRange, ExchangeFeed, FeedStatus, Interval, Market, MarketQuote } from './types';
+import type { Candle, CandleRange, ExchangeFeed, FeedStatus, Interval, Listing, Market, MarketQuote } from './types';
 import { isCalendarInterval, joinDays, startOfPeriod, type CalendarInterval } from './calendar';
 import { HyperliquidStream } from './hyperliquid-stream';
 
@@ -140,6 +140,18 @@ export const readCandle = (raw: RawCandle): Candle => ({
   volume: Number(raw.v),
 });
 
+/** One list that did not load must not hide the others. */
+export function joinLists(names: string[], results: PromiseSettledResult<MarketQuote[]>[]): Listing {
+  return {
+    markets: results.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])),
+    problems: results.flatMap((result, index) =>
+      result.status === 'rejected'
+        ? `${names[index]} did not load. ${result.reason instanceof Error ? result.reason.message : result.reason}`
+        : [],
+    ),
+  };
+}
+
 export class HyperliquidFeed implements ExchangeFeed {
   readonly id = 'HYPERLIQUID';
   readonly name = 'Hyperliquid';
@@ -148,7 +160,7 @@ export class HyperliquidFeed implements ExchangeFeed {
   ]; // prettier-ignore
   private stream = new HyperliquidStream();
 
-  async loadMarkets(signal?: AbortSignal): Promise<MarketQuote[]> {
+  async loadMarkets(signal?: AbortSignal): Promise<Listing> {
     const loadPerps = async (dex: string) => {
       const [meta, stats] = await ask<[{ universe: RawPerp[] }, RawStats[]]>({ type: 'metaAndAssetCtxs', dex }, signal);
       return readPerps(meta.universe, stats);
@@ -162,10 +174,16 @@ export class HyperliquidFeed implements ExchangeFeed {
     };
     const loadOtherVenues = async () => {
       const venues = await ask<({ name: string } | null)[]>({ type: 'perpDexs' }, signal);
-      return (await Promise.all(venues.map((venue) => (venue ? loadPerps(venue.name) : [])))).flat();
+      const names = venues.flatMap((venue) => venue?.name ?? []);
+      return joinLists(names, await Promise.allSettled(names.map(loadPerps)));
     };
-    const lists = await Promise.all([loadPerps(''), loadOtherVenues(), loadSpot()]);
-    return lists.flat().sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd);
+    const [perps, others, spot] = await Promise.allSettled([loadPerps(''), loadOtherVenues(), loadSpot()]);
+    const own = joinLists(['Perpetuals', 'Spot'], [perps, spot]);
+    const venues = others.status === 'fulfilled' ? others.value : joinLists(['Other venues'], [others]);
+    const markets = [...own.markets, ...venues.markets].sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd);
+    const problems = [...own.problems, ...venues.problems];
+    if (!markets.length && problems.length) throw new FeedError(problems[0]);
+    return { markets, problems };
   }
 
   /** Hyperliquid's own `1M` is always 30 days, and its `1w` starts on Thursdays. So both are joined from days here. */
