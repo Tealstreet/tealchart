@@ -17,11 +17,13 @@ export interface SharedChartCopy {
 
 /**
  * The drawings and indicators of a chart under ids of their own, so adding them to another chart replaces nothing there.
- * An indicator this chart could not draw stays out, and so does a drawing whose pane has no other.
+ * An indicator this chart could not draw stays out, and so does a drawing whose pane has no other. `chartPanes` are the
+ * panes the other chart has already, by their names here.
  */
 export const copySharedChart = (
   drawings: readonly UserDrawing[],
   indicators: readonly Readonly<IndicatorInstance>[],
+  chartPanes?: ReadonlyMap<string, string>,
 ): SharedChartCopy => {
   const panes = new Map([[SHARED_SESSION_PANE_ID, SHARED_SESSION_PANE_ID]]);
   const now = Date.now();
@@ -38,17 +40,14 @@ export const copySharedChart = (
   return {
     indicators: copied,
     drawings: drawings.flatMap((drawing) => {
-      const paneId = panes.get(drawing.paneId);
+      const paneId = panes.get(drawing.paneId) ?? chartPanes?.get(drawing.paneId);
       return paneId === undefined ? [] : { ...structuredCopy(drawing), id: createUserDrawingId(), paneId };
     }),
   };
 };
 
 export interface SharedChartEnd {
-  /**
-   * Drawings of the session for the owner's chart as it is, on the price and on panes it has. The owner's own ones are
-   * among them under their ids, as the session left them, so replace by id and never append.
-   */
+  /** New drawings for the owner's chart as it is, on the price and on panes it has. Add them to what is on it. */
   kept: UserDrawing[];
   /** What else the session made, which is gone unless they take a copy. */
   offered: SharedChartCopy;
@@ -67,14 +66,27 @@ const isUnchanged = (own: IndicatorInstance, shown: Readonly<IndicatorInstance>,
   return isSamePlace && isSameSharedValue(before.inputs, after.inputs) && isSameSharedValue(before.styles, after.styles);
 };
 
+/** The same for a drawing. Hiding or locking it is no reason for a copy either. */
+const isSameDrawing = (own: UserDrawing, shown: UserDrawing, paneId: string | undefined): boolean => {
+  const [before, after] = [own, { ...shown, paneId }].map((drawing) => ({
+    ...drawing,
+    visible: undefined,
+    locked: undefined,
+    updatedAt: undefined,
+  }));
+  return isSameSharedValue(before, after);
+};
+
 /**
- * What an owner has of a session when it is over. Their own indicators come back as they were, so a new one and a new
- * setting of an own one are offered as a copy, and a drawing stays only where their chart has its pane.
+ * What an owner has of a session when it is over. A session never changes what somebody had saved: their own indicators
+ * and drawings come back as they were, also those somebody else deleted. So a new indicator and a changed own one or
+ * drawing are offered as a copy, and a new drawing stays only where their chart has its pane.
  */
 export const splitSharedChart = (
   drawings: readonly UserDrawing[],
   indicators: readonly Readonly<IndicatorInstance>[],
   ownIndicators: readonly IndicatorInstance[],
+  ownDrawings: readonly UserDrawing[],
 ): SharedChartEnd => {
   // A layout whose numbered panes cannot be read yet does not say them, and the chart has those indicators in one.
   const placed = assignIndicatorPanes(ownIndicators, getIndicatorById);
@@ -87,12 +99,16 @@ export const splitSharedChart = (
   };
   const kept: UserDrawing[] = [];
   const others: UserDrawing[] = [];
+  const ownById = new Map(ownDrawings.map((drawing) => [drawing.id, drawing]));
   for (const drawing of drawings) {
     const paneId = ownPanes.get(drawing.paneId);
-    if (paneId === undefined) others.push(drawing);
+    const own = ownById.get(drawing.id);
+    // One on a pane that was never shared has no other name here.
+    if (own && (own === drawing || isSameDrawing(own, drawing, paneId))) continue;
+    if (own || paneId === undefined) others.push(drawing);
     else kept.push(paneId === drawing.paneId ? drawing : { ...drawing, paneId });
   }
-  return { kept, offered: copySharedChart(others, indicators.filter(isMade)) };
+  return { kept, offered: copySharedChart(others, indicators.filter(isMade), ownPanes) };
 };
 
 /** Both are plain data, and not every native runtime has `structuredClone`. */
