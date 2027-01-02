@@ -325,6 +325,8 @@ export interface SkiaTealchartProps {
   showTopBar?: boolean;
   /** Hides the OHLC and indicator legend, like TradingView's `legend_widget` feature. */
   hideLegend?: boolean;
+  /** Hides the gear in the bottom right corner. */
+  hideSettingsButton?: boolean;
   supportedResolutions?: ResolutionString[];
   uiPreferencesStorage?: TealchartKeyValueStorage | null;
   save_load_adapter?: ISaveLoadAdapter | null;
@@ -399,6 +401,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     pricePrecision,
     showTopBar = true,
     hideLegend = false,
+    hideSettingsButton = false,
     supportedResolutions,
     userDrawingState,
     onContextMenu,
@@ -3209,13 +3212,15 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           textColor={textColor}
         />
       ) : null}
-      <NativeChartSettingsButton
-        backgroundColor={chromeTheme.canvasBackgroundColor}
-        axisHeight={frame?.dimensions.margins.bottom ?? 0}
-        onLayoutRectChange={handleNativeChartSettingsButtonLayout}
-        onPress={() => setNativeChartSettingsOpen(true)}
-        textColor={chromeTheme.mutedTextColor}
-      />
+      {!hideSettingsButton && (
+        <NativeChartSettingsButton
+          backgroundColor={chromeTheme.canvasBackgroundColor}
+          axisHeight={frame?.dimensions.margins.bottom ?? 0}
+          onLayoutRectChange={handleNativeChartSettingsButtonLayout}
+          onPress={() => setNativeChartSettingsOpen(true)}
+          textColor={chromeTheme.mutedTextColor}
+        />
+      )}
       {nativeChartSettingsOpen ? (
         <NativeChartSettingsOverlay
           activeBackgroundColor={chromeTheme.activeBackgroundColor}

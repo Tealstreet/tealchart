@@ -2380,6 +2380,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       symbol: this._symbol,
       interval: this._interval,
       showTopBar,
+      hideLegend: this._options.hideLegend,
+      hideSettingsButton: this._options.hideSettingsButton,
       showDataWindow: this._options.showDataWindow,
       onAnalysisRequest: this._options.onAnalysisRequest,
       getAnalysisIdentity: () => this._chartApi.getAnalysisContextIdentity(),

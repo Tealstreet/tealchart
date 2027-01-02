@@ -1270,6 +1270,10 @@ export interface TealchartWidgetOptions {
   chartKey?: string;
   /** Whether to show the built-in top bar with timeframe selector (default: true) */
   showTopBar?: boolean;
+  /** Hides the legend of every pane, as native's option does. A failed load and its Retry still show. */
+  hideLegend?: boolean;
+  /** Hides the gear in the bottom right corner. */
+  hideSettingsButton?: boolean;
   /** Enable the expandable indicator Data Window (default: false). */
   showDataWindow?: boolean;
   onAnalysisRequest?: (intent: AnalysisRequestIntent) => void;
