@@ -88,7 +88,7 @@ describe('indicators in a shared session', () => {
     expect(ann.ids).toEqual(['e']);
   });
 
-  it('keeps both when two people change different settings of one indicator at once', async () => {
+  it('ends with the last change for everyone when two people change one indicator at once, as with a drawing', async () => {
     const { ann, bob } = await startPair({ indicators: [indicatorOf('macd', 'm')] });
     ann.edit('m', { inputs: { 'input_Fast Length': 5 } });
     await settle();
@@ -98,8 +98,9 @@ describe('indicators in a shared session', () => {
     await settle();
     ann.connection.open();
     await settle();
-    expect(ann.get('m')).toMatchObject({ isVisible: false, inputs: { 'input_Fast Length': 5, 'input_Slow Length': 30 } });
-    expect(bob.get('m')).toMatchObject(ann.get('m')!);
+    expect(ann.get('m')).toMatchObject({ isVisible: true, inputs: { 'input_Fast Length': 5, 'input_Slow Length': 30 } });
+    const { inputs, isVisible, paneId } = ann.get('m')!;
+    expect(bob.get('m')).toMatchObject({ inputs, isVisible, paneId });
   });
 
   it('sends nothing of a private indicator but that it is there, and its owner still sees it', async () => {

@@ -26,7 +26,7 @@ import { createUserDrawingId } from '../drawings/drawingId';
 import { isSameMarket } from '../drawings/marketDrawings';
 import { createIndicatorPaneId } from '../indicators/indicatorPanes';
 import { generateIndicatorId } from '../state/indicatorActions';
-import { mergeIndicatorEdit, toChartIndicator, toSharedIndicator } from './chartIndicators';
+import { toChartIndicator, toSharedIndicator } from './chartIndicators';
 import {
   applyToSharedCopy,
   canSendSharedMessage,
@@ -1407,9 +1407,8 @@ export class SharedDrawingSession {
       if (original && !newest) continue;
       order.push({ id, z: newest?.z ?? null });
       if (!isEdit) continue;
-      const latest = newest?.drawing as IndicatorItem | undefined;
-      const merged = original && latest ? mergeIndicatorEdit(original, shared, latest.indicator) : shared;
-      if (!latest || !isSameSharedValue(merged, latest.indicator)) edits.set(id, merged);
+      // No merge as for a drag: an edit is over at once, and the chart showed the newest version until then.
+      edits.set(id, shared);
     }
     const deletes = [...this._shownIndicators.keys()].filter((id) => !present.has(id) && this._base.has(id));
     if (this._isViewOnly) {

@@ -6,7 +6,7 @@ import type { SharedIndicator, SharedIndicatorSource } from './protocol';
 import type { SharedInputValue } from './sharedIndicators';
 
 import { getIndicatorById, getNewIndicatorState, resolveSavedIndicatorInputs } from '../indicators/builtinIndicators';
-import { cleanSharedIndicator, isSameSharedValue, parseSharedIndicator, SHARED_SESSION_PANE_ID } from './protocol';
+import { cleanSharedIndicator, parseSharedIndicator, SHARED_SESSION_PANE_ID } from './protocol';
 import { getSharedIndicatorFields } from './sharedIndicators';
 
 /** What only the host knows about indicators that are not built in. Without it they are all private. */
@@ -86,27 +86,4 @@ export const toChartIndicator = (
     sharedNotice: 'defaultSettings',
     createdAt: 0,
   };
-};
-
-/** Puts what `edited` changed on `original` onto `newest`, setting by setting. */
-export const mergeIndicatorEdit = (
-  original: SharedIndicator,
-  edited: SharedIndicator,
-  newest: SharedIndicator,
-): SharedIndicator => {
-  const pick = <T>(from: T, mine: T, theirs: T): T => (isSameSharedValue(from, mine) ? theirs : mine);
-  const merged: SharedIndicator = {
-    ...newest,
-    paneId: pick(original.paneId, edited.paneId, newest.paneId),
-    visible: pick(original.visible, edited.visible, newest.visible),
-  };
-  if (newest.source.type !== 'builtin') return merged;
-  const inputs: Record<string, SharedInputValue> = { ...newest.inputs };
-  for (const key of new Set([...Object.keys(original.inputs ?? {}), ...Object.keys(edited.inputs ?? {})])) {
-    const [from, mine] = [original.inputs?.[key], edited.inputs?.[key]];
-    if (from === mine) continue;
-    if (mine === undefined) delete inputs[key];
-    else inputs[key] = mine;
-  }
-  return { ...merged, inputs, styles: pick(original.styles ?? [], edited.styles ?? [], newest.styles ?? []) };
 };
