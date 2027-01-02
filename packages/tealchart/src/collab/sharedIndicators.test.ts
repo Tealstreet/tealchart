@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { executeScript, parse } from '@tealstreet/tealscript';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { BUILTIN_INDICATORS } from '../indicators/builtinIndicators';
+import { toSharedIndicator } from './chartIndicators';
 import { cleanIndicatorInputs, cleanIndicatorStyles, getSharedIndicatorFields } from './sharedIndicators';
 
 const bars = Array.from({ length: 80 }, (_, index) => {
@@ -54,5 +55,15 @@ describe('the fields of a built-in indicator', () => {
     expect(hidden.map(({ id }) => id)).toEqual(['pnlCard', 'risk']);
     expect(cleanIndicatorInputs('risk', {})).toBeNull();
     expect(cleanIndicatorStyles('nobody', [])).toBeNull();
+  });
+
+  it('keeps one out that does not say whether it shows an account', () => {
+    const { id, jailbreak } = drawn.find((indicator) => indicator.jailbreak!.showsAccount === false)!;
+    expect(cleanIndicatorInputs(id, {})).not.toBeNull();
+    onTestFinished(() => void (jailbreak!.showsAccount = false));
+    delete jailbreak!.showsAccount;
+    expect([getSharedIndicatorFields(id), cleanIndicatorInputs(id, {})]).toEqual([null, null]);
+    const instance = { id: 'x', name: '', builtinId: id, inputs: {}, isVisible: true, createdAt: 1 };
+    expect(toSharedIndicator(instance, {}, (paneId) => paneId)).toBeNull();
   });
 });
