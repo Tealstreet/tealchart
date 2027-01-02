@@ -1638,6 +1638,8 @@ What each piece prevents (AGT-147 is the failure behind several of them):
 - Candles of a day or more are named by their UTC date on the axis and under the crosshair (`usesUtcDates`), shorter
   ones in local time: west of UTC the local date at a daily open is the day before. Marks a month or more apart are on
   the first of a month (`getTimeAxisMarkTime`, shared by web and native); a fixed 365-day step drifts off the year.
+  With a day or more between marks, the first mark and the first of a month read `31 Dec` on candles under a day and
+  `Dec '26` on longer ones.
 
 Do not carry a manual price range or manual ownership across a switch (AGT-147).
 Regression tests: `nativeIntervalSwitchViewport.test.tsx` and `TealchartWidget.test.ts`
