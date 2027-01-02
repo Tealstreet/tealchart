@@ -1,21 +1,31 @@
-import type { ChartSettings } from '../state/chartState';
-import type { IBasicDataFeed, LibrarySymbolInfo } from '../types';
+import type { BuiltinIndicator } from '../indicators/builtinIndicators';
+import type { ChartSettings, IndicatorInstance } from '../state/chartState';
+import type { IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from '../types';
 
 import React from 'react';
 
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { createUserDrawingState } from '../drawings';
 import { getIndicatorById } from '../indicators/builtinIndicators';
 import { SkiaTealchart, type SkiaTealchartHandle } from '../SkiaTealchart';
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS } from '../state/chartState';
-import { saveTealchartLayout } from '../transformer/saveLoadIntegration';
+import { TealchartWidget } from '../TealchartWidget';
+import { loadAsTealchart, saveTealchartLayout } from '../transformer/saveLoadIntegration';
 import { StorageSaveLoadAdapter } from '../transformer/storageSaveLoadAdapter';
 import { MobileIndicatorManager } from './MobileIndicatorManager';
 
 // The same saved layout opens with the same panes and inputs as on web (GLYDE-1345, GLYDE-1346).
 
-vi.mock('./render/NativeChartCanvasLayers', () => ({ NativeChartCanvas: () => null }));
+vi.mock('../ui/TealchartWidgetUI', () => ({
+  TealchartWidgetUI: class {
+    constructor() {
+      return new Proxy(this, { get: () => () => undefined });
+    }
+  },
+}));
+vi.mock('./render/NativeChartCanvasLayers',() => ({ NativeChartCanvas: () => null }));
 const picker = vi.hoisted(() => ({
   open: undefined as undefined | (() => void),
   select: undefined as undefined | ((indicator: unknown) => void),
@@ -85,17 +95,7 @@ const saved = (builtinId: string, createdAt: number) => ({
   createdAt,
 });
 
-it('opens a saved shared pane and an old CCI as they were, and adds new ones the new way', async () => {
-  const add = vi.spyOn(MobileIndicatorManager.prototype, 'addTealscriptIndicator');
-  const adapter = new StorageSaveLoadAdapter(memoryStorage());
-  const settings: ChartSettings = {
-    ...DEFAULT_CHART_SETTINGS,
-    symbol: 'BTCUSDT',
-    interval: '1' as never,
-    indicators: [saved('rsi', 1), saved('stochastic', 2), saved('cci', 3)],
-  };
-  await saveTealchartLayout(settings, 'Default', adapter);
-
+const openOnPhone = (adapter: StorageSaveLoadAdapter) => {
   const chart = React.createRef<SkiaTealchartHandle>();
   render(
     <SkiaTealchart
@@ -109,8 +109,122 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
       showTopBar={false}
       datafeed={datafeed}
       save_load_adapter={adapter}
+      auto_save_delay={0.01}
     />,
   );
+  return chart;
+};
+
+const openOnWeb = (settings: ChartSettings, customTealscriptIndicators: BuiltinIndicator[]): ChartSettings => {
+  const container = document.createElement('div');
+  const widget = new TealchartWidget(container, {
+    container,
+    symbol: 'BTCUSDT',
+    interval: '1' as ResolutionString,
+    datafeed,
+    gapDetection: { enabled: false },
+    disableDebugOverlay: true,
+    disable_default_layout_persistence: true,
+    customTealscriptIndicators,
+  });
+  const internals = widget as unknown as {
+    _handleLoadLayout: (settings: ChartSettings, warnings: string[], layoutId: string, layoutName: string) => void;
+    _getCurrentSettings: () => ChartSettings;
+  };
+  internals._handleLoadLayout(settings, [], 'web', 'Web');
+  const opened = internals._getCurrentSettings();
+  widget.remove();
+  return opened;
+};
+
+it('saves a layout with an indicator it does not know so that web still finds the numbered panes (TEAL-1587)', async () => {
+  const add = vi.spyOn(MobileIndicatorManager.prototype, 'addTealscriptIndicator');
+  add.mockClear();
+  const adapter = new StorageSaveLoadAdapter(memoryStorage());
+  // It shared its pane with the RSI, which the phone cannot tell.
+  const custom: BuiltinIndicator = {
+    id: 'custom',
+    name: 'Custom',
+    category: 'other',
+    overlay: false,
+    code: 'plot(close)',
+    yAxisRange: { min: 0, max: 100 },
+    sourceKind: 'custom_tealchart_study',
+    sourceId: 'row',
+  };
+  const unknown = {
+    ...saved('custom', 2),
+    inputs: { length: 9 },
+    sourceKind: 'custom_tealchart_study' as const,
+    sourceId: 'row',
+  };
+  const line = (id: string, paneId: string) => ({
+    id,
+    kind: 'horizontalLine' as const,
+    paneId,
+    visible: true,
+    locked: false,
+    createdAt: 1,
+    updatedAt: 1,
+    style: { lineColor: '#ffffff', lineWidth: 1, lineStyle: 'solid' as const },
+    price: 50,
+  });
+  const settings: ChartSettings = {
+    ...DEFAULT_CHART_SETTINGS,
+    symbol: 'BTCUSDT',
+    interval: '1' as never,
+    indicators: [saved('macd', 1), unknown, saved('rsi', 3), saved('sma', 4)],
+    userDrawingState: createUserDrawingState({
+      // The last one was drawn on a phone, where the RSI was alone.
+      drawings: [line('onMacd', 'pane_1'), line('onRsi', 'pane_2'), line('onPhone', 'pane:rsi_3')],
+    }),
+  };
+  const id = await saveTealchartLayout(settings, 'Default', adapter);
+  const before = (await loadAsTealchart(id, adapter)).data;
+
+  const chart = openOnPhone(adapter);
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(async () => void (await chart.current!.activeChart().createStudy('adx')));
+  const sma = add.mock.calls.find(([{ builtinId }]) => builtinId === 'sma')![0];
+  act(() => chart.current!.activeChart().removeStudy(sma.id as never));
+  const read = async () => (await loadAsTealchart(id, adapter)).data;
+  await waitFor(async () =>
+    expect((await read()).indicators.map(({ builtinId }) => builtinId)).toEqual(['macd', 'custom', 'rsi', 'adx']),
+  );
+  const after = await read();
+  expect(after.indicators[1]).toEqual(before.indicators[1]);
+  const place = ({ ownPane, paneId }: IndicatorInstance) => ({ ownPane, paneId });
+  expect(after.indicators.slice(0, 3).map(place)).toEqual(before.indicators.slice(0, 3).map(place));
+  cleanup();
+  clearChartStoreCache();
+
+  const web = openOnWeb(after, [custom]);
+  expect(web.userDrawingState!.drawings.map(({ paneId }) => paneId)).toEqual([
+    'pane:macd_1',
+    'pane:custom_2',
+    'pane:custom_2',
+  ]);
+  expect(web.indicators.slice(0, 3).map(({ paneId }) => paneId)).toEqual([
+    'pane:macd_1',
+    'pane:custom_2',
+    'pane:custom_2',
+  ]);
+});
+
+it('opens a saved shared pane and an old CCI as they were, and adds new ones the new way', async () => {
+  const add = vi.spyOn(MobileIndicatorManager.prototype, 'addTealscriptIndicator');
+  const adapter = new StorageSaveLoadAdapter(memoryStorage());
+  const settings: ChartSettings = {
+    ...DEFAULT_CHART_SETTINGS,
+    symbol: 'BTCUSDT',
+    interval: '1' as never,
+    indicators: [saved('rsi', 1), saved('stochastic', 2), saved('cci', 3)],
+  };
+  await saveTealchartLayout(settings, 'Default', adapter);
+
+  add.mockClear();
+  const chart = openOnPhone(adapter);
   await waitFor(() => expect(add).toHaveBeenCalledTimes(3));
   const manager = add.mock.contexts[0] as MobileIndicatorManager;
   const panes = () =>

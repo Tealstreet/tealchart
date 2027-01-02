@@ -2074,9 +2074,18 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _movePane({ id }: IndicatorInstance, paneId: string): void {
     const studyId = this._indicatorStudyMap.get(id);
     const config = studyId ? this._indicatorConfigMap.get(studyId) : undefined;
-    if (!studyId || !config || this._paneManager.getPaneForIndicator(studyId)?.id === paneId) return;
-    this._paneManager.removeIndicator(studyId);
-    this._paneManager.addIndicator({ indicatorId: studyId, overlay: false, yAxisRange: config.yAxisRange, paneId });
+    const pane = studyId ? this._paneManager.getPaneForIndicator(studyId) : null;
+    if (!studyId || !config || pane?.id === paneId) return;
+    if (pane && !this._paneManager.getIndicatorPanes().some(({ id: open }) => open === paneId)) {
+      // The others in it follow: those that share a pane by guess share the right one too.
+      const guessedId = pane.id;
+      this._paneManager.renamePane(guessedId, paneId);
+      this._viewportController.renamePane(guessedId, paneId);
+      this._ui?.renamePane(guessedId, paneId);
+    } else {
+      this._paneManager.removeIndicator(studyId);
+      this._paneManager.addIndicator({ indicatorId: studyId, overlay: false, yAxisRange: config.yAxisRange, paneId });
+    }
     this._scheduler.markDirty(DIRTY.FULL);
   }
 

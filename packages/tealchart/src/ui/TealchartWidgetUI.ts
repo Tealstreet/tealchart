@@ -1103,6 +1103,10 @@ export class TealchartWidgetUI {
     this.chartCore?.clearPaneYOverrides();
   }
 
+  renamePane(paneId: string, newId: string): void {
+    this.chartCore?.renamePane(paneId, newId);
+  }
+
   /**
    * Update pane layout - calls ChartCore directly
    */
