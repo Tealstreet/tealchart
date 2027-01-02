@@ -69,10 +69,14 @@ const own: BuiltinIndicator = { id: 'own', name: 'Own', category: 'other', overl
 const ownInstance = indicatorOf('own', 'private_1', { sourceKind: 'custom_tealchart_study' });
 
 describe('indicators of a native chart in a shared session', () => {
-  const start = async (annHas: IndicatorInstance[], drawings: UserDrawing[] = []) => {
+  const start = async (
+    annHas: IndicatorInstance[],
+    drawings: UserDrawing[] = [],
+    indicators: IndicatorInstance[] = [indicatorOf('macd', 'm')],
+  ) => {
     const add = vi.spyOn(MobileIndicatorManager.prototype, 'addTealscriptIndicator');
     const adapter = new StorageSaveLoadAdapter(memoryStorage());
-    const layout = { ...DEFAULT_CHART_SETTINGS, symbol: 'BTCUSDT', interval: '1', indicators: [indicatorOf('macd', 'm')] };
+    const layout = { ...DEFAULT_CHART_SETTINGS, symbol: 'BTCUSDT', interval: '1', indicators };
     await saveTealchartLayout(layout as unknown as ChartSettings, 'Default', adapter);
     const handle = React.createRef<SkiaTealchartHandle>();
     const view = render(
@@ -138,6 +142,20 @@ describe('indicators of a native chart in a shared session', () => {
     await settle();
     expect(builtins()).toEqual(['macd', 'ema', 'rsi', 'adx']);
     expect(api.getIndicators()[1]).toMatchObject({ isVisible: false, inputs: { input_Length: 50 } });
+  });
+
+  it('has an own layout it cannot read completely back as it was saved', async () => {
+    const numbered = { paneId: undefined };
+    const { session, api, builtins, panes } = await start(
+      [indicatorOf('rsi', 'r')],
+      [],
+      [indicatorOf('macd', 'm', numbered), { ...ownInstance, ...numbered }, indicatorOf('adx', 'a', numbered)],
+    );
+    expect([builtins(), panes()]).toEqual([['rsi'], ['pane:r']]);
+    act(() => session.leave());
+    await settle();
+    expect([builtins(), panes()]).toEqual([['macd', 'own', 'adx'], ['pane:m', 'pane:a']]);
+    expect(api.getIndicators().map(({ paneId, ownPane }) => [paneId, ownPane])).toEqual(Array(3).fill([undefined, undefined]));
   });
 
   it('follows changes without starting a script again', async () => {

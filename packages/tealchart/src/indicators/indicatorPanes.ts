@@ -60,15 +60,21 @@ export const findNumberedPanes = (
   return definitions.every(Boolean) ? 'yes' : 'unknown';
 };
 
-/** Moves drawings on a numbered pane to the pane that had that number. Others keep their own objects. */
+/**
+ * Moves drawings on a numbered pane to the pane that had that number, and one drawn while the numbers could not be read
+ * from the pane its indicator was guessed to have. Others keep their own objects.
+ */
 export const moveDrawingsToNamedPanes = <T extends Pick<UserDrawing, 'paneId'>>(
   drawings: readonly T[],
   indicators: readonly IndicatorInstance[],
 ): T[] => {
   const paneIds = [...new Set(indicators.flatMap(({ paneId }) => paneId ?? []))];
+  const guessed = new Map(
+    indicators.map(({ id, paneId }) => [createIndicatorPaneId(id), paneId] as const).filter(([id]) => !paneIds.includes(id)),
+  );
   return drawings.map((drawing) => {
     const number = NUMBERED_PANE.exec(drawing?.paneId)?.[1];
-    const paneId = number && paneIds[Number(number) - 1];
+    const paneId = number ? paneIds[Number(number) - 1] : guessed.get(drawing?.paneId);
     return paneId ? { ...drawing, paneId } : drawing;
   });
 };

@@ -24,7 +24,7 @@ import type { OrderedDrawing } from './sharedDrawingOrder';
 
 import { createUserDrawingId } from '../drawings/drawingId';
 import { isSameMarket } from '../drawings/marketDrawings';
-import { createIndicatorPaneId } from '../indicators/indicatorPanes';
+import { assignIndicatorPanes, createIndicatorPaneId } from '../indicators/indicatorPanes';
 import { generateIndicatorId, UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
 import { createPaneNaming, isSameIndicator, toChartIndicator, toSharedIndicator } from './chartIndicators';
 import {
@@ -1413,10 +1413,13 @@ export class SharedDrawingSession {
   /** The user's own indicators as the first ones of the room, without the hidden ones. */
   private _shareOwnIndicators(): (PendingUpsert & { drawing: IndicatorItem })[] {
     const namePane = this._createPaneNaming(this._ownIndicators);
-    const shared = this._ownIndicators.flatMap((instance) => {
+    const { findIndicator } = this._chart.indicators!;
+    // A layout whose panes this chart cannot read yet does not say where its indicators are.
+    const shared = assignIndicatorPanes(this._ownIndicators, findIndicator).flatMap((instance) => {
       const indicator = instance.isVisible ? toSharedIndicator(instance, this._options.indicators!, namePane) : null;
       if (!indicator) return [];
-      this._keepInstance(indicator, instance);
+      // One this chart does not know itself is shown as somebody else's would be.
+      if (findIndicator(instance.builtinId)) this._keepInstance(indicator, instance);
       return indicator;
     });
     const first = shared.slice(0, SHARED_SESSION_LIMITS.indicators);

@@ -9,7 +9,7 @@ export type UserDrawingObjectTreeOrder = 'frontToBack' | 'backToFront';
 
 export interface UserDrawingObjectTreeOptions {
   order?: UserDrawingObjectTreeOrder;
-  /** The chart's indicator panes from top to bottom, also those without drawings. */
+  /** The chart's indicator panes from top to bottom, also those without drawings. Without it, those with drawings. */
   paneIds?: readonly string[];
 }
 
@@ -284,6 +284,12 @@ function resolveUserDrawingObjectTreeGroups(
   });
 }
 
+/** For a caller that does not say which panes there are, so none of them can be called closed. */
+function listUserDrawingPaneIds(drawings: readonly UserDrawing[]): readonly string[] {
+  const paneIds = new Set(drawings.map(({ paneId }) => paneId).filter((paneId) => paneId !== 'main'));
+  return [...paneIds].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
 export function resolveUserDrawingObjectTreeModel(
   state: UserDrawingState,
   options: UserDrawingObjectTreeOptions = {},
@@ -298,7 +304,7 @@ export function resolveUserDrawingObjectTreeModel(
 
   return {
     rows,
-    groups: resolveUserDrawingObjectTreeGroups(rows, options.paneIds ?? []),
+    groups: resolveUserDrawingObjectTreeGroups(rows, options.paneIds ?? listUserDrawingPaneIds(state.drawings)),
     selectionActions: resolveUserDrawingObjectTreeSelectionActions(rows, state.drawings.length),
     selectedIds,
     drawingCount: state.drawings.length,

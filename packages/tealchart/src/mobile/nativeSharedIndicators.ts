@@ -7,7 +7,7 @@ import type { MobileIndicatorManager } from './MobileIndicatorManager';
 
 import { isSameSharedValue } from '../collab/protocol';
 import { getIndicatorById, resolveSavedIndicatorInputs } from '../indicators/builtinIndicators';
-import { assignIndicatorPanes, isUndrawnIndicator } from '../indicators/indicatorPanes';
+import { assignIndicatorPanes, findNumberedPanes, isUndrawnIndicator } from '../indicators/indicatorPanes';
 
 export interface NativeSharedIndicators extends SharedIndicatorChart {
   /** The chart is given indicators, so what it does to them is no edit of the user's. */
@@ -108,15 +108,20 @@ export const createNativeSharedIndicators = (
     showIndicators: (indicators) => {
       isShowing = true;
       try {
-        const before = new Map(manager.getLayoutIndicators().map((instance) => [instance.id, instance]));
+        // Of a layout whose panes cannot be read the chart has a guess, which is not the user's to save.
+        const placed = assignIndicatorPanes(indicators, findIndicator);
+        const present = assignIndicatorPanes(manager.getLayoutIndicators(), findIndicator);
+        const before = new Map(present.map((instance) => [instance.id, instance]));
         const shown = new Set(indicators.map(({ id }) => id));
         for (const id of before.keys()) if (!shown.has(id)) stop(id);
-        for (const instance of indicators) {
+        for (const instance of placed) {
           const known = before.get(instance.id);
           if (known) update(known, instance);
           else start(instance);
         }
-        manager.orderIndicators([...shown], indicators.flatMap(({ paneId }) => paneId ?? []));
+        const drawn = indicators.filter((instance) => !isUndrawnIndicator(instance));
+        manager.setLoadedLayout(indicators, findNumberedPanes(drawn, getIndicatorById) === 'unknown');
+        manager.orderIndicators([...shown], placed.flatMap(({ paneId }) => paneId ?? []));
       } finally {
         isShowing = false;
       }
