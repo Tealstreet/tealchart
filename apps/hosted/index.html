@@ -20,13 +20,13 @@
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
-  <body>
+  <body data-feed="connecting">
     <h1 class="unseen">Tealchart</h1>
     <p id="notice" role="status" hidden></p>
     <main id="chart"><noscript>Tealchart needs JavaScript.</noscript></main>
     <footer>
       <button id="theme" type="button">Light</button>
-      <span id="status" data-status="connecting">Connecting</span>
+      <span id="status" role="status">Connecting</span>
       <nav>
         <a href="https://github.com/Tealstreet/tealchart" target="_blank" rel="noopener">Source</a>
         <a href="/LICENSE.txt" target="_blank">License</a>

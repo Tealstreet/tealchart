@@ -14,7 +14,7 @@ const $ = (id: string) => document.getElementById(id)!;
 const STATUS_TEXTS: Record<FeedStatus, string> = {
   connecting: 'Connecting',
   live: 'Live',
-  reconnecting: 'Disconnected, prices are old',
+  reconnecting: 'Offline, old prices',
 };
 const AUTO_SAVE_SECONDS = 1;
 
@@ -96,8 +96,9 @@ feed.onStatus((next) => {
   status = next;
   showTitle();
   $('status').textContent = STATUS_TEXTS[status];
-  $('status').dataset.status = status;
+  document.body.dataset.feed = status;
   widget.setDataLive(status === 'live');
+  if (status === 'live' && datafeed.hasFailedToLoad) widget.activeChart().resetData();
 });
 
 $('theme').onclick = () => {

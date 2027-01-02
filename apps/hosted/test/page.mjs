@@ -89,7 +89,10 @@ async function usePage(browser, url, size) {
 
     await step('a lost connection shows, and what it missed is filled', async () => {
       await exchange.cut();
-      await page.locator('#status', { hasText: 'Disconnected' }).waitFor({ timeout: WAIT });
+      await page.locator('#status', { hasText: 'old prices' }).waitFor({ timeout: WAIT });
+      await waitUntil('the chart is dimmed', () =>
+        page.locator('#chart').evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
+      );
       assert.equal(await page.title(), 'BTC · Tealchart', 'The title must not show an old price.');
       exchange.prices.BTC = 50_777;
       const before = exchange.requests.length;
@@ -171,6 +174,15 @@ async function usePage(browser, url, size) {
       await page.locator('#notice', { hasText: 'does not list NOPE' }).waitFor({ timeout: WAIT });
       await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
       await shows('HYPE/USDC · 1m');
+      await shows('C 25.00');
+    });
+
+    await step('a page opened while the exchange is away recovers by itself', async () => {
+      await exchange.cut();
+      await page.reload();
+      await shows('Retry');
+      exchange.restore();
+      await isLive();
       await shows('C 25.00');
     });
 

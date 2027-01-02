@@ -17,6 +17,8 @@ interface Following {
 }
 
 export class ChartDatafeed implements IBasicDataFeed {
+  /** The chart follows a market only after a load that worked. Without one, a new connection does not reach it. */
+  hasFailedToLoad = false;
   private following?: Following;
   private resets = new Map<string, () => void>();
   private stops = new Map<string, () => void>();
@@ -68,7 +70,10 @@ export class ChartDatafeed implements IBasicDataFeed {
         has_weekly_and_monthly: true,
         supported_resolutions: this.resolutions(),
       });
-    }).catch((error) => onError(messageOf(error))); // prettier-ignore
+    }).catch((error) => {
+      this.hasFailedToLoad = true;
+      onError(messageOf(error));
+    }); // prettier-ignore
   }
 
   getBars(
@@ -84,11 +89,15 @@ export class ChartDatafeed implements IBasicDataFeed {
       if (firstDataRequest) this.follow(market, interval);
       const range = { from: from * 1_000, ...(firstDataRequest ? {} : { to: to * 1_000 }) };
       const candles = await this.feed.loadCandles(market, interval, range);
+      this.hasFailedToLoad = false;
       onResult(candles, { noData: candles.length === 0 });
       if (firstDataRequest && candles.length && this.following?.key === keyOf(market, interval))
         this.onNewest(market, candles.at(-1)!);
     };
-    load().catch((error) => onError(messageOf(error)));
+    load().catch((error) => {
+      this.hasFailedToLoad = true;
+      onError(messageOf(error));
+    });
   }
 
   subscribeBars(

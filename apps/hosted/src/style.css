@@ -75,6 +75,11 @@ button {
   flex: 1;
   min-height: 0;
 }
+/* Old prices must not look live. After a moment, so that a short drop does not flicker. */
+[data-feed='reconnecting'] #chart {
+  opacity: 0.45;
+  transition: opacity 0.3s 1.5s;
+}
 
 footer {
   display: flex;
@@ -88,6 +93,9 @@ footer {
 footer button {
   padding: 2px 8px;
 }
+#status {
+  white-space: nowrap;
+}
 footer nav {
   display: flex;
   gap: 12px;
@@ -98,7 +106,7 @@ footer a {
   padding: 4px 0;
   color: inherit;
 }
-#status[data-status='reconnecting'] {
+[data-feed='reconnecting'] #status {
   color: var(--warning);
 }
 
