@@ -648,6 +648,12 @@ native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only g
 claims its pane before its script loads, or the order of the panes would be that of the loading. Builds from before this
 do not know the new ids: they show no drawings on those panes, but keep them when they save.
 
+**Indicator changes (TEAL-1587).** `TealchartApi.indicatorsChanged()` reports `added`, `settings`, `visibility`, `moved`
+and `removed`, and `getIndicators()` reads the list. One `IndicatorChangeReporter` compares what the layout would save
+before and after, once per task, so a new way to edit an indicator needs no event of its own: on web it has to write the
+chart store, on native to go through `MobileIndicatorManager._advanceIndicators`. Native loads a layout in several steps,
+inside `runAsOne`.
+
 **Volume scale:** web and native scale volume to the bars on screen (`utils/visibleVolume.ts`),
 never to all loaded bars: an indicator's warm-up history must not resize them (GLYDE-1348).
 

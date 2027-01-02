@@ -479,6 +479,7 @@ export class TealchartWidget implements ITealchartWebWidget {
 
   // Pane management for non-overlay indicators
   private _paneManager: PaneManager;
+  private _stopReportingIndicators: () => void;
   /** The indicators of a loaded layout whose numbered panes this chart cannot read yet. */
   private _unreadLayoutPanes: readonly IndicatorInstance[] | null = null;
   /** When each indicator added in this chart was asked for. No two have the same time. */
@@ -638,6 +639,14 @@ export class TealchartWidget implements ITealchartWebWidget {
 
     this._eventEmitter = new EventEmitter();
     this._chartApi = new TealchartApi(this._requestedSymbol, this._interval, options.account);
+    const { settings } = this._chartStore;
+    this._chartApi.indicatorReporter.setSource(() => settings.get().indicators);
+    let indicators = settings.get().indicators;
+    this._stopReportingIndicators = settings.listen((next) => {
+      if (next.indicators === indicators) return;
+      indicators = next.indicators;
+      this._chartApi.indicatorReporter.handleChange();
+    });
     this._chartApi.setViewController({
       getView: () => this._getView(),
       setView: (target) => this._setView(target),
@@ -4074,6 +4083,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._jailbreakInstanceIds.clear();
 
     // Clean up chart API
+    this._stopReportingIndicators();
     this._chartApi.dispose();
 
     // Clean up event emitter

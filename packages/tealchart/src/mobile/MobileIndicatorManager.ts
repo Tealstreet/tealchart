@@ -151,6 +151,7 @@ export type NativeIndicatorPlotsTailCallback = (
  */
 export class MobileIndicatorManager {
   private _paneManager: PaneManager;
+  private _onIndicatorsChanged: (() => void) | null = null;
   private _indicators: ActiveIndicator[] = [];
   /** What is left of the layout as it was loaded: an indicator leaves it when it is removed from the chart. */
   private _loadedLayout: readonly IndicatorInstance[] = [];
@@ -304,6 +305,16 @@ export class MobileIndicatorManager {
     return this._plotsRevision;
   }
 
+  /** Called after every change of the indicators, before plots follow. */
+  setOnIndicatorsChanged(callback: (() => void) | null): void {
+    this._onIndicatorsChanged = callback;
+  }
+
+  private _advanceIndicators(): void {
+    this._indicatorsRevision += 1;
+    this._onIndicatorsChanged?.();
+  }
+
   /** Advances only when indicators are added, removed, retuned or hidden. */
   getIndicatorsRevision(): number {
     return this._indicatorsRevision;
@@ -362,7 +373,7 @@ export class MobileIndicatorManager {
     this._addWorkerScript(instanceId, indicator.code, instanceInputs);
 
     // Recompute plots with new indicator
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
 
     return instanceId;
@@ -435,7 +446,7 @@ export class MobileIndicatorManager {
     this._addWorkerScript(instanceId, indicator.code, replacement.inputs);
     this._tealscriptManager?.setScriptVisibility(instanceId, replacement.isVisible);
 
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
 
     return instanceId;
@@ -480,7 +491,7 @@ export class MobileIndicatorManager {
     this._lastErrorKeys.delete(instanceId);
 
     // Recompute plots without this indicator
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
   };
 
@@ -492,7 +503,7 @@ export class MobileIndicatorManager {
     if (indicator) {
       indicator.inputs = inputs;
       this._tealscriptManager?.setInputs(instanceId, inputs);
-      this._indicatorsRevision += 1;
+      this._advanceIndicators();
       this._recomputePlots();
     }
   }
@@ -506,7 +517,7 @@ export class MobileIndicatorManager {
 
     indicator.isVisible = isVisible;
     this._tealscriptManager?.setScriptVisibility(instanceId, isVisible);
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
   }
 
@@ -563,7 +574,7 @@ export class MobileIndicatorManager {
   setLoadedLayout(indicators: readonly IndicatorInstance[], hasUnreadPanes: boolean): void {
     this._loadedLayout = indicators;
     this._hasUnreadPanes = hasUnreadPanes;
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._onUpdate?.();
   }
 
@@ -677,7 +688,7 @@ export class MobileIndicatorManager {
           )
         : undefined;
       this._plotsRevision += 1;
-      this._indicatorsRevision += 1;
+      this._advanceIndicators();
       this._onUpdate?.();
     }
   }
@@ -801,7 +812,7 @@ export class MobileIndicatorManager {
 
   private _handleInputsDiscovered = (instanceId: string, inputs: InputDefinition[]): void => {
     this._inputDefsCache.set(instanceId, inputs);
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._onUpdate?.();
   };
 
@@ -809,7 +820,7 @@ export class MobileIndicatorManager {
     this._declarationCache.set(instanceId, declaration);
     const indicator = this._indicators.find((candidate) => candidate.instanceId === instanceId);
     if (indicator) indicator.declaration = declaration;
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._onUpdate?.();
     this._onHistoryRequirementChanged?.();
   };
