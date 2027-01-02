@@ -1,5 +1,6 @@
-import type { ExchangeFeed, FeedStatus, Market, MarketQuote } from './feed/types';
+import type { FeedStatus, Market } from './feed/types';
 import { ChartPane } from './chart-pane';
+import { Exchanges } from './feed/exchanges';
 import { HyperliquidFeed } from './feed/hyperliquid';
 import { formatPrice } from './format';
 import { intervalOfResolution, readLink, writeLink } from './link';
@@ -16,53 +17,36 @@ const STATUS_TEXTS: Record<FeedStatus, string> = {
 /** Here only one chart is on the screen, and only that one exists. The same width as in style.css. */
 const smallScreen = matchMedia('(max-width: 600px)');
 
-const perp = (id: string, priceDecimals: number): Market => ({ id, symbol: id, name: id, kind: 'perp', priceDecimals });
-
-const feed: ExchangeFeed = new HyperliquidFeed();
-const store = createBrowserStore((problem) => showNotice(`This browser does not keep your changes. ${problem}`));
-const settings = await loadSettings(store, {
-  views: [perp('BTC', 0), perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({ market, resolution: '60' })),
-  count: 1,
-  active: 0,
-  theme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
+const perp = (id: string, priceDecimals: number): Market => ({
+  exchange: 'HYPERLIQUID',
+  id,
+  symbol: id,
+  name: id,
+  kind: 'perp',
+  priceDecimals,
 });
 
-const known = new Map(settings.views.map(({ market }) => [market.id, market]));
-let listing: Promise<MarketQuote[]> | undefined;
+const exchanges = new Exchanges({ HYPERLIQUID: () => new HyperliquidFeed() });
+const store = createBrowserStore((problem) => showNotice(`This browser does not keep your changes. ${problem}`));
+const settings = await loadSettings(
+  store,
+  {
+    views: [perp('BTC', 0), perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({ market, resolution: '60' })),
+    count: 1,
+    active: 0,
+    theme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
+  },
+  (exchange) => exchanges.has(exchange),
+);
+
 const panes = new Map<number, ChartPane>();
-let status: FeedStatus = 'connecting';
+for (const { market } of settings.views) exchanges.remember(market);
 
-/** Everybody who asks while the list is on its way gets the same one. */
-function loadMarkets(): Promise<MarketQuote[]> {
-  listing ??= feed
-    .loadMarkets()
-    .then((markets) => {
-      for (const market of markets) known.set(market.id, market);
-      return markets;
-    })
-    .finally(() => {
-      listing = undefined;
-    });
-  return listing;
-}
-
-async function findMarket(id: string): Promise<Market | undefined> {
-  if (!known.has(id)) await loadMarkets();
-  return known.get(id);
-}
-
-const dialog = new MarketDialog(loadMarkets, chooseMarket);
+const dialog = new MarketDialog(exchanges, chooseMarket);
 showTheme(settings.theme);
 await openLink();
 showCharts();
 smallScreen.onchange = showCharts;
-
-feed.onStatus((next) => {
-  status = next;
-  $('status').textContent = STATUS_TEXTS[status];
-  document.body.dataset.feed = status;
-  showTitle();
-});
 
 $('theme').onclick = () => {
   settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
@@ -89,18 +73,12 @@ async function openLink(): Promise<void> {
     linked.map(async ({ marketId, resolution }, index) => {
       const view = settings.views[index];
       view.resolution = resolution ?? view.resolution;
-      if (!marketId || marketId === view.market.id) return;
-      const market = await findLinkedMarket(marketId);
+      const market = marketId ? await exchanges.find(marketId) : view.market;
       if (market) view.market = withoutPrice(market);
-      else missing.push(marketId);
+      else missing.push(marketId!);
     }),
   ).catch((error) => showNotice(`The link did not open. ${error instanceof Error ? error.message : error}`));
-  if (missing.length) showNotice(`${feed.name} does not list ${missing.join(', ')}.`);
-}
-
-async function findLinkedMarket(id: string): Promise<Market | undefined> {
-  if (known.has(id)) return known.get(id);
-  return (await loadMarkets()).find((market) => market.id.toLowerCase() === id.toLowerCase());
+  if (missing.length) showNotice(`There is no market ${missing.join(', ')}.`);
 }
 
 /** Adds and removes charts until those are there that belong on the screen. */
@@ -133,19 +111,18 @@ function createPane(index: number): ChartPane {
     key: index ? `chart-${index + 1}` : 'main',
     view,
     theme: settings.theme,
-    feed,
+    exchanges,
     store,
-    findMarket,
     onMarketClick: () => {
       activate(index);
-      dialog.open(view.market.id);
+      dialog.open(view.market);
     },
     onResolution: (resolution) => {
       view.resolution = resolution;
       keepViews();
     },
-    onPrice: () => {
-      if (index === settings.active) showTitle();
+    onNews: () => {
+      if (index === settings.active) showNews();
     },
   });
 }
@@ -156,21 +133,21 @@ function activate(index: number): void {
   for (const element of $('charts').children) {
     element.toggleAttribute('data-active', (element as HTMLElement).dataset.chart === String(index));
   }
-  showTitle();
+  showNews();
   keepViews();
 }
 
-function chooseMarket(market: MarketQuote): void {
+function chooseMarket(market: Market): void {
   settings.views[settings.active].market = withoutPrice(market);
   $('notice').hidden = true;
   panes.get(settings.active)?.setMarket(market);
-  showTitle();
+  showNews();
   keepViews();
 }
 
 /** Only what names the market: its price of this moment would be old at the next visit. */
-function withoutPrice({ id, symbol, name, kind, venue, priceDecimals }: Market): Market {
-  return { id, symbol, name, kind, venue, priceDecimals };
+function withoutPrice({ exchange, id, symbol, name, kind, venue, priceDecimals }: Market): Market {
+  return { exchange, id, symbol, name, kind, venue, priceDecimals };
 }
 
 /** Keeps the views for the next visit, and in the address, which can be sent to others. */
@@ -182,7 +159,7 @@ function keepViews(): void {
 
 function linkToViews(): string {
   const shown = settings.views.slice(0, settings.count);
-  return writeLink(shown.map(({ market, resolution }) => ({ marketId: market.id, resolution })));
+  return writeLink(shown.map(({ market, resolution }) => ({ marketId: exchanges.linkNameOf(market), resolution })));
 }
 
 /** On a small screen, the way to the charts that are not there. */
@@ -204,11 +181,16 @@ function showTabs(): void {
   );
 }
 
-/** Without a price while there is none, or only an old one. */
-function showTitle(): void {
+/** What is new at the chart in use. The title has no price while there is none, or only an old one. */
+function showNews(): void {
   const { name, priceDecimals } = settings.views[settings.active].market;
-  const price = status === 'live' ? panes.get(settings.active)?.price : undefined;
+  const pane = panes.get(settings.active);
+  const status = pane?.status ?? 'connecting';
+  const price = status === 'live' ? pane?.price : undefined;
   document.title = `${name}${price === undefined ? '' : ` ${formatPrice(price, priceDecimals)}`} · Tealchart`;
+  if ($('status').dataset.feed === status) return;
+  $('status').textContent = STATUS_TEXTS[status];
+  $('status').dataset.feed = status;
 }
 
 function showNotice(text: string): void {

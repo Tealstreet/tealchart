@@ -123,7 +123,7 @@ body:not([data-charts='1']) #charts [data-active]::after {
   pointer-events: none;
 }
 /* Old prices must not look live. After a moment, so that a short drop does not flicker. */
-[data-feed='reconnecting'] #charts {
+#charts [data-feed='reconnecting'] {
   opacity: 0.45;
   transition: opacity 0.3s 1.5s;
 }
@@ -154,7 +154,7 @@ footer a {
   padding: 4px 0;
   color: inherit;
 }
-[data-feed='reconnecting'] #status {
+#status[data-feed='reconnecting'] {
   color: var(--warning);
 }
 
@@ -197,6 +197,11 @@ footer a {
 }
 #market-kinds button {
   padding: 4px 12px;
+}
+#market-place {
+  min-width: 0;
+  margin-left: auto;
+  padding: 4px 8px;
 }
 #market-kinds [aria-pressed='true'] {
   border-color: var(--muted);

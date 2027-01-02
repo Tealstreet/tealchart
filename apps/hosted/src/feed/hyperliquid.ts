@@ -38,6 +38,8 @@ export interface RawCandle {
   v: string;
 }
 
+const EXCHANGE = 'HYPERLIQUID';
+
 class FeedError extends Error {}
 
 const wait = (ms: number, signal?: AbortSignal) =>
@@ -100,6 +102,7 @@ export function readPerps(universe: RawPerp[], stats: RawStats[]): MarketQuote[]
     const [coin, venue] = perp.name.split(':').reverse();
     const quote = readQuote(stats[index]);
     return {
+      exchange: EXCHANGE,
       id: venue ? `${venue}.${coin}` : coin,
       symbol: perp.name,
       name: coin,
@@ -121,6 +124,7 @@ export function readSpot(universe: RawPair[], tokens: RawToken[], stats: RawStat
     if (!base || !quote || !entry) return [];
     const name = `${base.name}/${quote.name}`;
     return {
+      exchange: EXCHANGE,
       id: name,
       symbol: pair.name,
       name,
@@ -141,7 +145,7 @@ export const readCandle = (raw: RawCandle): Candle => ({
 });
 
 export class HyperliquidFeed implements ExchangeFeed {
-  readonly id = 'HYPERLIQUID';
+  readonly id = EXCHANGE;
   readonly name = 'Hyperliquid';
   readonly intervals: readonly Interval[] = [
     '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '8h', '12h', '1d', '3d', '1w', '1M',
@@ -165,7 +169,7 @@ export class HyperliquidFeed implements ExchangeFeed {
       return (await Promise.all(venues.map((venue) => (venue ? loadPerps(venue.name) : [])))).flat();
     };
     const lists = await Promise.all([loadPerps(''), loadOtherVenues(), loadSpot()]);
-    return lists.flat().sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd);
+    return lists.flat();
   }
 
   /** Hyperliquid's own `1M` is always 30 days, and its `1w` starts on Thursdays. So both are joined from days here. */

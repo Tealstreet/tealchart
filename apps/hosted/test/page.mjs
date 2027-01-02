@@ -91,7 +91,7 @@ async function usePage(browser, url, size) {
       await exchange.cut();
       await page.locator('#status', { hasText: 'old prices' }).waitFor({ timeout: WAIT });
       await waitUntil('the chart is dimmed', () =>
-        page.locator('#charts').evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
+        page.locator('#charts section').first().evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
       );
       assert.equal(await page.title(), 'BTC · Tealchart', 'The title must not show an old price.');
       exchange.prices.BTC = 50_777;
@@ -107,6 +107,11 @@ async function usePage(browser, url, size) {
     await step('another market and interval', async () => {
       await page.getByLabel('Change symbol').click();
       await page.getByLabel('Search markets').fill('hype');
+      await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).waitFor();
+      await page.getByLabel('Search markets').fill('');
+      await page.getByLabel('Who runs the market').selectOption('xyz on Hyperliquid');
+      assert.deepEqual(await page.locator('#market-list li').allInnerTexts().then((rows) => rows.length), 1);
+      await page.getByLabel('Who runs the market').selectOption('All venues');
       await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).click();
       await shows('25.00');
       await page.locator('#charts').getByText('1m', { exact: true }).click();
@@ -190,7 +195,7 @@ async function usePage(browser, url, size) {
       await page.waitForTimeout(1_000);
       await shows('GOLD · 1h');
       await page.goto(`${url}?market=NOPE`);
-      await page.locator('#notice', { hasText: 'does not list NOPE' }).waitFor({ timeout: WAIT });
+      await page.locator('#notice', { hasText: 'no market NOPE' }).waitFor({ timeout: WAIT });
       await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
       await shows('HYPE/USDC · 1m');
       await shows('C 25.00');

@@ -1,8 +1,9 @@
 import { expect, test, vi } from 'vitest';
 import type { Candle, CandleRange, ExchangeFeed, FeedStatus, Market } from './feed/types';
 import { ChartDatafeed } from './chart-datafeed';
+import { Exchanges } from './feed/exchanges';
 
-const BTC: Market = { id: 'BTC', symbol: 'BTC', name: 'BTC', kind: 'perp', priceDecimals: 0 };
+const BTC: Market = { exchange: 'TEST', id: 'BTC', symbol: 'BTC', name: 'BTC', kind: 'perp', priceDecimals: 0 };
 const candle = (time: number, close = 1): Candle => ({ time, open: 1, high: 1, low: 1, close, volume: 1 });
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
@@ -27,17 +28,23 @@ class TestFeed implements ExchangeFeed {
   onStatus(listener: (status: FeedStatus) => void) {
     this.setStatus = listener;
     listener('connecting');
-    return () => {};
+    return () => {
+      this.setStatus = () => {};
+    };
   }
 }
 
 function createChart() {
   const feed = new TestFeed();
-  const datafeed = new ChartDatafeed(feed, async (id) => (id === 'BTC' ? BTC : undefined));
-  const info = { name: datafeed.symbolOf(BTC) };
+  const other = new TestFeed();
+  const exchanges = new Exchanges({ TEST: () => feed, OTHER: () => other });
+  exchanges.remember(BTC);
+  const onStatus = vi.fn();
+  const datafeed = new ChartDatafeed(exchanges, BTC, { onStatus });
+  const info = { name: exchanges.keyOf(BTC) };
   const load = (firstDataRequest: boolean) =>
     datafeed.getBars(info, '60' as never, { from: 10, to: 20, firstDataRequest }, vi.fn(), vi.fn());
-  return { feed, datafeed, info, load };
+  return { feed, other, datafeed, info, load, onStatus };
 }
 
 test('a candle that arrives before the chart follows is not lost', async () => {
@@ -86,5 +93,14 @@ test('an unknown market is an error that names it', async () => {
   const onError = vi.fn();
   datafeed.resolveSymbol('TEST:NOPE', vi.fn(), onError);
   await settled();
-  expect(onError).toHaveBeenCalledWith('Test does not list NOPE.');
+  expect(onError).toHaveBeenCalledWith('There is no market TEST:NOPE.');
+});
+
+test('after a change to another exchange only that one counts', async () => {
+  const { feed, other, datafeed, onStatus } = createChart();
+  datafeed.prepare({ ...BTC, exchange: 'OTHER' });
+  onStatus.mockClear();
+  feed.setStatus('reconnecting');
+  other.setStatus('live');
+  expect(onStatus.mock.calls).toEqual([['live']]);
 });

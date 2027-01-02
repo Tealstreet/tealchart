@@ -26,8 +26,9 @@ export interface Settings {
 
 const KEY = 'settings';
 
-const isMarket = (value: any): value is Market =>
-  ['id', 'symbol', 'name'].every((field) => typeof value?.[field] === 'string' && value[field]) &&
+const isMarket = (value: any, hasExchange: (id: string) => boolean): value is Market =>
+  ['exchange', 'id', 'symbol', 'name'].every((field) => typeof value?.[field] === 'string' && value[field]) &&
+  hasExchange(value.exchange) &&
   ['perp', 'spot'].includes(value.kind) &&
   Number.isInteger(value.priceDecimals) &&
   value.priceDecimals >= 0 &&
@@ -36,7 +37,8 @@ const isMarket = (value: any): value is Market =>
 /** The smallest number of charts that has room for this many. */
 export const countFor = (views: number): ChartCount => CHART_COUNTS.find((count) => count >= views) ?? 4;
 
-export function readSettings(text: string | null, defaults: Settings): Settings {
+/** A market of an exchange that the app no longer has is replaced too. */
+export function readSettings(text: string | null, defaults: Settings, hasExchange: (id: string) => boolean): Settings {
   let saved: any;
   try {
     saved = JSON.parse(text ?? 'null');
@@ -48,7 +50,7 @@ export function readSettings(text: string | null, defaults: Settings): Settings 
     views: defaults.views.map((view, index) => {
       const savedView = saved?.views?.[index];
       return {
-        market: isMarket(savedView?.market) ? savedView.market : view.market,
+        market: isMarket(savedView?.market, hasExchange) ? savedView.market : view.market,
         resolution: typeof savedView?.resolution === 'string' ? savedView.resolution : view.resolution,
       };
     }),
@@ -59,8 +61,11 @@ export function readSettings(text: string | null, defaults: Settings): Settings 
 }
 
 /** A browser that keeps nothing has told the visitor so already, and everything else works without. */
-export const loadSettings = async (store: DataStore, defaults: Settings): Promise<Settings> =>
-  readSettings(await store.get(KEY).catch(() => null), defaults);
+export const loadSettings = async (
+  store: DataStore,
+  defaults: Settings,
+  hasExchange: (id: string) => boolean,
+): Promise<Settings> => readSettings(await store.get(KEY).catch(() => null), defaults, hasExchange);
 
 export const saveSettings = async (store: DataStore, settings: Settings): Promise<void> => {
   await store.update(KEY, () => JSON.stringify(settings)).catch(() => {});

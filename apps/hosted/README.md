@@ -16,7 +16,7 @@ yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange
 | Path | What |
 | --- | --- |
 | `src/main.ts` | Connects the parts. Start reading here. |
-| `src/feed/` | Market data. `types.ts` is all that the app knows about an exchange; to add one, write another `ExchangeFeed`. |
+| `src/feed/` | Market data. `types.ts` is all that the app knows about an exchange. To add one, write another `ExchangeFeed` and name it in `main.ts`. |
 | `src/chart-pane.ts` | One chart. All charts share one connection to the exchange. |
 | `src/chart-datafeed.ts` | Gives the chart the candles of a feed, and lets it fill what a lost connection missed |
 | `src/link.ts` | The address of a view: `/?market=ETH&interval=15m`, with both repeated for several charts |

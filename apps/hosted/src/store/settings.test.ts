@@ -1,14 +1,16 @@
 import { expect, test } from 'vitest';
 import type { Market } from '../feed/types';
-import { countFor, readSettings, type Settings } from './settings';
+import { countFor, readSettings as readAny, type Settings } from './settings';
 
-const market = (id: string): Market => ({ id, symbol: id, name: id, kind: 'perp', priceDecimals: 0 });
+const market = (id: string): Market => ({ exchange: 'A', id, symbol: id, name: id, kind: 'perp', priceDecimals: 0 });
 const defaults: Settings = {
   views: ['BTC', 'ETH', 'SOL', 'HYPE'].map((id) => ({ market: market(id), resolution: '60' })),
   count: 1,
   active: 0,
   theme: 'dark',
 };
+
+const readSettings = (text: string | null, settings: Settings) => readAny(text, settings, (id) => id === 'A');
 
 test('what was saved comes back', () => {
   const saved = {
@@ -28,6 +30,11 @@ test('what cannot be used is replaced, one part at a time', () => {
     ...defaults,
     views: [{ market: market('BTC'), resolution: '1D' }, ...defaults.views.slice(1)],
   });
+});
+
+test('a market of an exchange that is gone is replaced', () => {
+  const gone = { views: [{ market: { ...market('BTC'), exchange: 'B' }, resolution: '5' }] };
+  expect(readSettings(JSON.stringify(gone), defaults).views[0]).toEqual({ market: market('BTC'), resolution: '5' });
 });
 
 test('there is room for every chart of a link', () => {

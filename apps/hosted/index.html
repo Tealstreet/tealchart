@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
-  <body data-feed="connecting">
+  <body>
     <h1 class="unseen">Tealchart</h1>
     <p id="notice" role="status" hidden></p>
     <div id="tabs" role="group" aria-label="Charts" hidden></div>
@@ -49,6 +49,7 @@
         <button type="button" data-kind="" aria-pressed="true">All</button>
         <button type="button" data-kind="perp" aria-pressed="false">Perps</button>
         <button type="button" data-kind="spot" aria-pressed="false">Spot</button>
+        <select id="market-place" name="market-place" aria-label="Who runs the market" hidden></select>
       </div>
       <p id="market-message" role="status"></p>
       <ul id="market-list"></ul>
