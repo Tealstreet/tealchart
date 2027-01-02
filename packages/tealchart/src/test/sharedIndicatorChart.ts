@@ -36,6 +36,8 @@ export class IndicatorChart {
   drawings: readonly UserDrawing[];
   indicators: readonly IndicatorInstance[];
   ownChanges = 0;
+  /** Drawings under the user's hand. */
+  held: string[] = [];
   readonly events: SharedSessionEvent[] = [];
   readonly session: SharedDrawingSession;
 
@@ -50,7 +52,7 @@ export class IndicatorChart {
       {
         getMarket: () => 'TEST:BTCUSDT',
         getDrawings: () => this.drawings,
-        getHeldDrawingIds: () => [],
+        getHeldDrawingIds: () => this.held,
         getSelectedDrawingIds: () => [],
         showDrawings: (drawings) => {
           this.drawings = drawings;

@@ -495,7 +495,7 @@ export class SharedDrawingSession {
   private readonly _listeners = new Set<(event: SharedSessionEvent) => void>();
   private readonly _previewSender = new LatestSender<UserDrawing | null>(PREVIEW_INTERVAL_MS, (drawing) => {
     // A drawing too large to preview is still shared when the drag ends.
-    const wire = drawing && toWire(drawing, SHARED_SESSION_LIMITS.previewBytes - 64);
+    const wire = drawing && toWire(this._hidePane(drawing), SHARED_SESSION_LIMITS.previewBytes - 64);
     // Then the others stop seeing the last one that was small enough.
     const value = wire?.ok ? wire.value : null;
     if (!this._ready || !canSendSharedMessage(this._role, 'preview') || (!value && !this._isPreviewShown)) return;
@@ -1291,7 +1291,20 @@ export class SharedDrawingSession {
 
   // -- Own edits --------------------------------------------------------------------------------
 
-  private _toWire(drawing: UserDrawing): UserDrawing | null {
+  /**
+   * One pasted from the user's own chart can be on a pane of that chart, whose name says which indicator opened it. A
+   * drawing the room has keeps its pane, also while that is gone.
+   */
+  private _hidePane(drawing: UserDrawing): UserDrawing {
+    const known = this._base.get(drawing.id)?.drawing;
+    const isKnown = known && !isIndicatorItem(known) && known.paneId === drawing.paneId;
+    if (isKnown || drawing.paneId === SHARED_SESSION_PANE_ID || !this._sharesIndicators) return drawing;
+    const paneId = this._createPaneNaming([])(drawing.paneId);
+    return paneId === drawing.paneId ? drawing : { ...drawing, paneId };
+  }
+
+  private _toWire(original: UserDrawing): UserDrawing | null {
+    const drawing = this._hidePane(original);
     // Room for the rest of the message around it.
     const wire = toWire(drawing, SHARED_SESSION_LIMITS.messageBytes - 1_024);
     if (!wire.ok) {
@@ -1384,8 +1397,10 @@ export class SharedDrawingSession {
   }
 
   private _createPaneNaming(instances: readonly IndicatorInstance[]): (paneId: string) => string {
-    const known = [...this._base.values()].flatMap(({ drawing }) => (isIndicatorItem(drawing) ? drawing.indicator.paneId : []));
-    return createPaneNaming(instances, new Set(known));
+    const inRoom = [...this._base.values()].flatMap(({ drawing }) => (isIndicatorItem(drawing) ? drawing.indicator.paneId : []));
+    // Also the ones on their way to the room, and those that were in it.
+    const named = [...this._instances.values()].map(({ shared }) => shared.paneId);
+    return createPaneNaming(instances, new Set([...inRoom, ...named]));
   }
 
   /** Remembers the chart's version, under the id and pane the room has for it. */

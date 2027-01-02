@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
 import { IndicatorChart, indicatorOf, lineOn } from '../test/sharedIndicatorChart';
-import { listSharedIndicators } from './protocol';
+import { createSharedSnapshot, listSharedIndicators } from './protocol';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -134,6 +134,45 @@ describe('indicators in a shared session', () => {
     expect([ann.indicators, ann.drawings]).toEqual([own.indicators, own.drawings]);
     const again = await join(room, 'ann', { ...own });
     expect(again.get(hidden!.id)).toMatchObject({ builtinId: 'my-script', inputs: script.inputs });
+  });
+
+  it('lets nothing out that says where an indicator comes from: messages, the stored room, errors, unsent edits', async () => {
+    const script = { ...ownScript, id: 'my-script_1700', paneId: 'pane:my-script_1700' };
+    const own = { indicators: [script], custom: [secret], drawings: [lineOn('d', script.paneId)] };
+    const { room, ann, bob } = await startPair(own);
+    const other = { ...script, id: 'my-script_1800', paneId: 'pane:my-script_1800' };
+    // Added from a layout or template of the own chart, and drawings pasted from it, one of them mid-drag.
+    ann.add(other);
+    await settle();
+    ann.draw([...ann.drawings, lineOn('pasted', script.paneId), lineOn('elsewhere', 'pane:my-script_9')]);
+    ann.held = ['dragged'];
+    ann.draw([...ann.drawings, lineOn('dragged', other.paneId, 5)]);
+    await settle();
+    ann.held = [];
+    ann.draw([...ann.drawings]);
+    await settle();
+    expect(bob.drawings.find(({ id }) => id === 'pasted')!.paneId).toBe(bob.indicators[0]!.paneId);
+    expect(bob.drawings.find(({ id }) => id === 'dragged')!.paneId).toBe(bob.indicators[1]!.paneId);
+
+    // A refusal, and edits the room never got.
+    for (let count = 0; count < 24; count++) ann.add({ ...script, id: `my-script_2${count}`, paneId: script.paneId });
+    await settle();
+    expect(rejections(ann)).not.toEqual([]);
+    ann.connection.break();
+    ann.edit(ann.ids[0]!, { isVisible: false });
+    ann.draw([...ann.drawings, lineOn('offline', script.paneId)]);
+    ann.session.leave();
+    const ended = ann.events.at(-1);
+    const unsent = ended?.type === 'ended' ? ended.unsent : undefined;
+    expect(unsent?.changes.length).toBeGreaterThan(0);
+
+    const out = { messages: room.received, stored: createSharedSnapshot(room.state), unsent, seen: bob.events };
+    for (const [route, content] of Object.entries(out)) {
+      for (const text of ['my-script', 'secret', 'nobody', 'internal', 'hash-99']) {
+        expect(JSON.stringify(content), route).not.toContain(text);
+      }
+    }
+    expect(JSON.stringify(rejections(ann))).not.toContain('my-script');
   });
 
   it('shows a listed one by its name, and to somebody who has it with its default settings', async () => {
