@@ -2,8 +2,7 @@
   "name": "tealchart-workspace",
   "private": true,
   "workspaces": [
-    "packages/*",
-    "apps/example"
+    "packages/*"
   ],
   "scripts": {
     "lint": "turbo run lint",
