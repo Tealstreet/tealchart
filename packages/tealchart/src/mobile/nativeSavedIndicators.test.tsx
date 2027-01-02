@@ -211,7 +211,7 @@ it('saves a layout with an indicator it does not know so that web still finds th
     'pane:custom_2',
   ]);
 
-  // With the first pane gone too, the numbers still mean what they did (TEAL-1613).
+  // With the first pane gone too, the numbers still mean what they did.
   add.mockClear();
   const again = openOnPhone(adapter);
   await waitFor(() => expect(add).toHaveBeenCalledTimes(3));

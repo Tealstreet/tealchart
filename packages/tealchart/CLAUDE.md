@@ -654,7 +654,9 @@ the host brings the missing one (`_readPaneNumbers`), by the layout as it was lo
 such a layout for a chart that does (`MobileIndicatorManager.setLoadedLayout`): an indicator it cannot open goes back as it
 came, and the others without a pane. Until the numbers are read, `ChartSettings.unreadPanes` keeps the indicators they stand
 for, also those removed since; a build from before that drops it with its next save. On web a removed one that is still
-unknown once the host gave its own indicators is passed over, so give `customTealscriptIndicators` only when it is complete. The numbers go by the order the indicators were saved in, which `fromTvFormat` keeps. A drawing on a pane that is not there
+unknown is passed over only when the host says its list is complete (`customTealscriptIndicatorsComplete`, or `isComplete` of a
+later `setCustomTealscriptIndicators`). Without that word nothing is guessed. Every read finds a script by `sourceId` too
+(`_createPlaceLookup`), as a catalog can give it another id. The numbers go by the order the indicators were saved in, which `fromTvFormat` keeps. A drawing on a pane that is not there
 is kept and not drawn. A host that stores drawings outside layouts has to store the indicators' ids and `paneId`s too, as
 an indicator added again gets new ones; its drawings on numbered panes are not moved. An indicator's saved id is random (`generateIndicatorId`) and survives a
 native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only good until the next load. On web a study

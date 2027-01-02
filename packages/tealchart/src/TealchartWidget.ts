@@ -68,6 +68,7 @@ import {
   moveDrawingsToNamedPanes,
   nameLayoutPanes,
 } from './indicators/indicatorPanes';
+import type { GetDefinition } from './indicators/indicatorPanes';
 import type { BuiltInContextMenuItem, BuiltInContextMenuItemProvider } from './interaction/contextMenuItems';
 import type { DrawingDragEventOptions } from './interaction/EventManager';
 import type { DirtyFlags } from './rendering/RenderScheduler';
@@ -494,7 +495,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _indicatorDeclarationMap = new Map<string, IndicatorDeclarationMetadata>();
   private _customTealscriptIndicators: BuiltinIndicator[];
   /** The host has given its own indicators, if only an empty list. */
-  private _hasHostIndicators: boolean;
+  /** The host said that its list is complete, so an indicator it lacks never comes. */
+  private _hasAllHostIndicators: boolean;
   private _customIndicatorEditor?: CustomIndicatorEditorActions;
   // Auto-save timer ID
   private _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -576,7 +578,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._container = container;
     this._options = resolveDefaultLayoutPersistence(options);
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
-    this._hasHostIndicators = options.customTealscriptIndicators !== undefined;
+    this._hasAllHostIndicators = options.customTealscriptIndicatorsComplete ?? false;
     this._datafeed = options.datafeed;
     this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._viewportController.setMainPaneCoverSource(() => this._ui?.getMainPaneCover() ?? null);
@@ -2048,7 +2050,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _nameLayoutPanes<
     T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'unreadPanes' | 'userDrawingState'>,
   >(settings: T): T {
-    const named = nameLayoutPanes(settings, (id) => this._getIndicatorById(id), this._hasHostIndicators);
+    const named = nameLayoutPanes(settings, this._createPlaceLookup(), this._hasAllHostIndicators);
     this._setUnreadPanes(named.unreadPanes);
     return named;
   }
@@ -2060,7 +2062,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _assignPanes(indicators: readonly IndicatorInstance[]): IndicatorInstance[] {
-    return assignIndicatorPanes(indicators, (id) => this._getIndicatorById(id));
+    return assignIndicatorPanes(indicators, this._createPlaceLookup());
   }
 
   /**
@@ -2068,16 +2070,11 @@ export class TealchartWidget implements ITealchartWebWidget {
    * loaded: the user can have added and removed indicators since.
    */
   private _readPaneNumbers(): void {
-    const unread = this._unreadLayoutPanes?.map((instance) => {
-      if (!instance.sourceId || this._getIndicatorById(instance.builtinId)) return instance;
-      // The catalog can have given the same script another id since.
-      const known = this._customTealscriptIndicators.find(({ sourceId }) => sourceId === instance.sourceId);
-      return known ? { ...instance, builtinId: known.id } : instance;
-    });
+    const unread = this._unreadLayoutPanes;
     if (!unread) return;
     const { settings } = this._chartStore!;
-    const getDefinition = (id: string) => this._getIndicatorById(id);
-    const layout = findReadablePlaces(unread, settings.get().indicators, getDefinition, this._hasHostIndicators);
+    const getDefinition = this._createPlaceLookup();
+    const layout = findReadablePlaces(unread, settings.get().indicators, getDefinition, this._hasAllHostIndicators);
     if (!layout) return;
     this._setUnreadPanes(undefined);
     const indicators = assignIndicatorPanes(layout, getDefinition);
@@ -2894,12 +2891,19 @@ export class TealchartWidget implements ITealchartWebWidget {
     return this._getIndicatorById(name) ?? this._getAvailableIndicators().find((entry) => entry.code === name);
   }
 
-  setCustomTealscriptIndicators(indicators: BuiltinIndicator[]): void {
+  /** For the panes of a saved layout. The load and a late list of the host have to read its numbers alike. */
+  private _createPlaceLookup(): GetDefinition {
+    const findBySource = (sourceId: string) => this._customTealscriptIndicators.find((custom) => custom.sourceId === sourceId);
+    return (id, sourceId) => this._getIndicatorById(id) ?? (sourceId ? findBySource(sourceId) : undefined);
+  }
+
+  /** Say `isComplete` only when no other indicator of the host can come later. See `nameLayoutPanes`. */
+  setCustomTealscriptIndicators(indicators: BuiltinIndicator[], { isComplete = false } = {}): void {
     if (this._disposed) return;
     const previous = this._customTealscriptIndicators;
     // The widget calls this with its own list too.
-    if (indicators !== previous) this._hasHostIndicators = true;
-    this._customTealscriptIndicators =this._normalizeCustomTealscriptIndicators(indicators);
+    if (indicators !== previous) this._hasAllHostIndicators = isComplete;
+    this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(indicators);
     this._ui?.setAvailableIndicators(this._getAvailableIndicators());
     this._ui?.setAdditionalIndicatorCategories?.(this._getAdditionalIndicatorCategories());
     if (!this._chartStore) return;

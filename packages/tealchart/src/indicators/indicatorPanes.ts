@@ -11,7 +11,10 @@ export const createIndicatorPaneId = (indicatorId: string): string => `pane:${in
 export const isUndrawnIndicator = ({ sharedNotice }: Pick<IndicatorInstance, 'sharedNotice'>): boolean =>
   sharedNotice === 'private' || sharedNotice === 'notAvailable';
 
-const hasPane =(definition: BuiltinIndicator): boolean => !definition.overlay && !definition.jailbreak;
+/** A catalog can give the same script another id later, so a host's own one can be found by its `sourceId` too. */
+export type GetDefinition = (builtinId: string, sourceId?: string) => BuiltinIndicator | undefined;
+
+const hasPane = (definition: BuiltinIndicator): boolean => !definition.overlay && !definition.jailbreak;
 
 /**
  * Gives every indicator that has a pane its `paneId`. One saved without it opens the pane it did before: its own, or
@@ -19,11 +22,11 @@ const hasPane =(definition: BuiltinIndicator): boolean => !definition.overlay &&
  */
 export const assignIndicatorPanes = <T extends IndicatorPlace>(
   indicators: readonly T[],
-  getDefinition: (builtinId: string) => BuiltinIndicator | undefined,
+  getDefinition: GetDefinition,
 ): T[] => {
   const sharedPanes = new Map<string, string>();
   return indicators.map((indicator) => {
-    const definition = getDefinition(indicator.builtinId);
+    const definition = getDefinition(indicator.builtinId, indicator.sourceId);
     // One this chart does not know keeps its place for a chart that does.
     if (!definition) return indicator;
     const { paneId: saved, ...rest } = indicator;
@@ -45,13 +48,11 @@ const NUMBERED_PANE = /^pane_([1-9]\d*)$/;
  */
 export type NumberedPanes = 'no' | 'yes' | 'unknown';
 
-type GetDefinition = (builtinId: string) => BuiltinIndicator | undefined;
-
 export const findNumberedPanes = (
   indicators: readonly IndicatorPlace[],
   getDefinition: GetDefinition,
 ): NumberedPanes => {
-  const definitions = indicators.map(({ builtinId }) => getDefinition(builtinId));
+  const definitions = indicators.map(({ builtinId, sourceId }) => getDefinition(builtinId, sourceId));
   const isUnnamed = indicators.some(({ paneId }, index) => {
     const definition = definitions[index];
     return paneId === undefined && (!definition || hasPane(definition));
@@ -86,7 +87,7 @@ export const findReadablePlaces = (
   getDefinition: GetDefinition,
   isComplete: boolean,
 ): readonly IndicatorPlace[] | null => {
-  const isKnown = ({ builtinId }: IndicatorPlace): boolean => getDefinition(builtinId) !== undefined;
+  const isKnown = ({ builtinId, sourceId }: IndicatorPlace): boolean => getDefinition(builtinId, sourceId) !== undefined;
   if (numberedFor.every(isKnown)) return numberedFor;
   return isComplete && onChart.every(isKnown) ? numberedFor.filter(isKnown) : null;
 };
@@ -106,7 +107,7 @@ const toPlace = ({ id, builtinId, sourceId, ownPane, paneId }: IndicatorInstance
  * indicators go, and nothing of that is saved. `unreadPanes` keeps the indicators the numbers stand for, so they still
  * mean the same after one was removed.
  *
- * With `isComplete` the host has given all its indicators. One that is removed and still unknown then never comes back,
+ * With `isComplete` the host has said that these are all its indicators. One that is removed and still unknown then never comes back,
  * so it is passed over, or its layout could never be read. The numbers after it can be off by its pane.
  */
 export const nameLayoutPanes = <

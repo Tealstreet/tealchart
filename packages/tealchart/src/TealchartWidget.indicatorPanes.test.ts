@@ -465,7 +465,7 @@ describe('TealchartWidget indicator panes', () => {
   });
 
   it.each(['in another chart', 'on the same store'])(
-    'keeps what the numbers mean after an indicator was removed and the layout saved, read %s (TEAL-1613)',
+    'keeps what the numbers mean after an indicator was removed and the layout saved, read %s',
     async (where) => {
       const store = getChartStore('removed');
       const widget = createWidget({ chartKey: 'removed' });
@@ -500,10 +500,10 @@ describe('TealchartWidget indicator panes', () => {
   );
 
   it.each(['with the chart', 'after the layout'])(
-    'reads past a removed indicator that no chart will know again, once the host gave its own ones %s',
+    'reads past a removed indicator that no chart will know again, once the host said its list is complete %s',
     (when) => {
       const isLate = when === 'after the layout';
-      const widget = createWidget(isLate ? {} : { customTealscriptIndicators: [] });
+      const widget = createWidget(isLate ? {} : { customTealscriptIndicatorsComplete: true });
       const settings = {
         ...DEFAULT_CHART_SETTINGS,
         indicators: [savedIndicator('rsi', 0), savedIndicator('macd', 2)],
@@ -515,13 +515,44 @@ describe('TealchartWidget indicator panes', () => {
       if (isLate) {
         const unread = internals(widget)._getCurrentSettings();
         expect([panesOf(unread), unread.unreadPanes?.length]).toEqual([['pane_1', 'pane_2'], 3]);
-        widget.setCustomTealscriptIndicators([]);
+        widget.setCustomTealscriptIndicators([], { isComplete: true });
       }
       const read = internals(widget)._getCurrentSettings();
       expect([panesOf(read), read.unreadPanes]).toEqual([['pane:rsi_0', 'pane:macd_2'], undefined]);
       widget.remove();
     },
   );
+
+  const removedCustom = (): ChartSettings => ({
+    ...DEFAULT_CHART_SETTINGS,
+    indicators: [savedIndicator('macd', 2)],
+    unreadPanes: [savedCustom, savedIndicator('macd', 2)],
+    userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2')] }),
+  });
+
+  it.each(['in the options', 'later'])('waits for the whole list when the host gives an empty one first, %s', (when) => {
+    const isLater = when === 'later';
+    const widget = createWidget(isLater ? {} : { customTealscriptIndicators: [] });
+    internals(widget)._handleLoadLayout(removedCustom(), [], 'layout-1', 'Default');
+    if (isLater) widget.setCustomTealscriptIndicators([]);
+    const unread = internals(widget)._getCurrentSettings();
+    expect([panesOf(unread), unread.unreadPanes?.length]).toEqual([['pane_2'], 2]);
+    widget.setCustomTealscriptIndicators([custom()], { isComplete: true });
+    const read = internals(widget)._getCurrentSettings();
+    expect([panesOf(read), read.unreadPanes]).toEqual([['pane:macd_2'], undefined]);
+    widget.remove();
+  });
+
+  it('knows a removed script under a new catalog id at once when the layout loads', () => {
+    const widget = createWidget({
+      customTealscriptIndicators: [{ ...custom(), id: 'renamed' }],
+      customTealscriptIndicatorsComplete: true,
+    });
+    internals(widget)._handleLoadLayout(removedCustom(), [], 'layout-1', 'Default');
+    const read = internals(widget)._getCurrentSettings();
+    expect([panesOf(read), read.unreadPanes]).toEqual([['pane:macd_2'], undefined]);
+    widget.remove();
+  });
 
   it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
     const widget = createWidget();
