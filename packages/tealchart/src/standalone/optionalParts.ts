@@ -5,10 +5,7 @@
 import type { SharedDrawingSession as Session } from '../collab/SharedDrawingSession';
 import type { TradeLineLayer } from '../interaction/tradeLineLayer';
 
-type SharedSessions = Pick<
-  typeof import('../collab/SharedDrawingSession'),
-  'SharedDrawingSession' | 'replaceShownDrawings'
->;
+type SharedSessions = Pick<typeof import('../collab/SharedDrawingSession'), 'SharedDrawingSession'>;
 
 let sharedSessions: SharedSessions | null = null;
 let tradeLineLayer: TradeLineLayer | null = null;
@@ -35,6 +32,3 @@ function getSharedSessions(): SharedSessions {
 export const SharedDrawingSession = function (...args: ConstructorParameters<SharedSessions['SharedDrawingSession']>) {
   return new (getSharedSessions().SharedDrawingSession)(...args);
 } as unknown as new (...args: ConstructorParameters<SharedSessions['SharedDrawingSession']>) => Session;
-
-export const replaceShownDrawings: SharedSessions['replaceShownDrawings'] = (...args) =>
-  getSharedSessions().replaceShownDrawings(...args);

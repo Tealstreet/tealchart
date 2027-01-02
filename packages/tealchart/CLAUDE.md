@@ -1768,6 +1768,12 @@ for `standalone/optionalParts.ts` in `ChartCore` and `TealchartWidget`. So on we
 `BracketScaleOverlay` only through `getTradeLineLayer()`, and expect null. Without that layer the canvas draws the axis
 tags and keeps their countdown going. The package check in CI fails when a page loads 300 KB gzip or more.
 
+An outside app's `store` (`standalone/store.ts`) becomes an `ISaveLoadAdapter` of its own per chart, which remembers the
+version that chart last read or saved. So never read a layout through it just to look at it: that would count as having
+seen a newer one, and the next autosave would overwrite it. `getAllCharts` therefore answers `isTealchart` itself. A layout changed
+elsewhere comes through `onChartChanged` and counts as seen only after `accept()`, when the chart really shows it. Web
+only: native does not know `StoreConflictError` or `onChartChanged`.
+
 ## Web + Mobile Feature Parity
 
 **CRITICAL: All features must be implemented for BOTH web (canvas/HTML) and mobile (React Native/Skia).**

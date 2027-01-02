@@ -49,7 +49,8 @@ import {
   resolveUserDrawingObjectTreeDispatchActionCommands,
   undoUserDrawingCommand,
 } from '../../drawings';
-import { SharedDrawingSession, replaceShownDrawings } from '../../collab/SharedDrawingSession';
+import { SharedDrawingSession } from '../../collab/SharedDrawingSession';
+import { replaceShownDrawings } from '../../drawings/shownDrawings';
 import { createUserDrawingId } from '../../drawings/drawingId';
 import { USER_DRAWING_FINGER_REACH } from '../../drawings/hitTesting';
 import { clearUserDrawingInput, isUserDrawingCommandAllowedInViewOnly } from '../../drawings/viewOnly';

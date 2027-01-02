@@ -37,8 +37,14 @@ export interface ISaveLoadAdapter {
    */
   updateChart?(chartId: string | number, build: (content: string) => TvChartData): Promise<string>;
   getChartContent(chartId: string | number): Promise<string>;
-  getAllCharts(): Promise<Array<{ id: string | number; name: string; symbol: string }>>;
+  /** With `isTealchart` the chart does not read each layout just to find out whether it wrote it. */
+  getAllCharts(): Promise<Array<{ id: string | number; name: string; symbol: string; isTealchart?: boolean }>>;
   removeChart(id: string | number): Promise<void>;
+  /**
+   * Calls back when a layout changed elsewhere, and returns how to stop. A chart that shows it takes the change
+   * in once it has no unsaved edits, and leaves the view as it is.
+   */
+  onChartChanged?(listener: (change: ChangedLayout) => void): () => void;
   // TradingView's study-template methods, unchanged. Optional: an adapter
   // without all four simply has no indicator templates.
   getAllStudyTemplates?(): Promise<StudyTemplateMetaInfo[]>;
@@ -46,6 +52,12 @@ export interface ISaveLoadAdapter {
   removeStudyTemplate?(studyTemplateInfo: StudyTemplateMetaInfo): Promise<void>;
   /** TradingView types this as a string; a jsonb-backed host may hand back the parsed object. */
   getStudyTemplateContent?(studyTemplateInfo: StudyTemplateMetaInfo): Promise<string | Record<string, unknown>>;
+}
+
+export interface ChangedLayout {
+  chartId: string;
+  /** What is stored now, or null when it is gone. Saves build on it only after `accept`. */
+  read(): Promise<{ content: string; accept(): void } | null>;
 }
 
 /** Mirrors TradingView's `StudyTemplateMetaInfo`. */
@@ -200,7 +212,8 @@ function readStoredLayout(content: string): ChartSettings {
   return data;
 }
 
-function parseLayout(content: string): TransformResult<ChartSettings> {
+/** The settings in a layout's stored content. */
+export function parseLayout(content: string): TransformResult<ChartSettings> {
   if (!content) {
     return {
       data: getEmptySettings(),
@@ -254,7 +267,7 @@ export async function getAllLayouts(adapter: ISaveLoadAdapter): Promise<LayoutMe
   for (const chart of charts) {
     // Try to determine if it's a custom chart layout
     // This is a lightweight check - we don't parse the full content
-    const isCustom = await isTealchartLayout(chart.id, adapter).catch(() => false);
+    const isCustom = chart.isTealchart ?? (await isTealchartLayout(chart.id, adapter).catch(() => false));
 
     layouts.push({
       id: chart.id,
