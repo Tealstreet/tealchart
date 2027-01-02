@@ -1121,6 +1121,48 @@ describe('a layout picked before the autosave', () => {
     expect(names).toEqual(['Other', 'Renamed']);
   });
 
+  it('saves a waiting edit at once when the chart goes', async () => {
+    const chart = await setup('native-unmount-saves');
+    chart.hook.unmount();
+    await advance(50);
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(chart.chartStore.saveStatus.get()).toBe('idle');
+  });
+
+  it('saves the edit of the store it leaves, not what the next one shows', async () => {
+    const chart = await setup('native-swap-saves');
+    const next = chart.swapStore();
+    await advance(50);
+    expect(await chart.saved(chart.current)).toBe('240');
+    expect(next.saveStatus.get()).toBe('idle');
+  });
+
+  it('puts an edit made during a save behind it when the chart goes', async () => {
+    const chart = await setup('native-unmount-behind-save');
+    const held = hold(chart.adapter, 'updateChart');
+    act(() => void chart.hook.result.current.saveNativeLayoutNow());
+    chart.edit('15');
+    chart.hook.unmount();
+    held.finish();
+    await advance(200);
+    expect(await chart.saved(chart.current)).toBe('15');
+  });
+
+  it('writes nothing for a chart that goes without an edit, or without a layout to put it in', async () => {
+    const clean = await setup('native-unmount-clean');
+    clean.chartStore.isDirty.set(false);
+    const without = await setup('native-unmount-no-layout');
+    without.chartStore.currentLayout.set({ layoutId: null, layoutName: null });
+    const writes = [clean, without].flatMap(({ adapter }) => [
+      vi.spyOn(adapter, 'updateChart'),
+      vi.spyOn(adapter, 'saveChart'),
+    ]);
+    clean.hook.unmount();
+    without.hook.unmount();
+    await advance(50);
+    for (const write of writes) expect(write).not.toHaveBeenCalled();
+  });
+
   it('asks about an edit of the last read that has not rendered yet', async () => {
     const chart = await setup('native-pick-unrendered-edit');
     const ask = vi.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[0]?.onPress?.());
