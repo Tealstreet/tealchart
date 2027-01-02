@@ -234,7 +234,9 @@ const DEFAULT_AUTO_SAVE_DELAY_SECONDS = 1;
  */
 export function resolveDefaultLayoutPersistence(options: TealchartWidgetOptions): TealchartWidgetOptions {
   if (options.save_load_adapter || options.disable_default_layout_persistence) return options;
-  const defaultAdapter = createLocalStorageSaveLoadAdapter();
+  const defaultAdapter = createLocalStorageSaveLoadAdapter(
+    options.storagePrefix ? { namespace: `${options.storagePrefix}:layouts` } : undefined,
+  );
   if (!defaultAdapter) return options;
   return {
     ...options,
@@ -601,6 +603,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Initialize Nanostores for this chart (in-memory settings, layout ID from localStorage)
     this._chartStore = getChartStore(this._chartKey, {
       defaultUiPreferences: resolveWebChartUiDefaults(container.ownerDocument?.defaultView),
+      storagePrefix: options.storagePrefix,
     });
     chartStoreOwners.set(this._chartStore, this);
     const retainedSettings = this._chartStore.settings.get();

@@ -366,6 +366,14 @@ describe('chartState', () => {
         );
       }
     });
+    it('starts its keys with the storage prefix a host sets', () => {
+      const storage = createMemoryStorage();
+      const chart = getChartStore('ui-prefix', { uiPreferencesStorage: storage, storagePrefix: 'acme' });
+      chart.uiPreferences.setKey('leftToolRailCollapsed', true);
+      expect([...storage.values.keys()]).toEqual(['acme:ui-prefix:ui-preferences']);
+      expect(localStorage.getItem('acme:ui-prefix:layout')).not.toBeNull();
+      expect(localStorage.getItem('tealstreet:tealchart:ui-prefix:layout')).toBeNull();
+    });
     it('hydrates an async right sidebar preference without overwriting it with the default', async () => {
       const writes: string[] = [];
       const storage: TealchartKeyValueStorage = {

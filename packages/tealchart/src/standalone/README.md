@@ -28,6 +28,8 @@ widget.onChartReady(() => void widget.activeChart().addBuiltinIndicator('rsi'));
   `script-src 'self' 'unsafe-eval'` with the `tealscript-worker` file only. The chart adds `<style>` elements,
   so the page's `style-src` needs `'unsafe-inline'`.
 - Several charts on one page each need their own `chartKey`.
+- Layouts and a few view settings are kept in `localStorage` under keys that start with `tealchart:`. Set
+  `storagePrefix` to change that, or pass a `save_load_adapter` to keep layouts on your server.
 
 A complete app is in [`apps/example`](https://github.com/Tealstreet/tealchart/tree/master/apps/example).
 

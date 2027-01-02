@@ -210,7 +210,7 @@ function formatRequestDataDiagnostic(message: RequestDataMessage, error: Request
     code: REQUEST_DATA_UNAVAILABLE_ERROR_CODE,
     message:
       `Tealscript request data unavailable for ${queryDescription}: ${classifyRequestDataFailure(error)}. ` +
-      `The script is valid, but Tealstreet cannot supply that data here. Provider detail: ${error.message}`,
+      `The script is valid, but this chart cannot supply that data. Provider detail: ${error.message}`,
   };
 }
 

@@ -253,12 +253,7 @@ export type SaveStatus = 'idle' | 'saving' | 'success' | 'success-fading' | 'err
 // Storage Utilities
 // ============================================================================
 
-/**
- * Create a storage key for a specific chart instance
- */
-function getStorageKey(chartKey: string): string {
-  return `tealstreet:tealchart:${chartKey}`;
-}
+const DEFAULT_STORAGE_PREFIX = 'tealstreet:tealchart';
 
 /**
  * Check if we're in a browser environment
@@ -270,11 +265,11 @@ function isBrowser(): boolean {
 /**
  * Load layout state from localStorage
  */
-function loadLayoutState(chartKey: string): CurrentLayoutState {
+function loadLayoutState(storageKey: string): CurrentLayoutState {
   if (!isBrowser()) return DEFAULT_CURRENT_LAYOUT;
 
   try {
-    const key = `${getStorageKey(chartKey)}:layout`;
+    const key = `${storageKey}:layout`;
     const stored = localStorage.getItem(key);
     if (!stored) return DEFAULT_CURRENT_LAYOUT;
     return JSON.parse(stored);
@@ -286,19 +281,19 @@ function loadLayoutState(chartKey: string): CurrentLayoutState {
 /**
  * Save layout state to localStorage
  */
-function saveLayoutState(chartKey: string, state: CurrentLayoutState): void {
+function saveLayoutState(storageKey: string, state: CurrentLayoutState): void {
   if (!isBrowser()) return;
 
   try {
-    const key = `${getStorageKey(chartKey)}:layout`;
+    const key = `${storageKey}:layout`;
     localStorage.setItem(key, JSON.stringify(state));
   } catch {
     // Ignore storage errors
   }
 }
 
-function getUiPreferencesStorageKey(chartKey: string): string {
-  return `${getStorageKey(chartKey)}:ui-preferences`;
+function getUiPreferencesStorageKey(storageKey: string): string {
+  return `${storageKey}:ui-preferences`;
 }
 
 function createDefaultChartUiPreferences(overrides?: Partial<ChartUiPreferences>): ChartUiPreferences {
@@ -342,9 +337,9 @@ function readUiPreferences(raw: string | null, defaults: ChartUiPreferences): Ch
   }
 }
 
-function saveUiPreferences(storage: TealchartKeyValueStorage, chartKey: string, state: ChartUiPreferences): void {
+function saveUiPreferences(storage: TealchartKeyValueStorage, storageKey: string, state: ChartUiPreferences): void {
   try {
-    const result = storage.setItem(getUiPreferencesStorageKey(chartKey), JSON.stringify(state));
+    const result = storage.setItem(getUiPreferencesStorageKey(storageKey), JSON.stringify(state));
     if (result && typeof (result as Promise<void>).catch === 'function') {
       void (result as Promise<void>).catch(() => undefined);
     }
@@ -356,11 +351,11 @@ function saveUiPreferences(storage: TealchartKeyValueStorage, chartKey: string, 
 interface UiPreferencesStorageBinding {
   applyingHydratedValue: boolean;
   changedBeforeHydration: boolean;
-  chartKey: string;
   defaultUiPreferences: ChartUiPreferences;
   hydrated: boolean;
   listenerAttached: boolean;
   storage: TealchartKeyValueStorage | null;
+  storageKey: string;
 }
 
 const uiPreferencesStorageBindings = new WeakMap<MapStore<ChartUiPreferences>, UiPreferencesStorageBinding>();
@@ -374,7 +369,7 @@ function ensureUiPreferencesStorageListener(
   store.listen((value) => {
     if (binding.applyingHydratedValue) return;
     if (!binding.storage || !binding.hydrated) binding.changedBeforeHydration = true;
-    if (binding.storage) saveUiPreferences(binding.storage, binding.chartKey, value);
+    if (binding.storage) saveUiPreferences(binding.storage, binding.storageKey, value);
   });
 }
 
@@ -387,6 +382,8 @@ export interface ChartStoreOptions {
   uiPreferencesStorage?: TealchartKeyValueStorage | null;
   /** Platform defaults for UI preferences. Stored values still win. */
   defaultUiPreferences?: Partial<ChartUiPreferences>;
+  /** Start of this chart's storage keys. Only the call that creates the store decides it. */
+  storagePrefix?: string;
 }
 
 /**
@@ -406,20 +403,20 @@ function createSettingsStore(): MapStore<ChartSettings> {
 /**
  * Create a persistent layout store with auto-save
  */
-function createPersistentLayoutStore(chartKey: string): MapStore<CurrentLayoutState> {
-  const initialValue = loadLayoutState(chartKey);
+function createPersistentLayoutStore(storageKey: string): MapStore<CurrentLayoutState> {
+  const initialValue = loadLayoutState(storageKey);
   const store = map<CurrentLayoutState>(initialValue);
 
   // Subscribe to changes and persist
   store.subscribe((value) => {
-    saveLayoutState(chartKey, value);
+    saveLayoutState(storageKey, value);
   });
 
   return store;
 }
 
 function createUiPreferencesStore(
-  chartKey: string,
+  storageKey: string,
   storage: TealchartKeyValueStorage | null,
   defaultUiPreferences: ChartUiPreferences,
 ): MapStore<ChartUiPreferences> {
@@ -427,11 +424,11 @@ function createUiPreferencesStore(
   const binding: UiPreferencesStorageBinding = {
     applyingHydratedValue: false,
     changedBeforeHydration: false,
-    chartKey,
     defaultUiPreferences,
     hydrated: storage == null,
     listenerAttached: false,
     storage: null,
+    storageKey,
   };
   uiPreferencesStorageBindings.set(store, binding);
   ensureUiPreferencesStorageListener(store, binding);
@@ -462,12 +459,12 @@ function bindUiPreferencesStorage(
 
   if (binding.changedBeforeHydration) {
     binding.hydrated = true;
-    saveUiPreferences(storage, binding.chartKey, store.get());
+    saveUiPreferences(storage, binding.storageKey, store.get());
     return;
   }
 
   try {
-    const result = storage.getItem(getUiPreferencesStorageKey(binding.chartKey));
+    const result = storage.getItem(getUiPreferencesStorageKey(binding.storageKey));
     if (result && typeof (result as Promise<string | null>).then === 'function') {
       void (result as Promise<string | null>).then(applyHydratedValue, () => {
         binding.hydrated = true;
@@ -488,10 +485,11 @@ export function getChartStore(chartKey: string, options: ChartStoreOptions = {})
 
   if (!store) {
     const defaultUiPreferences = createDefaultChartUiPreferences(options.defaultUiPreferences);
+    const storageKey = `${options.storagePrefix ?? DEFAULT_STORAGE_PREFIX}:${chartKey}`;
     const settings = createSettingsStore();
-    const currentLayout = createPersistentLayoutStore(chartKey);
+    const currentLayout = createPersistentLayoutStore(storageKey);
     const uiPreferences = createUiPreferencesStore(
-      chartKey,
+      storageKey,
       options.uiPreferencesStorage === undefined ? createLocalStorageKeyValueStorage() : options.uiPreferencesStorage,
       defaultUiPreferences,
     );
