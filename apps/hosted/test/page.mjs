@@ -422,7 +422,7 @@ async function usePage(browser, site, size, part) {
         await saved('STD;RSI');
         await page.goto(`${site}indicators/macd`);
         await page.getByRole('link', { name: 'Add to chart' }).click();
-        const calculatedMacd = /MACD 12 26 9 -?[\d.,]+/;
+        const calculatedMacd = /MACD 12 · 26 · 9 -?\d+/;
         await shows(calculatedMacd);
         await saved('STD;MACD');
         await shows(CALCULATED_RSI);
