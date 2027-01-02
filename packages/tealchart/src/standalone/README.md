@@ -1,0 +1,34 @@
+# @tealstreet/tealchart
+
+An OHLCV chart for the browser with drawings, indicators, several panes, themes and saved layouts.
+
+```ts
+import { createTealchartWidget } from '@tealstreet/tealchart';
+
+const widget = createTealchartWidget({
+  container: document.getElementById('chart')!,
+  symbol: 'BTCUSDT',
+  interval: '60',
+  autosize: true, // follow the container's size
+  theme: 'Dark', // or 'Light', or a theme of your own
+  datafeed, // your IBasicDataFeed
+  createTealscriptWorker: () =>
+    new Worker(new URL('@tealstreet/tealchart/tealscript-worker', import.meta.url), { type: 'module' }),
+});
+
+widget.onChartReady(() => void widget.activeChart().addBuiltinIndicator('rsi'));
+```
+
+- The container needs a height. Call `widget.remove()` when it goes.
+- There is no stylesheet or font to load, and React is not needed.
+- Indicators run in the worker, which is a file of its own. Without `createTealscriptWorker` the chart
+  works but draws no indicators.
+- With a Content-Security-Policy, the page needs no `'unsafe-eval'`, but the worker does: TealScript compiles
+  indicators to JavaScript. A worker follows the policy its own file is served with, so send
+  `script-src 'self' 'unsafe-eval'` with the `tealscript-worker` file only. The chart adds `<style>` elements,
+  so the page's `style-src` needs `'unsafe-inline'`.
+- Several charts on one page each need their own `chartKey`.
+
+A complete app is in [`apps/example`](https://github.com/Tealstreet/tealchart/tree/master/apps/example).
+
+MIT
