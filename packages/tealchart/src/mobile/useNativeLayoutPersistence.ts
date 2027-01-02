@@ -740,6 +740,8 @@ export function useNativeLayoutPersistence({
     // A pick saves its edits itself. Without a layout the save would make one that no chart holds.
     if (!saveLoadAdapter || pickPendingRef.current || !hasEditsToAutoSave()) return;
     if (!chartStore.currentLayout.get().layoutId) return;
+    // A save on its way holds these settings already.
+    if (runningSaveRef.current && savedSettingsRef.current === latestSettingsRef.current) return;
     // The save status already shows a failure.
     saveCurrentNativeLayout(saveLoadAdapter).catch(() => undefined);
   }, [chartStore, hasEditsToAutoSave, saveCurrentNativeLayout, saveLoadAdapter]);
