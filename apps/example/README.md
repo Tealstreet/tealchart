@@ -9,5 +9,6 @@ yarn workspace @tealstreet/tealchart-example dev            # live Binance candl
 yarn workspace @tealstreet/tealchart-example check:package  # what CI runs
 ```
 
-An app in `apps/` depends on the built package with `"@tealstreet/tealchart": "link:../../packages/tealchart/dist"`.
-A plain version would give it the source. After a change in `packages/`, run `yarn build:package` again.
+The example is part of the root workspace and links to the build, so run `yarn build:package` again after a change in
+`packages/`. Other apps in `apps/` stay out of the workspace, with a `yarn.lock` of their own, so that their dependencies
+do not change the root one.
