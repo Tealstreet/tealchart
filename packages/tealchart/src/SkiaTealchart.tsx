@@ -1671,8 +1671,11 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     userDrawingState: ownUserDrawingState,
   });
   const nativeObjectTreeModel = useMemo(
-    () => resolveUserDrawingObjectTreeModel(nativeUserDrawingState),
-    [nativeUserDrawingState],
+    () =>
+      resolveUserDrawingObjectTreeModel(nativeUserDrawingState, {
+        paneIds: nativeIndicatorPaneLayout?.panes.flatMap(({ id, type }) => (type === 'indicator' ? id : [])),
+      }),
+    [nativeIndicatorPaneLayout, nativeUserDrawingState],
   );
   const nativeUserDrawingDrawings = nativeUserDrawingState.drawings;
   const nativeUserDrawingSelection = nativeUserDrawingState.selection;

@@ -636,8 +636,11 @@ so the legends leave it out.
 it>`. Each indicator in it saves that as `paneId`, so the pane keeps its id through a rebuild, a reload, on another device
 and when its opener is removed. `PaneManager` opens or joins the pane it is told to and decides nothing about sharing.
 Panes used to be numbered, and layouts hold drawings on `pane_2`. `nameLayoutPanes` gives a layout's indicators their panes
-and moves those drawings to the pane that had the number; every path that loads a layout must go through it. A drawing on
-a pane that is not there is kept and not drawn. An indicator's saved id is random (`generateIndicatorId`) and survives a
+and moves those drawings to the pane that had the number; every path that loads a layout must go through it. They move once:
+only while an indicator has no `paneId` yet, and only when this chart knows every indicator, as an unknown one may have had
+a number. On web they move when the host brings the missing one (`_readPaneNumbers`). A drawing on a pane that is not there
+is kept and not drawn. A host that stores drawings outside layouts has to store the indicators' ids and `paneId`s too, as
+an indicator added again gets new ones; its drawings on numbered panes are not moved. An indicator's saved id is random (`generateIndicatorId`) and survives a
 native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only good until the next load. On web a study
 claims its pane before its script loads, or the order of the panes would be that of the loading. Builds from before this
 do not know the new ids: they show no drawings on those panes, but keep them when they save.
