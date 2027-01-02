@@ -75,6 +75,13 @@ editor in the same call, never a frame or microtask later: iOS Safari shows the 
 only for focus taken inside the tap's own event. Native has no text editor, so it only
 places the drawing.
 
+**A low chart's tool rail, web + native (`layout/drawingRailFit.ts`).** The tools move closer together first, then the dividers go. When that is
+not enough they scroll by whole tools, never showing part of one, with an arrow and a fade at each end that hides some. On
+web the lower group stays in place while five categories fit beside it, which is as far as the brushes; below that
+everything scrolls together. A touch screen keeps the web spacing, as the 44 px touch areas would cover each other. The web
+rail is built again with every change of the drawings, so `drawingRailScrollTop` keeps its place. The last tool of a group
+is kept by the group's id, so the order of the groups is free to change.
+
 A user's interval pick in the web top bar marks the layout dirty, as native does. An
 interval from the host or from a layout load does not.
 
@@ -108,6 +115,10 @@ axis spans `width - margins.left`, under the price axis; projecting the
 crosshair over the narrower plot drifted it left of the candles towards the
 right edge. `ChartCore.test.ts` and `nativeCrosshairCandleCentre.test.ts` pin
 both across bar spacings, devicePixelRatios and fractional scroll.
+
+A selected brush or highlighter stroke has handles on its two ends only (`userDrawingPointHasHandle`): it has a
+point every few pixels, and a handle on each hid the stroke and made every drag bend one point. Painting on web and
+native and hit testing all ask that function; a drag anywhere between the ends moves the whole stroke.
 
 **Web user drawings project through the candles' pane geometry (TEAL-413).**
 Anchors are stored as time + price. `ChartCore` builds drawing spaces and
@@ -3185,7 +3196,7 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   (`test/fixtures/sharedSessionBeforeIndicators.js`, never to be updated) against a room with indicators.
 - An indicator's code has no field. A built-in goes by its id, a listed one by the id and name of its public listing, and
   any other only as `private`. Settings go along for a built-in only, and the room keeps of them just what that built-in has
-  (`sharedIndicators.ts`), so they cannot carry text. One that shows the user's account (`showsAccount`) is refused.
+  (`sharedIndicators.ts`), so they cannot carry text. One that is not a script has to say `showsAccount: false`, or it is refused.
 - Drawings and indicators share one set of ids, and the same rules for `rev`, `restore`, `gone` and `idTaken`. A drawing
   whose pane is gone stays in the room. The chart does not draw it until the pane is back.
 - The limits apply on both sides. A client ends the session on a message that fails its check, on more than a room may

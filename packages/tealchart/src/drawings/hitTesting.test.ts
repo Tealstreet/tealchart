@@ -13,6 +13,7 @@ import {
   USER_DRAWING_FINGER_REACH,
   withFingerReach,
 } from './hitTesting';
+import { resolveUserDrawingHandlePoints } from './renderModel';
 
 const style: UserDrawingStyle = {
   lineColor: '#fff',
@@ -631,6 +632,29 @@ describe('user drawing hit testing', () => {
       pointIndex: 1,
     });
     expect(hitTestUserDrawing(drawing, { x: 50, y: 20 }, space, { tolerance: 4 })).toBeNull();
+  });
+
+  it.each(['brush', 'highlighter'] as const)('takes a %s by its two ends, and as a whole anywhere between', (kind) => {
+    const drawing: UserDrawing = {
+      ...base,
+      id: kind,
+      kind,
+      points: [
+        { time: 10, price: 90 },
+        { time: 50, price: 50 },
+        { time: 90, price: 90 },
+      ],
+    };
+
+    expect(hitTestUserDrawing(drawing, { x: 10, y: 10 }, space)).toMatchObject({ handle: 'center', pointIndex: 0 });
+    expect(hitTestUserDrawing(drawing, { x: 90, y: 10 }, space)).toMatchObject({ handle: 'center', pointIndex: 2 });
+    const between = hitTestUserDrawing(drawing, { x: 50, y: 50 }, space);
+    expect(between?.drawing.id).toBe(kind);
+    expect(between?.handle).toBeUndefined();
+    expect(resolveUserDrawingHandlePoints(drawing, space)).toEqual([
+      { x: 10, y: 10 },
+      { x: 90, y: 10 },
+    ]);
   });
 
   it('hits polyline segments and point-index handles', () => {

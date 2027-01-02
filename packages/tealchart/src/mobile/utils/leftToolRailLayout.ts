@@ -6,6 +6,7 @@ import {
   USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS,
 } from '../../drawings';
 import { MOBILE_CHART_CHROME_METRICS, resolveLeftToolRailMetrics } from '../../layout/chartGeometry';
+import { fitDrawingRail } from '../../layout/drawingRailFit';
 
 export type NativeLeftToolRailIcon = DrawingIconName;
 
@@ -42,6 +43,12 @@ export interface NativeLeftToolRailLayout {
   collapsed: boolean;
   railRect: NativeLeftToolRailRect;
   scrollContentHeight: number;
+  /** Where the tools are seen, from the top of the rail. Whole tools only when they scroll. */
+  scrollArea: { top: number; height: number };
+  /** They do not all fit, so there is an arrow at each end that hides some. */
+  scrolls: boolean;
+  /** From one tool to the next. */
+  pitch: number;
   items: NativeLeftToolRailItem[];
 }
 
@@ -58,6 +65,7 @@ export const NATIVE_LEFT_TOOL_RAIL_CATEGORY_COUNT = USER_DRAWING_TOOL_CATEGORY_D
 
 const ITEM_SIZE = 28;
 const ITEM_GAP = 2;
+const NATIVE_LEFT_TOOL_RAIL_ARROW_SIZE = 20;
 export const NATIVE_LEFT_TOOL_RAIL_TOGGLE_WIDTH = 10;
 export const NATIVE_LEFT_TOOL_RAIL_TOGGLE_HEIGHT = 42;
 export const NATIVE_LEFT_TOOL_RAIL_TOGGLE_BOTTOM_GAP = 10;
@@ -90,8 +98,21 @@ export function createNativeLeftToolRailLayout(input: NativeLeftToolRailLayoutIn
     height: toggleHeight,
   };
 
-  const scrollContentHeight =
-    ITEM_SIZE + ITEM_GAP + USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS.length * (ITEM_SIZE + ITEM_GAP);
+  const rows = USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS.length;
+  const regularPitch = ITEM_SIZE + ITEM_GAP;
+  const { arrowSize, pitch, scrolls, visibleRows } = fitDrawingRail({
+    available: height,
+    rows,
+    regularPitch,
+    minPitch: ITEM_SIZE,
+    arrowSize: NATIVE_LEFT_TOOL_RAIL_ARROW_SIZE,
+  });
+  // The free row above the tools goes first when the chart is short.
+  const firstItemTop = scrolls ? 0 : Math.min(regularPitch, height - rows * pitch);
+  const scrollContentHeight = firstItemTop + rows * pitch;
+  const scrollArea = scrolls
+    ? { top: arrowSize, height: visibleRows * pitch }
+    : { top: 0, height };
   const items = USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS.map((category, index) => {
     const displayTool = resolveUserDrawingToolCategoryButtonTool(category, activeTool, recentTools);
     return {
@@ -104,7 +125,7 @@ export function createNativeLeftToolRailLayout(input: NativeLeftToolRailLayoutIn
       label: `${category.label} drawing tools`,
       tools: category.tools,
       x: itemX,
-      y: y + ITEM_SIZE + ITEM_GAP + index * (ITEM_SIZE + ITEM_GAP),
+      y: y + scrollArea.top + firstItemTop + index * pitch,
       width: ITEM_SIZE,
       height: ITEM_SIZE,
     };
@@ -123,7 +144,10 @@ export function createNativeLeftToolRailLayout(input: NativeLeftToolRailLayoutIn
       width: metrics.leftToolRailWidth,
       height,
     },
-    scrollContentHeight: Math.max(height, scrollContentHeight),
+    scrollContentHeight: Math.max(scrollArea.height, scrollContentHeight),
+    scrollArea,
+    scrolls,
+    pitch,
     items: [toggleItem, ...items],
   };
 }
