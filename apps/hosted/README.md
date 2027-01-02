@@ -1,0 +1,29 @@
+# Tealchart, the hosted app
+
+The chart at https://tealchart.flowstack.build: every market on Hyperliquid, live, with indicators and drawings.
+It uses the packages of this repository and runs on [Flowstack](https://flowstack.build).
+
+```sh
+cd apps/hosted
+yarn install
+yarn dev         # http://localhost:5173, without the rules of public/_headers
+yarn build       # checks the types, then builds into dist/
+yarn test        # the logic
+yarn playwright install chromium-headless-shell
+yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange
+```
+
+| Path | What |
+| --- | --- |
+| `src/main.ts` | Connects the parts. Start reading here. |
+| `src/feed/` | Market data. `types.ts` is all that the app knows about an exchange; to add one, write another `ExchangeFeed`. |
+| `src/chart-datafeed.ts` | Gives the chart the candles of a feed, and lets it fill what a lost connection missed |
+| `src/chart.ts` | The only file that imports the chart's package |
+| `src/store/` | What is kept between visits. It stays in the browser. |
+| `public/_headers` | What the page may load and run. Only TealScript's worker may turn text into code, and it can reach no server. |
+
+## Deploys
+
+`.github/workflows/flowstack.yml` tests every push that changes the app or the chart. Then it puts `master` live, and
+gives each branch called `hosted/...` a preview. If a test fails, the live version stays. Pull requests from forks do
+not deploy. Delete a branch when it is merged: that removes its preview, and there is room for five.

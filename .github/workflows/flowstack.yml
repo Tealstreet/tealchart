@@ -1,0 +1,98 @@
+# Tests the hosted chart app in `apps/hosted` and deploys it to Flowstack.
+# `master` is live at https://tealchart.flowstack.build, a branch called `hosted/...` gets a preview.
+#
+# It runs on pushes only, never for pull requests: code from a fork must not get a token.
+# The code of the repository and its packages runs in `test`, which has no token either.
+# `deploy` only sends the files that passed there.
+name: Hosted app
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'apps/hosted/**'
+      - 'packages/tealchart/**'
+      - 'packages/tealscript/src/**'
+      - 'LICENSE'
+      - '.github/workflows/flowstack.yml'
+  # Removes the preview of a deleted branch.
+  delete:
+
+permissions: {}
+
+# One run per branch at a time, so the newest push is the one that stays live.
+concurrency:
+  group: hosted-app-${{ github.event_name == 'delete' && format('refs/heads/{0}', github.event.ref) || github.ref }}
+
+jobs:
+  test:
+    if: github.event_name == 'push' && github.repository == 'Tealstreet/tealchart'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/hosted
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: yarn install --frozen-lockfile
+      - run: yarn build
+      - run: yarn test
+      - run: yarn playwright install --with-deps chromium-headless-shell
+      - run: yarn test:page
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: apps/hosted/test/screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hosted-app
+          path: apps/hosted/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: test
+    if: >-
+      !cancelled() && github.repository == 'Tealstreet/tealchart' && (
+        (github.event_name == 'delete' && github.event.ref_type == 'branch' && startsWith(github.event.ref, 'hosted/')) ||
+        (needs.test.result == 'success' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/hosted/')))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name != 'delete'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: github.event_name != 'delete'
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        if: github.event_name != 'delete'
+        with:
+          name: hosted-app
+          path: apps/hosted/dist
+      - uses: flowstack-build/deploy-action@v1
+        id: deploy
+        with:
+          working-directory: apps/hosted
+          # Already built and tested above.
+          build-command: 'true'
+          output-dir: dist
+          server: none
