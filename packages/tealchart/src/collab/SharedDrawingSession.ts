@@ -24,7 +24,7 @@ import type { OrderedDrawing } from './sharedDrawingOrder';
 
 import { createUserDrawingId } from '../drawings/drawingId';
 import { isSameMarket } from '../drawings/marketDrawings';
-import { assignIndicatorPanes, createIndicatorPaneId } from '../indicators/indicatorPanes';
+import { assignIndicatorPanes, createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
 import { generateIndicatorId, UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
 import { createPaneNaming, isSameIndicator, toChartIndicator, toSharedIndicator } from './chartIndicators';
 import {
@@ -642,7 +642,12 @@ export class SharedDrawingSession {
   /** The chart calls this when it can draw other indicators than before, as when the host's own ones arrive. */
   handleAvailableIndicators(): void {
     if (!this.sharesIndicators || this._writing) return;
-    for (const [id, { instance }] of this._instances) if (instance.sharedNotice) this._instances.delete(id);
+    const { findIndicator } = this._chart.indicators!;
+    for (const [id, { instance }] of this._instances) {
+      // One that runs here keeps its settings, which nobody else has.
+      const isRunning = !isUndrawnIndicator(instance) && findIndicator(instance.builtinId) !== undefined;
+      if (instance.sharedNotice && !isRunning) this._instances.delete(id);
+    }
     this._show();
   }
 
