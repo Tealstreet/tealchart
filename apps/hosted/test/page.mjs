@@ -116,7 +116,12 @@ async function usePage(browser, url, size) {
       await page.getByLabel('Who runs the market').selectOption('xyz on Hyperliquid');
       assert.deepEqual(await page.locator('#market-list li').allInnerTexts().then((rows) => rows.length), 1);
       await page.getByLabel('Who runs the market').selectOption('All venues');
-      await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).click();
+      await page.getByLabel('Search markets').fill('h');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      assert.match(await page.locator('#market-list button:focus').innerText(), /^ETH/);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('Enter');
       await shows('25.00');
       await chooseInterval('1 minute');
       await shows('HYPE/USDC · 1m');

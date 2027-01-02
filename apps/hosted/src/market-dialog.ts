@@ -35,6 +35,12 @@ export class MarketDialog {
         this.show();
       };
     }
+    this.dialog.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      if (event.target !== this.search && !this.list.contains(event.target as Node)) return;
+      event.preventDefault();
+      this.moveFocus(event.key === 'ArrowDown' ? 1 : -1);
+    });
     this.places.onchange = () => this.show();
     this.list.onscroll = () => {
       if (this.list.scrollTop + this.list.clientHeight > this.list.scrollHeight - 200) this.addRows();
@@ -50,6 +56,12 @@ export class MarketDialog {
     this.dialog.showModal();
     this.show();
     void this.refresh();
+  }
+
+  /** From the search field down the list and back. */
+  private moveFocus(step: 1 | -1): void {
+    const stops = [this.search, ...this.list.querySelectorAll('button')];
+    stops[stops.indexOf(document.activeElement as HTMLButtonElement) + step]?.focus();
   }
 
   private async refresh(): Promise<void> {
