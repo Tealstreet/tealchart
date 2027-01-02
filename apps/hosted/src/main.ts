@@ -3,7 +3,7 @@ import { ChartPane } from './chart-pane';
 import { Exchanges } from './feed/exchanges';
 import { HyperliquidFeed } from './feed/hyperliquid';
 import { formatPrice } from './format';
-import { intervalOfResolution, readLink, writeLink } from './link';
+import { intervalOfResolution, quoted, readLink, writeLink } from './link';
 import { MarketDialog } from './market-dialog';
 import { replaceBlockedStorage } from './store/blocked-storage';
 import { createBrowserStore } from './store/data-store';
@@ -21,6 +21,10 @@ const smallScreen = matchMedia('(max-width: 600px)');
 /** The candles come first, which the visitor waits for. */
 const CHECK_AFTER = 2_000;
 const CHECK_AGAIN_AFTER = 15_000;
+/** Most links open in this time. After it, the charts come with the markets of the last visit. */
+const LINK_HEAD_START = 1_000;
+
+const notices = new Map<string, string>();
 
 const perp = (id: string, priceDecimals: number): Market => ({
   exchange: 'HYPERLIQUID',
@@ -34,9 +38,11 @@ const perp = (id: string, priceDecimals: number): Market => ({
 const BTC = perp('BTC', 0);
 const exchanges = new Exchanges({ HYPERLIQUID: () => new HyperliquidFeed() });
 replaceBlockedStorage(() =>
-  showNotice('This browser forbids the page to keep anything. Your changes are gone when you close it.'),
+  showNotice('storage', 'This browser forbids the page to keep anything. Your changes are gone when you close it.'),
 );
-const store = createBrowserStore((problem) => showNotice(`This browser does not keep your changes. ${problem}`));
+const store = createBrowserStore((problem) =>
+  showNotice('storage', `This browser does not keep your changes. ${problem}`),
+);
 const settings = await loadSettings(
   store,
   {
@@ -53,18 +59,25 @@ const settings = await loadSettings(
 
 const panes = new Map<number, ChartPane>();
 for (const { market } of settings.views) exchanges.remember(market);
+/** The markets that a link names and that are still to be found, by their chart. */
+const awaited = new Map<number, string>();
 
 const dialog = new MarketDialog(exchanges, chooseMarket);
 showTheme(settings.theme);
-await openLink();
+await Promise.race([openLink(), new Promise((resolve) => setTimeout(resolve, LINK_HEAD_START))]);
 showCharts();
 smallScreen.onchange = showCharts;
+// A phone can end a page that is hidden without another word.
+addEventListener('pagehide', saveCharts);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveCharts();
+});
 
 $('theme').onclick = () => {
   settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
   showTheme(settings.theme);
   for (const pane of panes.values()) pane.setTheme(settings.theme);
-  void saveSettings(store, settings);
+  saveSettings(store, settings);
 };
 
 $<HTMLSelectElement>('count').onchange = ({ target }) => {
@@ -81,17 +94,39 @@ async function openLink(): Promise<void> {
   if (!linked.length || JSON.stringify(linked) === JSON.stringify(readLink(linkToViews()))) return;
   settings.count = countFor(linked.length);
   settings.active = 0;
-  const missing: string[] = [];
-  await Promise.all(
-    linked.map(async ({ marketId, resolution }, index) => {
-      const view = settings.views[index];
-      view.resolution = resolution ?? view.resolution;
-      const market = marketId ? await exchanges.find(marketId) : view.market;
-      if (market) view.market = withoutPrice(market);
-      else missing.push(marketId!);
-    }),
-  ).catch((error) => showNotice(`The link did not open. ${error instanceof Error ? error.message : error}`));
-  if (missing.length) showNotice(`There is no market ${missing.join(', ')}.`);
+  for (const [index, { marketId, resolution }] of linked.entries()) {
+    const view = settings.views[index];
+    const market = marketId ? exchanges.recall(marketId) : view.market;
+    settings.views[index] = { market: market ?? view.market, resolution: resolution ?? view.resolution };
+    if (!market) awaited.set(index, marketId!);
+  }
+  await Promise.all([...awaited.keys()].map((index) => findAwaited(index)));
+}
+
+/** Until its market is found, the chart keeps the one that it has. */
+async function findAwaited(index: number): Promise<void> {
+  const name = awaited.get(index)!;
+  const isAwaited = () => awaited.get(index) === name;
+  const subject = `market ${index}`;
+  showNotice(subject, `Looking for ${quoted(name)}.`);
+  try {
+    const market = await exchanges.find(name);
+    if (!isAwaited()) return;
+    awaited.delete(index);
+    showNotice(subject, market ? undefined : `There is no market ${quoted(name)}.`);
+    if (market) return setMarket(index, market);
+    keepViews();
+    void checkMarket(index);
+  } catch (error) {
+    if (!isAwaited()) return;
+    const reason = error instanceof Error ? error.message : error;
+    showNotice(subject, `${quoted(name)} did not load. ${reason} This page tries it again.`);
+    setTimeout(() => isAwaited() && void findAwaited(index), CHECK_AGAIN_AFTER);
+  }
+}
+
+function saveCharts(): void {
+  for (const pane of panes.values()) pane.saveNow();
 }
 
 /** Adds and removes charts until those are there that belong on the screen. */
@@ -102,6 +137,7 @@ function showCharts(): void {
     pane.remove();
     panes.delete(index);
     containerOf(index)?.remove();
+    if (index >= settings.count) showNotice(`market ${index}`);
   }
   document.body.dataset.charts = String(wanted.length);
   for (const index of wanted) {
@@ -128,23 +164,23 @@ function createPane(index: number): ChartPane {
   container.addEventListener('pointerdown', () => activate(index), { capture: true });
   const next = [...$('charts').children].find((other) => Number((other as HTMLElement).dataset.chart) > index);
   $('charts').insertBefore(container, next ?? null);
-  const view = settings.views[index];
   return new ChartPane({
     container,
     key: index ? `chart-${index + 1}` : 'main',
-    view,
+    view: settings.views[index],
     isCompact: isCompact(),
     theme: settings.theme,
     exchanges,
     store,
     onMarketClick: () => {
       activate(index);
-      dialog.open(view.market);
+      dialog.open(settings.views[index].market);
     },
     onResolution: (resolution) => {
-      view.resolution = resolution;
+      settings.views[index] = { ...settings.views[index], resolution };
       keepViews();
     },
+    onLayoutNotice: (notice) => showNotice('layout', notice),
     onNews: () => {
       if (index === settings.active) showNews();
     },
@@ -162,30 +198,36 @@ function activate(index: number): void {
 }
 
 function chooseMarket(market: Market): void {
-  settings.views[settings.active].market = withoutPrice(market);
-  $('notice').hidden = true;
-  panes.get(settings.active)?.setMarket(market);
+  awaited.delete(settings.active);
+  showNotice('layout');
+  showNotice(`market ${settings.active}`);
+  setMarket(settings.active, market);
+}
+
+/**
+ * The only way to another market. The title, the address, the tabs and the dialog read the settings, so they cannot name
+ * another market than the one that the chart shows.
+ */
+function setMarket(index: number, market: Market): void {
+  settings.views[index] = { ...settings.views[index], market: withoutPrice(market) };
+  panes.get(index)?.setMarket(settings.views[index].market);
   showNews();
   keepViews();
 }
 
 /** A chart starts with the market of the last visit, before the list is there. The market can be gone since. */
 async function checkMarket(index: number): Promise<void> {
-  const view = settings.views[index];
-  const { market } = view;
-  if (!panes.has(index) || exchanges.isListed(market)) return;
+  const { market } = settings.views[index];
+  if (!panes.has(index) || awaited.has(index) || exchanges.isListed(market)) return;
   const listed = await exchanges.check(market).catch(() => undefined);
-  if (view.market !== market) return;
+  if (settings.views[index].market !== market || awaited.has(index)) return;
   if (!listed) return void setTimeout(() => void checkMarket(index), CHECK_AGAIN_AFTER);
   // The price can have moved so far that the scale needs other decimals.
   if (listed !== 'gone' && listed.priceDecimals === market.priceDecimals) return;
-  view.market = listed === 'gone' ? BTC : withoutPrice(listed);
-  panes.get(index)?.setMarket(view.market);
-  showNews();
-  keepViews();
+  setMarket(index, listed === 'gone' ? BTC : listed);
   if (listed !== 'gone') return;
   const { name } = exchanges.feedOf(market.exchange);
-  showNotice(`${name} does not list ${market.name} any more. This is ${BTC.name}.`);
+  showNotice(`market ${index}`, `${name} does not list ${market.name} any more. This is ${BTC.name}.`);
 }
 
 /** Only what names the market: its price of this moment would be old at the next visit. */
@@ -197,12 +239,18 @@ function withoutPrice({ exchange, id, symbol, name, kind, venue, priceDecimals }
 function keepViews(): void {
   history.replaceState(null, '', linkToViews());
   showTabs();
-  void saveSettings(store, settings);
+  saveSettings(store, settings);
 }
 
 function linkToViews(): string {
   const shown = settings.views.slice(0, settings.count);
-  return writeLink(shown.map(({ market, resolution }) => ({ marketId: exchanges.linkNameOf(market), resolution })));
+  return writeLink(
+    shown.map(({ market, resolution }, index) => ({
+      // A reload has to look for it again.
+      marketId: awaited.get(index) ?? exchanges.linkNameOf(market),
+      resolution,
+    })),
+  );
 }
 
 /** On a small screen, the way to the charts that are not there. */
@@ -236,9 +284,12 @@ function showNews(): void {
   $('status').dataset.feed = status;
 }
 
-function showNotice(text: string): void {
-  $('notice').textContent = text;
-  $('notice').hidden = false;
+/** Each subject has one text at a time, and no text takes its last one away. */
+function showNotice(subject: string, text?: string): void {
+  if (text) notices.set(subject, text);
+  else notices.delete(subject);
+  $('notice').textContent = [...new Set(notices.values())].join(' ');
+  $('notice').hidden = notices.size === 0;
 }
 
 function showTheme(theme: Theme): void {

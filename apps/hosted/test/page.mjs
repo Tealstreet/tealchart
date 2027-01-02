@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { FakeExchange } from './fake-exchange.mjs';
+import { checkWhatIsKept } from './kept.mjs';
 import { serveDist } from './serve.mjs';
 
 const SCREENSHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
@@ -235,7 +236,7 @@ async function usePage(browser, url, size) {
       await page.waitForTimeout(1_000);
       await shows('GOLD · 1h');
       await page.goto(`${url}?market=NOPE`);
-      await page.locator('#notice', { hasText: 'no market NOPE' }).waitFor({ timeout: WAIT });
+      await page.locator('#notice', { hasText: 'no market "NOPE"' }).waitFor({ timeout: WAIT });
       await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
       await shows('HYPE/USDC · 1m');
       await shows('C 25.00');
@@ -357,7 +358,10 @@ async function usePage(browser, url, size) {
 await mkdir(SCREENSHOTS, { recursive: true });
 const { url, stop } = await serveDist();
 const browser = await chromium.launch();
-const results = await Promise.allSettled(Object.keys(SIZES).map((size) => usePage(browser, url, size)));
+const results = await Promise.allSettled([
+  ...Object.keys(SIZES).map((size) => usePage(browser, url, size)),
+  ...Object.entries(SIZES).map(([size, options]) => checkWhatIsKept(browser, url, size, options)),
+]);
 await browser.close();
 stop();
 for (const { reason } of results) if (reason) console.error(reason);

@@ -1,16 +1,17 @@
 /** What the page itself remembers. Each chart saves its indicators and drawings in a layout of its own. */
 import type { Market } from '../feed/types';
 import type { DataStore } from './data-store';
-import { pack, unpackStored } from './stored-form';
+import { isResolution } from '../link';
+import { isLaterForm, pack, unpackStored } from './stored-form';
 
 export type Theme = 'dark' | 'light';
 
 /** What one chart shows. */
 export interface View {
   /** All of the market, so that the chart can load before the list of markets is there. */
-  market: Market;
+  readonly market: Market;
   /** As the chart writes it, such as `60` or `1D`. */
-  resolution: string;
+  readonly resolution: string;
 }
 
 export const CHART_COUNTS = [1, 2, 4] as const;
@@ -52,7 +53,7 @@ export function readSettings(text: string | null, defaults: Settings, hasExchang
       const savedView = saved?.views?.[index];
       return {
         market: isMarket(savedView?.market, hasExchange) ? savedView.market : view.market,
-        resolution: typeof savedView?.resolution === 'string' ? savedView.resolution : view.resolution,
+        resolution: isResolution(savedView?.resolution) ? savedView.resolution : view.resolution,
       };
     }),
     count,
@@ -68,6 +69,12 @@ export const loadSettings = async (
   hasExchange: (id: string) => boolean,
 ): Promise<Settings> => readSettings(await store.get(KEY).catch(() => null), defaults, hasExchange);
 
-export const saveSettings = async (store: DataStore, settings: Settings): Promise<void> => {
-  await store.update(KEY, () => pack(settings)).catch(() => {});
-};
+/** At once, because a visitor can close the page right after a choice. */
+export function saveSettings(store: DataStore, settings: Settings): void {
+  try {
+    // A tab that is older than the page of another one must not replace what that one knows more.
+    store.updateNow(KEY, (current) => (isLaterForm(current) ? current! : pack(settings)));
+  } catch {
+    // The store has told the visitor.
+  }
+}

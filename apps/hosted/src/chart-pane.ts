@@ -3,7 +3,14 @@ import type { Exchanges } from './feed/exchanges';
 import type { FeedStatus, Market } from './feed/types';
 import type { DataStore } from './store/data-store';
 import type { Theme, View } from './store/settings';
-import { createTealchartWidget, getChartStore, type ResolutionString } from './chart';
+import {
+  createTealchartWidget,
+  DEFAULT_LAYOUT_NAME,
+  exportLayout,
+  getChartStore,
+  prepareExport,
+  type ResolutionString,
+} from './chart';
 import { ChartDatafeed } from './chart-datafeed';
 import { ChartLayouts } from './store/chart-layouts';
 
@@ -31,6 +38,8 @@ export interface ChartPaneOptions {
   store: DataStore;
   onMarketClick: () => void;
   onResolution: (resolution: string) => void;
+  /** Something about the saved layouts that the visitor should know. */
+  onLayoutNotice: (notice: string) => void;
   /** The price or the status is another one. */
   onNews: () => void;
 }
@@ -44,6 +53,9 @@ export class ChartPane {
   private market: Market;
   private datafeed!: ChartDatafeed;
   private widget!: ReturnType<typeof createTealchartWidget>;
+  private layouts: ChartLayouts;
+  /** Before the chart has the layout of the last visit, there is nothing of it to save. */
+  private hasLayout: boolean;
 
   constructor(private options: ChartPaneOptions) {
     const { container, exchanges, view } = options;
@@ -57,7 +69,17 @@ export class ChartPane {
       },
       onStatus: (status) => this.showStatus(status),
     });
-    getChartStore(options.key, { defaultUiPreferences: options.isCompact ? COMPACT : ROOMY });
+    const { currentLayout } = getChartStore(options.key, {
+      defaultUiPreferences: options.isCompact ? COMPACT : ROOMY,
+    });
+    this.layouts = new ChartLayouts(options.store, {
+      place: options.key,
+      firstResolution: view.resolution,
+      onNotice: options.onLayoutNotice,
+    });
+    this.hasLayout = !currentLayout.get().layoutId;
+    void this.layouts.firstRead.then(() => (this.hasLayout = true));
+    void prepareExport();
     this.widget = createTealchartWidget({
       container,
       symbol: exchanges.keyOf(view.market),
@@ -67,7 +89,7 @@ export class ChartPane {
       chartKey: options.key,
       autosize: true,
       keepNewestCandleClearOfPriceAxis: true,
-      save_load_adapter: new ChartLayouts(options.store, view.resolution),
+      save_load_adapter: this.layouts,
       auto_save_delay: AUTO_SAVE_SECONDS,
       // The feed notices a lost connection itself and then reloads the chart. Silence alone only means that nobody trades.
       gapDetection: { enabled: false },
@@ -102,7 +124,23 @@ export class ChartPane {
     this.widget.changeTheme(themeName(theme));
   }
 
+  /** The chart saves some time after a change. A page that goes away, or this chart, does not have that time. */
+  saveNow(): void {
+    const { currentLayout, isDirty } = getChartStore(this.options.key);
+    this.widget.commitUserDrawingTextEdit();
+    if (!this.hasLayout || !isDirty.get()) return;
+    const { layoutId, layoutName } = currentLayout.get();
+    const name = layoutName ?? DEFAULT_LAYOUT_NAME;
+    const layout = exportLayout(this.widget, name);
+    if (!layout) return;
+    const isCreating = this.layouts.isCreating;
+    const id = this.layouts.saveNow(layoutId, layout);
+    // A page that is only hidden goes on with this layout.
+    if (!layoutId && !isCreating) currentLayout.set({ layoutId: id, layoutName: name });
+  }
+
   remove(): void {
+    this.saveNow();
     this.widget.remove();
     this.datafeed.close();
   }

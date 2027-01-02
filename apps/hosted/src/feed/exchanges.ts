@@ -41,9 +41,14 @@ export class Exchanges {
     this.known.set(this.keyOf(market), market);
   }
 
-  /** Finds a market by either of its names. Loads the list of its exchange if it has to. */
+  /** Finds a market by either of its names, without a request. */
+  recall(name: string): Market | undefined {
+    return this.known.get(this.keyOfName(name));
+  }
+
+  /** The same for every market. Loads the list of its exchange if it has to. */
   async find(name: string): Promise<Market | undefined> {
-    const key = name.includes(':') ? name : `${this.first}:${name}`;
+    const key = this.keyOfName(name);
     if (this.known.has(key)) return this.known.get(key);
     const exchange = key.slice(0, key.indexOf(':')).toUpperCase();
     if (!this.has(exchange)) return undefined;
@@ -66,6 +71,10 @@ export class Exchanges {
     );
     if (!markets.length && problems.length) throw new Error(problems.join(' '));
     return { markets: markets.sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd), problems };
+  }
+
+  private keyOfName(name: string): string {
+    return name.includes(':') ? name : `${this.first}:${name}`;
   }
 
   private get first(): string {
