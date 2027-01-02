@@ -576,6 +576,14 @@ export class SharedDrawingSession {
     return this._ownIndicators;
   }
 
+  /** Whether the chart shows this drawing as this user left it: nobody else changed it since, or is dragging it. */
+  isOwnWork(drawingId: string): boolean {
+    const record: (ShownRecord & Partial<RoomRecord>) | undefined = this._base.get(drawingId);
+    // An edit that the room has not confirmed has no author yet, and only the user has those here.
+    if (!record || (record.by ?? this._memberId) !== this._memberId) return false;
+    return ![...this._previews.values()].some(({ drawing }) => drawing.id === drawingId);
+  }
+
   get canUndo(): boolean {
     return this._canUndo;
   }
