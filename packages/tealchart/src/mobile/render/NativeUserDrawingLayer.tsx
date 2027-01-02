@@ -13,6 +13,7 @@ import { useDerivedValue } from 'react-native-reanimated';
 
 import { resolveUserDrawingFibLevelFont } from '../../drawings/fibLevelPaint';
 import { resolveUserDrawingPriceDecimals } from '../../drawings/priceRange';
+import { userDrawingPointHasHandle } from '../../drawings/types';
 import { createNativeFibLevelFonts } from './nativeDrawingFonts';
 import { sharedPriceToNativeY, sharedTimeToNativeX } from './nativeSharedViewport';
 import { isNativeFibLevelDrawing, paintNativeFibLevelDrawing } from './nativeUserDrawingFibLevels';
@@ -323,8 +324,9 @@ function createNativeUserDrawingHandlePath(
       return path;
     default:
       if ('points' in drawing) {
-        for (const anchor of drawing.points) {
-          appendHandle(nativeAnchorToPoint(anchor, frame, sharedViewport));
+        for (let index = 0; index < drawing.points.length; index += 1) {
+          if (!userDrawingPointHasHandle(drawing.kind, index, drawing.points.length)) continue;
+          appendHandle(nativeAnchorToPoint(drawing.points[index], frame, sharedViewport));
         }
       }
       return path;
@@ -345,7 +347,7 @@ function createNativeUserDrawingDraftAnchorPath(
   return path;
 }
 
-function AnimatedNativeUserDrawingImpl({
+export function AnimatedNativeUserDrawingImpl({
   drawing,
   frame,
   opacity,

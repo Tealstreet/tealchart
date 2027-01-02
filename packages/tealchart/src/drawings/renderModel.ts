@@ -15,7 +15,7 @@ import {
 } from './coordinates';
 import { getUserDrawingSelectionIds } from './input';
 import { getUserDrawingPlacementMode } from './placement';
-import { createUserDrawingFromDraft, getRequiredAnchorCount } from './types';
+import { createUserDrawingFromDraft, getRequiredAnchorCount, userDrawingPointHasHandle } from './types';
 
 export type UserDrawingRenderPhase = 'committed' | 'draft';
 
@@ -348,9 +348,12 @@ export function resolveUserDrawingHandlePoints(
         { x: rect.x + rect.width, y: rect.y + rect.height / 2 },
       ];
     }
-    case 'path':
     case 'brush':
     case 'highlighter':
+      return resolvePolylineFromAnchors(drawing.points, space).points.filter((_, index, points) =>
+        userDrawingPointHasHandle(drawing.kind, index, points.length),
+      );
+    case 'path':
     case 'callout':
     case 'priceNote':
     case 'polyline':
