@@ -3,7 +3,7 @@
 import type { UserDrawingState, UserDrawingTool } from '../drawings';
 import type { ResolutionString } from '../types';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { resolveDrawingToolIconName } from '../drawings';
 import { isChartChromeTarget } from '../interaction/chartChrome';
@@ -688,6 +688,104 @@ describe('ChartTopBar drawing toolbar', () => {
     reopenedTopBar.unmount();
   });
 
+  describe('a drawing rail on a low chart', () => {
+    /** Nothing is laid out here, so the rail's body has this height and what scrolls has that of its rows. */
+    const mountRail = (height: number, state: Partial<UserDrawingState> = {}) => {
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.style.overflowY === 'auto' ? parseFloat(this.style.height) : height;
+      });
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.querySelectorAll('button[aria-pressed]').length * 30;
+      });
+      const topBar = new ChartTopBar({
+        chartKey: `rail-${height}`,
+        symbol: 'BTCUSDT',
+        userDrawingState: { ...baseDrawingState, ...state },
+      });
+      topBar.mount(document.body);
+      const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+      const read = () => {
+        const list = document.querySelector<HTMLElement>('[aria-label="Drawing tool category list"]')!;
+        const scroller = list.parentElement!;
+        return {
+          list,
+          scroller,
+          up: button('Show the drawing tools above'),
+          down: button('Show more drawing tools below'),
+          lowerScrolls: scroller.contains(button('Zoom in')),
+          tool: button('Brushes drawing tools').style.height,
+        };
+      };
+      onTestFinished(() => {
+        topBar.unmount();
+        vi.restoreAllMocks();
+      });
+      return { topBar, button, read };
+    };
+
+    it.each([
+      [900, '34px', '2px'],
+      [690, '34px', '1px'],
+      [616, '31px', '0px'],
+      [592, '30px', '0px'],
+    ])('moves the tools closer together before it hides any: %i px', (height, tool, gap) => {
+      const rail = mountRail(height).read();
+      expect([rail.tool, rail.list.style.gap, rail.up.style.display, rail.down.style.display]).toEqual([
+        tool,
+        gap,
+        'none',
+        'none',
+      ]);
+    });
+
+    it.each([
+      [500, '210px', false],
+      [420, '150px', false],
+      // The brushes would be out of sight beside the lower group, so all scrolls.
+      [366, '330px', true],
+      [216, '180px', true],
+    ])('scrolls by whole tools when that is not enough: %i px', (height, shown, lowerScrolls) => {
+      const rail = mountRail(height).read();
+      expect([rail.scroller.style.height, rail.scroller.style.overflowY, rail.lowerScrolls]).toEqual([
+        shown,
+        'auto',
+        lowerScrolls,
+      ]);
+      expect([rail.up.style.visibility, rail.down.style.visibility]).toEqual(['hidden', 'visible']);
+    });
+
+    it('says at which end there is more, scrolls with the arrow, and hands the focus on at the end', () => {
+      const { button, read } = mountRail(500);
+      const { down, scroller, up } = read();
+      const scrollBy = vi.fn(({ top }: { top: number }) => {
+        scroller.scrollTop = Math.min(330 - 210, scroller.scrollTop + top);
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+      scroller.scrollBy = scrollBy as never;
+      down.focus();
+      scroller.scrollTop = 30;
+      scroller.dispatchEvent(new Event('scroll'));
+      expect([up.style.visibility, down.style.visibility]).toEqual(['visible', 'visible']);
+      down.click();
+      expect(scrollBy.mock.lastCall![0].top).toBe(180);
+      expect([up.style.visibility, down.style.visibility]).toEqual(['visible', 'hidden']);
+      expect(document.activeElement).toBe(button('Icons drawing tools'));
+    });
+
+    it('stays scrolled when a tool is used, and keeps the last tool of a group', () => {
+      const { topBar, button, read } = mountRail(500);
+      const before = read().scroller;
+      before.scrollTop = 60;
+      before.dispatchEvent(new Event('scroll'));
+      topBar.setUserDrawingState({ ...baseDrawingState, activeTool: 'highlighter' });
+      const highlighter = button('Brushes drawing tools').innerHTML;
+      topBar.setUserDrawingState({ ...baseDrawingState, activeTool: 'select' });
+      expect(read().scroller).not.toBe(before);
+      expect(read().scroller.scrollTop).toBe(60);
+      expect(button('Brushes drawing tools').innerHTML).toBe(highlighter);
+    });
+  });
+
   it('renders drawing tools from shared descriptors and dispatches tool changes', () => {
     const onTool = vi.fn();
     const topBar = new ChartTopBar({
@@ -717,16 +815,9 @@ describe('ChartTopBar drawing toolbar', () => {
     expect(topBar.getElement().style.overflowX).toBe('auto');
     expect(topBar.getElement().style.overflowY).toBe('hidden');
     expect(categoryRail?.style.overflow).toBe('visible');
-    expect(categoryList?.style.overflowY).toBe('auto');
-    expect(categoryList?.style.flexGrow).toBe('1');
-    expect(categoryList?.style.flexShrink).toBe('1');
-    // A short chart cannot squeeze the categories to 0 px: the list keeps four rows and the
-    // rail body scrolls it together with the utility group.
-    expect(categoryList?.style.minHeight).toBe('144px');
-    expect(categoryList?.style.maxHeight).toBe('');
-    const railBody = categoryList?.parentElement;
+    const railBody = categoryList?.parentElement?.parentElement;
     expect(railBody?.parentElement).toBe(categoryRail);
-    expect(railBody?.style.overflowY).toBe('auto');
+    expect(railBody?.style.overflow).toBe('hidden');
     expect(railBody?.style.minHeight).toBe('0px');
     expect(railBody?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(true);
     expect(categoryList?.contains(document.querySelector('button[aria-label="Measure date and price range"]'))).toBe(
