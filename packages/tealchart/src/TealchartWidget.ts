@@ -2057,7 +2057,12 @@ export class TealchartWidget implements ITealchartWebWidget {
    * loaded: the user can have added and removed indicators since.
    */
   private _readPaneNumbers(): void {
-    const layout = this._unreadLayoutPanes;
+    const layout = this._unreadLayoutPanes?.map((instance) => {
+      if (!instance.sourceId || this._getIndicatorById(instance.builtinId)) return instance;
+      // The catalog can have given the same script another id since.
+      const known = this._customTealscriptIndicators.find(({ sourceId }) => sourceId === instance.sourceId);
+      return known ? { ...instance, builtinId: known.id } : instance;
+    });
     if (!layout || layout.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
     this._unreadLayoutPanes = null;
     const indicators = this._assignPanes(layout);
@@ -2065,20 +2070,28 @@ export class TealchartWidget implements ITealchartWebWidget {
     const { settings } = this._chartStore!;
     const placed = settings.get().indicators.map((instance) => {
       const paneId = instance.paneId ?? paneIds.get(instance.id);
-      if (paneId === undefined) return instance;
-      this._movePane(instance, paneId);
       return instance.paneId === paneId ? instance : { ...instance, paneId };
     });
     settings.setKey('indicators', placed);
+    for (const instance of placed) if (instance.paneId !== undefined) this._movePane(instance, instance.paneId);
     this._markDirty();
     for (const [market, drawings] of this._marketDrawings) {
       this._marketDrawings.set(market, moveDrawingsToNamedPanes(drawings, indicators));
     }
     this._runWithOwnDrawings(() => {
       const state = this._userDrawingState;
+      const drag = this._userDrawingEditDrag;
+      // The user can be in the middle of a drag or a stroke, which would bring the old pane back.
+      if (drag) {
+        const [startDrawing] = moveDrawingsToNamedPanes([drag.startDrawing], indicators);
+        const startDrawings = drag.startDrawings && moveDrawingsToNamedPanes(drag.startDrawings, indicators);
+        this._userDrawingEditDrag = { ...drag, startDrawing: startDrawing!, startDrawings };
+      }
+      const draft = state.draft && moveDrawingsToNamedPanes([state.draft], indicators)[0]!;
       const drawings = moveDrawingsToNamedPanes(state.drawings, indicators);
-      if (drawings.every((drawing, index) => drawing === state.drawings[index])) return;
-      this.setUserDrawingState({ ...state, drawings }, { markLayoutDirty: true, notifyCommand: false, source: 'layout' });
+      if (draft === state.draft && drawings.every((drawing, index) => drawing === state.drawings[index])) return;
+      const moved = { ...state, draft, drawings };
+      this.setUserDrawingState(moved, { markLayoutDirty: true, notifyCommand: false, source: 'layout' });
     });
   }
 
@@ -2087,8 +2100,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     const config = studyId ? this._indicatorConfigMap.get(studyId) : undefined;
     const pane = studyId ? this._paneManager.getPaneForIndicator(studyId) : null;
     if (!studyId || !config || pane?.id === paneId) return;
-    if (pane && !this._paneManager.getIndicatorPanes().some(({ id: open }) => open === paneId)) {
-      // The others in it follow: those that share a pane by guess share the right one too.
+    const isTaken = this._paneManager.getIndicatorPanes().some(({ id: open }) => open === paneId);
+    const saved = this._chartStore?.settings.get().indicators;
+    const goesAlong = (member: string): boolean =>
+      saved?.find((instance) => instance.id === this._studyInstanceMap.get(member))?.paneId === paneId;
+    if (pane && !isTaken && pane.indicatorIds?.every(goesAlong)) {
       const guessedId = pane.id;
       this._paneManager.renamePane(guessedId, paneId);
       this._viewportController.renamePane(guessedId, paneId);
