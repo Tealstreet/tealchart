@@ -3,6 +3,7 @@ import type { OrderLineRenderData, PositionLineRenderData } from '../../types';
 import type { NativeTradeLineActionType, NativeTradeLineObjectType } from '../utils/tradeLineLayout';
 import type { NativeTradeLineBracketType } from './nativeOemsDragState';
 import type { NativeOemsTradingLineState } from './nativeOemsLineState';
+import type { NativeMissedMove } from './nativeOrderMoveLease';
 
 import { isPromiseLike, OemsActionRefusedError } from '../../interaction/oemsActionManager';
 import { getNativeOrderObjectId, getNativePositionObjectId } from '../utils/tradeLineLayout';
@@ -23,6 +24,11 @@ export interface NativeOemsDragCommitResult extends NativeOemsCommitResult {
 export const NATIVE_MOVE_UNANSWERED =
   'The last change to this order has no answer yet, so this move was not made. Try again in a moment.';
 export const NATIVE_MOVE_LINE_CHANGED = 'The order changed while you were moving it, so it was not moved.';
+export const NATIVE_MOVE_TOO_LATE = 'The app was busy for too long, so this move was not made. Try again.';
+export const NATIVE_MOVE_BEFORE_SCALE =
+  'The line went to Scale before its first move was sent, so that move was not made. Drag the line again to move it.';
+export const nativeMissedMoveMessage = (why: NativeMissedMove) =>
+  why === 'late' ? NATIVE_MOVE_TOO_LATE : NATIVE_MOVE_LINE_CHANGED;
 
 export function startNativeOrderMoveAction({
   manager,

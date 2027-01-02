@@ -191,6 +191,46 @@ describe('two quick moves', () => {
     expect(f.failures).toMatchObject([{ kind: 'orderMove', reason: 'refused' }]);
   });
 
+  it('reports a move whose order has a new ID before JS gets the start', () => {
+    const f = fixture();
+    const gesture = f.down('b');
+    f.up();
+    source.orders = source.orders.map((order) => (order.id === 'b' ? { ...order, id: 'b2' } : order));
+    f.rerender(f.input);
+    f.begin('b', gesture);
+    f.commit('b', 80, gesture);
+    f.commit('b', 80, gesture);
+    expect(f.sent).toEqual([]);
+    expect(f.failures).toMatchObject([{ objectId: 'b', kind: 'orderMove', reason: 'refused' }]);
+  });
+
+  it('reports two drags of one line once when its order has a new ID before the second start', () => {
+    const f = fixture();
+    const one = f.down('a');
+    f.begin('a', one);
+    f.up();
+    const two = f.down('a');
+    f.up();
+    f.commit('a', 110, one);
+    source.orders = source.orders.map((order) => (order.id === 'a' ? { ...order, id: 'a2' } : order));
+    f.rerender(f.input);
+    f.begin('a', two);
+    f.commit('a', 120, two);
+    expect(f.sent).toEqual([]);
+    expect(f.failures).toMatchObject([{ objectId: 'a', kind: 'orderMove', reason: 'refused' }]);
+  });
+
+  it('reports a move that reaches JS too late', () => {
+    const f = fixture();
+    const gesture = { ...f.down('a'), startedAt: Date.now() - 20_000 };
+    f.state.touchStartedAt.value = gesture.startedAt;
+    f.begin('a', gesture);
+    f.up();
+    f.commit('a', 110, gesture);
+    expect(f.sent).toEqual([]);
+    expect(f.failures).toMatchObject([{ kind: 'orderMove', error: { message: expect.stringContaining('busy') } }]);
+  });
+
   /** The next finger taps elsewhere: the touch number goes up, the first move's preview stays. */
   const tapElsewhere = (f: ReturnType<typeof fixture>) => {
     f.state.touchSequence.value += 1;

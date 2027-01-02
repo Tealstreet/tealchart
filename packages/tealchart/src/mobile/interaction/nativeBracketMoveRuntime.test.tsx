@@ -204,6 +204,30 @@ describe('two quick TP and SL moves', () => {
   });
 });
 
+describe('a TP or SL move that is not sent is always told', () => {
+  const watched = () => {
+    const f = fixture();
+    const failures: unknown[] = [];
+    f.rerender({ ...f.input, onOemsActionFailed: (failure: unknown) => void failures.push(failure) } as never);
+    return { ...f, failures };
+  };
+  const replaceOrder = () => void (source.orders = [{ ...source.orders[0], id: 'order-2' } as OrderLineRenderData]);
+
+  it.each([false, true])('when the order has a new ID before JS gets the start (preview already gone: %s)', (gone) => {
+    const f = watched();
+    const gesture = f.touch(1);
+    f.lift();
+    replaceOrder();
+    f.rerender({ ...f.input, onOemsActionFailed: (failure: unknown) => void f.failures.push(failure) } as never);
+    if (gone) f.state.activeObjectId.value = '';
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', gesture));
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, gesture));
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, gesture));
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.failures).toMatchObject([{ objectId: 'order-1', kind: 'orderTpMove', reason: 'refused' }]);
+  });
+});
+
 describe('native bracket move hook admission', () => {
   it('commits a leased TP drag once and accepts the next touch', () => {
     const f = fixture();

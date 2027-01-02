@@ -1814,6 +1814,8 @@ down the preview of a newer drag that JS has not handled (`activeTouchSequence`)
 even of the same line; that newer drag then replaces the older move. A move the chart drops, because the line changed under the
 finger or its last change has no answer yet, is reported through
 `onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
+The lease remembers why a release finds no line (`takeMissed`), once per touch, so a repeated delivery stays
+silent. Scale sends nothing, so a move left to a later drag that ends there is reported too.
 
 `setBracketsEditable(editable)` is a Tealstreet order-line extension. Omitted
 keeps the old behaviour (the tag's TP/SL handles drag, the lines do not); `true`
