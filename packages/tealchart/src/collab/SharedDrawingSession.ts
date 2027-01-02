@@ -25,8 +25,8 @@ import type { OrderedDrawing } from './sharedDrawingOrder';
 import { createUserDrawingId } from '../drawings/drawingId';
 import { isSameMarket } from '../drawings/marketDrawings';
 import { createIndicatorPaneId } from '../indicators/indicatorPanes';
-import { generateIndicatorId } from '../state/indicatorActions';
-import { toChartIndicator, toSharedIndicator } from './chartIndicators';
+import { generateIndicatorId, UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
+import { createPaneNaming, isSameIndicator, toChartIndicator, toSharedIndicator } from './chartIndicators';
 import {
   applyToSharedCopy,
   canSendSharedMessage,
@@ -920,9 +920,12 @@ export class SharedDrawingSession {
     if (!this._options.shareOwnDrawings || role !== 'owner' || seq > 0 || drawings.length > 0) return;
     const ownIndicators = this._sharesIndicators ? this._shareOwnIndicators() : [];
     const panes = new Set([SHARED_SESSION_PANE_ID, ...ownIndicators.map(({ drawing }) => drawing.indicator.paneId)]);
-    const shared = this._own.filter(
-      (drawing) => drawing.visible && panes.has(drawing.paneId) && !this._isOwnOnly(drawing),
-    );
+    const namePane = this._sharesIndicators ? this._createPaneNaming(this._ownIndicators) : (paneId: string) => paneId;
+    const shared = this._own.flatMap((drawing) => {
+      const paneId = namePane(drawing.paneId);
+      if (!drawing.visible || !panes.has(paneId) || this._isOwnOnly(drawing)) return [];
+      return paneId === drawing.paneId ? drawing : { ...drawing, paneId };
+    });
     const keys = assignOrderKeys(shared.map(({ id }) => ({ id, z: null })));
     const upserts: PendingUpsert[] = [];
     for (const drawing of shared) {
@@ -1141,7 +1144,7 @@ export class SharedDrawingSession {
   private _renew(change: PendingChange): boolean {
     const created = change.upserts.filter(({ kind }) => kind === 'create').map(({ drawing }) => drawing);
     const ids = new Map(
-      created.map((item) => [item.id, isIndicatorItem(item) ? generateIndicatorId('shared') : createUserDrawingId()]),
+      created.map((item) => [item.id, isIndicatorItem(item) ? generateIndicatorId(UNLISTED_INDICATOR_ID) : createUserDrawingId()]),
     );
     const panes = new Map(
       created.flatMap((item) =>
@@ -1367,18 +1370,35 @@ export class SharedDrawingSession {
   private _keepUnsharedIndicators(): void {
     if (!this._sharesIndicators) return;
     for (const indicator of this._ownIndicators) {
-      if (this._notShared.has(indicator.id) || toSharedIndicator(indicator, this._options.indicators!)) continue;
+      if (this._notShared.has(indicator.id) || this._canShare(indicator)) continue;
       this._notShared.add(indicator.id);
       this._emit({ type: 'notShared', drawingId: indicator.id, error: 'this indicator is not shared' });
     }
   }
 
+  private _canShare(instance: IndicatorInstance): boolean {
+    return toSharedIndicator(instance, this._options.indicators!, (paneId) => paneId) !== null;
+  }
+
+  private _createPaneNaming(instances: readonly IndicatorInstance[]): (paneId: string) => string {
+    const known = [...this._base.values()].flatMap(({ drawing }) => (isIndicatorItem(drawing) ? drawing.indicator.paneId : []));
+    return createPaneNaming(instances, new Set(known));
+  }
+
+  /** Remembers the chart's version, under the id and pane the room has for it. */
+  private _keepInstance(shared: SharedIndicator, instance: IndicatorInstance): void {
+    const paneId = shared.paneId === SHARED_SESSION_PANE_ID ? undefined : shared.paneId;
+    const isSame = instance.id === shared.id && instance.paneId === paneId;
+    this._instances.set(shared.id, { shared, instance: isSame ? instance : { ...instance, id: shared.id, paneId } });
+  }
+
   /** The user's own indicators as the first ones of the room, without the hidden ones. */
   private _shareOwnIndicators(): (PendingUpsert & { drawing: IndicatorItem })[] {
+    const namePane = this._createPaneNaming(this._ownIndicators);
     const shared = this._ownIndicators.flatMap((instance) => {
-      const indicator = instance.isVisible ? toSharedIndicator(instance, this._options.indicators!) : null;
+      const indicator = instance.isVisible ? toSharedIndicator(instance, this._options.indicators!, namePane) : null;
       if (!indicator) return [];
-      this._instances.set(instance.id, { shared: indicator, instance });
+      this._keepInstance(indicator, instance);
       return indicator;
     });
     const first = shared.slice(0, SHARED_SESSION_LIMITS.indicators);
@@ -1395,21 +1415,22 @@ export class SharedDrawingSession {
     const order: OrderedDrawing[] = [];
     const edits = new Map<string, SharedIndicator>();
     const changed: string[] = [];
+    const namePane = this._createPaneNaming(list);
     for (const instance of list) {
-      const { id } = instance;
-      if (this._notShared.has(id)) continue;
-      present.add(id);
-      const original = this._shownIndicators.get(id);
-      const newest = this._base.get(id);
-      const shared = toSharedIndicator(instance, this._options.indicators!, original);
+      if (this._notShared.has(instance.id)) continue;
+      present.add(instance.id);
+      const original = this._shownIndicators.get(instance.id);
+      const shared = toSharedIndicator(instance, this._options.indicators!, namePane, original);
       if (!shared) continue;
+      const { id } = shared;
+      const newest = this._base.get(id);
       const isEdit = !original || !isSameSharedValue(shared, original);
       if (this._isViewOnly) {
         if (isEdit) changed.push(id);
         continue;
       }
       // Also without an edit: the settings of one that is not built in change on this chart only.
-      this._instances.set(id, { shared, instance });
+      this._keepInstance(shared, instance);
       // Deleted by someone else while this edit was under way.
       if (original && !newest) continue;
       order.push({ id, z: newest?.z ?? null });
@@ -1446,7 +1467,7 @@ export class SharedDrawingSession {
   private _captureOwnIndicators(list: readonly IndicatorInstance[]): void {
     for (const instance of list) {
       const isKnown = this._notShared.has(instance.id) || this._shownIndicators.has(instance.id);
-      if (isKnown || toSharedIndicator(instance, this._options.indicators!)) continue;
+      if (isKnown || this._canShare(instance)) continue;
       this._notShared.add(instance.id);
       this._emit({ type: 'notShared', drawingId: instance.id, error: 'this indicator is not shared' });
     }
@@ -1471,7 +1492,7 @@ export class SharedDrawingSession {
       shown.set(id, indicator);
       const known = this._instances.get(id);
       if (known && isSameSharedValue(known.shared, indicator)) return known.instance;
-      const local = known?.instance ?? this._ownIndicators.find((own) => own.id === id);
+      const local = known?.instance ?? this._ownIndicators.find((own) => isSameIndicator(own, id));
       const instance = toChartIndicator(indicator, host, findIndicator, local);
       this._instances.set(id, { shared: indicator, instance });
       return instance;

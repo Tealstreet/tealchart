@@ -28,7 +28,9 @@ const secret: BuiltinIndicator = {
   sourceId: 'internal-row-77',
   sourceHash: 'hash-99',
 };
-const ownScript = indicatorOf('my-script', 'mine', {
+/** With the id a chart gives it. */
+const MINE = 'private_mine';
+const ownScript = indicatorOf('my-script', MINE, {
   name: 'My secret edge',
   sourceKind: 'custom_tealchart_study',
   sourceId: 'internal-row-77',
@@ -54,7 +56,7 @@ const rejections = (chart: IndicatorChart) => chart.events.filter(({ type }) => 
 describe('indicators in a shared session', () => {
   it('gives everyone the owner’s indicators, panes and the drawings on them, and their own back at the end', async () => {
     const own = { indicators: [indicatorOf('ema', 'e', { inputs: { input_Length: 50 } }), indicatorOf('rsi', 'r')] };
-    const guest = { indicators: [indicatorOf('macd', 'm')], drawings: [lineOn('mine', 'pane:m')] };
+    const guest = { indicators: [indicatorOf('macd', 'm')], drawings: [lineOn(MINE, 'pane:m')] };
     const { ann, bob } = await startPair({ ...own, drawings: [lineOn('a'), lineOn('b', 'pane:r')] }, guest);
     expect(bob.indicators).toMatchObject([
       { id: 'e', builtinId: 'ema', inputs: { input_Length: 50 }, paneId: undefined },
@@ -105,17 +107,33 @@ describe('indicators in a shared session', () => {
 
   it('sends nothing of a private indicator but that it is there, and its owner still sees it', async () => {
     const { room, ann, bob } = await startPair({ indicators: [ownScript], custom: [secret] });
-    ann.edit('mine', { inputs: { input_Key: 'still nobody' } });
+    ann.edit(MINE, { inputs: { input_Key: 'still nobody' } });
     await settle();
-    ann.edit('mine', { isVisible: false });
+    ann.edit(MINE, { isVisible: false });
     await settle();
-    const traffic = JSON.stringify([room.received, room.state.indicators.get('mine')]);
+    const traffic = JSON.stringify([room.received, room.state.indicators.get(MINE)]);
     for (const text of ['secret', 'nobody', 'internal', 'hash-99', 'close', 'my-script']) expect(traffic).not.toContain(text);
-    expect(bob.get('mine')).toMatchObject({ name: '', builtinId: '', isVisible: false, paneId: 'pane:mine', sharedNotice: 'private' });
-    expect(ann.get('mine')).toMatchObject({ ...ownScript, isVisible: false, inputs: { input_Key: 'still nobody' } });
-    bob.edit('mine', { isVisible: true });
+    expect(bob.get(MINE)).toMatchObject({ name: '', builtinId: '', isVisible: false, paneId: `pane:${MINE}`, sharedNotice: 'private' });
+    expect(ann.get(MINE)).toMatchObject({ ...ownScript, isVisible: false, inputs: { input_Key: 'still nobody' } });
+    bob.edit(MINE, { isVisible: true });
     await settle();
-    expect(ann.get('mine')).toMatchObject({ builtinId: 'my-script', isVisible: true, inputs: { input_Key: 'still nobody' } });
+    expect(ann.get(MINE)).toMatchObject({ builtinId: 'my-script', isVisible: true, inputs: { input_Key: 'still nobody' } });
+  });
+
+  it('hides an id that says where an indicator comes from, in panes too, and its owner knows it after a reload', async () => {
+    const script = { ...ownScript, id: 'my-script_1700', paneId: 'pane:my-script_1700' };
+    const guest = indicatorOf('rsi', 'r', { paneId: script.paneId });
+    const own = { indicators: [script, guest], custom: [secret], drawings: [lineOn('d', script.paneId)] };
+    const { room, ann, bob } = await startPair(own);
+    expect(JSON.stringify(room.received)).not.toContain('my-script');
+    const [hidden, rsi] = bob.indicators;
+    expect(hidden!.id).toMatch(/^private_[0-9a-z]{1,7}$/);
+    expect([hidden!.paneId, rsi!.paneId, bob.drawings[0]!.paneId]).toEqual(Array(3).fill(`pane:${hidden!.id}`));
+    expect(ann.get(hidden!.id)).toMatchObject({ builtinId: 'my-script', inputs: script.inputs });
+    ann.session.leave();
+    expect([ann.indicators, ann.drawings]).toEqual([own.indicators, own.drawings]);
+    const again = await join(room, 'ann', { ...own });
+    expect(again.get(hidden!.id)).toMatchObject({ builtinId: 'my-script', inputs: script.inputs });
   });
 
   it('shows a listed one by its name, and to somebody who has it with its default settings', async () => {
@@ -125,8 +143,8 @@ describe('indicators in a shared session', () => {
     const bob = await join(room, 'bob');
     const findListed = (ref: string) => (ref === 'public-5' ? 'bought' : null);
     const cat = await join(room, 'cat', { custom: [{ ...secret, id: 'bought' }] }, { indicators: { findListed } });
-    expect(bob.get('mine')).toMatchObject({ name: 'Squeeze Pro', sharedNotice: 'notAvailable' });
-    expect(cat.get('mine')).toMatchObject({ builtinId: 'bought', sharedNotice: 'defaultSettings', inputs: {} });
+    expect(bob.get(MINE)).toMatchObject({ name: 'Squeeze Pro', sharedNotice: 'notAvailable' });
+    expect(cat.get(MINE)).toMatchObject({ builtinId: 'bought', sharedNotice: 'defaultSettings', inputs: {} });
     expect(JSON.stringify(room.received)).not.toContain('tell nobody');
   });
 
@@ -179,13 +197,13 @@ describe('indicators in a shared session', () => {
 
   it('brings a removed private indicator back to its owner as it was', async () => {
     const { ann, bob } = await startPair({ indicators: [ownScript], custom: [secret] });
-    ann.remove('mine');
+    ann.remove(MINE);
     await settle();
     expect(bob.ids).toEqual([]);
     ann.session.undo();
     await settle();
-    expect(ann.get('mine')).toMatchObject(ownScript);
-    expect(bob.get('mine')).toMatchObject({ sharedNotice: 'private' });
+    expect(ann.get(MINE)).toMatchObject(ownScript);
+    expect(bob.get(MINE)).toMatchObject({ sharedNotice: 'private' });
   });
 
   it('puts a viewer’s change back', async () => {
@@ -220,8 +238,8 @@ describe('indicators in a shared session', () => {
     const unsentEdits = ended?.type === 'ended' ? JSON.parse(JSON.stringify(ended.unsent)) : undefined;
     const again = await join(room, 'ann', { indicators: [...ann.indicators], custom: [secret] }, { unsentEdits });
     expect(bob.get('e')!.inputs).toEqual({ input_Length: 33 });
-    expect(bob.ids).toEqual(['e', 'mine', 'r']);
-    expect(again.get('mine')).toMatchObject(ownScript);
+    expect(bob.ids).toEqual(['e', MINE, 'r']);
+    expect(again.get(MINE)).toMatchObject(ownScript);
   });
 
   it('gives an indicator another id, and its pane too, when the room has used it', async () => {

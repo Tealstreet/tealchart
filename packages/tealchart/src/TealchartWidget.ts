@@ -178,7 +178,7 @@ import { applyChartOverridesToRenderOptions } from './overrides';
 import { PaneManager } from './rendering/PaneManager';
 import { DIRTY, RenderScheduler } from './rendering/RenderScheduler';
 import { getChartStore, hasChartStore, setMapStoreKey } from './state/chartState';
-import { generateIndicatorId } from './state/indicatorActions';
+import { generateIndicatorId, UNLISTED_INDICATOR_ID } from './state/indicatorActions';
 import { getTealchartApiLineRenderSnapshot, TealchartApi } from './TealchartApi';
 import { TealscriptManager } from './tealscript/TealscriptManager';
 import { createTealscriptTimeframeInfo } from './tealscript/timeframeInfo';
@@ -2958,7 +2958,8 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     // Generate a persistent instance ID
-    const instanceId = generateIndicatorId(indicator.id);
+    const isCustom = indicator.sourceKind === 'custom_tealchart_study';
+    const instanceId = generateIndicatorId(isCustom ? UNLISTED_INDICATOR_ID : indicator.id);
     this._indicatorAddOrder.set(instanceId, this._indicatorAddOrder.size);
     const restoreGeneration = this._indicatorRestoreGeneration;
 

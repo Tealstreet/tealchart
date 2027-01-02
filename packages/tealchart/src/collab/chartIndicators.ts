@@ -5,7 +5,14 @@ import type { IndicatorInstance } from '../state/chartState';
 import type { SharedIndicator, SharedIndicatorSource } from './protocol';
 import type { SharedInputValue } from './sharedIndicators';
 
-import { getIndicatorById, getNewIndicatorState, resolveSavedIndicatorInputs } from '../indicators/builtinIndicators';
+import {
+  getIndicatorById,
+  getIndicatorInstanceName,
+  getNewIndicatorState,
+  resolveSavedIndicatorInputs,
+} from '../indicators/builtinIndicators';
+import { createIndicatorPaneId } from '../indicators/indicatorPanes';
+import { UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
 import { cleanSharedIndicator, parseSharedIndicator, SHARED_SESSION_PANE_ID } from './protocol';
 import { getSharedIndicatorFields } from './sharedIndicators';
 
@@ -31,15 +38,45 @@ const nameInputs = (builtinId: string, inputs: Record<string, unknown>): Record<
 };
 
 /**
+ * The id of an indicator that is not built in, for a room. Its own id starts with the id of its catalog, which says too
+ * much. The same each time, so its owner's chart knows it again after a reload. It is this short on purpose: many ids
+ * give the same one, so nobody can try ids until one fits.
+ */
+const hideId = (id: string): string => {
+  if (id.startsWith(HIDDEN_ID_PREFIX)) return id;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < id.length; index++) hash = Math.imul(hash ^ id.charCodeAt(index), 0x01000193);
+  return `${HIDDEN_ID_PREFIX}${(hash >>> 0).toString(36)}`;
+};
+const HIDDEN_ID_PREFIX = `${UNLISTED_INDICATOR_ID}_`;
+
+/** Whether the room's `id` stands for this indicator of the user's own. */
+export const isSameIndicator = (own: IndicatorInstance, id: string): boolean =>
+  own.id === id || (!isBuiltin(own) && hideId(own.id) === id);
+
+/** Names a chart's panes for a room. One that is named after an indicator that is not built in gets a name without it. */
+export const createPaneNaming = (instances: readonly IndicatorInstance[], known: ReadonlySet<string>) => {
+  const open = new Set(instances.filter(isBuiltin).map(({ id }) => createIndicatorPaneId(id)));
+  const prefix = createIndicatorPaneId('');
+  return (paneId: string): string =>
+    paneId === SHARED_SESSION_PANE_ID || known.has(paneId) || open.has(paneId)
+      ? paneId
+      : createIndicatorPaneId(hideId(paneId.startsWith(prefix) ? paneId.slice(prefix.length) : paneId));
+};
+
+/**
  * Null for one that stays on this chart only, as it shows the user's account. `known` is what the room has of it: what
  * is not built in keeps its source, which a chart that only shows a placeholder could not tell.
  */
 export const toSharedIndicator = (
   instance: IndicatorInstance,
   host: SharedIndicatorHost,
+  namePane: (paneId: string) => string,
   known?: SharedIndicator,
 ): SharedIndicator | null => {
-  const { id, builtinId, isVisible: visible, paneId = SHARED_SESSION_PANE_ID, styleOverrides } = instance;
+  const { builtinId, isVisible: visible, styleOverrides } = instance;
+  const id = known || isBuiltin(instance) ? instance.id : hideId(instance.id);
+  const paneId = namePane(instance.paneId ?? SHARED_SESSION_PANE_ID);
   if (known && known.source.type !== 'builtin') return { id, source: known.source, paneId, visible };
   let source: SharedIndicatorSource = { type: 'private' };
   if (isBuiltin(instance)) source = { type: 'builtin', id: builtinId };
@@ -65,7 +102,7 @@ export const toChartIndicator = (
   const place = { id, isVisible: visible, paneId: paneId === SHARED_SESSION_PANE_ID ? undefined : paneId };
   const empty = { ...place, builtinId: '', inputs: {}, createdAt: 0 };
   if (source.type === 'builtin') {
-    const name = getIndicatorById(source.id)?.name ?? source.id;
+    const name = getIndicatorInstanceName(source.id);
     if (!findIndicator(source.id)) return { ...empty, builtinId: source.id, name, sharedNotice: 'notAvailable' };
     const settings = { inputs: { ...inputs }, ...(styles?.length && { styleOverrides: styles.map((style) => ({ ...style })) }) };
     return { ...place, ...settings, name: local?.name ?? name, builtinId: source.id, sourceKind: 'builtin', createdAt: 0 };
