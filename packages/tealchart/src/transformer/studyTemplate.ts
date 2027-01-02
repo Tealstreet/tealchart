@@ -66,6 +66,7 @@ export interface StudyTemplateIndicator {
   inputs: Record<string, unknown>;
   styleOverrides?: PlotStyleOverride[];
   ownPane?: boolean;
+  paneId?: string;
   isVisible: boolean;
   createdAt: number;
 }
@@ -217,6 +218,7 @@ function toTemplateIndicators(indicators: IndicatorInstance[]): {
       inputs: indicator.inputs,
       ...(indicator.styleOverrides ? { styleOverrides: indicator.styleOverrides } : {}),
       ...(indicator.ownPane ? { ownPane: true } : {}),
+      ...(indicator.paneId ? { paneId: indicator.paneId } : {}),
       isVisible: indicator.isVisible,
       createdAt: indicator.createdAt,
     };
@@ -412,6 +414,7 @@ export function readTvStudyTemplate(
         inputs: isRecord(entry.inputs) ? entry.inputs : {},
         ...(entry.styleOverrides ? { styleOverrides: entry.styleOverrides } : {}),
         ...(entry.ownPane === true ? { ownPane: true } : {}),
+        ...(typeof entry.paneId === 'string' && entry.paneId ? { paneId: entry.paneId } : {}),
         isVisible: entry.isVisible !== false,
         createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
       };

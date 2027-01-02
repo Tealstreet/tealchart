@@ -9,6 +9,8 @@ export type UserDrawingObjectTreeOrder = 'frontToBack' | 'backToFront';
 
 export interface UserDrawingObjectTreeOptions {
   order?: UserDrawingObjectTreeOrder;
+  /** The chart's indicator panes from top to bottom, also those without drawings. Without it, those with drawings. */
+  paneIds?: readonly string[];
 }
 
 export interface UserDrawingObjectTreeRow {
@@ -239,18 +241,25 @@ function getUserDrawingObjectTreePaneGroupId(paneId: string): string {
   return `pane:${paneId}`;
 }
 
-function getUserDrawingObjectTreePaneGroupLabel(paneId: string): string {
-  return paneId === 'main' ? 'Main chart' : `Pane ${paneId}`;
+function getUserDrawingObjectTreePaneGroupLabel(paneId: string, paneIds: readonly string[]): string {
+  if (paneId === 'main') return 'Main chart';
+  const index = paneIds.indexOf(paneId);
+  return index < 0 ? 'Closed pane' : `Indicator pane ${index + 1}`;
 }
 
-function compareUserDrawingObjectTreePaneIds(a: string, b: string): number {
+/** From top to bottom, and the panes that are gone last. */
+function compareUserDrawingObjectTreePaneIds(a: string, b: string, paneIds: readonly string[]): number {
   if (a === b) return 0;
   if (a === 'main') return -1;
   if (b === 'main') return 1;
-  return a.localeCompare(b);
+  const [first, second] = [a, b].map((paneId) => paneIds.indexOf(paneId) >>> 0);
+  return first! - second! || a.localeCompare(b);
 }
 
-function resolveUserDrawingObjectTreeGroups(rows: readonly UserDrawingObjectTreeRow[]): readonly UserDrawingObjectTreeGroup[] {
+function resolveUserDrawingObjectTreeGroups(
+  rows: readonly UserDrawingObjectTreeRow[],
+  paneIds: readonly string[],
+): readonly UserDrawingObjectTreeGroup[] {
   const groupRows = new Map<string, UserDrawingObjectTreeRow[]>();
   for (const row of rows) {
     const groupId = getUserDrawingObjectTreePaneGroupId(row.paneId);
@@ -260,12 +269,12 @@ function resolveUserDrawingObjectTreeGroups(rows: readonly UserDrawingObjectTree
   }
 
   return [...groupRows.entries()].sort(([, aRows], [, bRows]) =>
-    compareUserDrawingObjectTreePaneIds(aRows[0]?.paneId ?? '', bRows[0]?.paneId ?? ''),
+    compareUserDrawingObjectTreePaneIds(aRows[0]?.paneId ?? '', bRows[0]?.paneId ?? '', paneIds),
   ).map(([id, rowsForGroup], orderIndex) => {
     const paneId = rowsForGroup[0]?.paneId ?? '';
     return {
       id,
-      label: getUserDrawingObjectTreePaneGroupLabel(paneId),
+      label: getUserDrawingObjectTreePaneGroupLabel(paneId, paneIds),
       paneId,
       rowIds: rowsForGroup.map((row) => row.id),
       drawingIds: rowsForGroup.map((row) => row.drawingId),
@@ -273,6 +282,12 @@ function resolveUserDrawingObjectTreeGroups(rows: readonly UserDrawingObjectTree
       drawingCount: rowsForGroup.length,
     };
   });
+}
+
+/** For a caller that does not say which panes there are, so none of them can be called closed. */
+function listUserDrawingPaneIds(drawings: readonly UserDrawing[]): readonly string[] {
+  const paneIds = new Set(drawings.map(({ paneId }) => paneId).filter((paneId) => paneId !== 'main'));
+  return [...paneIds].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
 export function resolveUserDrawingObjectTreeModel(
@@ -289,7 +304,7 @@ export function resolveUserDrawingObjectTreeModel(
 
   return {
     rows,
-    groups: resolveUserDrawingObjectTreeGroups(rows),
+    groups: resolveUserDrawingObjectTreeGroups(rows, options.paneIds ?? listUserDrawingPaneIds(state.drawings)),
     selectionActions: resolveUserDrawingObjectTreeSelectionActions(rows, state.drawings.length),
     selectedIds,
     drawingCount: state.drawings.length,

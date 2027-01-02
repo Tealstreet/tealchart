@@ -73,8 +73,10 @@ export interface ActiveIndicator {
   ast?: Program;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
-  /** Joined panes of its fixed range, as its saved layout had it (`AddIndicatorOptions.sharesPane`) */
-  sharesPane?: boolean;
+  /** Its id in the saved layout, which stays the same when the chart is built again. */
+  layoutId?: string;
+  /** The pane it opens or joins (`IndicatorInstance.paneId`) */
+  paneId?: string;
   /** Whether this indicator currently contributes plots/drawings */
   isVisible: boolean;
   /** Pine indicator declaration metadata discovered during execution */
@@ -115,8 +117,10 @@ export interface MobileTealscriptIndicatorOptions {
   inputs?: Record<string, unknown>;
   /** Fixed Y range for oscillator-style panes. */
   yAxisRange?: { min: number; max: number };
-  /** Join a pane of the same fixed range; for reopening layouts that shared one. */
-  sharesPane?: boolean;
+  /** Its id in the saved layout. The script's own id when omitted. */
+  layoutId?: string;
+  /** The pane it opens or joins. Without it, one of its own. */
+  paneId?: string;
 }
 
 export interface MobileIndicatorManagerOptions {
@@ -127,7 +131,9 @@ export interface MobileIndicatorManagerOptions {
   getRequestDatafeed?: () => RequestDatafeed | undefined;
 }
 
-export type MobileIndicatorErrorCallback = (scriptId: string, error: WorkerError) => void;
+const getLayoutId = ({ instanceId, layoutId }: ActiveIndicator): string => layoutId ?? instanceId;
+
+export type MobileIndicatorErrorCallback =(scriptId: string, error: WorkerError) => void;
 
 const MOBILE_INDICATOR_ERROR_EVENT = 'indicator:error';
 type RequestDataMessage = Extract<FromWorkerMessage, { type: 'requestData' }>;
@@ -146,6 +152,9 @@ export type NativeIndicatorPlotsTailCallback = (
 export class MobileIndicatorManager {
   private _paneManager: PaneManager;
   private _indicators: ActiveIndicator[] = [];
+  /** What is left of the layout as it was loaded: an indicator leaves it when it is removed from the chart. */
+  private _loadedLayout: readonly IndicatorInstance[] = [];
+  private _hasUnreadPanes = false;
   private _plots: PlotOutput[] = [];
   private _styledPlotsRevision = -1;
   private _styledPlots: PlotOutput[] = [];
@@ -378,19 +387,20 @@ export class MobileIndicatorManager {
       code: options.code,
     };
 
-    const sharesPane = options.sharesPane ?? existing?.sharesPane;
+    const layoutId = options.layoutId ?? existing?.layoutId;
+    const paneId = options.paneId ?? existing?.paneId;
     if (
       !existing ||
       existing.indicator.overlay !== indicator.overlay ||
       existing.indicator.yAxisRange !== indicator.yAxisRange ||
-      Boolean(existing.sharesPane) !== Boolean(sharesPane)
+      existing.paneId !== paneId
     ) {
       if (existing) this._paneManager.removeIndicator(instanceId);
       this._paneManager.addIndicator({
         indicatorId: instanceId,
         overlay: indicator.overlay,
         yAxisRange: indicator.yAxisRange,
-        sharesPane,
+        paneId,
       });
     }
     this._inputDefsCache.delete(instanceId);
@@ -414,7 +424,8 @@ export class MobileIndicatorManager {
       ast,
       isVisible: existing?.isVisible ?? true,
       styleOverrides: existing?.styleOverrides,
-      sharesPane,
+      layoutId,
+      paneId,
     };
     if (existing) {
       this._indicators[this._indicators.indexOf(existing)] = replacement;
@@ -453,7 +464,9 @@ export class MobileIndicatorManager {
   }
 
   private _handleScriptRemoved = (instanceId: string): void => {
-    if (!this._indicators.some((indicator) => indicator.instanceId === instanceId)) return;
+    const removed = this._indicators.find((indicator) => indicator.instanceId === instanceId);
+    if (!removed) return;
+    this._loadedLayout = this._loadedLayout.filter(({ id }) => id !== getLayoutId(removed));
     // Remove from PaneManager
     this._paneManager.removeIndicator(instanceId);
 
@@ -525,18 +538,49 @@ export class MobileIndicatorManager {
    * Snapshot indicators into the shared layout schema.
    */
   getLayoutIndicators(): IndicatorInstance[] {
-    return this._indicators.map((activeIndicator, index) => ({
-      id: activeIndicator.instanceId,
+    const active = new Map(this._indicators.map((indicator) => [getLayoutId(indicator), indicator]));
+    const loaded = this._loadedLayout.map((saved) => {
+      const indicator = active.get(saved.id);
+      active.delete(saved.id);
+      if (!indicator) return saved;
+      const { ownPane, paneId, ...instance } = this._toLayoutIndicator(indicator, saved.createdAt);
+      const place = this._hasUnreadPanes ? saved : { ownPane, paneId };
+      return {
+        ...instance,
+        ...(place.ownPane ? { ownPane: true } : {}),
+        ...(place.paneId === undefined ? {} : { paneId: place.paneId }),
+      };
+    });
+    // Older builds sort by this time, and new ones come last.
+    const first = Math.max(-1, ...loaded.map(({ createdAt }) => createdAt ?? 0)) + 1;
+    return [...loaded, ...[...active.values()].map((added, index) => this._toLayoutIndicator(added, first + index))];
+  }
+
+  /**
+   * The saved indicators of the layout that is about to open. One that never opens here, as this chart does not know
+   * it, is saved again as it came. With `hasUnreadPanes` the panes the others open in are a guess, which is not saved.
+   */
+  setLoadedLayout(indicators: readonly IndicatorInstance[], hasUnreadPanes: boolean): void {
+    this._loadedLayout = indicators;
+    this._hasUnreadPanes = hasUnreadPanes;
+    this._indicatorsRevision += 1;
+    this._onUpdate?.();
+  }
+
+  private _toLayoutIndicator(activeIndicator: ActiveIndicator, createdAt: number): IndicatorInstance {
+    const pane = this._paneManager.getPaneForIndicator(activeIndicator.instanceId);
+    return {
+      id: getLayoutId(activeIndicator),
       name: activeIndicator.indicator.name,
       builtinId: activeIndicator.layoutBuiltinId ?? activeIndicator.indicator.id,
       inputs: activeIndicator.inputs ?? {},
       styleOverrides: activeIndicator.styleOverrides,
-      ...(!activeIndicator.sharesPane && !activeIndicator.indicator.overlay && activeIndicator.indicator.yAxisRange
-        ? { ownPane: true }
-        : {}),
+      // Builds without `paneId` still read this one.
+      ...(pane?.fixedRange && pane.indicatorIds?.length === 1 ? { ownPane: true } : {}),
+      ...(pane ? { paneId: pane.id } : {}),
       isVisible: activeIndicator.isVisible,
-      createdAt: index,
-    }));
+      createdAt,
+    };
   }
 
   /**

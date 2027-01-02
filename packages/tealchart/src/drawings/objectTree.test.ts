@@ -125,13 +125,27 @@ describe('user drawing object tree model', () => {
       },
       {
         id: 'pane:volume',
-        label: 'Pane volume',
+        label: 'Indicator pane 1',
         paneId: 'volume',
         rowIds: ['hline'],
         drawingIds: ['hline'],
         orderIndex: 1,
         drawingCount: 1,
       },
+    ]);
+  });
+
+  it('numbers indicator panes as the chart shows them, also past one without drawings', () => {
+    const on = (id: string, paneId: string) => ({ ...createHorizontalLine(), id, paneId });
+    const state = createUserDrawingState({
+      drawings: [on('gone', 'pane:a'), on('low', 'pane:b'), on('high', 'pane:z'), on('price', 'main')],
+    });
+    const model = resolveUserDrawingObjectTreeModel(state, { paneIds: ['pane:y', 'pane:z', 'pane:b'] });
+    expect(model.groups?.map(({ label, drawingIds }) => [label, drawingIds])).toEqual([
+      ['Main chart', ['price']],
+      ['Indicator pane 2', ['high']],
+      ['Indicator pane 3', ['low']],
+      ['Closed pane', ['gone']],
     ]);
   });
 

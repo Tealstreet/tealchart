@@ -366,8 +366,8 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
 
   it('gives each new oscillator its own pane and keeps a saved shared one', () => {
     const [rsi, stochastic, adx] = ['rsi', 'stochastic', 'adx'].map((id) => getIndicatorById(id)!);
-    const add = (manager: MobileIndicatorManager, { id, code, overlay, yAxisRange }: BuiltinIndicator, sharesPane?: boolean) =>
-      manager.addTealscriptIndicator({ id, builtinId: id, code, overlay, yAxisRange, sharesPane });
+    const add = (manager: MobileIndicatorManager, { id, code, overlay, yAxisRange }: BuiltinIndicator, paneId?: string) =>
+      manager.addTealscriptIndicator({ id, builtinId: id, code, overlay, yAxisRange, paneId });
     const panes = (manager: MobileIndicatorManager) =>
       manager.getPaneManager().getIndicatorPanes().map((pane) => pane.indicatorIds);
 
@@ -377,7 +377,7 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
     expect(added.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([true, true, true]);
 
     const reopened = new MobileIndicatorManager();
-    [rsi, stochastic].forEach((indicator) => add(reopened, indicator, true));
+    [rsi, stochastic].forEach((indicator) => add(reopened, indicator, 'pane:rsi'));
     add(reopened, adx);
     expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
     // An edit of the source keeps the pane it is in, and the save says so again.
@@ -385,9 +385,13 @@ describe('MobileIndicatorManager custom Tealscript indicators', () => {
     expect(panes(reopened)).toEqual([['rsi', 'stochastic'], ['adx']]);
     expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, undefined, true]);
     // An explicit change moves it, so the screen matches what the save says.
-    add(reopened, stochastic, false);
+    add(reopened, stochastic, 'pane:stochastic');
     expect(panes(reopened)).toEqual([['rsi'], ['adx'], ['stochastic']]);
-    expect(reopened.getLayoutIndicators().map(({ ownPane }) => ownPane)).toEqual([undefined, true, true]);
+    expect(reopened.getLayoutIndicators().map(({ ownPane, paneId }) => [ownPane, paneId])).toEqual([
+      [true, 'pane:rsi'],
+      [true, 'pane:stochastic'],
+      [true, 'pane:adx'],
+    ]);
   });
 
   it('reports the WebView requirement once until the error changes', () => {

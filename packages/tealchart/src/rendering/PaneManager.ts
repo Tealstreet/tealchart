@@ -12,6 +12,7 @@ import type {
   UnifiedPaneLayout,
 } from '../types';
 
+import { createIndicatorPaneId } from '../indicators/indicatorPanes';
 import { computePaneGeometry } from '../layout/chartGeometry';
 import { DEFAULT_INDICATOR_PANE_HEIGHT, MIN_PANE_HEIGHT, TIME_AXIS_HEIGHT } from '../types';
 import { IDLE_PANE_MAXIMIZE_STATE, type PaneMaximizeState, togglePaneMaximize } from '../utils/paneMaximize';
@@ -38,11 +39,8 @@ export interface AddIndicatorOptions {
   indicatorId: string;
   overlay: boolean;
   yAxisRange?: { min: number; max: number };
-  /**
-   * Join a pane of the same fixed range that also asked to share. Layouts saved while every
-   * oscillator of one range shared a pane open that way; a new indicator has its own pane.
-   */
-  sharesPane?: boolean;
+  /** The pane to open, or to join when it is there. Without it the indicator opens one of its own. */
+  paneId?: string;
 }
 
 /**
@@ -52,10 +50,6 @@ export interface AddIndicatorOptions {
 export class PaneManager {
   /** All panes in render order (main first, then indicators) */
   private panes: ChartPane[] = [];
-  private paneIdCounter = 0;
-
-  /** Panes opened by an indicator that shares; no other pane takes a second one. */
-  private sharedPaneIds = new Set<string>();
 
   /** Pixels reserved for time axis */
   private timeAxisHeight = TIME_AXIS_HEIGHT;
@@ -85,10 +79,10 @@ export class PaneManager {
   /**
    * Add an indicator to the pane system
    * - Overlay indicators: render on main pane (no-op)
-   * - Non-overlay indicators: create a new pane, or join one when `sharesPane` is set
+   * - Non-overlay indicators: create a new pane, or join the one `paneId` names
    */
   addIndicator(options: AddIndicatorOptions): void {
-    const { indicatorId, overlay, yAxisRange, sharesPane } = options;
+    const { indicatorId, overlay, yAxisRange } = options;
 
     if (overlay) {
       // Overlay indicators render on main pane, nothing to do
@@ -98,7 +92,7 @@ export class PaneManager {
     // If maximized, restore first so the new pane gets proper layout
     this._restoreFromMaximize();
 
-    const existingPane = sharesPane ? this.findSharedPane(yAxisRange) : null;
+    const existingPane = options.paneId ? this.getIndicatorPanes().find(({ id }) => id === options.paneId) : null;
 
     if (existingPane) {
       existingPane.indicatorIds = existingPane.indicatorIds || [];
@@ -108,7 +102,7 @@ export class PaneManager {
 
     // Create new indicator pane
     const newPane: ChartPane = {
-      id: `pane_${++this.paneIdCounter}`,
+      id: options.paneId ?? this.createOwnPaneId(indicatorId),
       type: 'indicator',
       heightRatio: DEFAULT_INDICATOR_PANE_HEIGHT,
       yMin: yAxisRange?.min ?? 0,
@@ -118,7 +112,6 @@ export class PaneManager {
     };
 
     this.panes.push(newPane);
-    if (sharesPane) this.sharedPaneIds.add(newPane.id);
     this.rebalanceHeights();
   }
 
@@ -148,12 +141,26 @@ export class PaneManager {
           this._forgetSavedHeightRatio(pane.id);
 
           this.panes.splice(i, 1);
-          this.sharedPaneIds.delete(pane.id);
           this.rebalanceHeights();
         }
         return;
       }
     }
+  }
+
+  /** The pane keeps its place, height, range and indicators. No pane may have the new id yet. */
+  renamePane(paneId: string, newId: string): void {
+    const pane = this.panes.find(({ id }) => id === paneId);
+    if (!pane) return;
+    pane.id = newId;
+    const { maximizedPaneId, savedHeightRatios } = this._maximizeState;
+    const rename = (id: string) => (id === paneId ? newId : id);
+    this._maximizeState = {
+      maximizedPaneId: maximizedPaneId && rename(maximizedPaneId),
+      savedHeightRatios:
+        savedHeightRatios &&
+        Object.fromEntries(Object.entries(savedHeightRatios).map(([id, height]) => [rename(id), height])),
+    };
   }
 
   /**
@@ -279,26 +286,11 @@ export class PaneManager {
     return null;
   }
 
-  /** Find a shared pane with the given fixed range. */
-  private findSharedPane(yAxisRange?: { min: number; max: number }): ChartPane | null {
-    if (!yAxisRange) {
-      // Non-fixed range indicators get their own pane
-      return null;
-    }
-
-    // Look for existing indicator pane with exact same range
-    for (const pane of this.panes) {
-      if (
-        this.sharedPaneIds.has(pane.id) &&
-        pane.fixedRange &&
-        pane.yMin === yAxisRange.min &&
-        pane.yMax === yAxisRange.max
-      ) {
-        return pane;
-      }
-    }
-
-    return null;
+  /** A study a host made can have the id of a saved indicator, whose pane it must not join. */
+  private createOwnPaneId(indicatorId: string): string {
+    let id = createIndicatorPaneId(indicatorId);
+    while (this.panes.some((pane) => pane.id === id)) id += '_';
+    return id;
   }
 
   /**
@@ -361,8 +353,6 @@ export class PaneManager {
    */
   reset(): void {
     this.panes = [this.createMainPane()];
-    this.paneIdCounter = 0;
-    this.sharedPaneIds.clear();
     this._maximizeState = IDLE_PANE_MAXIMIZE_STATE;
   }
 

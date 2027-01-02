@@ -314,9 +314,8 @@ describe('fromTvFormat', () => {
       expect(result.unmappedData?.indicators).toBeDefined();
     });
 
-    it('sorts indicators by createdAt', () => {
-      // This is tested implicitly - indicators maintain insertion order
-      // which corresponds to their position in the original layout
+    it('keeps the order the indicators were saved in, whatever their times say', () => {
+      // Numbered panes go by it, and an indicator TradingView has too gets a new time here (TEAL-1587).
       const content = createBasicTvContent({
         _tealstreetTealchart: true,
         _tealstreetOriginalIndicators: [
@@ -327,7 +326,7 @@ describe('fromTvFormat', () => {
       });
 
       const result = fromTvFormat(JSON.stringify(content));
-      expect(result.data.indicators.map((i) => i.id)).toEqual(['b', 'c', 'a']);
+      expect(result.data.indicators.map((i) => i.id)).toEqual(['a', 'b', 'c']);
     });
   });
 

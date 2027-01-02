@@ -264,6 +264,11 @@ export class ViewportController {
     this._autoScaleManager.enableAutoScale(paneId);
   }
 
+  /** The pane has another id now, and keeps its auto-scale setting. */
+  renamePane(paneId: string, newId: string): void {
+    this._autoScaleManager.renamePane(paneId, newId);
+  }
+
   /**
    * Re-enable auto-scale for every indicator pane (the indicator panes were replaced).
    */

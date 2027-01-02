@@ -60,6 +60,11 @@ export interface IndicatorInstance {
    * range shared a pane, which keep sharing.
    */
   ownPane?: boolean;
+  /**
+   * The pane it is in (`indicators/indicatorPanes.ts`). Omitted for one on the price pane, and on those saved
+   * while panes had numbers, which get theirs when they load.
+   */
+  paneId?: string;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
   /** Visibility toggle */

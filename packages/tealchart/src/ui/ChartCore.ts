@@ -1689,8 +1689,16 @@ export class ChartCore {
     this.scheduleRender();
   }
 
+  /** The pane has another id now, and keeps its hand-set range. */
+  renamePane(paneId: string, newId: string): void {
+    const range = this.paneYOverrides.get(paneId);
+    if (!range) return;
+    this.paneYOverrides.delete(paneId);
+    this.paneYOverrides.set(newId, range);
+  }
+
   /**
-   * Drop every indicator pane's hand-set range. Called with each auto-scale reset that
+   * Drop every indicator pane's hand-set range.Called with each auto-scale reset that
    * is not `resetViewport`'s: a market switch, or the indicator panes being replaced.
    */
   clearPaneYOverrides(): void {

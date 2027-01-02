@@ -6,6 +6,7 @@
  */
 
 import { getIndicatorById, getNewIndicatorState } from '../indicators/builtinIndicators';
+import { assignIndicatorPanes } from '../indicators/indicatorPanes';
 import { getChartStore, type IndicatorInstance } from './chartState';
 
 // ============================================================================
@@ -13,10 +14,10 @@ import { getChartStore, type IndicatorInstance } from './chartState';
 // ============================================================================
 
 /**
- * Generate a unique ID for an indicator instance
+ * Generate an ID for an indicator instance, unique across charts and devices
  */
 export function generateIndicatorId(builtinId: string): string {
-  return `${builtinId}_${Date.now()}`;
+  return `${builtinId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
 // ============================================================================
@@ -39,8 +40,9 @@ export function addIndicator(
 
   const builtin = getIndicatorById(payload.builtinId);
   const newState = builtin ? getNewIndicatorState(builtin, payload.inputs) : undefined;
+  const id = generateIndicatorId(payload.builtinId);
   const newIndicator: IndicatorInstance = {
-    id: generateIndicatorId(payload.builtinId),
+    id,
     name: payload.name,
     builtinId: payload.builtinId,
     inputs: { ...payload.inputs },
@@ -48,8 +50,9 @@ export function addIndicator(
     isVisible: true,
     createdAt: Date.now(),
   };
+  const [placed] = assignIndicatorPanes([newIndicator], getIndicatorById);
 
-  store.setKey('indicators', [...settings.indicators, newIndicator]);
+  store.setKey('indicators', [...settings.indicators, placed!]);
 
   return newIndicator.id;
 }

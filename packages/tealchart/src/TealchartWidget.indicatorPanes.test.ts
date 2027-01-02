@@ -1,15 +1,20 @@
-import type { ChartPane, ResolutionString, TealchartWidgetOptions } from './types';
+import type { PaneManager } from './rendering/PaneManager';
+import type { ViewportController } from './viewport/ViewportController';
+import type { ChartPane,ResolutionString, TealchartWidgetOptions } from './types';
 import type { CustomIndicatorEditorActions } from './ui/IndicatorsModal';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createUserDrawingState } from './drawings';
 import { getIndicatorById } from './indicators/builtinIndicators';
-import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, type ChartSettings } from './state/chartState';
+import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, getChartStore, type ChartSettings } from './state/chartState';
 import { TealchartWidget } from './TealchartWidget';
 import { fromTvFormat } from './transformer/fromTvFormat';
 import { toTvFormat } from './transformer/toTvFormat';
 
 const addIndicatorOptions: { onAddIndicator?: (indicator: unknown) => void; customIndicatorEditor?: CustomIndicatorEditorActions } = {};
+/** Delays the script of a study, by its place among those added. */
+const scriptDelays: number[] = [];
 const addedScripts: Array<{ studyId: string; code: string; inputs?: Record<string, unknown> }> = [];
 
 // The widget calls a wide surface on its UI; this test cares about none of it,
@@ -32,6 +37,9 @@ vi.mock('./tealscript/TealscriptManager', () => ({
   TealscriptManager: class {
     async addScript(studyId: string, code: string, inputs?: Record<string, unknown>) {
       addedScripts.push({ studyId, code, inputs });
+      const delay = scriptDelays[addedScripts.length - 1];
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (code.includes('broken script')) throw new Error('broken');
     }
     removeScript() {}
     setBars() {}
@@ -70,6 +78,21 @@ const paneMembers = (widget: TealchartWidget) =>
   internals(widget)
     ._paneManager.getIndicatorPanes()
     .map((pane) => pane.indicatorIds?.length);
+const paneIds = (widget: TealchartWidget) =>
+  internals(widget)
+    ._paneManager.getIndicatorPanes()
+    .map(({ id }) => id);
+const drawingOn = (id: string, paneId: string) => ({
+  id,
+  kind: 'horizontalLine' as const,
+  paneId,
+  visible: true,
+  locked: false,
+  createdAt: 1,
+  updatedAt: 1,
+  style: { lineColor: '#ffffff', lineWidth: 1, lineStyle: 'solid' as const },
+  price: 50,
+});
 const savedIndicator = (builtinId: string, createdAt: number, inputs: Record<string, unknown> = {}) => ({
   id: `${builtinId}_${createdAt}`,
   name: builtinId,
@@ -114,6 +137,7 @@ describe('TealchartWidget indicator panes', () => {
     clearChartStoreCache();
     addIndicatorOptions.onAddIndicator = undefined;
     addedScripts.length = 0;
+    scriptDelays.length = 0;
   });
 
   // Both the study-create callback and the createStudy().then() used to register
@@ -285,6 +309,258 @@ describe('TealchartWidget indicator panes', () => {
     widget.activeChart().applyStudyTemplate(template);
     await vi.waitFor(() => expect(addedScripts).toHaveLength(4));
     await vi.waitFor(() => expect(paneMembers(widget)).toEqual([1, 1]));
+    widget.remove();
+  });
+
+  it('keeps every pane id through a reload and on another chart, whichever script loads first', async () => {
+    const widget = createWidget();
+    for (const id of ['rsi', 'macd', 'adx']) await widget.activeChart().addBuiltinIndicator(id);
+    const ids = paneIds(widget);
+    const saved = saveAndReload(internals(widget)._getCurrentSettings());
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual(ids);
+    expect(ids).toEqual(saved.indicators.map(({ id }) => `pane:${id}`));
+    widget.remove();
+
+    clearChartStoreCache();
+    const other = createWidget();
+    scriptDelays.push(...[0, 0, 0, 30, 15, 0]);
+    internals(other)._handleLoadLayout(saved, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(6));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(paneIds(other)).toEqual(ids);
+    other.remove();
+  });
+
+  it('moves drawings on numbered panes to the pane that had the number, in every market', () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      symbol: 'BTCUSDT',
+      indicators: [savedIndicator('ema', 1), savedIndicator('rsi', 2), savedIndicator('stochastic', 3), savedIndicator('macd', 4)],
+      userDrawingState: createUserDrawingState({
+        drawings: [drawingOn('price', 'main'), drawingOn('shared', 'pane_1'), drawingOn('second', 'pane_2'), drawingOn('none', 'pane_3')],
+      }),
+      marketDrawings: { ETHUSDT: [drawingOn('eth', 'pane_2')] },
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    const saved = internals(widget)._getCurrentSettings();
+    expect(saved.userDrawingState?.drawings.map(({ paneId }) => paneId)).toEqual([
+      'main',
+      'pane:rsi_2',
+      'pane:macd_4',
+      'pane_3',
+    ]);
+    expect(saved.marketDrawings?.ETHUSDT?.map(({ paneId }) => paneId)).toEqual(['pane:macd_4']);
+    widget.remove();
+  });
+
+  const custom = (overlay = false) => ({
+    id: 'custom',
+    name: 'Custom',
+    category: 'other' as const,
+    overlay,
+    code: 'plot(close)',
+    sourceKind: 'custom_tealchart_study' as const,
+    sourceId: 'row',
+  });
+  const savedCustom = { ...savedIndicator('custom', 1), sourceKind: 'custom_tealchart_study' as const, sourceId: 'row' };
+  const panesOf = ({ userDrawingState }: ChartSettings) => userDrawingState?.drawings.map(({ paneId }) => paneId);
+
+  it('leaves the drawings of a layout with an indicator it does not know where they are', () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('macd', 2)],
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('a', 'pane_1'), drawingOn('b', 'pane_2')] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    const saved = internals(widget)._getCurrentSettings();
+    expect(panesOf(saved)).toEqual(['pane_1', 'pane_2']);
+    // Nothing it only guessed is saved.
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual([undefined, undefined]);
+    expect(saved.indicators.every((indicator) => !('paneId' in indicator))).toBe(true);
+    widget.remove();
+    // Saved like that and opened by a chart that knows it, the numbers can be read.
+    for (const [overlay, expected] of [
+      [false, ['pane:custom_1', 'pane:macd_2']],
+      [true, ['pane:macd_2', 'pane_2']],
+    ] as const) {
+      clearChartStoreCache();
+      const other = createWidget({ customTealscriptIndicators: [custom(overlay)] });
+      internals(other)._handleLoadLayout(saveAndReload(saved), [], 'layout-1', 'Default');
+      expect(panesOf(internals(other)._getCurrentSettings())).toEqual(expected);
+      other.remove();
+    }
+  });
+
+  it('keeps the shared pane of an indicator that comes after the layout', async () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('rsi', 2), savedIndicator('macd', 3)],
+      // The second one was drawn while the RSI was in the pane this chart guessed.
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2'), drawingOn('since', 'pane:rsi_2')] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(paneIds(widget)).toEqual(['pane:rsi_2', 'pane:macd_3']);
+    const panes = (widget as unknown as { _paneManager: PaneManager })._paneManager;
+    const view = (widget as unknown as { _viewportController: ViewportController })._viewportController;
+    panes.setPaneHeightRatios([{ paneId: 'pane:rsi_2', heightRatio: 0.33 }]);
+    panes.setPaneManualRange('pane:rsi_2', 20, 40);
+    view.disableAutoScale('pane:rsi_2');
+    widget.setCustomTealscriptIndicators([{ ...custom(), yAxisRange: { min: 0, max: 100 } }]);
+    const saved = internals(widget)._getCurrentSettings();
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual(['pane:custom_1', 'pane:custom_1', 'pane:macd_3']);
+    expect(panesOf(saved)).toEqual(['pane:macd_3', 'pane:custom_1']);
+    // The pane stays where it was, as high and scaled as before.
+    expect(paneIds(widget)).toEqual(['pane:custom_1', 'pane:macd_3']);
+    expect(panes.getIndicatorPanes()[0]).toMatchObject({ heightRatio: 0.33, yMin: 20, yMax: 40, autoScale: false });
+    expect(view.isAutoScale('pane:custom_1')).toBe(false);
+    widget.remove();
+  });
+
+  it('gives two their own panes when they shared one only by guess', async () => {
+    const widget = createWidget({ customTealscriptIndicators: [{ ...custom(), yAxisRange: { min: 0, max: 100 } }] });
+    const late = { ...savedCustom, id: 'late_0', builtinId: 'late', sourceId: 'other' };
+    const settings = { ...DEFAULT_CHART_SETTINGS, indicators: [late, savedCustom, savedIndicator('rsi', 2)] };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(paneMembers(widget)).toEqual([2]);
+    const lateCustom = { ...custom(true), id: 'late', sourceId: 'other' };
+    widget.setCustomTealscriptIndicators([lateCustom, { ...custom(), yAxisRange: { min: 0, max: 1 } }]);
+    const saved = internals(widget)._getCurrentSettings();
+    expect(saved.indicators.map(({ paneId }) => paneId)).toEqual([undefined, 'pane:custom_1', 'pane:rsi_2']);
+    expect(paneIds(widget)).toEqual(['pane:custom_1', 'pane:rsi_2']);
+    expect(paneMembers(widget)).toEqual([1, 1]);
+    widget.remove();
+  });
+
+  it('moves a drag and a stroke along, and knows the late indicator under a new catalog id', () => {
+    const widget = createWidget();
+    const startDrawing = drawingOn('dragged', 'pane_2');
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('macd', 2)],
+      userDrawingState: createUserDrawingState({ drawings: [startDrawing] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    const held = widget as unknown as {
+      _userDrawingEditDrag: unknown;
+      _userDrawingState: { draft: { paneId: string } | null };
+    };
+    held._userDrawingEditDrag = { selection: { drawingId: 'dragged' }, startDrawing, startDrawings: [startDrawing] };
+    held._userDrawingState = { ...held._userDrawingState, draft: { tool: 'brush', paneId: 'pane_1', anchors: [] } as never };
+    widget.setCustomTealscriptIndicators([{ ...custom(), id: 'renamed' }]);
+    expect(panesOf(internals(widget)._getCurrentSettings())).toEqual(['pane:macd_2']);
+    expect(held._userDrawingEditDrag).toMatchObject({
+      startDrawing: { paneId: 'pane:macd_2' },
+      startDrawings: [{ paneId: 'pane:macd_2' }],
+    });
+    expect(held._userDrawingState.draft!.paneId).toBe('pane:custom_1');
+    held._userDrawingEditDrag = null;
+    widget.remove();
+  });
+
+  it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('macd', 2)],
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('onMacd', 'pane_2')] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await vi.waitFor(() => expect(addedScripts).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve));
+    const handler = widget as unknown as { _handleRemoveIndicator: (id: string) => void };
+    handler._handleRemoveIndicator(widget.activeChart().getAllStudies()[0]!.id);
+    await widget.activeChart().addBuiltinIndicator('rsi');
+    widget.setCustomTealscriptIndicators([custom()]);
+    expect(panesOf(internals(widget)._getCurrentSettings())).toEqual(['pane:macd_2']);
+    expect(paneIds(widget)).not.toContain('pane:macd_2');
+    widget.remove();
+  });
+
+  it.each([
+    ['on a pane', false, ['pane:custom_1', 'pane:macd_2']],
+    ['on the price', true, ['pane:macd_2', 'pane_2']],
+  ])('moves them once the host brings that indicator, here one %s', (_place, overlay, expected) => {
+    const widget = createWidget();
+    const drawings = [drawingOn('a', 'pane_1'), drawingOn('b', 'pane_2')];
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedCustom, savedIndicator('macd', 2)],
+      userDrawingState: createUserDrawingState({ drawings }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    widget.setCustomTealscriptIndicators([custom(overlay)]);
+    expect(panesOf(internals(widget)._getCurrentSettings())).toEqual(expected);
+    widget.remove();
+  });
+
+  it('never moves a drawing left on a number once the layout has pane ids', async () => {
+    const widget = createWidget();
+    const settings: ChartSettings = {
+      ...DEFAULT_CHART_SETTINGS,
+      indicators: [savedIndicator('rsi', 1)],
+      userDrawingState: createUserDrawingState({ drawings: [drawingOn('orphan', 'pane_2')] }),
+    };
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    await widget.activeChart().addBuiltinIndicator('macd');
+    internals(widget)._handleLoadLayout(saveAndReload(internals(widget)._getCurrentSettings()), [], 'layout-1', 'Default');
+    expect(paneIds(widget)).toHaveLength(2);
+    expect(panesOf(internals(widget)._getCurrentSettings())).toEqual(['pane_2']);
+    widget.remove();
+  });
+
+  it('opens a chart built again on its kept store with the same panes, its old drawings moved', async () => {
+    const store = getChartStore('kept');
+    store.settings.setKey('symbol', 'BTCUSDT');
+    store.settings.setKey('indicators', [savedIndicator('rsi', 1), savedIndicator('macd', 2)]);
+    store.settings.setKey('userDrawingState', createUserDrawingState({ drawings: [drawingOn('a', 'pane_2')] }));
+    const open = async () => {
+      const widget = createWidget({ chartKey: 'kept' });
+      (widget as unknown as { _restorePersistedIndicators: () => void })._restorePersistedIndicators();
+      await vi.waitFor(() => expect(paneIds(widget)).toEqual(['pane:rsi_1', 'pane:macd_2']));
+      const saved = internals(widget)._getCurrentSettings();
+      expect(panesOf(saved)).toEqual(['pane:macd_2']);
+      expect(saved.indicators.map(({ paneId }) => paneId)).toEqual(['pane:rsi_1', 'pane:macd_2']);
+      widget.remove();
+      return saved;
+    };
+    const saved = await open();
+    store.settings.setKey('userDrawingState', saved.userDrawingState);
+    await open();
+  });
+
+  it('keeps a shared pane through a template and the saved format after its opener left', () => {
+    const widget = createWidget();
+    const indicators = [{ ...savedIndicator('stochastic', 2), paneId: 'pane:rsi_1' }];
+    const settings: ChartSettings = { ...DEFAULT_CHART_SETTINGS, indicators };
+    expect(saveAndReload(settings).indicators[0]!.paneId).toBe('pane:rsi_1');
+    internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+    const chart = widget.activeChart();
+    chart.applyStudyTemplate(JSON.parse(JSON.stringify(chart.createStudyTemplate({}))));
+    expect(internals(widget)._getCurrentSettings().indicators[0]!.paneId).toBe('pane:rsi_1');
+    widget.remove();
+  });
+
+  it('saves indicators added at once in the order of their panes', async () => {
+    const widget = createWidget();
+    scriptDelays.push(20, 0);
+    await Promise.all(['rsi', 'macd'].map((id) => widget.activeChart().addBuiltinIndicator(id)));
+    const { indicators } = saveAndReload(internals(widget)._getCurrentSettings());
+    expect(indicators.map(({ builtinId }) => builtinId)).toEqual(['rsi', 'macd']);
+    expect(indicators.map(({ paneId }) => paneId)).toEqual(paneIds(widget));
+    widget.remove();
+  });
+
+  it('leaves no pane behind when a script fails to load', async () => {
+    const widget = createWidget();
+    expect(await widget.activeChart().createStudy('// broken script', false, false)).toBeNull();
+    expect(paneIds(widget)).toEqual([]);
     widget.remove();
   });
 });

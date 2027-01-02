@@ -626,11 +626,27 @@ already saved. `newInputs` are written into every new instance and `savedInputDe
 saved one means by leaving an input out: CCI reads `hlc3`, but one saved before it had a Source
 (GLYDE-1346) reads the close. A new oscillator has its own pane and is saved with `ownPane`; an
 instance without it was saved while indicators of one fixed range shared a pane, and reopens
-sharing (`sharesPane`, GLYDE-1345). Built-in signal markers use `display` to stay off the status
+sharing (`assignIndicatorPanes`, GLYDE-1345). Built-in signal markers use `display` to stay off the status
 line and the price scale (GLYDE-1347); the shared readout code still shows every zero, as Pine does.
 `getIndicatorInstanceName` names an instance when it is added and when a layout reopens it, so the
 legend reads the same after a reload (GLYDE-1349). An `input.source` default arrives as its price,
 so the legends leave it out.
+
+**Pane ids (`indicators/indicatorPanes.ts`, TEAL-1587).** A pane is `main` or `pane:<id of the indicator that opened
+it>`. Each indicator in it saves that as `paneId`, so the pane keeps its id through a rebuild, a reload, on another device
+and when its opener is removed. `PaneManager` opens or joins the pane it is told to and decides nothing about sharing.
+Panes used to be numbered, and layouts hold drawings on `pane_2`. `nameLayoutPanes` gives a layout's indicators their panes
+and moves those drawings to the pane that had the number; every path that loads a layout must go through it. They move once:
+only while an indicator has no `paneId` yet, and only when this chart knows every indicator, as an unknown one may have had
+a number. Until then the layout is saved as it came, and where its indicators run is a guess nobody saves. On web they move when
+the host brings the missing one (`_readPaneNumbers`), by the layout as it was loaded. Native never learns of one, so it saves
+such a layout for a chart that does (`MobileIndicatorManager.setLoadedLayout`): an indicator it cannot open goes back as it
+came, and the others without a pane. The numbers go by the order the indicators were saved in, which `fromTvFormat` keeps. A drawing on a pane that is not there
+is kept and not drawn. A host that stores drawings outside layouts has to store the indicators' ids and `paneId`s too, as
+an indicator added again gets new ones; its drawings on numbered panes are not moved. An indicator's saved id is random (`generateIndicatorId`) and survives a
+native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only good until the next load. On web a study
+claims its pane before its script loads, or the order of the panes would be that of the loading. Builds from before this
+do not know the new ids: they show no drawings on those panes, but keep them when they save.
 
 **Volume scale:** web and native scale volume to the bars on screen (`utils/visibleVolume.ts`),
 never to all loaded bars: an indicator's warm-up history must not resize them (GLYDE-1348).

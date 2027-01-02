@@ -57,6 +57,8 @@ function appliedWidget() {
     _options: {},
     _disposed: false,
     _indicatorRestoreGeneration: 0,
+    _indicatorAddTimes: new Map(),
+    _unreadLayoutPanes: null,
     _jailbreakInstanceIds: new Set(),
     _tealScriptManager: manager,
     _chartApi: {
@@ -186,8 +188,10 @@ describe('TealchartWidget applied custom source updates', () => {
     expect(state.paneManager.getIndicatorPanes()).toEqual(panes);
     expect([...state.studies.values()].map((study) => study.name)).toEqual([edited.name, edited.name]);
     expect(state.instances()).toEqual(
-      before.map((instance) => ({
+      before.map((instance, index) => ({
         ...instance,
+        // The pane its study is in, which was opened before panes had names.
+        paneId: panes[index]!.id,
         name: edited.name,
         builtinId: edited.id,
         sourceHash: edited.sourceHash,

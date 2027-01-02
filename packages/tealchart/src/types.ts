@@ -1837,7 +1837,7 @@ export type ChartPaneType = 'main' | 'indicator';
  * The main chart is "just another pane" with type: 'main'
  */
 export interface ChartPane {
-  /** Unique pane ID ('main' for main pane, 'pane_1', 'pane_2', etc. for indicators) */
+  /** Unique pane ID ('main' for main pane, `createIndicatorPaneId` for indicators) */
   id: string;
   /** Pane type - 'main' renders candles/volume, 'indicator' renders plots */
   type: ChartPaneType;
