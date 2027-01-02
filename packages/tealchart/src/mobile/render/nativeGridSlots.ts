@@ -1,4 +1,4 @@
-import { startsTimeAxisPeriod } from '../../rendering/axisMarkers';
+import { getTimeAxisMarkTime, startsTimeAxisPeriod } from '../../rendering/axisMarkers';
 
 const NATIVE_PRICE_GRID_MIN_LABEL_SPACING = 24;
 /**
@@ -163,6 +163,7 @@ export function getNativeTimeGridSlot(input: {
   startTime: number;
   endTime: number;
   chartWidth: number;
+  useUtcDates?: boolean;
 }): NativeTimeGridSlot {
   'worklet';
   const timeRange = input.endTime - input.startTime;
@@ -176,13 +177,12 @@ export function getNativeTimeGridSlot(input: {
     };
   }
 
-  const firstMarker = Math.ceil(input.startTime / step) * step;
-  const time = firstMarker + input.index * step;
+  const time = getTimeAxisMarkTime(input.startTime, step, input.index, input.useUtcDates);
 
   return {
     visible: time >= input.startTime && time <= input.endTime,
     time,
     step,
-    startsPeriod: input.index === 0 || startsTimeAxisPeriod(time, step),
+    startsPeriod: input.index === 0 || startsTimeAxisPeriod(time, step, input.useUtcDates),
   };
 }

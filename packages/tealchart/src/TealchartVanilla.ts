@@ -11,7 +11,7 @@ import { ChartTopBar } from './ui/ChartTopBar';
 import { readDevicePixelRatio, watchDevicePixelRatio } from './ui/devicePixelRatio';
 import { IndicatorsModal } from './ui/IndicatorsModal';
 import { dedupeBarsByTime } from './utils/dedupeBars';
-import { secondsIntervalMs } from './utils/intervalMs';
+import { intervalToMs, secondsIntervalMs, usesUtcDates } from './utils/intervalMs';
 import { defaultViewport } from './viewport/liveEdge';
 
 /**
@@ -289,6 +289,7 @@ export class SimpleChart {
     // Create renderer
     this._renderer = new TealchartRenderer(this._ctx, this._renderOptions, this._margins);
     this._renderer.setSecondsIntervalMs(secondsIntervalMs(this._barsInterval));
+    this._renderer.setUseUtcDates(usesUtcDates(intervalToMs(this._barsInterval)));
 
     // Create indicators modal
     this._indicatorsModal = new IndicatorsModal({
@@ -374,6 +375,7 @@ export class SimpleChart {
     this._bars = dedupeBarsByTime(bars);
     this._barsInterval = this._interval;
     this._renderer.setSecondsIntervalMs(secondsIntervalMs(this._barsInterval));
+    this._renderer.setUseUtcDates(usesUtcDates(intervalToMs(this._barsInterval)));
     this._requestRender();
   }
 
