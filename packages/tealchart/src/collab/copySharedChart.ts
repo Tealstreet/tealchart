@@ -45,18 +45,21 @@ export const copySharedChart = (
 };
 
 export interface SharedChartEnd {
-  /** Drawings of the session for the owner's chart as it is, on the price and on panes it has. */
+  /**
+   * Drawings of the session for the owner's chart as it is, on the price and on panes it has. The owner's own ones are
+   * among them under their ids, as the session left them, so replace by id and never append.
+   */
   kept: UserDrawing[];
   /** What else the session made, which is gone unless they take a copy. */
   offered: SharedChartCopy;
 }
 
-/** Whether the session left this indicator of the owner's own as it was. */
+/** Whether the session left this indicator of the owner's own as it was. Nobody wants a copy just because it was hidden. */
 const isUnchanged = (own: IndicatorInstance, shown: Readonly<IndicatorInstance>, namePane: (paneId: string) => string) => {
   const [before, after] = [own, shown].map((instance) => toSharedIndicator(instance, {}, namePane));
   // One that is never shared is the owner's own all along, its edits too.
   if (!before || !after) return true;
-  const isSamePlace = before.paneId === after.paneId && before.visible === after.visible;
+  const isSamePlace = before.paneId === after.paneId;
   if (before.source.type !== 'builtin') {
     const settings = [own, shown].map(({ inputs, styleOverrides }) => ({ inputs, styles: styleOverrides ?? [] }));
     return isSamePlace && isSameSharedValue(settings[0], settings[1]);
