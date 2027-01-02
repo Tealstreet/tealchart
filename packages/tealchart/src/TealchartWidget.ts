@@ -64,6 +64,7 @@ import {
   assignIndicatorPanes,
   createIndicatorPaneId,
   findNumberedPanes,
+  isUndrawnIndicator,
   moveDrawingsToNamedPanes,
   nameLayoutPanes,
 } from './indicators/indicatorPanes';
@@ -103,6 +104,7 @@ import {
   resolveWarmupHistoryStartTime,
   trimBarsToHistoryAnchor,
 } from './core/historyWarmup';
+import { isSameSharedValue } from './collab/protocol';
 import { SharedDrawingSession, replaceShownDrawings } from './collab/SharedDrawingSession';
 import { ResolutionResampler, resolveOfferedResolutions } from './core/ResolutionResampler';
 import {
@@ -484,6 +486,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _hasUnreadPaneNumbers = false;
   /** Which indicator was asked for first, for those added in this chart. */
   private _indicatorAddOrder = new Map<string, number>();
+  /** Saved indicators whose script is still loading, each with its latest start. */
+  private _indicatorStarts = new Map<string, object>();
   // Map from study ID to indicator config (for pane lookup)
   private _indicatorConfigMap = new Map<string, BuiltinIndicator>();
   private _indicatorDeclarationMap = new Map<string, IndicatorDeclarationMetadata>();
@@ -2075,71 +2079,156 @@ export class TealchartWidget implements ITealchartWebWidget {
   }
 
   private _replaceRuntimeIndicators(indicators: IndicatorInstance[] | undefined): void {
-    const restoreGeneration = ++this._indicatorRestoreGeneration;
+    this._indicatorRestoreGeneration++;
     this._clearRuntimeIndicators();
+    for (const instance of indicators ?? []) this._startRuntimeIndicator(instance);
+    this._scheduler.markDirty(DIRTY.FULL);
+  }
 
-    if (!indicators || indicators.length === 0) {
-      this._scheduler.markDirty(DIRTY.FULL);
+  /** Runs a saved indicator, or only opens its pane when a shared session says that it is not drawn here. */
+  private _startRuntimeIndicator(instance: IndicatorInstance): void {
+    if (isUndrawnIndicator(instance)) {
+      const { id, paneId } = instance;
+      this._paneManager.addIndicator({ indicatorId: id, overlay: paneId === undefined, paneId });
+      this._indicatorStudyMap.set(id, id);
+      this._studyInstanceMap.set(id, id);
       return;
     }
 
-    for (const instance of indicators) {
-      // Look up the built-in indicator by ID
-      const builtinIndicator = this._getIndicatorById(instance.builtinId);
-      if (!builtinIndicator) {
-        this._logger?.warn(LogCategory.Indicators, `Unknown indicator ID: ${instance.builtinId}, skipping`);
-        continue;
-      }
-
-      // Handle jailbreak indicators separately
-      if (isJailbreakIndicator(builtinIndicator)) {
-        this._restoreJailbreakIndicator(instance, builtinIndicator);
-        continue;
-      }
-
-      // Tealscript indicators require the manager
-      if (!this._tealScriptManager) continue;
-
-      // Create the study with persisted inputs
-      this._chartApi
-        .createStudy(
-          builtinIndicator.code,
-          builtinIndicator.overlay,
-          false,
-          resolveSavedIndicatorInputs(builtinIndicator, instance.inputs),
-          {},
-          { displayName: instance.name, indicatorId: instance.id, paneId: instance.paneId },
-        )
-        .then((studyApi) => {
-          if (studyApi) {
-            const studyId = studyApi.getId();
-            if (this._disposed || restoreGeneration !== this._indicatorRestoreGeneration) {
-              this._chartApi.removeStudy(studyId);
-              return;
-            }
-
-            // Track the mapping from instance ID to study ID
-            this._indicatorStudyMap.set(instance.id, studyId);
-            this._studyInstanceMap.set(studyId, instance.id);
-
-            // Store indicator config for pane lookup
-            this._indicatorConfigMap.set(studyId, builtinIndicator);
-
-            // Apply visibility state
-            if (!instance.isVisible) {
-              this._chartApi.toggleStudyVisibility(studyId);
-              this._tealScriptManager?.toggleScriptVisibility(studyId);
-            }
-            if (builtinIndicator.sourceKind === 'custom_tealchart_study') {
-              this.setCustomTealscriptIndicators(this._customTealscriptIndicators);
-            }
-            this._scheduler.markDirty(DIRTY.FULL);
-          }
-        })
-        .catch((error) => {
-          this._logger?.error(LogCategory.Indicators, `Failed to restore indicator ${instance.name}`, error);
-        });
+    // Look up the built-in indicator by ID
+    const builtinIndicator = this._getIndicatorById(instance.builtinId);
+    if (!builtinIndicator) {
+      this._logger?.warn(LogCategory.Indicators, `Unknown indicator ID: ${instance.builtinId}, skipping`);
+      return;
     }
+
+    // Handle jailbreak indicators separately
+    if (isJailbreakIndicator(builtinIndicator)) {
+      this._restoreJailbreakIndicator(instance, builtinIndicator);
+      return;
+    }
+
+    // Tealscript indicators require the manager
+    if (!this._tealScriptManager) return;
+
+    const restoreGeneration = this._indicatorRestoreGeneration;
+    const start = {};
+    this._indicatorStarts.set(instance.id, start);
+    // Create the study with persisted inputs
+    this._chartApi
+      .createStudy(
+        builtinIndicator.code,
+        builtinIndicator.overlay,
+        false,
+        resolveSavedIndicatorInputs(builtinIndicator, instance.inputs),
+        {},
+        { displayName: instance.name, indicatorId: instance.id, paneId: instance.paneId },
+      )
+      .then((studyApi) => {
+        const isCurrent = this._indicatorStarts.get(instance.id) === start;
+        if (isCurrent) this._indicatorStarts.delete(instance.id);
+        if (studyApi) {
+          const studyId = studyApi.getId();
+          if (this._disposed || !isCurrent || restoreGeneration !== this._indicatorRestoreGeneration) {
+            this._chartApi.removeStudy(studyId);
+            return;
+          }
+
+          // Track the mapping from instance ID to study ID
+          this._indicatorStudyMap.set(instance.id, studyId);
+          this._studyInstanceMap.set(studyId, instance.id);
+
+          // Store indicator config for pane lookup
+          this._indicatorConfigMap.set(studyId, builtinIndicator);
+
+          // Apply visibility state
+          if (!instance.isVisible) {
+            this._chartApi.toggleStudyVisibility(studyId);
+            this._tealScriptManager?.toggleScriptVisibility(studyId);
+          }
+          // Somebody in a shared session can have changed it while its script was loading.
+          const latest = this._chartStore?.settings.get().indicators.find(({ id }) => id === instance.id);
+          if (latest && this.sharesIndicators) this._updateRuntimeIndicator(instance, latest);
+          if (builtinIndicator.sourceKind === 'custom_tealchart_study') {
+            this.setCustomTealscriptIndicators(this._customTealscriptIndicators);
+          }
+          this._scheduler.markDirty(DIRTY.FULL);
+        }
+      })
+      .catch((error) => {
+        this._logger?.error(LogCategory.Indicators, `Failed to restore indicator ${instance.name}`, error);
+      });
+  }
+
+  /** Stops an indicator and leaves the saved ones as they are. */
+  private _stopRuntimeIndicator(instanceId: string): void {
+    this._indicatorStarts.delete(instanceId);
+    if (this._jailbreakInstanceIds.delete(instanceId)) {
+      this._jailbreakManager?.unregister(instanceId);
+      this._indicatorConfigMap.delete(instanceId);
+      return;
+    }
+    const studyId = this._indicatorStudyMap.get(instanceId);
+    if (studyId === undefined) return;
+    // First, as the removal of a script reports back and would take it out of the saved ones.
+    this._indicatorStudyMap.delete(instanceId);
+    this._studyInstanceMap.delete(studyId);
+    this._paneManager.removeIndicator(studyId);
+    this._chartApi.removeStudy(studyId);
+  }
+
+  /** Brings a running indicator from one version to the next, without a new start where that is possible. */
+  private _updateRuntimeIndicator(before: IndicatorInstance, after: IndicatorInstance): void {
+    const isOther = before.builtinId !== after.builtinId || isUndrawnIndicator(before) !== isUndrawnIndicator(after);
+    // A script keeps a value it was given, so going back to a default takes a new start.
+    const isReset = Object.keys(before.inputs).some((key) => !(key in after.inputs));
+    if (isOther || isReset) {
+      this._stopRuntimeIndicator(after.id);
+      this._startRuntimeIndicator(after);
+      return;
+    }
+    const areInputsSame = isSameSharedValue(before.inputs, after.inputs);
+    if (this._jailbreakInstanceIds.has(after.id)) {
+      if (areInputsSame && before.isVisible === after.isVisible) return;
+      this._stopRuntimeIndicator(after.id);
+      this._startRuntimeIndicator(after);
+      return;
+    }
+    // One whose script is still loading is brought up to date when it is there.
+    const studyId = this._indicatorStudyMap.get(after.id);
+    if (studyId === undefined) return;
+    if (before.paneId !== after.paneId) {
+      const { overlay = after.paneId === undefined, yAxisRange } = this._indicatorConfigMap.get(studyId) ?? {};
+      this._paneManager.removeIndicator(studyId);
+      this._paneManager.addIndicator({ indicatorId: studyId, overlay, yAxisRange, paneId: after.paneId });
+    }
+    if (isUndrawnIndicator(after)) return;
+    if (!areInputsSame) this._applyStudyInputs(studyId, after.inputs);
+    if (before.isVisible !== after.isVisible) {
+      this._chartApi.toggleStudyVisibility(studyId);
+      this._tealScriptManager?.toggleScriptVisibility(studyId);
+    }
+  }
+
+  /** The chart shows the room's indicators, and its layout keeps saving the user's own. */
+  get sharesIndicators(): boolean {
+    return this._sharedSession?.sharesIndicators ?? false;
+  }
+
+  /** Shows these indicators without an unsaved edit. Ones that stay keep running. */
+  private _showSharedIndicators(indicators: readonly IndicatorInstance[]): void {
+    const { settings } = this._chartStore!;
+    const before = new Map(settings.get().indicators.map((instance) => [instance.id, instance]));
+    const shown = new Set(indicators.map(({ id }) => id));
+    settings.setKey('indicators', [...indicators]);
+    for (const id of before.keys()) if (!shown.has(id)) this._stopRuntimeIndicator(id);
+    for (const instance of indicators) {
+      const known = before.get(instance.id);
+      if (!known) this._startRuntimeIndicator(instance);
+      else if (known !== instance) this._updateRuntimeIndicator(known, instance);
+    }
+    this._paneManager.orderPanes(indicators.flatMap(({ paneId }) => paneId ?? []));
+    this._scheduler.markDirty(DIRTY.FULL);
   }
 
   /**
@@ -2608,6 +2697,7 @@ export class TealchartWidget implements ITealchartWebWidget {
         return {
           ...study,
           styleOverrides: persisted?.styleOverrides,
+          sharedNotice: persisted?.sharedNotice,
         };
       });
 
@@ -2621,8 +2711,13 @@ export class TealchartWidget implements ITealchartWebWidget {
             isVisible: persisted.isVisible,
             inputs: persisted.inputs,
             styleOverrides: persisted.styleOverrides,
+            sharedNotice: persisted.sharedNotice,
           });
         }
+      }
+      const undrawn = persistedIndicators.filter(isUndrawnIndicator);
+      for (const { id, name, isVisible, sharedNotice } of undrawn) {
+        activeIndicators.push({ id, name, isVisible, inputs: {}, styleOverrides: undefined, sharedNotice });
       }
 
       // Build indicator pane info
@@ -2639,6 +2734,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           inputs?: Record<string, unknown>;
         }
       > = {};
+      for (const { id, paneId } of undrawn) indicatorPaneInfo[id] = { overlay: paneId === undefined };
       for (const [studyId, config] of this._indicatorConfigMap) {
         const declaration = this._indicatorDeclarationMap.get(studyId);
         // For jailbreak indicators, get inputs from persisted state
@@ -2796,11 +2892,11 @@ export class TealchartWidget implements ITealchartWebWidget {
     });
     const placed = assignIndicatorPanes(instances, (id) => this._getIndicatorById(id));
     if (changed || placed.some((instance, index) => instance !== instances[index])) {
-      this._chartStore.settings.setKey('indicators', placed);
-      this._markDirty();
+      this._saveIndicators(placed);
       this._scheduler.markDirty(DIRTY.FULL);
     }
-    this._readPaneNumbers();
+    if (!this.sharesIndicators) this._readPaneNumbers();
+    this._sharedSession?.handleAvailableIndicators();
   }
 
   setCustomIndicatorEditor(actions: CustomIndicatorEditorActions | undefined): void {
@@ -3311,8 +3407,13 @@ export class TealchartWidget implements ITealchartWebWidget {
     const later = currentIndicators.findIndex(({ id }) => (this._indicatorAddOrder.get(id) ?? -1) > order);
     const indicators = [...currentIndicators];
     indicators.splice(later < 0 ? indicators.length : later, 0, placed!);
-    this._chartStore.settings.setKey('indicators', indicators);
-    this._markDirty();
+    this._saveIndicators(indicators);
+  }
+
+  /** In a shared session the indicators are the room's, so the layout has nothing to save. */
+  private _saveIndicators(indicators: IndicatorInstance[]): void {
+    this._chartStore!.settings.setKey('indicators', indicators);
+    if (!this.sharesIndicators) this._markDirty();
   }
 
   /**
@@ -3370,8 +3471,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const updatedIndicators = currentIndicators.map((ind) =>
       ind.id === instanceId ? { ...ind, isVisible: newVisible } : ind,
     );
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
     this._scheduler.markDirty(DIRTY.FULL);
   }
 
@@ -3389,8 +3489,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       ind.id === instanceId ? { ...ind, isVisible: !ind.isVisible } : ind,
     );
 
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
   }
 
   /**
@@ -3439,8 +3538,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Remove from persisted settings
     const currentIndicators = this._chartStore.settings.get().indicators;
     const updatedIndicators = currentIndicators.filter((ind) => ind.id !== instanceId);
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
     this._scheduler.markDirty(DIRTY.FULL);
   }
 
@@ -3456,8 +3554,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const currentIndicators = this._chartStore.settings.get().indicators;
     const updatedIndicators = currentIndicators.filter((ind) => ind.id !== instanceId);
 
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
   }
 
   /**
@@ -3522,13 +3619,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
 
     if (this._tealScriptManager) {
-      const study = this._chartApi.getStudyById(studyId);
-      // The study and its save merge these in, so the script has to run with the same set.
-      this._tealScriptManager.setInputs(studyId, { ...study?.getInputs(), ...inputs });
-      // Also update the API's study state
-      if (study) {
-        study.setInputs(inputs);
-      }
+      this._applyStudyInputs(studyId, inputs);
 
       // Persist inputs change
       this._persistUpdateIndicatorInputs(studyId, inputs);
@@ -3536,6 +3627,14 @@ export class TealchartWidget implements ITealchartWebWidget {
       // Re-render to update the legend
       this._scheduler.markDirty(DIRTY.FULL);
     }
+  }
+
+  private _applyStudyInputs(studyId: string, inputs: Record<string, unknown>): void {
+    const study = this._chartApi.getStudyById(studyId);
+    // The study and its save merge these in, so the script has to run with the same set.
+    this._tealScriptManager?.setInputs(studyId, { ...study?.getInputs(), ...inputs });
+    // Also update the API's study state
+    study?.setInputs(inputs);
   }
 
   /**
@@ -3572,8 +3671,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const updatedIndicators = currentIndicators.map((ind) =>
       ind.id === instanceId ? { ...ind, inputs: mergedInputs } : ind,
     );
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
     this._scheduler.markDirty(DIRTY.FULL);
   }
 
@@ -3591,8 +3689,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       ind.id === instanceId ? { ...ind, inputs: { ...ind.inputs, ...inputs } } : ind,
     );
 
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
   }
 
   /**
@@ -3620,8 +3717,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       ind.id === instanceId ? { ...ind, styleOverrides } : ind,
     );
 
-    this._chartStore.settings.setKey('indicators', updatedIndicators);
-    this._markDirty();
+    this._saveIndicators(updatedIndicators);
   }
 
   /**
@@ -4111,10 +4207,19 @@ export class TealchartWidget implements ITealchartWebWidget {
         onOwnDrawingsChange: () => this._markDirty(),
         onViewOnlyChange: (viewOnly) => this._setUserDrawingsViewOnly(viewOnly),
         onUndoChange: () => this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability()),
+        indicators: {
+          getIndicators: () => this._chartStore!.settings.get().indicators,
+          showIndicators: (indicators) => this._showSharedIndicators(indicators),
+          findIndicator: (id) => this._getAvailableIndicators().find((indicator) => indicator.id === id),
+          onOwnIndicatorsChange: () => this._markDirty(),
+        },
       },
       options,
     );
     this._sharedSession = session;
+    const handleIndicatorChange = () => session.handleIndicatorChange();
+    this._chartApi.indicatorsChanged().unsubscribeAll(this);
+    this._chartApi.indicatorsChanged().subscribe(this, handleIndicatorChange);
     return session.connect();
   }
 
@@ -5822,7 +5927,7 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartStore.settings.setKey('chartProperties', settings.chartProperties);
       this._chartStore.settings.setKey('preservedTvProperties', settings.preservedTvProperties);
       this._chartStore.settings.setKey('interval', settings.interval || this._interval);
-      this._chartStore.settings.setKey('indicators', settings.indicators || []);
+      if (!this.sharesIndicators) this._chartStore.settings.setKey('indicators', settings.indicators || []);
       this._chartStore.settings.setKey('preservedTradingViewStudies', settings.preservedTradingViewStudies);
     }
 
@@ -5838,7 +5943,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       showVolume: settings.showVolume,
       showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
     });
-    this._replaceRuntimeIndicators(settings.indicators || []);
+    // In a shared session the chart keeps showing the room's. The layout's come back at its end.
+    if (this.sharesIndicators) this._sharedSession!.replaceOwnIndicators(settings.indicators || []);
+    else this._replaceRuntimeIndicators(settings.indicators || []);
     this._replaceMarketDrawings(savedDrawingState ?? createUserDrawingState(), { notifyCommand: true });
     // The mark can come from the chart this one replaced, whose edits this read has just replaced too.
     const ownEdits = this._layoutEditRevision > 0 && this._chartStore?.isDirty.get();
@@ -6161,7 +6268,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     const storeSettings = this._chartStore?.settings.get();
     return {
       userDrawingState: this.exportUserDrawingStateForLayout(),
-      indicators: storeSettings?.indicators ?? [],
+      indicators: this.sharesIndicators ? [...this._sharedSession!.ownIndicators] : (storeSettings?.indicators ?? []),
       preservedTradingViewStudies: storeSettings?.preservedTradingViewStudies,
       symbol: this._currentMarketSymbol(),
       interval: this._interval,

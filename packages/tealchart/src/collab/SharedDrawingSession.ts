@@ -636,6 +636,13 @@ export class SharedDrawingSession {
     this._show();
   }
 
+  /** The chart calls this when it can draw other indicators than before, as when the host's own ones arrive. */
+  handleAvailableIndicators(): void {
+    if (!this.sharesIndicators || this._writing) return;
+    for (const [id, { instance }] of this._instances) if (instance.sharedNotice) this._instances.delete(id);
+    this._show();
+  }
+
   /** A layout was loaded, which changes the user's own indicators and never the room's. */
   replaceOwnIndicators(indicators: readonly IndicatorInstance[]): void {
     if (!this.sharesIndicators) return;

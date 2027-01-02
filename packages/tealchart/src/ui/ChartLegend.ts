@@ -2,11 +2,12 @@ import type { ChartFailureNoticeTranslations, ChartLoadFailureReason } from '../
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 import type { HitPiece } from '../interaction/PriceLineManager';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
-import type { PlotStyleOverride } from '../state/chartState';
+import type { IndicatorInstance, PlotStyleOverride } from '../state/chartState';
 import type { Bar, ResolutionString } from '../types';
 import type { ComponentOptions } from './Component';
 
 import { getTranslation } from '../i18n/defaults';
+import { getSharedNoticeLabel } from '../indicators/sharedNotice';
 import { subtractHitPiece } from '../interaction/PriceLineManager';
 import {
   computeTopLeftLegendRect,
@@ -40,6 +41,7 @@ export interface ActiveIndicator {
   isVisible: boolean;
   inputs: Record<string, unknown>;
   styleOverrides?: PlotStyleOverride[];
+  sharedNotice?: IndicatorInstance['sharedNotice'];
 }
 
 export interface IndicatorPaneInfo {
@@ -852,7 +854,9 @@ export class ChartLegend extends Component<ChartLegendState> {
     });
 
     // Name
-    row.appendChild(span({ text: indicator.name, style: styles.indicatorName }));
+    const { name, notice, hasSettings } = getSharedNoticeLabel(indicator, this.options.translations);
+    row.appendChild(span({ text: name, style: styles.indicatorName }));
+    if (notice) row.appendChild(span({ text: notice, style: styles.indicatorInputs }));
 
     // Input values (limit to 4, then ellipsis)
     const inputs = Object.values(indicator.inputs);
@@ -893,11 +897,13 @@ export class ChartLegend extends Component<ChartLegendState> {
     );
 
     // Settings
-    actions.appendChild(
-      this.createIconButton(icons.gear(14), 'Indicator settings', () =>
-        this.options.onSettingsIndicator?.(indicator.id),
-      ),
-    );
+    if (hasSettings) {
+      actions.appendChild(
+        this.createIconButton(icons.gear(14), 'Indicator settings', () =>
+          this.options.onSettingsIndicator?.(indicator.id),
+        ),
+      );
+    }
 
     // Remove
     actions.appendChild(

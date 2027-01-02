@@ -57,6 +57,12 @@ export const DEFAULT_TRANSLATIONS: ChartTranslations = {
   dataNotLive: 'Data is not live',
   retry: 'Retry',
 
+  // Somebody else's indicators in a shared session
+  privateIndicator: 'Private indicator',
+  privateIndicatorNotice: 'Only its owner can see it.',
+  indicatorNotAvailable: 'You don’t have this indicator, so it isn’t drawn.',
+  indicatorDefaultSettings: 'Shown with its default settings.',
+
   // Indicator categories
   categoryTealstreet: 'TEALSTREET SCRIPTS',
   categoryTrend: 'TREND',

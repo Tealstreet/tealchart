@@ -1417,6 +1417,7 @@ export class TealchartWidgetUI {
           top: legendTop,
           avoidLeftTools: this.shouldAvoidLegendLeftTools(),
           chromeMetrics: this.getLeftToolRailMetrics(),
+          translations: this.options.translations,
           onToggleIndicator: this.options.onToggleIndicator,
           onSettingsIndicator: (indicatorId) => this.openIndicatorSettings(indicatorId),
           onRemoveIndicator: this.options.onRemoveIndicator,
