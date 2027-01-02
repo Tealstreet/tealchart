@@ -702,6 +702,13 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._chartApi.setOnSymbolChange((symbol) => this._handleSymbolChange(symbol));
     this._chartApi.setOnIntervalChange((interval) => this._handleIntervalChange(interval));
     this._chartApi.setOnResetData(() => this._handleResetData());
+    this._chartApi.setOnSavedIndicatorsAdd((indicators) => {
+      const known = indicators.filter(({ builtinId }) => this._getIndicatorById(builtinId));
+      const added = this._assignPanes(known);
+      this._saveIndicators([...this._chartStore!.settings.get().indicators, ...added]);
+      for (const instance of added) this._startRuntimeIndicator(instance);
+      this._scheduler.markDirty(DIRTY.FULL);
+    });
     this._chartApi.setOnBuiltinIndicatorAdd((indicatorId) => {
       const indicator = getIndicatorById(indicatorId);
       if (!indicator || isJailbreakIndicator(indicator)) throw new Error('Unsupported built-in Tealscript indicator.');

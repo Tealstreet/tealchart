@@ -43,6 +43,9 @@ import {
 } from './protocol';
 import { assignOrderKeys } from './sharedDrawingOrder';
 
+export { copySharedChart, type SharedChartCopy } from './copySharedChart';
+export type { SharedIndicatorHost } from './chartIndicators';
+
 /** Below the server's rates, so uneven timing never crosses them. */
 const PREVIEW_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.previewsPerSecond;
 const PRESENCE_INTERVAL_MS = 1_250 / SHARED_SESSION_LIMITS.presencesPerSecond;

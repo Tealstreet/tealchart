@@ -8,6 +8,7 @@ import type { Bar, ChartPane, IBasicDataFeed, LibrarySymbolInfo, ResolutionStrin
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { copySharedChart } from './collab/SharedDrawingSession';
 import { createUserDrawingState, DEFAULT_USER_DRAWING_STYLE } from './drawings';
 import { getIndicatorInstanceName } from './indicators/builtinIndicators';
 import { clearChartStoreCache, DEFAULT_CHART_SETTINGS, getChartStore } from './state/chartState';
@@ -284,6 +285,27 @@ describe('indicators of web charts in a shared session', () => {
     await settle();
     expect([names(bob), running(bob).length]).toEqual([['ema', 'rsi'], 2]);
     expect(panes(bob)).toEqual(panes(ann));
+  });
+
+  it('saves a copy on another chart, beside what is there, without what was not drawn', async () => {
+    const { ann, bob, bobSession } = await startPair(['ema', 'rsi'], [], [custom]);
+    await (ann as unknown as { _handleAddIndicator: (indicator: BuiltinIndicator) => Promise<unknown> })._handleAddIndicator(custom);
+    const [rsiPane, ownPane] = panes(ann);
+    const drawn = [line('price'), line('onRsi', rsiPane), line('onOwn', ownPane)];
+    ann.setUserDrawingState(createUserDrawingState({ drawings: drawn }));
+    await settle();
+    const copy = copySharedChart(bob.getUserDrawingState().drawings, bob.activeChart().getIndicators());
+    bobSession.leave();
+
+    const cat = await mount('cat', ['rsi']);
+    getChartStore('cat').isDirty.set(false);
+    cat.activeChart().addSavedIndicators(copy.indicators);
+    cat.activeChart().addSavedIndicators(copy.indicators);
+    await settle();
+    expect([names(cat), running(cat).length, isDirty('cat')]).toEqual([['rsi', 'ema', 'rsi'], 3, true]);
+    expect(copy.drawings.map(({ paneId }) => paneId)).toEqual(['main', panes(cat)[1]]);
+    const before = new Set([...drawn.map(({ id }) => id), ...ann.activeChart().getIndicators().map(({ id }) => id)]);
+    expect([...copy.drawings, ...copy.indicators].some(({ id }) => before.has(id))).toBe(false);
   });
 
   it('loads a layout into the own indicators, and shows them after the session', async () => {

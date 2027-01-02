@@ -151,6 +151,8 @@ export class MobileIndicatorManager {
   private _paneManager: PaneManager;
   private _onIndicatorsChanged: (() => void) | null = null;
   private _indicators: ActiveIndicator[] = [];
+  private _undrawn: readonly IndicatorInstance[] = [];
+  private _layoutOrder: readonly string[] = [];
   private _plots: PlotOutput[] = [];
   private _styledPlotsRevision = -1;
   private _styledPlots: PlotOutput[] = [];
@@ -542,6 +544,60 @@ export class MobileIndicatorManager {
    * Snapshot indicators into the shared layout schema.
    */
   getLayoutIndicators(): IndicatorInstance[] {
+    const place = ({ id }: IndicatorInstance): number => this._layoutOrder.indexOf(id) >>> 0;
+    const indicators = [...this._getDrawnLayoutIndicators(), ...this._undrawn];
+    return this._undrawn.length > 0 ? indicators.sort((a, b) => place(a) - place(b)) : indicators;
+  }
+
+  /** Somebody else's indicators in a shared session that this chart cannot draw. Each has its pane, and no script. */
+  getUndrawnIndicators(): readonly IndicatorInstance[] {
+    return this._undrawn;
+  }
+
+  /** Shows one that is not drawn, or its newer version. */
+  setUndrawnIndicator(instance: IndicatorInstance): void {
+    const { id, paneId } = instance;
+    const before = this._undrawn.find((known) => known.id === id);
+    if (!before || before.paneId !== paneId) {
+      this._paneManager.removeIndicator(id);
+      this._paneManager.addIndicator({ indicatorId: id, overlay: paneId === undefined, paneId });
+    }
+    this._undrawn = [...this._undrawn.filter((known) => known.id !== id), instance];
+    this._advanceIndicators();
+    this._onUpdate?.();
+  }
+
+  /** False when there is no such indicator. */
+  removeUndrawnIndicator(id: string): boolean {
+    if (!this._undrawn.some((known) => known.id === id)) return false;
+    this._undrawn = this._undrawn.filter((known) => known.id !== id);
+    this._paneManager.removeIndicator(id);
+    this._advanceIndicators();
+    this._onUpdate?.();
+    return true;
+  }
+
+  /** Puts the indicators and their panes in this order, by their ids in the layout. */
+  orderIndicators(layoutIds: readonly string[], paneIds: readonly string[]): void {
+    this._layoutOrder = layoutIds;
+    const place = ({ layoutId, instanceId }: ActiveIndicator): number => layoutIds.indexOf(layoutId ?? instanceId) >>> 0;
+    this._indicators = [...this._indicators].sort((a, b) => place(a) - place(b));
+    this._paneManager.orderPanes(paneIds);
+    this._advanceIndicators();
+    this._onUpdate?.();
+  }
+
+  /** Takes the styles as they are. `updateStyleOverrides` keeps those of plots that are there, which takes a result. */
+  setSharedStyleOverrides(instanceId: string, styleOverrides?: PlotStyleOverride[]): void {
+    const indicator = this._indicators.find((ind) => ind.instanceId === instanceId);
+    if (!indicator) return;
+    indicator.styleOverrides = styleOverrides;
+    this._plotsRevision += 1;
+    this._advanceIndicators();
+    this._onUpdate?.();
+  }
+
+  private _getDrawnLayoutIndicators(): IndicatorInstance[] {
     return this._indicators.map((activeIndicator, index) => {
       const pane = this._paneManager.getPaneForIndicator(activeIndicator.instanceId);
       return {
@@ -601,6 +657,7 @@ export class MobileIndicatorManager {
   getIndicatorPaneInfo(): Record<string, IndicatorPaneInfo> {
     const info: Record<string, IndicatorPaneInfo> = {};
 
+    for (const { id, name, paneId } of this._undrawn) info[id] = { name, overlay: paneId === undefined };
     for (const activeInd of this._indicators) {
       info[activeInd.instanceId] = {
         name: activeInd.indicator.name,

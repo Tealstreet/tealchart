@@ -500,6 +500,7 @@ export class TealchartApi {
     this._onOwnCursorWanted?.(this.isOwnCursorWanted());
   });
   private readonly _ownCursorReporter = new OwnCursorReporter((cursor) => this._ownCursorSubscription.emit(cursor));
+  private _onSavedIndicatorsAdd?: (indicators: readonly IndicatorInstance[]) => void;
   private readonly _indicatorsChangedSubscription = new Subscription<(changes: readonly IndicatorChange[]) => void>();
   private readonly _indicatorReporter = new IndicatorChangeReporter((changes) =>
     this._indicatorsChangedSubscription.emit(changes),
@@ -2387,6 +2388,21 @@ export class TealchartApi {
   }
 
   /**
+   * Adds indicators with their settings and panes to those on the chart, as `copySharedChart` or another chart's
+   * `getIndicators()` gives them. One whose id is taken, or that this chart cannot draw, is left out.
+   */
+  addSavedIndicators(indicators: readonly Readonly<IndicatorInstance>[]): void {
+    if (!this._onSavedIndicatorsAdd) throw new Error('This chart does not support saved indicator additions.');
+    const taken = new Set(this.getIndicators().map(({ id }) => id));
+    this._onSavedIndicatorsAdd(indicators.filter(({ id }) => !taken.has(id)));
+  }
+
+  /** @internal */
+  setOnSavedIndicatorsAdd(callback: ((indicators: readonly IndicatorInstance[]) => void) | undefined): void {
+    this._onSavedIndicatorsAdd = callback;
+  }
+
+  /**
    * Create a study on the chart.
    *
    * The `name` parameter can be:
@@ -2643,6 +2659,7 @@ export class TealchartApi {
     this._analysisDisposed = true;
     this._analysisContextReader = undefined;
     this._onBuiltinIndicatorAdd = undefined;
+    this._onSavedIndicatorsAdd = undefined;
     if (this._lineRemovalTimer !== null) {
       clearTimeout(this._lineRemovalTimer);
       this._lineRemovalTimer = null;

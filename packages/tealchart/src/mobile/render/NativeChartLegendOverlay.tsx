@@ -1,7 +1,7 @@
 import type { PlotOutput } from '@tealstreet/tealscript';
 import type { LayoutChangeEvent, LayoutRectangle } from 'react-native';
 import type { IndicatorOutputReadout } from '../../rendering/indicatorOutputReadouts';
-import type { PlotStyleOverride } from '../../state/chartState';
+import type { IndicatorInstance, PlotStyleOverride } from '../../state/chartState';
 import type { Bar, ResolutionString } from '../../types';
 import type { NativeCrosshairSharedValues } from '../interaction/nativeCrosshair';
 import type { NativeOverlayActionHitTarget } from '../interaction/nativeOverlayActionGestures';
@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { runOnJS } from 'react-native-worklets';
 
+import { getSharedNoticeLabel } from '../../indicators/sharedNotice';
 import {
   LOADING_DOT_COUNT,
   LOADING_DOT_MAX_OPACITY,
@@ -53,6 +54,7 @@ export interface NativeLegendIndicator {
   inputs: Record<string, unknown>;
   isVisible: boolean;
   name: string;
+  sharedNotice?: IndicatorInstance['sharedNotice'];
 }
 
 export interface NativeLegendIndicatorPaneInfo {
@@ -272,8 +274,8 @@ function renderNativeIndicatorLegendRow({
   onOpenDataWindow,
   textColor,
 }: NativeIndicatorLegendRowProps) {
-  const name = paneInfo?.name || indicator.name;
-  const inputsText = formatNativeLegendInputs(paneInfo?.inputs ?? indicator.inputs);
+  const { name, notice } = getSharedNoticeLabel({ ...indicator, name: paneInfo?.name || indicator.name });
+  const inputsText = notice ?? formatNativeLegendInputs(paneInfo?.inputs ?? indicator.inputs);
   const rowOpacity = indicator.isVisible ? 1 : 0.52;
   const rowKey = `${actionKeyPrefix}:${indicator.id}`;
   const toggleActionKey = `${rowKey}:toggleIndicator`;
