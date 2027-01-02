@@ -83,10 +83,14 @@ export class ChartPane {
   }
 
   setMarket(market: Market): void {
+    const { exchanges } = this.options;
+    const isSame = exchanges.keyOf(market) === exchanges.keyOf(this.market);
     this.market = market;
     this.price = undefined;
     this.datafeed.prepare(market);
-    this.widget.setSymbol(this.options.exchanges.keyOf(market));
+    // The chart takes other decimals only when it loads the market again.
+    if (isSame) this.widget.activeChart().resetData();
+    else this.widget.setSymbol(exchanges.keyOf(market));
   }
 
   setCompact(isCompact: boolean): void {

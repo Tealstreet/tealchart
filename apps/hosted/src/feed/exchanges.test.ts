@@ -13,7 +13,8 @@ const quote = (exchange: string, id: string, dayVolumeUsd: number): MarketQuote 
   dayChangePercent: 0,
   dayVolumeUsd,
 });
-const feed = (loadMarkets: () => Promise<MarketQuote[]>) => vi.fn(() => ({ loadMarkets }) as unknown as ExchangeFeed);
+const feed = (loadMarkets: () => Promise<MarketQuote[]>, problems: string[] = []) =>
+  vi.fn(() => ({ loadMarkets: async () => ({ markets: await loadMarkets(), problems }) }) as unknown as ExchangeFeed);
 
 test('markets of all exchanges come in one list, the largest first', async () => {
   const exchanges = new Exchanges({
@@ -48,4 +49,14 @@ test('only other exchanges than the first are named in an address', () => {
   const exchanges = new Exchanges({ A: feed(async () => []), B: feed(async () => []) });
   expect(exchanges.linkNameOf(quote('A', 'BTC', 1))).toBe('BTC');
   expect(exchanges.linkNameOf(quote('B', 'BTC', 1))).toBe('B:BTC');
+});
+
+test('a market of an earlier visit is gone only if its own exchange said so', async () => {
+  const exchanges = new Exchanges({
+    A: feed(async () => [quote('A', 'BTC', 1)]),
+    B: feed(async () => [quote('B', 'BTC', 1)], ['Spot did not load.']),
+  });
+  expect(await exchanges.check({ ...quote('A', 'BTC', 1), priceDecimals: 9 })).toMatchObject({ priceDecimals: 2 });
+  expect(await exchanges.check(quote('A', 'OLD', 1))).toBe('gone');
+  await expect(exchanges.check(quote('B', 'OLD', 1))).rejects.toThrow('Spot did not load.');
 });

@@ -18,6 +18,10 @@ const STATUS_TEXTS: Record<FeedStatus, string> = {
 /** Here only one chart is on the screen, and only that one exists. The same width as in style.css. */
 const smallScreen = matchMedia('(max-width: 600px)');
 
+/** The candles come first, which the visitor waits for. */
+const CHECK_AFTER = 2_000;
+const CHECK_AGAIN_AFTER = 15_000;
+
 const perp = (id: string, priceDecimals: number): Market => ({
   exchange: 'HYPERLIQUID',
   id,
@@ -27,6 +31,7 @@ const perp = (id: string, priceDecimals: number): Market => ({
   priceDecimals,
 });
 
+const BTC = perp('BTC', 0);
 const exchanges = new Exchanges({ HYPERLIQUID: () => new HyperliquidFeed() });
 replaceBlockedStorage(() =>
   showNotice('This browser forbids the page to keep anything. Your changes are gone when you close it.'),
@@ -35,7 +40,7 @@ const store = createBrowserStore((problem) => showNotice(`This browser does not 
 const settings = await loadSettings(
   store,
   {
-    views: [perp('BTC', 0), perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({
+    views: [BTC, perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({
       market,
       resolution: '60',
     })),
@@ -99,7 +104,11 @@ function showCharts(): void {
     containerOf(index)?.remove();
   }
   document.body.dataset.charts = String(wanted.length);
-  for (const index of wanted) if (!panes.has(index)) panes.set(index, createPane(index));
+  for (const index of wanted) {
+    if (panes.has(index)) continue;
+    panes.set(index, createPane(index));
+    setTimeout(() => void checkMarket(index), CHECK_AFTER);
+  }
   $<HTMLSelectElement>('count').value = String(settings.count);
   activate(settings.active);
 }
@@ -158,6 +167,25 @@ function chooseMarket(market: Market): void {
   panes.get(settings.active)?.setMarket(market);
   showNews();
   keepViews();
+}
+
+/** A chart starts with the market of the last visit, before the list is there. The market can be gone since. */
+async function checkMarket(index: number): Promise<void> {
+  const view = settings.views[index];
+  const { market } = view;
+  if (!panes.has(index) || exchanges.isListed(market)) return;
+  const listed = await exchanges.check(market).catch(() => undefined);
+  if (view.market !== market) return;
+  if (!listed) return void setTimeout(() => void checkMarket(index), CHECK_AGAIN_AFTER);
+  // The price can have moved so far that the scale needs other decimals.
+  if (listed !== 'gone' && listed.priceDecimals === market.priceDecimals) return;
+  view.market = listed === 'gone' ? BTC : withoutPrice(listed);
+  panes.get(index)?.setMarket(view.market);
+  showNews();
+  keepViews();
+  if (listed !== 'gone') return;
+  const { name } = exchanges.feedOf(market.exchange);
+  showNotice(`${name} does not list ${market.name} any more. This is ${BTC.name}.`);
 }
 
 /** Only what names the market: its price of this moment would be old at the next visit. */

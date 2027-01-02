@@ -37,6 +37,12 @@ export interface MarketQuote extends Market {
   dayVolumeUsd: number;
 }
 
+export interface Listing {
+  markets: MarketQuote[];
+  /** Why some markets are missing. Without one, a market that is not in the list does not exist. */
+  problems: string[];
+}
+
 export interface Candle {
   /** When the candle opened, in milliseconds. */
   time: number;
@@ -60,7 +66,8 @@ export interface ExchangeFeed {
   readonly id: string;
   readonly name: string;
   readonly intervals: readonly Interval[];
-  loadMarkets(signal?: AbortSignal): Promise<MarketQuote[]>;
+  /** Fails only if it has no market at all. */
+  loadMarkets(signal?: AbortSignal): Promise<Listing>;
   /** Oldest first. */
   loadCandles(market: Market, interval: Interval, range: CandleRange, signal?: AbortSignal): Promise<Candle[]>;
   /** Calls back with the whole candle each time it changes. What happens while disconnected is not sent later. */

@@ -52,8 +52,9 @@ async function usePage(browser, url, size) {
   const page = await context.newPage();
   const problems = [];
   page.on('console', (message) => {
-    // The browser itself reports each request that failed while the test cuts the connection.
-    if (['error', 'warning'].includes(message.type()) && !exchange.isDown) problems.push(message.text());
+    // The browser itself reports each request that fails while the test breaks something.
+    if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue)
+      problems.push(message.text());
   });
   page.on('pageerror', (error) => problems.push(error.stack ?? error.message));
 
@@ -281,11 +282,48 @@ async function usePage(browser, url, size) {
       await shows('C 25.00');
     });
 
+    await step('a venue that fails does not hide the other markets', async () => {
+      exchange.brokenVenue = 'xyz';
+      await page.getByLabel('Change symbol').click();
+      await page.locator('#market-message', { hasText: 'xyz did not load' }).waitFor({ timeout: WAIT });
+      assert.equal(await page.locator('#market-list li').count(), 3);
+      await page.locator('#markets').getByText('Close').click();
+      exchange.brokenVenue = undefined;
+    });
+
+    await step('a saved market that is gone makes way, and the connection comes back', async () => {
+      await page.goto(`${url}?market=BTC&interval=1m`);
+      await shows('C 50,777');
+      const save = (market) =>
+        page.evaluate((market) => {
+          const saved = JSON.parse(localStorage['tealchart:settings']);
+          Object.assign(saved.views[0].market, market);
+          localStorage['tealchart:settings'] = JSON.stringify(saved);
+        }, market);
+      await save({ id: 'GONE', symbol: 'GONE', name: 'GONE' });
+      await page.goto(url);
+      await page.locator('#notice', { hasText: 'does not list GONE any more' }).waitFor({ timeout: WAIT });
+      await isLive();
+      await shows('BTC · 1m');
+      await shows('C 50,777');
+    });
+
+    await step('the scale follows a price that has moved far', async () => {
+      await page.evaluate(() => {
+        const saved = JSON.parse(localStorage['tealchart:settings']);
+        saved.views[0].market.priceDecimals = 3;
+        localStorage['tealchart:settings'] = JSON.stringify(saved);
+      });
+      await page.reload();
+      await shows('C 50,777.000');
+      await waitUntil('the decimals are gone', async () => /C 50,777 /.test(await chartText()));
+    });
+
     await step('light colors', async () => {
       await page.locator('#theme').click();
       await waitUntil('the page is light', async () => (await countDots(page, counter, [255, 255, 255])) > 100_000);
       await page.reload();
-      await shows('25.00');
+      await shows('50,777');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     });
 
