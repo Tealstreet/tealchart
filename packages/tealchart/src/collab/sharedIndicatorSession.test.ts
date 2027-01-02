@@ -46,8 +46,7 @@ const join = async (room: FakeSharedRoom, name: string, own: Own = {}, options: 
   await settle();
   return chart;
 };
-const startPair = async (annOwn: Own = {}, bobOwn: Own = {}) => {
-  const room = new FakeSharedRoom();
+const startPair = async (annOwn: Own = {}, bobOwn: Own = {}, room = new FakeSharedRoom()) => {
   const ann = await join(room, 'ann', annOwn, { shareOwnDrawings: true });
   const bob = await join(room, 'bob', bobOwn);
   return { room, ann, bob };
@@ -355,7 +354,7 @@ describe('indicators in a shared session', () => {
     const end = ({ drawings, indicators, session }: IndicatorChart) =>
       splitSharedChart(drawings, indicators, session);
 
-    it('offers nothing of what they drew themselves where their chart has a place, also after a reload', async () => {
+    it('keeps what they drew themselves where their chart has a place, and offers it after a reload', async () => {
       const { room, ann } = await startPair(own);
       const paneIds = ['main', 'pane:r', ann.indicators[2]!.paneId!];
       ann.draw(paneIds.map((paneId, index) => lineOn(`d${index}`, paneId)));
@@ -366,8 +365,10 @@ describe('indicators in a shared session', () => {
       expect(end(ann).offered).toEqual(nothing);
       ann.session.leave();
       const again = await join(room, 'ann', own);
-      expect(end(again).kept.map(({ paneId }) => paneId)).toEqual(places);
-      expect(end(again).offered).toEqual(nothing);
+      // The room says who changed a drawing last, not who made it.
+      expect(end(again).kept).toEqual([]);
+      expect(end(again).offered.indicators).toEqual([]);
+      expect(end(again).offered.drawings.map(({ paneId }) => paneId)).toEqual(places);
     });
 
     it('offers new indicators with the drawings on them, and new settings of the own ones, which stay as they were', async () => {
@@ -407,15 +408,69 @@ describe('indicators in a shared session', () => {
       ann.connection.break();
       ann.draw([...ann.drawings, lineOn('not sent yet')]);
       const keptIds = () => end(ann).kept.map(({ id }) => id).sort();
-      expect(keptIds()).toEqual(['bob’s, then mine', 'mine', 'not sent yet']);
-      expect(end(ann).offered.drawings).toHaveLength(2);
+      expect(keptIds()).toEqual(['mine', 'not sent yet']);
+      expect(end(ann).offered.drawings).toHaveLength(3);
       ann.connection.open();
       await settle();
       bob.held = ['mine'];
       move(bob, 'mine');
       await settle();
       expect(room.received.some(({ type }) => type === 'preview')).toBe(true);
-      expect(keptIds()).toEqual(['bob’s, then mine', 'not sent yet']);
+      expect(keptIds()).toEqual(['not sent yet']);
+    });
+
+    it('offers what somebody else changed even when the owner changed it again after that', async () => {
+      const { ann, bob } = await startPair(own);
+      ann.draw([lineOn('a'), lineOn('b')]);
+      await settle();
+      bob.draw([lineOn('a', 'main', 7), bob.drawings[1]!]);
+      await settle();
+      ann.draw([lineOn('a', 'main', 8), lineOn('b', 'main', 9)]);
+      await settle();
+      expect(end(ann).kept.map(({ id }) => id)).toEqual(['b']);
+      expect(end(ann).offered.drawings).toMatchObject([{ price: 8 }]);
+    });
+
+    it('offers what somebody else changed while the owner was away, before their chart knew it had arrived', async () => {
+      const late = { delay: () => 0, isDuplicated: () => false, isLateAfterBreak: () => true };
+      const { room, ann, bob } = await startPair(own, {}, new FakeSharedRoom('TEST:BTCUSDT', late));
+      ann.draw([lineOn('arrived'), lineOn('mine')]);
+      ann.connection.break();
+      ann.draw([...ann.drawings, lineOn('waiting')]);
+      await settle();
+      bob.draw(bob.drawings.map((drawing) => (drawing.id === 'arrived' ? lineOn('arrived', 'main', 7) : drawing)));
+      await settle();
+      ann.session.leave();
+      const ended = ann.events.at(-1);
+      const unsentEdits = ended?.type === 'ended' ? ended.unsent : undefined;
+      const again = await join(room, 'ann', own, { unsentEdits });
+      again.draw(again.drawings.map((drawing) => (drawing.id === 'arrived' ? lineOn('arrived', 'main', 8) : drawing)));
+      await settle();
+      expect(end(again).kept.map(({ id }) => id)).toEqual(['mine', 'waiting']);
+      expect(end(again).offered.drawings).toMatchObject([{ price: 8 }]);
+    });
+
+    it('puts a copied indicator on the pane it was on, when that is one of the owner’s', async () => {
+      const { ann, bob } = await startPair({ ...own, drawings: [lineOn('onRsi', 'pane:r')] });
+      bob.add(indicatorOf('macd', 'm', { paneId: 'pane:r' }));
+      bob.draw([lineOn('onRsi', 'pane:r', 40)]);
+      await settle();
+      const { indicators, drawings } = end(ann).offered;
+      expect(indicators).toMatchObject([{ builtinId: 'macd', paneId: 'pane:r' }]);
+      expect(drawings).toMatchObject([{ paneId: 'pane:r', price: 40 }]);
+    });
+
+    it('knows the pane of a script of their own in a layout whose numbered panes cannot be read yet', async () => {
+      const numbered = { paneId: undefined };
+      const unknown = { ...ownScript, ...numbered, id: 'other_1', builtinId: 'other-script', sourceId: 'internal-row-78' };
+      const layout = { indicators: [{ ...script, ...numbered }, unknown], custom: [secret] };
+      const { ann } = await startPair(layout);
+      const { paneId } = ann.indicators[0]!;
+      expect(paneId).toBeDefined();
+      ann.draw([lineOn('onScript', paneId)]);
+      await settle();
+      expect(end(ann).kept).toMatchObject([{ id: 'onScript', paneId: script.paneId }]);
+      expect(end(ann).offered).toEqual({ drawings: [], indicators: [] });
     });
 
     it('has the own drawings a guest deleted or moved back as they were, and offers what the guest made', async () => {

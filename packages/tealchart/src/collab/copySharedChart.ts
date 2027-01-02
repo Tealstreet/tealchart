@@ -5,8 +5,7 @@ import type { IndicatorInstance } from '../state/chartState';
 import type { SharedDrawingSession } from './SharedDrawingSession';
 
 import { createUserDrawingId } from '../drawings/drawingId';
-import { getIndicatorById } from '../indicators/builtinIndicators';
-import { assignIndicatorPanes, createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
+import { createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
 import { generateIndicatorId, UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
 import { createPaneNaming, isSameIndicator, toSharedIndicator } from './chartIndicators';
 import { isSameSharedValue, SHARED_SESSION_PANE_ID } from './protocol';
@@ -19,14 +18,14 @@ export interface SharedChartCopy {
 /**
  * The drawings and indicators of a chart under ids of their own, so adding them to another chart replaces nothing there.
  * An indicator this chart could not draw stays out, and so does a drawing whose pane has no other. `chartPanes` are the
- * panes the other chart has already, by their names here.
+ * panes the other chart has already, by their names here: what was on one of them joins it there.
  */
 export const copySharedChart = (
   drawings: readonly UserDrawing[],
   indicators: readonly Readonly<IndicatorInstance>[],
   chartPanes?: ReadonlyMap<string, string>,
 ): SharedChartCopy => {
-  const panes = new Map([[SHARED_SESSION_PANE_ID, SHARED_SESSION_PANE_ID]]);
+  const panes = new Map([[SHARED_SESSION_PANE_ID, SHARED_SESSION_PANE_ID], ...(chartPanes ?? [])]);
   const now = Date.now();
   const copied = indicators
     .filter((indicator) => !isUndrawnIndicator(indicator))
@@ -41,14 +40,14 @@ export const copySharedChart = (
   return {
     indicators: copied,
     drawings: drawings.flatMap((drawing) => {
-      const paneId = panes.get(drawing.paneId) ?? chartPanes?.get(drawing.paneId);
+      const paneId = panes.get(drawing.paneId);
       return paneId === undefined ? [] : { ...structuredCopy(drawing), id: createUserDrawingId(), paneId };
     }),
   };
 };
 
 export interface SharedChartEnd {
-  /** What the owner drew in the session, on the price and on panes their chart has. Add it to what is on that. */
+  /** What the owner drew in the session and nobody else changed, where their chart has its pane. Add it to that. */
   kept: UserDrawing[];
   /** What else the session made, which is gone unless they take a copy. */
   offered: SharedChartCopy;
@@ -81,18 +80,16 @@ const isSameDrawing = (own: UserDrawing, shown: UserDrawing, paneId: string | un
 /**
  * What an owner has of a session when it is over. A session never changes what somebody had saved: their own indicators
  * and drawings come back as they were, also those somebody else deleted. What they drew themselves stays where their
- * chart has its pane. All else is only offered as a copy: what others drew or changed, new indicators, and changed own
- * ones. Call it while the session still runs.
+ * chart has its pane. All else is only offered as a copy: what others drew or changed, also when the owner changed it
+ * later, new indicators, and changed own ones. Call it while the session still runs.
  */
 export const splitSharedChart = (
   drawings: readonly UserDrawing[],
   indicators: readonly Readonly<IndicatorInstance>[],
-  session: Pick<SharedDrawingSession, 'isOwnWork' | 'ownDrawings' | 'ownIndicators' | 'sharesIndicators'>,
+  session: Pick<SharedDrawingSession, 'isOwnWork' | 'ownDrawings' | 'placedOwnIndicators' | 'sharesIndicators'>,
 ): SharedChartEnd => {
   // A room that shares no indicators has left the owner's own ones on the chart.
-  const ownIndicators = session.sharesIndicators ? session.ownIndicators : indicators;
-  // A layout whose numbered panes cannot be read yet does not say them, and the chart has those indicators in one.
-  const placed = assignIndicatorPanes(ownIndicators, getIndicatorById);
+  const placed = session.sharesIndicators ? session.placedOwnIndicators : indicators;
   const namePane = createPaneNaming(placed, new Set());
   const ownPanes = new Map([[SHARED_SESSION_PANE_ID, SHARED_SESSION_PANE_ID]]);
   for (const { paneId } of placed) if (paneId !== undefined) ownPanes.set(namePane(paneId), paneId);

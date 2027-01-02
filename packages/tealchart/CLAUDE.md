@@ -3251,6 +3251,10 @@ what it last put there, by reference, after every change. It never reads command
 - Each platform changes single running indicators (web `_showSharedIndicators`, native `nativeSharedIndicators.ts`): a new
   setting never starts a script again, except going back to a default. A script that was loading is brought up to date after.
 - "Save a copy" is `copySharedChart` and `TealchartApi.addSavedIndicators`: new ids, and nothing that was not drawn.
+- **A session never changes what somebody had saved.** At its end `splitSharedChart` gives an owner what to add at once
+  (`kept`: drawn by them in this session, changed by nobody else, on a pane their chart has) and what to ask about (`offered`,
+  all the rest as a copy). The room stores who changed a drawing last, not who made it, so `isOwnWork` goes by what this
+  session saw. After a reload it knows of none, and they are all offered. A host must read both before it calls `leave()`.
 - `changedByOther` tells the host when someone else changed or deleted a drawing the user made in this session or has
   selected, and who. One event covers all of one change.
 - A viewer's change of a shared drawing is undone. That, and a refused command (`reportViewOnly`), reach the host as

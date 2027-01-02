@@ -444,6 +444,8 @@ export class SharedDrawingSession {
   private _own: readonly UserDrawing[] = [];
   /** Drawings this user made in the session. */
   private _made = new Set<string>();
+  /** Those of them that nobody else has changed. The room does not say who made a drawing, only who changed it last. */
+  private _ownWork = new Set<string>();
   /** Own drawings and indicators that cannot be shared but stay in sight. */
   private _notShared = new Set<string>();
   /** Decided by the first `welcome`. */
@@ -576,11 +578,20 @@ export class SharedDrawingSession {
     return this._ownIndicators;
   }
 
-  /** Whether the chart shows this drawing as this user left it: nobody else changed it since, or is dragging it. */
+  /** The same, each on the pane the session gave it. A layout whose panes this chart cannot read yet does not say one. */
+  get placedOwnIndicators(): readonly IndicatorInstance[] {
+    const { indicators } = this._chart;
+    return indicators ? assignIndicatorPanes(this._ownIndicators, indicators.findIndicator) : this._ownIndicators;
+  }
+
+  /**
+   * Whether this user drew it in this session and nobody else changed it or is dragging it. Drawings of an earlier
+   * session, as before a reload, are not known to be theirs.
+   */
   isOwnWork(drawingId: string): boolean {
     const record: (ShownRecord & Partial<RoomRecord>) | undefined = this._base.get(drawingId);
     // An edit that the room has not confirmed has no author yet, and only the user has those here.
-    if (!record || (record.by ?? this._memberId) !== this._memberId) return false;
+    if (!record || (record.by ?? this._memberId) !== this._memberId || !this._ownWork.has(drawingId)) return false;
     return ![...this._previews.values()].some(({ drawing }) => drawing.id === drawingId);
   }
 
@@ -960,6 +971,7 @@ export class SharedDrawingSession {
       this._emitSkipped(unsent.changes.flatMap(({ upserts }) => upserts));
       return false;
     }
+    const room = listRoom(this._copy);
     for (const change of unsent.changes) {
       const checked =
         !this._sharesIndicators && hasIndicators(change) ? 'indicators are not shared' : checkUnsentChange(change);
@@ -970,7 +982,11 @@ export class SharedDrawingSession {
       }
       this._pending.push(checked);
       for (const { kind, drawing } of checked.upserts) {
-        if (kind === 'create') this._made.add(drawing.id);
+        if (kind === 'create') {
+          this._made.add(drawing.id);
+          // It can have reached the room after all, and somebody can have changed it there.
+          if ((room.get(drawing.id)?.by ?? this._memberId) === this._memberId) this._ownWork.add(drawing.id);
+        }
         const rev = change.goneRevs[drawing.id];
         if (kind === 'restore' && rev !== undefined) this._gone.set(drawing.id, { rev, isOwn: true });
       }
@@ -1017,6 +1033,12 @@ export class SharedDrawingSession {
     const room = listRoom(copy);
     const others = this._findOthersChanges(copy, by);
     this._copy = copy;
+    for (const id of this._ownWork) {
+      const [known, next] = [previous?.get(id), room.get(id)];
+      if (!next || next === known || next.by === this._memberId) continue;
+      // A new order is not a change.
+      if (!known || !isSameSharedValue(known.drawing, next.drawing)) this._ownWork.delete(id);
+    }
     const steps = [...this._undoSteps, ...this._redoSteps].flatMap(({ shared }) => shared.map(({ id }) => id));
     const waiting = this._pending.flatMap(({ upserts }) => upserts.map(({ drawing }) => drawing.id));
     const needed = new Set([...steps, ...waiting]);
@@ -1199,7 +1221,10 @@ export class SharedDrawingSession {
     this._undoSteps = this._undoSteps.map(renewStep);
     this._redoSteps = this._redoSteps.map(renewStep);
     this._redoBeforeOpen = this._redoBeforeOpen.map(renewStep);
-    for (const [id, renewed] of ids) if (this._made.delete(id)) this._made.add(renewed);
+    for (const [id, renewed] of ids) {
+      if (this._made.delete(id)) this._made.add(renewed);
+      if (this._ownWork.delete(id)) this._ownWork.add(renewed);
+    }
     return ids.size > 0;
   }
 
@@ -1677,7 +1702,11 @@ export class SharedDrawingSession {
 
   /** Splits a change that is too large for one message. */
   private _queueChange(upserts: readonly PendingUpsert[], deletes: readonly string[]): void {
-    for (const { kind, drawing } of upserts) if (kind === 'create') this._made.add(drawing.id);
+    for (const { kind, drawing } of upserts) {
+      if (kind !== 'create') continue;
+      this._made.add(drawing.id);
+      this._ownWork.add(drawing.id);
+    }
     let change: PendingChange | undefined;
     let size = 0;
     let indicators = 0;
