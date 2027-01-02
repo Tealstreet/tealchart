@@ -2,6 +2,7 @@
 
 import type { UserDrawing } from '../drawings/types';
 import type { IndicatorInstance } from '../state/chartState';
+import type { SharedDrawingSession } from './SharedDrawingSession';
 
 import { createUserDrawingId } from '../drawings/drawingId';
 import { getIndicatorById } from '../indicators/builtinIndicators';
@@ -47,7 +48,7 @@ export const copySharedChart = (
 };
 
 export interface SharedChartEnd {
-  /** New drawings for the owner's chart as it is, on the price and on panes it has. Add them to what is on it. */
+  /** What the owner drew in the session, on the price and on panes their chart has. Add it to what is on that. */
   kept: UserDrawing[];
   /** What else the session made, which is gone unless they take a copy. */
   offered: SharedChartCopy;
@@ -79,15 +80,17 @@ const isSameDrawing = (own: UserDrawing, shown: UserDrawing, paneId: string | un
 
 /**
  * What an owner has of a session when it is over. A session never changes what somebody had saved: their own indicators
- * and drawings come back as they were, also those somebody else deleted. So a new indicator and a changed own one or
- * drawing are offered as a copy, and a new drawing stays only where their chart has its pane.
+ * and drawings come back as they were, also those somebody else deleted. What they drew themselves stays where their
+ * chart has its pane. All else is only offered as a copy: what others drew or changed, new indicators, and changed own
+ * ones. Call it while the session still runs.
  */
 export const splitSharedChart = (
   drawings: readonly UserDrawing[],
   indicators: readonly Readonly<IndicatorInstance>[],
-  ownIndicators: readonly IndicatorInstance[],
-  ownDrawings: readonly UserDrawing[],
+  session: Pick<SharedDrawingSession, 'isOwnWork' | 'ownDrawings' | 'ownIndicators' | 'sharesIndicators'>,
 ): SharedChartEnd => {
+  // A room that shares no indicators has left the owner's own ones on the chart.
+  const ownIndicators = session.sharesIndicators ? session.ownIndicators : indicators;
   // A layout whose numbered panes cannot be read yet does not say them, and the chart has those indicators in one.
   const placed = assignIndicatorPanes(ownIndicators, getIndicatorById);
   const namePane = createPaneNaming(placed, new Set());
@@ -99,13 +102,13 @@ export const splitSharedChart = (
   };
   const kept: UserDrawing[] = [];
   const others: UserDrawing[] = [];
-  const ownById = new Map(ownDrawings.map((drawing) => [drawing.id, drawing]));
+  const ownById = new Map(session.ownDrawings.map((drawing) => [drawing.id, drawing]));
   for (const drawing of drawings) {
     const paneId = ownPanes.get(drawing.paneId);
     const own = ownById.get(drawing.id);
     // One on a pane that was never shared has no other name here.
     if (own && (own === drawing || isSameDrawing(own, drawing, paneId))) continue;
-    if (own || paneId === undefined) others.push(drawing);
+    if (own || paneId === undefined || !session.isOwnWork(drawing.id)) others.push(drawing);
     else kept.push(paneId === drawing.paneId ? drawing : { ...drawing, paneId });
   }
   return { kept, offered: copySharedChart(others, indicators.filter(isMade), ownPanes) };
