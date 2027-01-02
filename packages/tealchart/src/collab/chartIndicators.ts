@@ -11,7 +11,7 @@ import {
   getNewIndicatorState,
   resolveSavedIndicatorInputs,
 } from '../indicators/builtinIndicators';
-import { createIndicatorPaneId } from '../indicators/indicatorPanes';
+import { createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
 import { UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
 import { cleanSharedIndicator, parseSharedIndicator, SHARED_SESSION_PANE_ID } from './protocol';
 import { getSharedIndicatorFields } from './sharedIndicators';
@@ -65,8 +65,9 @@ export const createPaneNaming = (instances: readonly IndicatorInstance[], known:
 };
 
 /**
- * Null for one that stays on this chart only, as it shows the user's account. `known` is what the room has of it: what
- * is not built in keeps its source, which a chart that only shows a placeholder could not tell.
+ * Null for one that stays on this chart only, as it shows the user's account. `known` is what the room has of it. What
+ * this chart cannot tell stays as the room has it: the source of one that is not built in, and the settings of a
+ * built-in one that it only shows a placeholder for.
  */
 export const toSharedIndicator = (
   instance: IndicatorInstance,
@@ -77,7 +78,7 @@ export const toSharedIndicator = (
   const { builtinId, isVisible: visible, styleOverrides } = instance;
   const id = known || isBuiltin(instance) ? instance.id : hideId(instance.id);
   const paneId = namePane(instance.paneId ?? SHARED_SESSION_PANE_ID);
-  if (known && known.source.type !== 'builtin') return { id, source: known.source, paneId, visible };
+  if (known && (known.source.type !== 'builtin' || isUndrawnIndicator(instance))) return { ...known, id, paneId, visible };
   let source: SharedIndicatorSource = { type: 'private' };
   if (isBuiltin(instance)) source = { type: 'builtin', id: builtinId };
   else {

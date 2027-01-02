@@ -3213,7 +3213,7 @@ what it last put there, by reference, after every change. It never reads command
 - Images and other new ones the protocol refuses stay on this chart and in its own layout, for every role, and so do
   drawings on indicator panes while indicators are not shared. `notShared` tells the host. `shareOwnDrawings` also leaves
   out hidden drawings and indicators.
-- **Indicators (TEAL-1421)** are shared when the host passes `indicators` and the room can. Inside the session one is an
+- **Indicators** are shared when the host passes `indicators` and the room can. Inside the session one is an
   `IndicatorItem` in the same queue, history and rules as a drawing, so nothing about sending, undo or `gone` is written
   twice. The last change of an indicator wins whole. What the chart reports is compared by value, as native hands out new
   objects each time; a chart reports what it was given too, and that must come out as no change.
