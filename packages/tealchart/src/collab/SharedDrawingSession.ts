@@ -521,17 +521,17 @@ export class SharedDrawingSession {
     this._end('left');
   }
 
+  /** The chart calls this when an unfinished drawing follows the pointer, which changes none of its drawings. */
+  handleUnfinishedChange(): void {
+    if (this._active && !this._writing) this._sharePreview();
+  }
+
   /** The chart calls this after every change of its drawings, and when a drag or text placement ends. */
   handleChartChange(): void {
     if (!this._active || this._writing) return;
     this._captureEdits();
     this._sharePreview();
     this._show();
-  }
-
-  /** The chart calls this when an unfinished drawing follows the pointer, which changes none of its drawings. */
-  handleUnfinishedChange(): void {
-    if (this._active && !this._writing) this._sharePreview();
   }
 
   /** The chart calls this when its market may have changed. A session never follows it to another one. */
@@ -1122,13 +1122,13 @@ export class SharedDrawingSession {
     if (this._active) {
       this._active = false;
       this._writing = true;
-      this._showUnfinished([]);
       this._chart.showDrawings(this._own);
       this._undoSteps = [];
       this._redoSteps = [];
       this._openStep = null;
       this._gone.clear();
       this._changedBy.clear();
+      this._showUnfinished([]);
       this._canUndo = false;
       this._canRedo = false;
       this._chart.onActiveChange(false);
@@ -1154,6 +1154,18 @@ export class SharedDrawingSession {
 
   private _isOwnOnly({ id, paneId }: UserDrawing): boolean {
     return !this._shown.has(id) && (paneId !== SHARED_SESSION_PANE_ID || this._notShared.has(id));
+  }
+
+  /** What the user's hand is on: a drag of a drawing, or one that is not finished. Only the newest is sent. */
+  private _sharePreview(): void {
+    if (this._isViewOnly) return;
+    const unfinished = this._dragged ? null : this._chart.getUnfinishedDrawing();
+    const isShared = unfinished?.paneId === SHARED_SESSION_PANE_ID;
+    const source = this._dragged ?? (isShared ? unfinished : null);
+    if (source === this._previewed) return;
+    this._previewed = source;
+    const id = `${UNFINISHED_ID_PREFIX}${this._clientId}`;
+    this._previewSender.push(source && isShared ? { ...thinStroke(source), id } : source);
   }
 
   /** Compares the chart with what it was last given. Commands and their affected ids are not asked. */
@@ -1215,18 +1227,6 @@ export class SharedDrawingSession {
 
     this._dragged = preview;
     this._sendNextChange();
-  }
-
-  /** What the user's hand is on: a drag of a drawing, or one that is not finished. Only the newest is sent. */
-  private _sharePreview(): void {
-    if (this._isViewOnly) return;
-    const unfinished = this._dragged ? null : this._chart.getUnfinishedDrawing();
-    const isShared = unfinished?.paneId === SHARED_SESSION_PANE_ID;
-    const source = this._dragged ?? (isShared ? unfinished : null);
-    if (source === this._previewed) return;
-    this._previewed = source;
-    const id = `${UNFINISHED_ID_PREFIX}${this._clientId}`;
-    this._previewSender.push(source && isShared ? { ...thinStroke(source), id } : source);
   }
 
   /** Remembers one thing the user did. All that happens during one drag or text placement is one step. */

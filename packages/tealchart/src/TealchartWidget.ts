@@ -4156,16 +4156,16 @@ export class TealchartWidget implements ITealchartWebWidget {
     const session = new SharedDrawingSession(
       {
         getMarket: () => this._currentMarketSymbol(),
-        getDrawings: () => this._userDrawingState.drawings,
-        getHeldDrawingIds: () => this._getHeldUserDrawingIds(),
-        getSelectedDrawingIds: () => getUserDrawingSelectionIds(this._userDrawingState.selection),
-        showDrawings: (drawings) => this._showSharedDrawings(drawings),
         getUnfinishedDrawing: () => {
           const { draft } = this._userDrawingState;
           const draftPreviewAnchor = this._ui?.getUserDrawingDraftPreviewAnchor() ?? undefined;
           return draft && resolveUserDrawingDraft(draft, { draftPreviewAnchor });
         },
         showUnfinishedDrawings: (drawings) => this._ui?.setOthersUserDrawingDrafts(drawings),
+        getDrawings: () => this._userDrawingState.drawings,
+        getHeldDrawingIds: () => this._getHeldUserDrawingIds(),
+        getSelectedDrawingIds: () => getUserDrawingSelectionIds(this._userDrawingState.selection),
+        showDrawings: (drawings) => this._showSharedDrawings(drawings),
         onActiveChange: () => {
           this._userDrawingHistory = clearUserDrawingCommandHistory(this._userDrawingHistory);
           this._ui?.setUserDrawingCommandAvailability(this._getUserDrawingCommandAvailability());
