@@ -214,7 +214,7 @@ async function usePage(browser, url, size) {
               .filter((key) => key.includes('/drawings/'))
               .map((key) =>
                 JSON.parse(localStorage[key])
-                  .map(({ kind }) => kind)
+                  .value.map(({ kind }) => kind)
                   .join(),
               )
               .join(';'),
@@ -297,7 +297,7 @@ async function usePage(browser, url, size) {
       const save = (market) =>
         page.evaluate((market) => {
           const saved = JSON.parse(localStorage['tealchart:settings']);
-          Object.assign(saved.views[0].market, market);
+          Object.assign(saved.value.views[0].market, market);
           localStorage['tealchart:settings'] = JSON.stringify(saved);
         }, market);
       await save({ id: 'GONE', symbol: 'GONE', name: 'GONE' });
@@ -311,7 +311,7 @@ async function usePage(browser, url, size) {
     await step('the scale follows a price that has moved far', async () => {
       await page.evaluate(() => {
         const saved = JSON.parse(localStorage['tealchart:settings']);
-        saved.views[0].market.priceDecimals = 3;
+        saved.value.views[0].market.priceDecimals = 3;
         localStorage['tealchart:settings'] = JSON.stringify(saved);
       });
       await page.reload();

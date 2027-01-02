@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Market } from '../feed/types';
+import { pack } from './stored-form';
 import { countFor, readSettings as readAny, type Settings } from './settings';
 
 const market = (id: string): Market => ({ exchange: 'A', id, symbol: id, name: id, kind: 'perp', priceDecimals: 0 });
@@ -19,14 +20,15 @@ test('what was saved comes back', () => {
     active: 3,
     theme: 'light',
   };
-  expect(readSettings(JSON.stringify(saved), defaults)).toEqual(saved);
+  expect(readSettings(pack(saved), defaults)).toEqual(saved);
 });
 
 test('what cannot be used is replaced, one part at a time', () => {
   expect(readSettings(null, defaults)).toEqual(defaults);
   expect(readSettings('{broken', defaults)).toEqual(defaults);
+  expect(readSettings('{"version":2,"value":{}}', defaults)).toEqual(defaults);
   const odd = { views: [{ market: { id: 'ETH' }, resolution: '1D' }], count: 3, active: 2, theme: 'pink' };
-  expect(readSettings(JSON.stringify(odd), defaults)).toEqual({
+  expect(readSettings(pack(odd), defaults)).toEqual({
     ...defaults,
     views: [{ market: market('BTC'), resolution: '1D' }, ...defaults.views.slice(1)],
   });
@@ -34,7 +36,7 @@ test('what cannot be used is replaced, one part at a time', () => {
 
 test('a market of an exchange that is gone is replaced', () => {
   const gone = { views: [{ market: { ...market('BTC'), exchange: 'B' }, resolution: '5' }] };
-  expect(readSettings(JSON.stringify(gone), defaults).views[0]).toEqual({ market: market('BTC'), resolution: '5' });
+  expect(readSettings(pack(gone), defaults).views[0]).toEqual({ market: market('BTC'), resolution: '5' });
 });
 
 test('there is room for every chart of a link', () => {

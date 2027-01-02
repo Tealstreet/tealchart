@@ -1,6 +1,7 @@
 /** What the page itself remembers. Each chart saves its indicators and drawings in a layout of its own. */
 import type { Market } from '../feed/types';
 import type { DataStore } from './data-store';
+import { pack, unpackStored } from './stored-form';
 
 export type Theme = 'dark' | 'light';
 
@@ -41,7 +42,7 @@ export const countFor = (views: number): ChartCount => CHART_COUNTS.find((count)
 export function readSettings(text: string | null, defaults: Settings, hasExchange: (id: string) => boolean): Settings {
   let saved: any;
   try {
-    saved = JSON.parse(text ?? 'null');
+    saved = unpackStored(text);
   } catch {
     return defaults;
   }
@@ -68,5 +69,5 @@ export const loadSettings = async (
 ): Promise<Settings> => readSettings(await store.get(KEY).catch(() => null), defaults, hasExchange);
 
 export const saveSettings = async (store: DataStore, settings: Settings): Promise<void> => {
-  await store.update(KEY, () => JSON.stringify(settings)).catch(() => {});
+  await store.update(KEY, () => pack(settings)).catch(() => {});
 };

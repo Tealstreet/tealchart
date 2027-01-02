@@ -112,3 +112,13 @@ test('a deleted layout is gone with its drawings, and a late save does not bring
   await expect(layouts.updateChart(id, () => layout(BTC, []))).rejects.toThrow('no longer exists');
   expect(await layouts.getChartContent(id)).toBe('');
 });
+
+test('a layout in a later form is not written over', async () => {
+  const store = new MemoryStore();
+  const layouts = new ChartLayouts(store, '60');
+  const id = await layouts.saveChart(layout(BTC, [line('a')]));
+  const later = '{"version":2,"value":"something new"}';
+  for (const key of store.entries.keys()) store.entries.set(key, later);
+  await expect(layouts.saveChart(layout(BTC, [line('b')], {}, id))).rejects.toThrow('another version');
+  expect([...store.entries.values()]).toEqual([later, later]);
+});

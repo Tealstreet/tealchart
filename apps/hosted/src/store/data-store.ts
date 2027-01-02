@@ -23,6 +23,7 @@ export function createBrowserStore(onProblem: (problem: string) => void): DataSt
       throw error;
     }
   };
+  removeFirstLayouts();
   return {
     get: (key) => attempt(() => localStorage.getItem(PREFIX + key)),
     // Reading and writing in one go: no other tab gets in between.
@@ -35,9 +36,16 @@ export function createBrowserStore(onProblem: (problem: string) => void): DataSt
     remove: (key) => attempt(() => localStorage.removeItem(PREFIX + key)),
     keys: (prefix) =>
       attempt(() =>
-        Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!)
+        allKeys()
           .filter((key) => key.startsWith(PREFIX + prefix))
           .map((key) => key.slice(PREFIX.length)),
       ),
   };
+}
+
+const allKeys = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!);
+
+/** The app was online for some hours with another form of layouts. They are of no use any more. */
+function removeFirstLayouts(): void {
+  for (const key of allKeys()) if (key.startsWith('tealchart:layouts:')) localStorage.removeItem(key);
 }

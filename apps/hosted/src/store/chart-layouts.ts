@@ -1,5 +1,6 @@
 import type { ISaveLoadAdapter, TvChartData } from '../chart';
 import type { DataStore } from './data-store';
+import { pack, unpackStored } from './stored-form';
 import { fingerprint, mergeDrawings, type StoredDrawing } from './merge-drawings';
 
 /** The drawings of a layout by market. A market whose last drawing was deleted has an empty list. */
@@ -96,8 +97,7 @@ export class ChartLayouts implements ISaveLoadAdapter {
   }
 
   private async readRest(id: string): Promise<TvChartData | undefined> {
-    const text = await this.store.get(layoutKey(id));
-    return text === null ? undefined : JSON.parse(text);
+    return unpackStored(await this.store.get(layoutKey(id)));
   }
 
   private async read(id: string): Promise<{ layout: TvChartData; drawings: Drawings } | undefined> {
@@ -107,7 +107,7 @@ export class ChartLayouts implements ISaveLoadAdapter {
     const entries = (await this.store.keys(prefix)).map(
       async (key): Promise<[string, StoredDrawing[]]> => [
         decodeURIComponent(key.slice(prefix.length)),
-        JSON.parse((await this.store.get(key)) ?? '[]'),
+        unpackStored<StoredDrawing[]>(await this.store.get(key)) ?? [],
       ],
     );
     const drawings = new Map(await Promise.all(entries));
@@ -119,16 +119,20 @@ export class ChartLayouts implements ISaveLoadAdapter {
     const { rest, drawings } = splitLayout(layout);
     const known: Drawings = this.known.get(id) ?? new Map();
     this.known.set(id, known);
-    await this.store.update(layoutKey(id), () => JSON.stringify({ ...rest, id }));
+    await this.store.update(layoutKey(id), (current) => {
+      // Fails for a later form, which must not be replaced.
+      unpackStored(current);
+      return pack({ ...rest, id });
+    });
     for (const market of new Set([...known.keys(), ...drawings.keys()])) {
       const base = known.get(market) ?? [];
       const mine = drawings.get(market) ?? [];
       if (fingerprint(base) === fingerprint(mine)) continue;
       let isStored = false;
       await this.store.update(drawingsKey(id, market), (current) => {
-        const theirs: StoredDrawing[] = JSON.parse(current ?? '[]');
+        const theirs = unpackStored<StoredDrawing[]>(current) ?? [];
         isStored = fingerprint(theirs) === fingerprint(mine);
-        return JSON.stringify(mergeDrawings(base, mine, theirs));
+        return pack(mergeDrawings(base, mine, theirs));
       });
       // A new name for a layout writes back what is stored, which this chart may not have.
       if (!isStored) known.set(market, mine);
