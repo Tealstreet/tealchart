@@ -83,6 +83,7 @@ import type {
 } from './state/chartState';
 import type { ChartThemeInput } from './theme';
 import type { ISaveLoadAdapter, StudyTemplateSaveLoadAdapter } from './transformer/saveLoadIntegration';
+import type { TvChartData } from './transformer/types';
 import type { CreateStudyTemplateOptions, ReadStudyTemplateResult, TvStudyTemplate } from './transformer/studyTemplate';
 import type { IStudyApi } from './types';
 import type { CustomIndicatorEditorActions } from './ui/IndicatorsModal';
@@ -190,6 +191,7 @@ import { isLayoutWritePending, readAfterLayoutWrites } from './transformer/layou
 import { supportsStudyTemplates } from './transformer/saveLoadIntegration';
 import { createLocalStorageSaveLoadAdapter } from './transformer/storageSaveLoadAdapter';
 import { buildTvStudyTemplate, readTvStudyTemplate } from './transformer/studyTemplate';
+import { toTvFormat } from './transformer/toTvFormat';
 import {
   Bar,
   ChartOverrides,
@@ -3332,6 +3334,22 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._scheduler.markDirty(DIRTY.FULL);
       return false;
     }
+  }
+
+  /**
+   * What a save would write now, at once: for an app to store itself when the page or the chart goes away, which
+   * an autosave does not survive. Null when nothing is unsaved, or the startup layout has not been read yet.
+   * A layout that was never saved has no id. The chart does not take it as saved.
+   */
+  exportLayout(name?: string): TvChartData | null {
+    if (this._disposed || !this._chartStore || this._isStartupLayoutOwed()) return null;
+    this._settleUserDrawingText();
+    if (!this._chartStore.isDirty.get()) return null;
+    const { layoutId, layoutName } = this._chartStore.currentLayout.get();
+    const id = layoutId == null ? undefined : String(layoutId);
+    const renamed = id === undefined ? undefined : this._layoutRenames.get(id);
+    const data = toTvFormat(this._getCurrentSettings(), name ?? renamed ?? layoutName ?? DEFAULT_LAYOUT_NAME);
+    return id === undefined ? data : { ...data, id };
   }
 
   private _updateSavedLayout(layoutId: string, currentName: string): Promise<boolean> {
