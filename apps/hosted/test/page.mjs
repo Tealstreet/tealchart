@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { FakeBitget } from './fake-bitget.mjs';
 import { FakeExchange } from './fake-exchange.mjs';
 import { FakeOkx } from './fake-okx.mjs';
 import { serveDist } from './serve.mjs';
@@ -54,6 +55,8 @@ async function usePage(browser, site, size, part) {
   await exchange.install(context);
   const okx = new FakeOkx();
   await okx.install(context);
+  const bitget = new FakeBitget();
+  await bitget.install(context);
   const counter = await (await browser.newContext()).newPage();
   const page = await context.newPage();
   const problems = [];
@@ -397,6 +400,19 @@ async function usePage(browser, site, size, part) {
         await shows('C 60,123.4');
       });
 
+      await step('spot and perpetual of Bitget are two markets', async () => {
+        await page.goto(`${url}?market=BITGET:BTC-USDT-PERP&interval=1h`);
+        await shows('BTC-USDT-PERP · 1h');
+        await shows('C 70,000.0');
+        bitget.price = 70_321.5;
+        await shows('C 70,321.5');
+        await page.goto(`${url}?market=bitget:btc-usdt&interval=1h`);
+        await shows('BTC-USDT · 1h');
+        await shows('C 70,321.50');
+        await page.goto(`${url}?market=OKX:BTC-USDT-SWAP&interval=1h`);
+        await shows('BTC-USDT-SWAP · 1h');
+      });
+
       await step('an exchange that refuses the visitor says so', async () => {
         okx.isRefusing = true;
         await page.reload();
@@ -442,12 +458,12 @@ async function usePage(browser, site, size, part) {
         okx.price = 60_000;
         okx.changes.length = 0;
         await page.goto(`${site}markets`);
-        await count('156 markets');
+        await count('159 markets');
         assert.equal(await page.locator('#all-markets tbody tr').count(), 60);
         await page.locator('#about').scrollIntoViewIfNeeded();
         await waitUntil('more rows come', async () => (await page.locator('#all-markets tbody tr').count()) > 60);
         await page.getByLabel('Search markets').fill('btc');
-        await count('3 markets');
+        await count('6 markets');
         okx.price = 61_000;
         await row('BTC/USDT OKX, perp').filter({ hasText: '61,000.0' }).waitFor({ timeout: WAIT });
         exchange.prices.BTC = 51_234;
