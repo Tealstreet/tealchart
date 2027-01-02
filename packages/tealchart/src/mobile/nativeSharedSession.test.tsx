@@ -125,6 +125,24 @@ describe('native chart in a shared session', () => {
     expect(room.drawings.map(({ id }) => id)).toEqual(['a', 'x']);
   });
 
+  it('shares a drawing while its points are placed, and shows that of another', async () => {
+    const { ann, bob } = await startPair();
+    const place = (time: number, price: number) =>
+      act(() => void bob.result.current.handleNativeUserDrawingInput({ paneId: 'main', anchor: { time, price } }));
+    act(() => void bob.result.current.selectNativeUserDrawingTool('parallelChannel'));
+    place(100, 100);
+    await settle();
+    expect(ann.result.current.othersUserDrawingDrafts).toEqual([]);
+    place(200, 150);
+    await settle();
+    expect(ann.result.current.othersUserDrawingDrafts).toMatchObject([{ kind: 'parallelChannel' }]);
+    expect(ids(ann)).toEqual(['a']);
+    place(300, 50);
+    await settle();
+    expect(ids(ann)).toHaveLength(2);
+    expect(ann.result.current.othersUserDrawingDrafts).toEqual([]);
+  });
+
   it('ends a drag when its user becomes a viewer, and puts the drawing back', async () => {
     const { room, ann, bob, bobLink } = await startPair();
     const native = () => bob.result.current;

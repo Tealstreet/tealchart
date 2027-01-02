@@ -52,6 +52,8 @@ class OlderPage {
         onOwnDrawingsChange: () => {},
         onViewOnlyChange: () => {},
         onUndoChange: () => {},
+        getUnfinishedDrawing: () => null,
+        showUnfinishedDrawings: () => {},
       },
       { transport: connection, onEvent: (event) => this.events.push(event) },
     ).connect();

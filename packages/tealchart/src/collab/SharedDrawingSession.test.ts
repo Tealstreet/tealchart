@@ -46,6 +46,8 @@ class Chart {
   placedId: string | null = null;
   market = 'TEST:BTCUSDT';
   ownChanges = 0;
+  unfinished: UserDrawing | null = null;
+  othersUnfinished: readonly UserDrawing[] = [];
   viewOnly = false;
   readonly undoChanges: boolean[][] = [];
   shows = 0;
@@ -75,6 +77,8 @@ class Chart {
           this.state = replaceShownDrawings(this.state, drawings);
           this.session.handleChartChange();
         },
+        getUnfinishedDrawing: () => this.unfinished,
+        showUnfinishedDrawings: (drawings) => (this.othersUnfinished = drawings),
         onActiveChange: () => {},
         onOwnDrawingsChange: () => this.ownChanges++,
         onViewOnlyChange: (viewOnly) => {
@@ -246,6 +250,99 @@ describe('a shared drawing session', () => {
     bob.connection.open();
     settle();
     expect(ann.price('a')).toBe(100);
+  });
+
+  const draw = (chart: Chart, drawing: UserDrawing | null) => {
+    chart.unfinished = drawing;
+    chart.session.handleUnfinishedChange();
+  };
+  const stroke = (count: number): Extract<UserDrawing, { kind: 'brush' }> => {
+    const { extend: _extend, ...common } = trend('draft') as Extract<UserDrawing, { kind: 'trendLine' }>;
+    const points = Array.from({ length: count }, (_, i) => ({ time: 1_700_000_000_000 + i * 1234.5678, price: 100 + i / 7 }));
+    return { ...common, kind: 'brush', points };
+  };
+
+  it('shows what someone is still drawing, in no list, and then the drawing in its place', () => {
+    const { room, ann, bob } = startPair();
+    const before = ann.ids;
+    for (const price of [200, 300]) {
+      draw(bob, trend('draft', price));
+      settle(300);
+      expect(ann.othersUnfinished).toMatchObject([{ kind: 'trendLine', points: [{ price }, { price }] }]);
+    }
+    expect([ann.ids, bob.othersUnfinished, room.drawings.map(({ id }) => id)]).toEqual([before, [], before]);
+    bob.unfinished = null;
+    bob.add(trend('new', 300));
+    settle(30);
+    expect(ann.ids).toEqual([...before, 'new']);
+    expect(ann.othersUnfinished).toEqual([]);
+    settle(1_000);
+    expect(ann.othersUnfinished).toEqual([]);
+    expect(ann.session.canUndo).toBe(false);
+  });
+
+  it.each([
+    ['gives it up', (bob: Chart) => draw(bob, null)],
+    [
+      'leaves',
+      (bob: Chart, room: FakeSharedRoom) => {
+        bob.session.leave();
+        room.broadcast({ type: 'member', event: 'left', memberId: 'bob' }, 'bob');
+      },
+    ],
+    ['becomes a viewer', (bob: Chart, room: FakeSharedRoom) => room.setRole(bob.connection, 'viewer')],
+    ['is not heard of any more', () => settle(10_000)],
+  ])('stops showing it when its maker %s', (_name, stop) => {
+    const { room, ann, bob } = startPair();
+    draw(bob, trend('draft', 200));
+    settle(300);
+    expect(ann.othersUnfinished).toHaveLength(1);
+    stop(bob, room);
+    settle(300);
+    expect(ann.othersUnfinished).toEqual([]);
+  });
+
+  it('shows nothing of it once the own session ends', () => {
+    const { ann, bob } = startPair();
+    draw(bob, trend('draft', 200));
+    settle(300);
+    ann.session.leave();
+    expect(ann.othersUnfinished).toEqual([]);
+  });
+
+  it('sends a long stroke small, with both ends, and within the rate', () => {
+    const { room, ann, bob } = startPair();
+    for (let count = 2; count <= 3_000; count += 30) {
+      draw(bob, stroke(count));
+      settle(10);
+    }
+    draw(bob, stroke(3_001));
+    settle(300);
+    const sent = room.received.filter(({ type }) => type === 'preview');
+    expect(sent.length).toBeGreaterThan(5);
+    expect(sent.length).toBeLessThanOrEqual(12);
+    for (const message of sent) expect(JSON.stringify(message).length).toBeLessThan(14_000);
+    const { points } = ann.othersUnfinished[0] as Extract<UserDrawing, { kind: 'brush' }>;
+    const { points: whole } = stroke(3_001);
+    expect([points[0], points.at(-1)]).toEqual([whole[0], whole.at(-1)]);
+  });
+
+  it('keeps a drawing in an indicator pane, and a viewer, to themselves', () => {
+    const { room, bob } = startPair();
+    draw(bob, trend('draft', 200, 'pane:rsi'));
+    settle(300);
+    room.setRole(bob.connection, 'viewer');
+    settle(30);
+    draw(bob, trend('draft', 200));
+    settle(300);
+    expect(room.received.filter(({ type }) => type === 'preview')).toEqual([]);
+  });
+
+  it('does not take the drag of a deleted drawing for a new one', () => {
+    const { room, ann } = startPair();
+    room.broadcast({ type: 'preview', memberId: 'bob', drawing: trend('deleted', 500) }, 'bob');
+    settle();
+    expect(ann.othersUnfinished).toEqual([]);
   });
 
   it('sends previews within their rate', () => {
