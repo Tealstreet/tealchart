@@ -9,7 +9,7 @@ const mobileTimeframes = AVAILABLE_TIMEFRAMES.filter((timeframe) =>
 );
 const mobileVisibleValues = new Set(['1', '5', '15', '30', '60']);
 
-function createLayout(width = 390, layoutSelectorEnabled = false, options: { timeframeMenuEnabled?: boolean } = {}) {
+function createLayout(width = 390, layoutSelectorEnabled = false, options: { timeframeMenuEnabled?: boolean; symbolEnabled?: boolean } = {}) {
   return createNativeTopBarLayout({
     width,
     height: 36,
@@ -25,6 +25,7 @@ function createLayout(width = 390, layoutSelectorEnabled = false, options: { tim
     indicatorsEnabled: true,
     layoutName: 'Default Layout',
     layoutSelectorEnabled,
+    symbolEnabled: options.symbolEnabled,
     timeframeMenuEnabled: options.timeframeMenuEnabled ?? true,
     undoEnabled: true,
     redoEnabled: true,
@@ -32,6 +33,14 @@ function createLayout(width = 390, layoutSelectorEnabled = false, options: { tim
 }
 
 describe('native top bar layout', () => {
+  it('shows the name alone, and no button, where a host does nothing with a tap on it', () => {
+    const layout = createLayout(390, false, { symbolEnabled: false });
+    expect(layout.symbol.text).toBe('BTC-USD');
+    expect([layout.symbolChevron, layout.symbolHitRect]).toEqual([null, null]);
+    expect(layout.scrollAreaX).toBeGreaterThan(layout.symbol.x + textWidth('BTC-USD'));
+    expect(layout.scrollAreaX).toBeLessThan(createLayout().scrollAreaX);
+  });
+
   it('renders symbol, active timeframe, indicators, and drawing action buttons in bounds', () => {
     const layout = createLayout();
     const visibleLaneWidth = 390 - layout.scrollAreaX;

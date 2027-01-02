@@ -77,6 +77,8 @@ export interface NativeTopBarLayoutInput {
   indicatorsEnabled?: boolean;
   layoutName?: string | null;
   layoutSelectorEnabled?: boolean;
+  /** False when a tap on the name does nothing: it then shows no arrow and is no button. */
+  symbolEnabled?: boolean;
   timeframeMenuEnabled?: boolean;
   undoEnabled?: boolean;
   redoEnabled?: boolean;
@@ -191,8 +193,9 @@ export function createNativeTopBarLayout(input: NativeTopBarLayoutInput): Native
     color: input.textColor,
     font: 'title',
   };
+  const isSymbolButton = symbolText.length > 0 && input.symbolEnabled !== false;
   const symbolChevron: NativeTopBarTextGeometry | null =
-    symbolText.length > 0
+    isSymbolButton
       ? {
           text: SYMBOL_CHEVRON,
           x: HORIZONTAL_PADDING + symbolWidth + SYMBOL_CHEVRON_GAP,
@@ -202,7 +205,7 @@ export function createNativeTopBarLayout(input: NativeTopBarLayoutInput): Native
         }
       : null;
   const symbolHitRect: NativeTopBarHitRectGeometry | null =
-    symbolText.length > 0
+    isSymbolButton
       ? {
           x: 0,
           y: 0,
@@ -221,7 +224,7 @@ export function createNativeTopBarLayout(input: NativeTopBarLayoutInput): Native
     }),
   );
   const scrollAreaX =
-    (symbolHitRect ? symbolHitRect.x + symbolHitRect.width : HORIZONTAL_PADDING) +
+    (symbolHitRect ? symbolHitRect.x + symbolHitRect.width : HORIZONTAL_PADDING + symbolWidth) +
     (symbolChevron ? GROUP_GAP : HORIZONTAL_PADDING);
   const rawLayoutLabel = input.layoutName?.trim() || LAYOUT_LABEL;
   const resolvedLayoutWidth = input.layoutSelectorEnabled

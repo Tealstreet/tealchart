@@ -1826,6 +1826,18 @@ The lease and native-hook regression suites ship beside the implementation;
 consumer checkouts must not supply untracked copies of this financial guard.
 Capture depends on the required `onMove` callback; the optional `onMoving`
 preview notification never decides whether an admitted order may commit.
+A released move whose next touch already owns the drag state still goes out, and
+leaves that state alone: the UI thread numbers a touch before JS has delivered the
+last release. A busy JS thread gets even the drag's start that late
+(`canBeginNativeMove`). Its own preview still goes, or the line stays drawn where
+nothing rests. Releasing a preview never disarms a finger that has landed since:
+`clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. Nor does it take
+down the preview of a newer drag that JS has not handled (`activeTouchSequence`),
+even of the same line; that newer drag then replaces the older move. A move the chart drops, because the line changed under the
+finger or its last change has no answer yet, is reported through
+`onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
+The lease remembers why a release finds no line (`takeMissed`), once per touch, so a repeated delivery stays
+silent. Scale sends nothing, so a move left to a later drag that ends there is reported too.
 
 `setBracketsEditable(editable)` is a Tealstreet order-line extension. Omitted
 keeps the old behaviour (the tag's TP/SL handles drag, the lines do not); `true`
@@ -3264,7 +3276,8 @@ what it last put there, by reference, after every change. It never reads command
   the room cannot tell apart is a delete that was on its way when the connection broke: it counts as the user's own.
 - The chart's own history restarts empty after a session.
 - A web duplicate drag begins inside `runBeforeDrag`, so the copy is sent once, where it is dropped, as one step.
-- Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind.
+- Native ignores the `userDrawingState` prop during a session, as a host that echoes state can be a change behind. Its
+  handle has the web widget's `getUserDrawingState` and `setUserDrawingState` for a host that edits on purpose.
 
 `SharedDrawingSession.test.ts` drives several charts through random work, delays, duplicates and broken
 connections against `test/fakeSharedRoom.ts`, and expects every chart to end the same as the room.

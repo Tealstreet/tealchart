@@ -114,6 +114,7 @@ export function useNativeSkiaInteractionRuntime({
   const bracketTouchStartedAt = useSharedValue(0);
   const bracketTouchLineDragKey = useSharedValue('');
   const bracketActiveTouchSequence = useSharedValue(0);
+  const orderActiveTouchSequence = useSharedValue(0);
   const bracketDragStartPrice = useSharedValue(0);
   const bracketDragPricePerPixel = useSharedValue(0);
   const activeBracketDragObjectId = useSharedValue('');
@@ -200,6 +201,7 @@ export function useNativeSkiaInteractionRuntime({
       touchObjectId: orderTouchObjectId,
       touchSequence: orderTouchSequence,
       touchStartedAt: orderTouchStartedAt,
+      activeTouchSequence: orderActiveTouchSequence,
       active: orderDragActive,
       activeObjectId: activeOrderDragObjectId,
       activePrice: activeOrderDragPrice,
@@ -209,6 +211,7 @@ export function useNativeSkiaInteractionRuntime({
     [
       activeOrderDragObjectId,
       activeOrderDragPrice,
+      orderActiveTouchSequence,
       orderDragActive,
       orderDragPricePerPixel,
       orderDragStartPrice,
