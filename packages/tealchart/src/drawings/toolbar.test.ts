@@ -205,14 +205,16 @@ describe('user drawing toolbar descriptors', () => {
       'Lines',
       'Channels',
       'Pitchforks',
+      'Brushes',
       'Gann and Fibonacci',
       'Patterns',
       'Forecasting and Measurement',
       'Geometric Shapes',
-      'Brushes',
       'Annotations',
       'Icons',
     ]);
+    // The button of a group has the icon of its first tool until another is used.
+    expect(USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS.find((category) => category.id === 'brushes')?.tools[0]).toBe('brush');
     expect(USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS.find((category) => category.id === 'lines')?.tools).toEqual([
       'trendLine',
       'ray',

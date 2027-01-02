@@ -56,6 +56,7 @@ import {
   resolveLeftToolRailMetrics,
   WEB_CHART_CHROME_METRICS,
 } from '../layout/chartGeometry';
+import { fitDrawingRail } from '../layout/drawingRailFit';
 import {
   AVAILABLE_TIMEFRAMES,
   filterTimeframesBySupportedResolutions,
@@ -244,8 +245,22 @@ const DRAWING_RAIL_COLLAPSE_TAB_VISIBLE_WIDTH = LEFT_TOOL_RAIL_COLLAPSED_WIDTH;
 // The tab clears the rail entirely, so it stays reachable once the rail has
 // slid all the way off-canvas.
 const DRAWING_RAIL_COLLAPSE_TAB_OVERHANG = DRAWING_RAIL_COLLAPSE_TAB_WIDTH;
-// Four 34 px category buttons plus their 2 px gaps stay visible however short the chart.
-const DRAWING_RAIL_MIN_CATEGORY_LIST_HEIGHT = 4 * 36;
+// From one tool to the next on a short chart. The icons are 20 px.
+const DRAWING_RAIL_MIN_PITCH = 30;
+const DRAWING_RAIL_ARROW_SIZE = 14;
+const DRAWING_RAIL_TIGHT_DIVIDER_MARGIN = 2;
+// As far as the brushes. With less room beside it, the lower group scrolls along.
+const DRAWING_RAIL_MIN_CATEGORY_ROWS = 5;
+
+interface DrawingRailParts {
+  railBody: HTMLElement;
+  railList: HTMLElement;
+  /** Holds the list, and on a very short chart the lower group too. */
+  scroller: HTMLElement;
+  scrollDown: HTMLButtonElement;
+  scrollUp: HTMLButtonElement;
+  toggles: HTMLElement;
+}
 
 // The left tool rail has 4px top+bottom padding (`drawingToolRail.padding`); flyouts
 // cap their height to that content box so long lists don't overflow over the time axis.
@@ -512,20 +527,24 @@ const styles = {
     transition: `transform ${DRAWING_RAIL_ANIMATION_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
   } as Partial<CSSStyleDeclaration>,
 
-  // Scrolls the category list and utility group together only when the chart is too
-  // short for both; otherwise the list scrolls alone and the utility group stays pinned.
   drawingToolRailBody: {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
     flexGrow: '1',
     flexShrink: '1',
-    flexBasis: 'auto',
+    flexBasis: '0',
     minHeight: '0',
     width: '100%',
-    overflowY: 'auto',
+    overflow: 'hidden',
+  } as Partial<CSSStyleDeclaration>,
+
+  // `keepDrawingRailFitted` gives it the height of whole tools when they do not all fit.
+  drawingToolRailScroller: {
+    width: '100%',
     overflowX: 'hidden',
     scrollbarWidth: 'none',
+    scrollSnapType: 'y mandatory',
   } as Partial<CSSStyleDeclaration>,
 
   drawingToolRailList: {
@@ -533,19 +552,26 @@ const styles = {
     flexDirection: 'column',
     alignItems: 'center',
     gap: '2px',
-    flexGrow: '1',
-    flexShrink: '1',
-    flexBasis: 'auto',
-    minHeight: `${DRAWING_RAIL_MIN_CATEGORY_LIST_HEIGHT}px`,
     width: '100%',
-    overflowY: 'auto',
-    overflowX: 'hidden',
-    scrollbarWidth: 'none',
   } as Partial<CSSStyleDeclaration>,
 
   drawingToolRailItem: {
     position: 'relative',
     flexShrink: '0',
+  } as Partial<CSSStyleDeclaration>,
+
+  drawingRailArrow: {
+    display: 'none',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    height: `${DRAWING_RAIL_ARROW_SIZE}px`,
+    flexShrink: '0',
+    padding: '0',
+    border: 'none',
+    backgroundColor: 'transparent',
+    color: 'var(--tc-text, #d1d4dc)',
+    cursor: 'pointer',
   } as Partial<CSSStyleDeclaration>,
 
   drawingRailToggleGroup: {
@@ -943,6 +969,8 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   private pinnedDrawingToolCategoryId: string | null = null;
   private userDrawingsViewOnly = false;
   private recentDrawingToolsByCategory: Record<string, UserDrawingTool | undefined> = {};
+  /** The rail is built again with every change of the drawings, and stays where it was scrolled to. */
+  private drawingRailScrollTop = 0;
   private selectedActionSurfaceEl: HTMLElement | null = null;
   private selectedActionSurfaceCleanup: Array<() => void> = [];
   private selectedActionPopoverGroupId: string | null = null;
@@ -1278,7 +1306,120 @@ export class ChartTopBar extends Component<ChartTopBarState> {
   }
 
   // Click handlers read the state live: the rail re-renders only when the toolbar key changes.
-  private renderDrawingRailToggles(railBody: HTMLElement, state?: UserDrawingState): void {
+  private createDrawingRailArrow(direction: 'up' | 'down', scroller: HTMLElement): HTMLButtonElement {
+    const label = direction === 'up' ? 'Show the drawing tools above' : 'Show more drawing tools below';
+    const arrow = this.createElement('button', {
+      style: styles.drawingRailArrow,
+      attributes: { type: 'button', title: label, 'aria-label': label },
+    });
+    this.setDrawingIconContent(arrow, 'chevronDown', direction === 'up' ? '▴' : '▾', 16);
+    if (direction === 'up') arrow.style.transform = 'rotate(180deg)';
+    arrow.addEventListener('mouseenter', () => Object.assign(arrow.style, styles.drawingButtonHover));
+    arrow.addEventListener('mouseleave', () => {
+      arrow.style.backgroundColor = 'transparent';
+      arrow.style.color = 'var(--tc-text, #d1d4dc)';
+    });
+    arrow.addEventListener('click', (event) => {
+      event.stopPropagation();
+      // One tool of the old page stays in sight.
+      const page = Math.max(DRAWING_RAIL_MIN_PITCH, scroller.clientHeight - DRAWING_RAIL_MIN_PITCH);
+      const isCalm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+      scroller.scrollBy({ top: direction === 'up' ? -page : page, behavior: isCalm ? 'auto' : 'smooth' });
+    });
+    return arrow;
+  }
+
+  /**
+   * Gives the rail's tools the room the chart has: closer together first, then scrolling by whole tools, with an arrow
+   * at each end that hides some. The lower group stays in place while the categories keep enough rows beside it.
+   */
+  private keepDrawingRailFitted(parts: DrawingRailParts): void {
+    const { railBody, railList, scroller, scrollDown, scrollUp, toggles } = parts;
+    const rows = railList.children.length;
+    const buttons = [...railBody.querySelectorAll<HTMLElement>('button')].filter((button) => button.style.width === '34px');
+    const dividers = [...toggles.children].filter((child) => child.tagName !== 'BUTTON') as HTMLElement[];
+    for (const button of buttons) button.style.scrollSnapAlign = 'start';
+    const lowerRows = toggles.children.length - dividers.length;
+    const isCoarse = isCoarsePointer();
+    const arrowSize = isCoarse ? 24 : DRAWING_RAIL_ARROW_SIZE;
+    // The touch areas of neighbours would cover each other if they came any closer.
+    const sizes = { regularPitch: 36, minPitch: isCoarse ? 36 : DRAWING_RAIL_MIN_PITCH, arrowSize };
+
+    const showEnds = (): void => {
+      const above = scroller.style.overflowY === 'auto' && scroller.scrollTop > 1;
+      const below =
+        scroller.style.overflowY === 'auto' && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+      const focused = railBody.ownerDocument.activeElement;
+      scrollUp.style.visibility = above ? 'visible' : 'hidden';
+      scrollDown.style.visibility = below ? 'visible' : 'hidden';
+      const fade = `linear-gradient(to bottom, ${above ? 'transparent, #000 10px' : '#000, #000'}, ${
+        below ? '#000 calc(100% - 10px), transparent' : '#000'
+      })`;
+      scroller.style.maskImage = above || below ? fade : '';
+      // The keyboard goes on at the tool that the arrow has just brought into sight.
+      if (focused === scrollUp && !above) buttons[0]?.focus();
+      if (focused === scrollDown && !below) {
+        [...scroller.querySelectorAll<HTMLButtonElement>('button:not([tabindex="-1"]):not(:disabled)')].at(-1)?.focus();
+      }
+    };
+
+    const fit = (): void => {
+      const available = railBody.clientHeight;
+      // A rail that is not laid out yet keeps its regular look.
+      if (available === 0) return;
+      const all = fitDrawingRail({
+        ...sizes,
+        available,
+        rows: rows + lowerRows,
+        fixed: dividers.length * (1 + 2 * DRAWING_RAIL_TIGHT_DIVIDER_MARGIN + 2),
+      });
+      const lowerHeight = lowerRows * sizes.minPitch;
+      const categories = fitDrawingRail({ ...sizes, available: available - lowerHeight, rows });
+      const isLowerPinned = all.scrolls && categories.visibleRows >= DRAWING_RAIL_MIN_CATEGORY_ROWS;
+      const { pitch } = all;
+      const size = Math.min(34, pitch);
+      const gap = pitch - size;
+      const isRoomy = available >= (rows + lowerRows) * 36 + dividers.length * 11;
+      const margin = isRoomy ? 4 : DRAWING_RAIL_TIGHT_DIVIDER_MARGIN;
+
+      for (const button of buttons) button.style.height = `${size}px`;
+      railList.style.gap = toggles.style.gap = toggles.style.marginTop = `${gap}px`;
+      // Without a height of their own when there is no room for them, so a rail that scrolls stops at whole tools.
+      for (const divider of dividers) divider.style.margin = all.hasFixed ? `${margin}px 0` : `0 0 ${-1 - gap}px`;
+      if (all.scrolls && !isLowerPinned) scroller.appendChild(toggles);
+      else railBody.appendChild(toggles);
+
+      const shown = isLowerPinned ? categories : all;
+      const height = `${shown.visibleRows * pitch}px`;
+      scroller.style.overflowY = all.scrolls ? 'auto' : 'visible';
+      scroller.style.flexShrink = '0';
+      scroller.style.height = all.scrolls ? height : 'auto';
+      // The last tool has a gap below it too, so the end is a whole number of tools away as well. Its touch area, which
+      // is taller than the tool, would put the end further down.
+      railList.style.overflowY = isLowerPinned ? 'clip' : 'visible';
+      railList.style.paddingBottom = isLowerPinned ? `${gap}px` : '0px';
+      toggles.style.paddingBottom = all.scrolls && !isLowerPinned ? `${gap}px` : '0px';
+      for (const arrow of [scrollUp, scrollDown]) {
+        arrow.style.display = all.scrolls ? 'flex' : 'none';
+        arrow.style.height = `${shown.arrowSize}px`;
+      }
+      scroller.scrollTop = this.drawingRailScrollTop;
+      showEnds();
+    };
+
+    scroller.addEventListener('scroll', () => {
+      this.drawingRailScrollTop = scroller.scrollTop;
+      showEnds();
+    });
+    fit();
+    const Resize = (railBody.ownerDocument.defaultView as (Window & typeof globalThis) | null)?.ResizeObserver;
+    if (!Resize) return;
+    const observer = new Resize(fit);
+    observer.observe(railBody);
+    this.drawingToolRailCleanup.push(() => observer.disconnect());
+  }
+
+  private createDrawingRailToggles(state?: UserDrawingState): HTMLElement {
     const toggles = this.createElement('div', { style: styles.drawingRailToggleGroup });
 
     // Measure + zoom, promoted from the top bar into the rail to match TradingView.
@@ -1343,8 +1484,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     );
 
     this.appendDrawingRailActionButtons(toggles, state);
-
-    railBody.appendChild(toggles);
+    return toggles;
   }
 
   private appendDrawingRailActionButtons(toggles: HTMLElement, state?: UserDrawingState): void {
@@ -1953,6 +2093,14 @@ export class ChartTopBar extends Component<ChartTopBarState> {
       pinButton.setAttribute('aria-pressed', pinned ? 'true' : 'false');
       Object.assign(pinButton.style, pinned ? styles.drawingButtonActive : styles.drawingToolPinButton);
     };
+    const placeFlyout = (button: HTMLElement, flyout: HTMLElement) => {
+      const railRect = rail.getBoundingClientRect();
+      const railHeight = railRect.height || Math.max(160, window.innerHeight - TIME_AXIS_HEIGHT);
+      const besideTool = Math.max(0, button.getBoundingClientRect().top - railRect.top);
+      const top = railHeight - besideTool < 160 ? Math.max(0, railHeight - 160) : besideTool;
+      flyout.style.top = `${top}px`;
+      flyout.style.maxHeight = `${Math.max(120, railHeight - top)}px`;
+    };
     const closeActiveFlyout = () => {
       if (!activeFlyout) return;
       activeFlyout.flyout.style.display = 'none';
@@ -2040,15 +2188,7 @@ export class ChartTopBar extends Component<ChartTopBarState> {
           this.pinnedDrawingToolCategoryId = null;
         }
         closeActiveFlyout();
-        const railRect = rail.getBoundingClientRect();
-        const buttonRect = categoryButton.getBoundingClientRect();
-        const railHeight = railRect.height || Math.max(160, window.innerHeight - TIME_AXIS_HEIGHT);
-        const rawFlyoutTop = Math.max(0, buttonRect.top - railRect.top);
-        const remainingHeight = Math.max(0, railHeight - rawFlyoutTop);
-        const flyoutTop = remainingHeight > 0 && remainingHeight < 160 ? Math.max(0, railHeight - 160) : rawFlyoutTop;
-        const flyoutHeight = Math.max(120, railHeight - flyoutTop);
-        flyout.style.top = `${flyoutTop}px`;
-        flyout.style.maxHeight = `${flyoutHeight}px`;
+        placeFlyout(categoryButton, flyout);
         flyout.style.display = 'block';
         categoryButton.setAttribute('aria-expanded', 'true');
         updatePinButton(pinButton, category.id);
@@ -2178,9 +2318,20 @@ export class ChartTopBar extends Component<ChartTopBarState> {
     }
 
     const railBody = this.createElement('div', { style: styles.drawingToolRailBody });
-    railBody.appendChild(railList);
-    this.renderDrawingRailToggles(railBody, drawingState);
+    const scroller = this.createElement('div', { style: styles.drawingToolRailScroller });
+    scroller.appendChild(railList);
+    const toggles = this.createDrawingRailToggles(drawingState);
+    const scrollUp = this.createDrawingRailArrow('up', scroller);
+    const scrollDown = this.createDrawingRailArrow('down', scroller);
+    railBody.append(scrollUp, scroller, scrollDown, toggles);
     rail.appendChild(railBody);
+    this.keepDrawingRailFitted({ railBody, railList, scroller, scrollDown, scrollUp, toggles });
+    scroller.addEventListener('scroll', () => {
+      if (!activeFlyout) return;
+      // A menu left where it opened would stand beside another tool, so a pinned one goes along.
+      if (this.pinnedDrawingToolCategoryId === activeFlyout.id) placeFlyout(activeFlyout.button, activeFlyout.flyout);
+      else closeActiveFlyout();
+    });
 
     const closeOnOutsidePointer = (event: MouseEvent | TouchEvent) => {
       const target = event.target;

@@ -9,8 +9,13 @@ import {
   DEFAULT_USER_DRAWING_STYLE,
   resolveUserDrawingRenderEntriesFromSlices,
 } from '../../drawings';
-import { AnimatedNativeDraftAnchors, NativeUserDrawingLayerImpl } from './NativeUserDrawingLayer';
+import {
+  AnimatedNativeDraftAnchors,
+  AnimatedNativeUserDrawingImpl,
+  NativeUserDrawingLayerImpl,
+} from './NativeUserDrawingLayer';
 import { createNativeChartFrameFromPanes } from './nativeChartFrame';
+import { sharedTimeToNativeX } from './nativeSharedViewport';
 
 function shared<T>(value: T) {
   return { value };
@@ -65,6 +70,37 @@ function createLayerProps(state: UserDrawingState) {
 }
 
 describe('NativeUserDrawingLayer', () => {
+  it.each([
+    ['brush', [0, 3]],
+    ['highlighter', [0, 3]],
+    ['path', [0, 1, 2, 3]],
+  ] as const)('draws the handles of a selected %s on points %j', (kind, withHandle) => {
+    const points = [0, 25, 50, 75].map((time) => ({ time, price: 64000 }));
+    const element = AnimatedNativeUserDrawingImpl({
+      drawing: {
+        id: kind,
+        kind,
+        paneId: 'main',
+        visible: true,
+        locked: false,
+        createdAt: 1,
+        updatedAt: 1,
+        style: DEFAULT_USER_DRAWING_STYLE,
+        points,
+      },
+      frame,
+      opacity: 1,
+      selected: true,
+      sharedViewport: sharedViewport as never,
+    }) as ReactElement;
+
+    const handles = flattenElements(element.props.children).find((child) => child.props.style === 'fill');
+    const circles = handles?.props.path.value.addCircle.mock.calls as number[][];
+    expect(circles.map(([x]) => x)).toEqual(
+      withHandle.map((index) => sharedTimeToNativeX(points[index].time, sharedViewport as never, frame)),
+    );
+  });
+
   it('renders a draft anchor marker before a two-point drawing has preview geometry', () => {
     const anchor = { time: 25, price: 63500 };
     const layer = NativeUserDrawingLayerImpl(

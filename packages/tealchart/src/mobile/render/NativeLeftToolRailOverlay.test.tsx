@@ -52,7 +52,47 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   return style && typeof style === 'object' ? (style as Record<string, unknown>) : {};
 }
 
+const railScroll = { offsetY: 0, onScroll: vi.fn(), scrollBy: vi.fn() };
+
 describe('NativeLeftToolRailOverlay', () => {
+  it.each([
+    ['at the top', 0, [['Show more drawing tools below', 28]]],
+    [
+      'in the middle',
+      56,
+      [
+        ['Show the drawing tools above', -28],
+        ['Show more drawing tools below', 28],
+      ],
+    ],
+    ['at the end', 252, [['Show the drawing tools above', -28]]],
+  ])('has an arrow only where tools are hidden: %s', (_place, offsetY, expected) => {
+    const layout = createNativeLeftToolRailLayout({ height: 190, bottomInset: 32, topBarHeight: 36 })!;
+    expect(layout.scrollArea.height).toBe(56);
+    const scrollBy = vi.fn();
+    const overlay = NativeLeftToolRailOverlayImpl({
+      activeBackgroundColor: '#20242a',
+      activeTextColor: '#12c48b',
+      backgroundColor: '#101418',
+      gridColor: '#222831',
+      leftToolRailLayout: layout,
+      mutedTextColor: '#8a8f98',
+      onCategoryOpenChange: vi.fn(),
+      onToolSelect: vi.fn(),
+      onToggleCollapsed: vi.fn(),
+      railScroll: { ...railScroll, offsetY, scrollBy },
+      toggleBackgroundColor: '#f0f3fa',
+    });
+    const arrows = collectElementsByType(overlay, Pressable).filter(({ props }) =>
+      props.accessibilityLabel?.startsWith('Show '),
+    );
+    const pressed = arrows.map(({ props }) => {
+      props.onPress!();
+      return [props.accessibilityLabel, scrollBy.mock.lastCall![0]];
+    });
+    expect(pressed).toEqual(expected);
+  });
+
   it('renders the drawing rail as RN overlay icons from the shared registry', () => {
     const layout = createNativeLeftToolRailLayout({ height: 520, bottomInset: 32, topBarHeight: 36 });
     expect(layout).not.toBeNull();
@@ -70,6 +110,7 @@ describe('NativeLeftToolRailOverlay', () => {
       onCategoryOpenChange,
       onToolSelect,
       onToggleCollapsed,
+      railScroll,
       toggleBackgroundColor: '#f0f3fa',
     });
     const views = collectElementsByType(overlay, View);
@@ -184,6 +225,7 @@ describe('NativeLeftToolRailOverlay', () => {
       onCategoryOpenChange,
       onToolSelect,
       onToggleCollapsed,
+      railScroll,
       toggleBackgroundColor: '#f0f3fa',
     });
     const pressables = collectElementsByType(overlay, Pressable);
@@ -226,6 +268,7 @@ describe('NativeLeftToolRailOverlay', () => {
       onCategoryOpenChange: vi.fn(),
       onToolSelect: vi.fn(),
       onToggleCollapsed: vi.fn(),
+      railScroll,
       toggleBackgroundColor: '#f0f3fa',
     });
     const pressables = collectElementsByType(overlay, Pressable);
@@ -267,6 +310,7 @@ describe('NativeLeftToolRailOverlay', () => {
       onCategoryOpenChange,
       onToolSelect,
       onToggleCollapsed: vi.fn(),
+      railScroll,
       toggleBackgroundColor: '#f0f3fa',
     });
     const pressables = collectElementsByType(overlay, Pressable);
@@ -315,6 +359,7 @@ describe('NativeLeftToolRailOverlay', () => {
       onCategoryOpenChange: vi.fn(),
       onToolSelect: vi.fn(),
       onToggleCollapsed: vi.fn(),
+      railScroll,
       toggleBackgroundColor: '#f0f3fa',
     });
     const pressables = collectElementsByType(overlay, Pressable);
