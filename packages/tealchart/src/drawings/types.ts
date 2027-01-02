@@ -1327,6 +1327,12 @@ export function isUserDrawingPathFamilyTool(tool: UserDrawingTool): tool is User
   return tool === 'path' || tool === 'brush' || tool === 'highlighter';
 }
 
+/** A freehand stroke has a point every few pixels, so only its two ends get a handle. Painting and hit testing ask here. */
+export function userDrawingPointHasHandle(kind: UserDrawingKind, pointIndex: number, pointCount: number): boolean {
+  'worklet';
+  return (kind !== 'brush' && kind !== 'highlighter') || pointIndex === 0 || pointIndex === pointCount - 1;
+}
+
 export function isUserDrawingTextAnnotation(drawing: UserDrawing): drawing is UserDrawingTextAnnotation {
   return (
     drawing.kind === 'textLabel' ||

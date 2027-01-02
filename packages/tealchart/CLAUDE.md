@@ -109,6 +109,10 @@ crosshair over the narrower plot drifted it left of the candles towards the
 right edge. `ChartCore.test.ts` and `nativeCrosshairCandleCentre.test.ts` pin
 both across bar spacings, devicePixelRatios and fractional scroll.
 
+A selected brush or highlighter stroke has handles on its two ends only (`userDrawingPointHasHandle`): it has a
+point every few pixels, and a handle on each hid the stroke and made every drag bend one point. Painting on web and
+native and hit testing all ask that function; a drag anywhere between the ends moves the whole stroke.
+
 **Web user drawings project through the candles' pane geometry (TEAL-413).**
 Anchors are stored as time + price. `ChartCore` builds drawing spaces and
 resolves drawing input with `RENDERED_PANE_TOP_OFFSET` (0), the origin of the

@@ -9,6 +9,7 @@ import type { UserDrawing, UserDrawingHandleRole, UserDrawingTextAnnotation } fr
 
 import { anchorToScreenPoint, resolveUserDrawingGeometry } from './coordinates';
 import { measureUserDrawingTextLines, resolveUserDrawingBalloonLayout, resolveUserDrawingTextLabelLayout } from './textLayout';
+import { userDrawingPointHasHandle } from './types';
 
 export interface UserDrawingHitTestOptions {
   tolerance?: number;
@@ -852,7 +853,8 @@ function hitTestUserDrawingHandle(
     case 'path':
     case 'brush':
     case 'highlighter':
-      geometry.polyline.points.forEach((pathPoint, pointIndex) => {
+      geometry.polyline.points.forEach((pathPoint, pointIndex, points) => {
+        if (!userDrawingPointHasHandle(geometry.kind, pointIndex, points.length)) return;
         handles.push({ handle: 'center', point: pathPoint, pointIndex });
       });
       break;
