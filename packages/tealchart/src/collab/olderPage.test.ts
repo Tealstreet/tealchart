@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_USER_DRAWING_STYLE } from '../drawings/types';
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
 import { SharedDrawingSession as OlderSession } from '../test/fixtures/sharedSessionBeforeIndicators';
+import { IndicatorChart, indicatorOf } from '../test/sharedIndicatorChart';
 
 const line = (id: string, price = 100, paneId = 'main'): UserDrawing => ({
   id,
@@ -164,6 +165,30 @@ describe('a page from before indicators were shared', () => {
     settle();
     expect([room.state.indicators.has('same'), room.drawings.length, older.ids]).toEqual([true, 1, priceIds(room)]);
     expect(older.ids[0]).not.toBe('same');
+  });
+
+  it('works beside a chart that shares its indicators, each seeing what it can', async () => {
+    const settled = () => vi.advanceTimersByTimeAsync(1_000);
+    const room = new FakeSharedRoom();
+    const own = { indicators: [indicatorOf('rsi', 'r')], drawings: [line('a'), line('onPane', 50, 'pane:r')] };
+    const ann = new IndicatorChart(room.join('ann', 'owner'), own, { shareOwnDrawings: true });
+    ann.connection.open();
+    await settled();
+    const older = new OlderPage(room.join('older'));
+    older.connection.open();
+    await settled();
+    expect([ann.drawingIds, older.ids]).toEqual([['a', 'onPane'], ['a']]);
+    ann.edit('r', { isVisible: false });
+    older.edit([...older.drawings, line('b')]);
+    await settled();
+    ann.remove('r');
+    expect(older.session.undo()).toBe(true);
+    await settled();
+    ann.session.undo();
+    await settled();
+    expect([ann.ids, ann.drawingIds, older.ids]).toEqual([['r'], ['a', 'onPane'], ['a']]);
+    expect([older.session.isSynced, hellos(room)]).toEqual([true, 1]);
+    expect(older.events.filter(({ type }) => type === 'ended' || type === 'changedByOther')).toEqual([]);
   });
 
   it('ends as the room does through random work by both', () => {
