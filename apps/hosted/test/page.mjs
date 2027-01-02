@@ -84,11 +84,13 @@ async function usePage(browser, url, size) {
     await step('the newest candle follows the exchange', async () => {
       exchange.prices.BTC = 50_432;
       await shows('50,432');
+      await waitUntil('the title has the price', async () => (await page.title()) === 'BTC 50,432 · Tealchart');
     });
 
     await step('a lost connection shows, and what it missed is filled', async () => {
       await exchange.cut();
       await page.locator('#status', { hasText: 'Disconnected' }).waitFor({ timeout: WAIT });
+      assert.equal(await page.title(), 'BTC · Tealchart', 'The title must not show an old price.');
       exchange.prices.BTC = 50_777;
       const before = exchange.requests.length;
       exchange.restore();
@@ -155,6 +157,21 @@ async function usePage(browser, url, size) {
       if (size !== 'desktop') return;
       await shows(CALCULATED_RSI);
       await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
+    });
+
+    await step('a link opens its market and interval, not those of the last visit', async () => {
+      assert.equal(new URL(page.url()).search, '?market=HYPE/USDC&interval=1m');
+      await page.goto(`${url}?market=xyz.gold&interval=1h`);
+      await shows('GOLD · 1h');
+      await waitUntil('the title has the price', async () => (await page.title()) === 'GOLD 4,000.0 · Tealchart');
+      // The layout of the last visit comes later than the chart.
+      await page.waitForTimeout(1_000);
+      await shows('GOLD · 1h');
+      await page.goto(`${url}?market=NOPE`);
+      await page.locator('#notice', { hasText: 'does not list NOPE' }).waitFor({ timeout: WAIT });
+      await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
+      await shows('HYPE/USDC · 1m');
+      await shows('C 25.00');
     });
 
     await step('light colors', async () => {

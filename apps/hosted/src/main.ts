@@ -1,10 +1,13 @@
 import type { ResolutionString } from './chart';
-import { createTealchartWidget, StorageSaveLoadAdapter } from './chart';
+import { createTealchartWidget } from './chart';
 import type { ExchangeFeed, FeedStatus, Market, MarketQuote } from './feed/types';
 import { ChartDatafeed } from './chart-datafeed';
 import { HyperliquidFeed } from './feed/hyperliquid';
+import { formatPrice } from './format';
+import { readLink, writeLink } from './link';
 import { MarketDialog } from './market-dialog';
 import { createBrowserStore } from './store/browser-store';
+import { ChartLayouts } from './store/layouts';
 import { loadSettings, saveSettings, type Theme } from './store/settings';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -17,8 +20,7 @@ const AUTO_SAVE_SECONDS = 1;
 
 const feed: ExchangeFeed = new HyperliquidFeed();
 const store = createBrowserStore((problem) => {
-  $('notice').textContent = `This browser does not keep your changes. ${problem}`;
-  $('notice').hidden = false;
+  showNotice(`This browser does not keep your changes. ${problem}`);
 });
 const settings = await loadSettings(store, {
   market: { id: 'BTC', symbol: 'BTC', name: 'BTC', kind: 'perp', priceDecimals: 0 },
@@ -48,7 +50,17 @@ async function findMarket(id: string): Promise<Market | undefined> {
   return known.get(id);
 }
 
-const datafeed = new ChartDatafeed(feed, findMarket);
+const link = readLink(location.search);
+settings.resolution = link.resolution ?? settings.resolution;
+if (link.marketId && link.marketId !== settings.market.id) await openLinkedMarket(link.marketId);
+
+let price: number | undefined;
+let status: FeedStatus = 'connecting';
+const datafeed = new ChartDatafeed(feed, findMarket, (market, candle) => {
+  if (market.id !== settings.market.id) return;
+  price = candle.close;
+  showTitle();
+});
 const dialog = new MarketDialog(loadMarkets, chooseMarket);
 
 showTheme(settings.theme);
@@ -61,7 +73,7 @@ const widget = createTealchartWidget({
   chartKey: 'main',
   autosize: true,
   keepNewestCandleClearOfPriceAxis: true,
-  save_load_adapter: new StorageSaveLoadAdapter(store),
+  save_load_adapter: new ChartLayouts(store, settings.resolution),
   auto_save_delay: AUTO_SAVE_SECONDS,
   // The feed notices a lost connection itself and then reloads the chart. Silence alone only means that nobody trades.
   gapDetection: { enabled: false },
@@ -74,11 +86,15 @@ widget.onChartReady(() => {
   const chart = widget.activeChart();
   chart.onIntervalChanged().subscribe(null, (resolution) => {
     settings.resolution = resolution;
-    void saveSettings(store, settings);
+    keepView();
   });
 });
 
-feed.onStatus((status) => {
+keepView();
+
+feed.onStatus((next) => {
+  status = next;
+  showTitle();
   $('status').textContent = STATUS_TEXTS[status];
   $('status').dataset.status = status;
   widget.setDataLive(status === 'live');
@@ -91,10 +107,48 @@ $('theme').onclick = () => {
   void saveSettings(store, settings);
 };
 
-function chooseMarket({ id, symbol, name, kind, venue, priceDecimals }: Market): void {
-  settings.market = { id, symbol, name, kind, venue, priceDecimals };
-  void saveSettings(store, settings);
+function chooseMarket(market: Market): void {
+  setMarket(market);
+  price = undefined;
+  $('notice').hidden = true;
+  showTitle();
+  keepView();
   widget.setSymbol(datafeed.symbolOf(settings.market));
+}
+
+/** Takes only what names the market: its price of this moment would be old at the next visit. */
+function setMarket({ id, symbol, name, kind, venue, priceDecimals }: Market): void {
+  settings.market = { id, symbol, name, kind, venue, priceDecimals };
+}
+
+async function openLinkedMarket(id: string): Promise<void> {
+  const showing = `This is ${settings.market.name}.`;
+  try {
+    const markets = await loadMarkets();
+    const market = markets.find((market) => market.id.toLowerCase() === id.toLowerCase());
+    if (market) setMarket(market);
+    else showNotice(`${feed.name} does not list ${id}. ${showing}`);
+  } catch (error) {
+    showNotice(`${id} did not load. ${error instanceof Error ? error.message : error} ${showing}`);
+  }
+}
+
+/** Keeps market and interval for the next visit, and in the address, which can be sent to others. */
+function keepView(): void {
+  void saveSettings(store, settings);
+  history.replaceState(null, '', writeLink({ marketId: settings.market.id, resolution: settings.resolution }));
+}
+
+/** Without a price while there is none, or only an old one. */
+function showTitle(): void {
+  const { name, priceDecimals } = settings.market;
+  const shown = status === 'live' && price !== undefined ? ` ${formatPrice(price, priceDecimals)}` : '';
+  document.title = `${name}${shown} · Tealchart`;
+}
+
+function showNotice(text: string): void {
+  $('notice').textContent = text;
+  $('notice').hidden = false;
 }
 
 function showTheme(theme: Theme): void {

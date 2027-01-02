@@ -25,6 +25,7 @@ export class ChartDatafeed implements IBasicDataFeed {
   constructor(
     private feed: ExchangeFeed,
     private findMarket: (id: string) => Promise<Market | undefined>,
+    private onNewest: (market: Market, candle: Candle) => void = () => {},
   ) {
     let wasLost = false;
     feed.onStatus((status) => {
@@ -84,6 +85,8 @@ export class ChartDatafeed implements IBasicDataFeed {
       const range = { from: from * 1_000, ...(firstDataRequest ? {} : { to: to * 1_000 }) };
       const candles = await this.feed.loadCandles(market, interval, range);
       onResult(candles, { noData: candles.length === 0 });
+      if (firstDataRequest && candles.length && this.following?.key === keyOf(market, interval))
+        this.onNewest(market, candles.at(-1)!);
     };
     load().catch((error) => onError(messageOf(error)));
   }
@@ -119,11 +122,12 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 
   private follow(market: Market, interval: Interval): Following {
-    const key = `${market.id} ${interval}`;
+    const key = keyOf(market, interval);
     if (this.following?.key === key) return this.following;
     this.stopFollowing();
     const following: Following = { key, missed: [], stop: () => {} };
     following.stop = this.feed.followCandles(market, interval, (candle) => {
+      this.onNewest(market, candle);
       if (following.onCandle) return following.onCandle(candle);
       if (following.missed.at(-1)?.time === candle.time) following.missed.pop();
       following.missed.push(candle);
@@ -155,4 +159,5 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 }
 
+const keyOf = (market: Market, interval: Interval) => `${market.id} ${interval}`;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
