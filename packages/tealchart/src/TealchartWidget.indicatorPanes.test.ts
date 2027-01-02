@@ -464,6 +464,41 @@ describe('TealchartWidget indicator panes', () => {
     widget.remove();
   });
 
+  it.each(['in another chart', 'on the same store'])(
+    'keeps what the numbers mean after an indicator was removed and the layout saved, read %s (TEAL-1613)',
+    async (where) => {
+      const store = getChartStore('removed');
+      const widget = createWidget({ chartKey: 'removed' });
+      const drawings = [drawingOn('onRsi', 'pane_1'), drawingOn('onCustom', 'pane_2'), drawingOn('onMacd', 'pane_3')];
+      const settings: ChartSettings = {
+        ...DEFAULT_CHART_SETTINGS,
+        indicators: [savedIndicator('rsi', 0), savedCustom, savedIndicator('stochastic', 2), savedIndicator('macd', 3)],
+        userDrawingState: createUserDrawingState({ drawings }),
+      };
+      internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+      await vi.waitFor(() => expect(addedScripts).toHaveLength(3));
+      await new Promise((resolve) => setTimeout(resolve));
+      const handler = widget as unknown as { _handleRemoveIndicator: (id: string) => void };
+      handler._handleRemoveIndicator(widget.activeChart().getAllStudies()[0]!.id);
+      const saved = saveAndReload(internals(widget)._getCurrentSettings());
+      expect(saved.indicators.map(({ builtinId }) => builtinId)).toEqual(['custom', 'stochastic', 'macd']);
+      widget.remove();
+
+      const isSameStore = where === 'on the same store';
+      if (isSameStore) store.settings.setKey('userDrawingState', saved.userDrawingState);
+      else clearChartStoreCache();
+      const other = createWidget({ chartKey: 'removed', customTealscriptIndicators: [custom()] });
+      if (isSameStore) (other as unknown as { _restorePersistedIndicators(): void })._restorePersistedIndicators();
+      else internals(other)._handleLoadLayout(saved, [], 'layout-1', 'Default');
+      const read = internals(other)._getCurrentSettings();
+      expect(panesOf(read)).toEqual(['pane:rsi_0', 'pane:custom_1', 'pane:macd_3']);
+      // The one that shared the pane of the removed one stays in it.
+      expect(read.indicators.map(({ paneId }) => paneId)).toEqual(['pane:custom_1', 'pane:rsi_0', 'pane:macd_3']);
+      expect([read.unreadPanes, 'unreadPanes' in JSON.parse(JSON.stringify(read))]).toEqual([undefined, false]);
+      other.remove();
+    },
+  );
+
   it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
     const widget = createWidget();
     const settings: ChartSettings = {

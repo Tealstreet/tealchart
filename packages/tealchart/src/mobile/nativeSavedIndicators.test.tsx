@@ -210,6 +210,26 @@ it('saves a layout with an indicator it does not know so that web still finds th
     'pane:custom_2',
     'pane:custom_2',
   ]);
+
+  // With the first pane gone too, the numbers still mean what they did (TEAL-1613).
+  add.mockClear();
+  const again = openOnPhone(adapter);
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const macd = add.mock.calls.find(([{ builtinId }]) => builtinId === 'macd')![0];
+  act(() => again.current!.activeChart().removeStudy(macd.id as never));
+  await waitFor(async () =>
+    expect((await read()).indicators.map(({ builtinId }) => builtinId)).toEqual(['custom', 'rsi', 'adx']),
+  );
+  cleanup();
+  clearChartStoreCache();
+  const without = openOnWeb(await read(), [custom]);
+  expect(without.userDrawingState!.drawings.map(({ paneId }) => paneId)).toEqual([
+    'pane:macd_1',
+    'pane:custom_2',
+    'pane:custom_2',
+  ]);
+  expect(without.unreadPanes).toBeUndefined();
 });
 
 it('opens a saved shared pane and an old CCI as they were, and adds new ones the new way', async () => {

@@ -23,7 +23,7 @@ import type {
 } from './drawings';
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
-import { assignIndicatorPanes, findNumberedPanes, nameLayoutPanes } from './indicators/indicatorPanes';
+import { assignIndicatorPanes, nameLayoutPanes } from './indicators/indicatorPanes';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
@@ -463,6 +463,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const sharedSessionRef = useRef<SharedDrawingSession | null>(null);
   const sharedIndicatorsRef = useRef<NativeSharedIndicators | null>(null);
   const [nativeOwnIndicators, setNativeOwnIndicators] = useState<readonly IndicatorInstance[] | null>(null);
+  const [nativeUnreadPanes, setNativeUnreadPanes] = useState<ChartSettings['unreadPanes']>();
   // In a shared session the indicators are the room's, so the layout has nothing to save.
   const markNativeIndicatorsDirty = useCallback(() => {
     const isShared = sharedSessionRef.current?.sharesIndicators || sharedIndicatorsRef.current?.isShowing();
@@ -1745,8 +1746,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
           chartApi.removeStudy(study.id);
         }
         const savedIndicators = settings.indicators ?? [];
-        const hasUnreadPanes = findNumberedPanes(savedIndicators, getIndicatorById) === 'unknown';
-        indicatorManager?.setLoadedLayout(savedIndicators, hasUnreadPanes);
+        indicatorManager?.setLoadedLayout(savedIndicators, settings.unreadPanes !== undefined);
         for (const indicator of assignIndicatorPanes(savedIndicators, getIndicatorById)) {
           const builtinIndicator = getIndicatorById(indicator.builtinId);
           if (!builtinIndicator) continue;
@@ -1764,6 +1764,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         }
       });
 
+      setNativeUnreadPanes(settings.unreadPanes);
       const layoutDrawingState = applyLayoutDrawings(settings, nextSymbol);
       chartStore.settings.set({
         ...chartStore.settings.get(),
@@ -1772,6 +1773,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         preservedTvProperties: settings.preservedTvProperties,
         chartType: settings.chartType || 'candle',
         indicators: settings.indicators || [],
+        unreadPanes: settings.unreadPanes,
         interval: settings.interval || interval,
         showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
         showVolume: settings.showVolume,
@@ -1823,6 +1825,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         showVolume: nativeShowVolume,
         symbol,
         ...nativeLayoutDrawings,
+        unreadPanes: nativeUnreadPanes,
         viewport: hasDataViewport ? viewport : undefined,
         // The native renderer sizes the volume pane from VOLUME_HEIGHT_RATIO, so
         // persisting anything else would save a height that is never drawn.
@@ -1841,6 +1844,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativePreservedTvProperties,
       nativeShowIndicatorOutputAxisLabels,
       nativeShowVolume,
+      nativeUnreadPanes,
       symbol,
       viewport,
     ],

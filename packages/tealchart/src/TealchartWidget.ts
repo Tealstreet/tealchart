@@ -63,7 +63,6 @@ import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIn
 import {
   assignIndicatorPanes,
   createIndicatorPaneId,
-  findNumberedPanes,
   isUndrawnIndicator,
   moveDrawingsToNamedPanes,
   nameLayoutPanes,
@@ -77,6 +76,7 @@ import type {
   ChartStore,
   ChartUiPreferences,
   IndicatorInstance,
+  IndicatorPlace,
   PlotStyleOverride,
 } from './state/chartState';
 import type { ChartThemeInput } from './theme';
@@ -483,7 +483,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _paneManager: PaneManager;
   private _stopReportingIndicators: () => void;
   /** The indicators of a loaded layout whose numbered panes this chart cannot read yet. */
-  private _unreadLayoutPanes: readonly IndicatorInstance[] | null = null;
+  private _unreadLayoutPanes: readonly IndicatorPlace[] | null = null;
   /** When each indicator added in this chart was asked for. No two have the same time. */
   private _indicatorAddTimes = new Map<string, number>();
   /** Saved indicators whose script is still loading, each with its latest start. */
@@ -605,7 +605,9 @@ export class TealchartWidget implements ITealchartWebWidget {
     const retainedSettings = this._chartStore.settings.get();
     let retainedDrawingState = retainedSettings.userDrawingState;
     if (hadPersistedStore) {
-      this._marketDrawings = readLayoutDrawings(this._nameLayoutPanes(retainedSettings));
+      const named = this._nameLayoutPanes(retainedSettings);
+      this._chartStore.settings.setKey('indicators', named.indicators);
+      this._marketDrawings = readLayoutDrawings(named);
       retainedDrawingState = createUserDrawingState({
         ...retainedDrawingState,
         drawings: this._takeMarketDrawings(),
@@ -2039,13 +2041,18 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._replaceRuntimeIndicators(indicators);
   }
 
-  private _nameLayoutPanes<T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'userDrawingState'>>(
-    settings: T,
-  ): T {
-    const getDefinition = (id: string) => this._getIndicatorById(id);
-    const indicators = settings.indicators ?? [];
-    this._unreadLayoutPanes = findNumberedPanes(indicators, getDefinition) === 'unknown' ? indicators : null;
-    return nameLayoutPanes(settings, getDefinition);
+  private _nameLayoutPanes<
+    T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'unreadPanes' | 'userDrawingState'>,
+  >(settings: T): T {
+    const named = nameLayoutPanes(settings, (id) => this._getIndicatorById(id));
+    this._setUnreadPanes(named.unreadPanes);
+    return named;
+  }
+
+  /** In the store too, for a chart built again on it. */
+  private _setUnreadPanes(unreadPanes: readonly IndicatorPlace[] | undefined): void {
+    this._unreadLayoutPanes = unreadPanes ?? null;
+    this._chartStore?.settings.setKey('unreadPanes', unreadPanes);
   }
 
   private _assignPanes(indicators: readonly IndicatorInstance[]): IndicatorInstance[] {
@@ -2064,8 +2071,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       return known ? { ...instance, builtinId: known.id } : instance;
     });
     if (!layout || layout.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
-    this._unreadLayoutPanes = null;
-    const indicators = this._assignPanes(layout);
+    this._setUnreadPanes(undefined);
+    const indicators = assignIndicatorPanes(layout, (id) => this._getIndicatorById(id));
     const paneIds = new Map(indicators.map(({ id, paneId }) => [id, paneId]));
     const { settings } = this._chartStore!;
     const placed = settings.get().indicators.map((instance) => {
@@ -6364,6 +6371,7 @@ export class TealchartWidget implements ITealchartWebWidget {
           }
         : undefined,
       marketDrawings: Object.fromEntries(this._marketDrawings),
+      unreadPanes: this._unreadLayoutPanes ?? undefined,
       chartProperties: storeSettings?.chartProperties,
       preservedTvProperties: storeSettings?.preservedTvProperties,
       version: 1,
