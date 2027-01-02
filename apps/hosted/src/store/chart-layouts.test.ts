@@ -1,22 +1,8 @@
 import { expect, test } from 'vitest';
 import type { TvChartData } from '../chart';
-import type { DataStore } from './data-store';
+import { MemoryStore } from '../../test/memory-store';
 import type { StoredDrawing } from './merge-drawings';
 import { ChartLayouts } from './chart-layouts';
-
-class MemoryStore implements DataStore {
-  entries = new Map<string, string>();
-  written: string[] = [];
-  get = async (key: string) => this.entries.get(key) ?? null;
-  update = async (key: string, change: (current: string | null) => string) => {
-    this.written.push(key);
-    const value = change(this.entries.get(key) ?? null);
-    this.entries.set(key, value);
-    return value;
-  };
-  remove = async (key: string) => void this.entries.delete(key);
-  keys = async (prefix: string) => [...this.entries.keys()].filter((key) => key.startsWith(prefix));
-}
 
 const BTC = 'X:BTC';
 const HYPE = 'X:HYPE/USDC';
@@ -53,9 +39,9 @@ test('a save writes only the market that changed', async () => {
   const store = new MemoryStore();
   const layouts = new ChartLayouts(store, '60');
   const id = await layouts.saveChart(layout(BTC, [line('a')], { [HYPE]: [line('b')] }));
-  store.written = [];
+  store.writes = [];
   await layouts.updateChart(id, () => layout(BTC, [line('a'), line('c')], { [HYPE]: [line('b')] }));
-  expect(store.written).toEqual([`layout/${id}`, `layout/${id}/drawings/X%3ABTC`]);
+  expect(store.writes).toEqual([`layout/${id}`, `layout/${id}/drawings/X%3ABTC`]);
 });
 
 test('two places that draw on one market keep the drawings of both, also after further saves', async () => {
