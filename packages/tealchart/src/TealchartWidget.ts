@@ -63,6 +63,7 @@ import type { BuiltinIndicator, IndicatorCategory } from './indicators/builtinIn
 import {
   assignIndicatorPanes,
   createIndicatorPaneId,
+  findReadablePlaces,
   isUndrawnIndicator,
   moveDrawingsToNamedPanes,
   nameLayoutPanes,
@@ -492,6 +493,8 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _indicatorConfigMap = new Map<string, BuiltinIndicator>();
   private _indicatorDeclarationMap = new Map<string, IndicatorDeclarationMetadata>();
   private _customTealscriptIndicators: BuiltinIndicator[];
+  /** The host has given its own indicators, if only an empty list. */
+  private _hasHostIndicators: boolean;
   private _customIndicatorEditor?: CustomIndicatorEditorActions;
   // Auto-save timer ID
   private _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -573,6 +576,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     this._container = container;
     this._options = resolveDefaultLayoutPersistence(options);
     this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(options.customTealscriptIndicators);
+    this._hasHostIndicators = options.customTealscriptIndicators !== undefined;
     this._datafeed = options.datafeed;
     this._barSource = new ResolutionResampler(options.datafeed, () => this._nativeResolutions());
     this._viewportController.setMainPaneCoverSource(() => this._ui?.getMainPaneCover() ?? null);
@@ -2044,7 +2048,7 @@ export class TealchartWidget implements ITealchartWebWidget {
   private _nameLayoutPanes<
     T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'unreadPanes' | 'userDrawingState'>,
   >(settings: T): T {
-    const named = nameLayoutPanes(settings, (id) => this._getIndicatorById(id));
+    const named = nameLayoutPanes(settings, (id) => this._getIndicatorById(id), this._hasHostIndicators);
     this._setUnreadPanes(named.unreadPanes);
     return named;
   }
@@ -2064,17 +2068,20 @@ export class TealchartWidget implements ITealchartWebWidget {
    * loaded: the user can have added and removed indicators since.
    */
   private _readPaneNumbers(): void {
-    const layout = this._unreadLayoutPanes?.map((instance) => {
+    const unread = this._unreadLayoutPanes?.map((instance) => {
       if (!instance.sourceId || this._getIndicatorById(instance.builtinId)) return instance;
       // The catalog can have given the same script another id since.
       const known = this._customTealscriptIndicators.find(({ sourceId }) => sourceId === instance.sourceId);
       return known ? { ...instance, builtinId: known.id } : instance;
     });
-    if (!layout || layout.some(({ builtinId }) => !this._getIndicatorById(builtinId))) return;
-    this._setUnreadPanes(undefined);
-    const indicators = assignIndicatorPanes(layout, (id) => this._getIndicatorById(id));
-    const paneIds = new Map(indicators.map(({ id, paneId }) => [id, paneId]));
+    if (!unread) return;
     const { settings } = this._chartStore!;
+    const getDefinition = (id: string) => this._getIndicatorById(id);
+    const layout = findReadablePlaces(unread, settings.get().indicators, getDefinition, this._hasHostIndicators);
+    if (!layout) return;
+    this._setUnreadPanes(undefined);
+    const indicators = assignIndicatorPanes(layout, getDefinition);
+    const paneIds = new Map(indicators.map(({ id, paneId }) => [id, paneId]));
     const placed = settings.get().indicators.map((instance) => {
       const paneId = instance.paneId ?? paneIds.get(instance.id);
       return instance.paneId === paneId ? instance : { ...instance, paneId };
@@ -2890,7 +2897,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   setCustomTealscriptIndicators(indicators: BuiltinIndicator[]): void {
     if (this._disposed) return;
     const previous = this._customTealscriptIndicators;
-    this._customTealscriptIndicators = this._normalizeCustomTealscriptIndicators(indicators);
+    // The widget calls this with its own list too.
+    if (indicators !== previous) this._hasHostIndicators = true;
+    this._customTealscriptIndicators =this._normalizeCustomTealscriptIndicators(indicators);
     this._ui?.setAvailableIndicators(this._getAvailableIndicators());
     this._ui?.setAdditionalIndicatorCategories?.(this._getAdditionalIndicatorCategories());
     if (!this._chartStore) return;

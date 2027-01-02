@@ -145,7 +145,7 @@ export interface ChartSettings {
    * could read the numbers. Also those removed since. Omitted once the drawings are on named panes.
    */
   unreadPanes?: readonly IndicatorPlace[];
-  /** Persisted drawing preferences,with the drawings of `symbol`. */
+  /** Persisted drawing preferences, with the drawings of `symbol`. */
   userDrawingState?: UserDrawingState;
   /** Drawings for the other markets in this layout. A bare key is waiting for its venue. */
   marketDrawings?: Record<string, UserDrawing[]>;

@@ -79,6 +79,18 @@ export const moveDrawingsToNamedPanes = <T extends Pick<UserDrawing, 'paneId'>>(
   });
 };
 
+/** The places to read the numbers by, or null while one of them may still become known. See `nameLayoutPanes`. */
+export const findReadablePlaces = (
+  numberedFor: readonly IndicatorPlace[],
+  onChart: readonly IndicatorPlace[],
+  getDefinition: GetDefinition,
+  isComplete: boolean,
+): readonly IndicatorPlace[] | null => {
+  const isKnown = ({ builtinId }: IndicatorPlace): boolean => getDefinition(builtinId) !== undefined;
+  if (numberedFor.every(isKnown)) return numberedFor;
+  return isComplete && onChart.every(isKnown) ? numberedFor.filter(isKnown) : null;
+};
+
 const toPlace = ({ id, builtinId, sourceId, ownPane, paneId }: IndicatorInstance): IndicatorPlace => ({
   id,
   builtinId,
@@ -93,18 +105,25 @@ const toPlace = ({ id, builtinId, sourceId, ownPane, paneId }: IndicatorInstance
  * numbers cannot be read stays as it was saved, for a chart that can. Until then `assignIndicatorPanes` says where its
  * indicators go, and nothing of that is saved. `unreadPanes` keeps the indicators the numbers stand for, so they still
  * mean the same after one was removed.
+ *
+ * With `isComplete` the host has given all its indicators. One that is removed and still unknown then never comes back,
+ * so it is passed over, or its layout could never be read. The numbers after it can be off by its pane.
  */
 export const nameLayoutPanes = <
   T extends Pick<ChartSettings, 'indicators' | 'marketDrawings' | 'unreadPanes' | 'userDrawingState'>,
 >(
   settings: T,
   getDefinition: GetDefinition,
+  isComplete = false,
 ): T => {
   const saved = settings.indicators ?? [];
-  const numberedFor = Array.isArray(settings.unreadPanes) ? settings.unreadPanes : saved.map(toPlace);
+  const numberedFor = Array.isArray(settings.unreadPanes)
+    ? settings.unreadPanes.filter((place) => typeof place?.id === 'string' && typeof place.builtinId === 'string')
+    : saved.map(toPlace);
   const numbered = findNumberedPanes(numberedFor, getDefinition);
-  if (numbered === 'unknown') return { ...settings, unreadPanes: numberedFor };
-  const places = assignIndicatorPanes(numberedFor, getDefinition);
+  const readable = findReadablePlaces(numberedFor, saved, getDefinition, isComplete);
+  if (numbered === 'unknown' && !readable) return { ...settings, unreadPanes: numberedFor };
+  const places = assignIndicatorPanes(readable ?? numberedFor, getDefinition);
   const paneIds = new Map(places.map(({ id, paneId }) => [id, paneId]));
   const placed = saved.map((indicator) => {
     const paneId = indicator.paneId ?? paneIds.get(indicator.id);

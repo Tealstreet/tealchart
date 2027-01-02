@@ -499,6 +499,30 @@ describe('TealchartWidget indicator panes', () => {
     },
   );
 
+  it.each(['with the chart', 'after the layout'])(
+    'reads past a removed indicator that no chart will know again, once the host gave its own ones %s',
+    (when) => {
+      const isLate = when === 'after the layout';
+      const widget = createWidget(isLate ? {} : { customTealscriptIndicators: [] });
+      const settings = {
+        ...DEFAULT_CHART_SETTINGS,
+        indicators: [savedIndicator('rsi', 0), savedIndicator('macd', 2)],
+        // The last two are what a damaged store could hold.
+        unreadPanes: [savedIndicator('rsi', 0), savedIndicator('macd', 2), savedCustom, null, 'text'],
+        userDrawingState: createUserDrawingState({ drawings: [drawingOn('a', 'pane_1'), drawingOn('b', 'pane_2')] }),
+      } as unknown as ChartSettings;
+      internals(widget)._handleLoadLayout(settings, [], 'layout-1', 'Default');
+      if (isLate) {
+        const unread = internals(widget)._getCurrentSettings();
+        expect([panesOf(unread), unread.unreadPanes?.length]).toEqual([['pane_1', 'pane_2'], 3]);
+        widget.setCustomTealscriptIndicators([]);
+      }
+      const read = internals(widget)._getCurrentSettings();
+      expect([panesOf(read), read.unreadPanes]).toEqual([['pane:rsi_0', 'pane:macd_2'], undefined]);
+      widget.remove();
+    },
+  );
+
   it('reads the numbers as the layout was loaded, whatever was added and removed since', async () => {
     const widget = createWidget();
     const settings: ChartSettings = {
