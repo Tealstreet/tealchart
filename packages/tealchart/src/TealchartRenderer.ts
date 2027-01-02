@@ -4224,52 +4224,63 @@ export class TealchartRenderer {
       this.renderPaneTimeGrid(pane, viewport, passOptions?.timeAxisOverscanPx);
     }
 
-    const hideCandles = this.jailbreakManager?.hasSettingEnabled('hideCandles') ?? false;
+    // Open at the top, where candles run under the transparent top bar, and at the sides, for overscan.
+    const { ctx } = this;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-options.width, 0, options.width * 3, pane.bottom);
+    ctx.clip();
 
-    if (passes.has('main-price-base')) {
-      // Jailbreak indicators: draw behind candles
-      if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
-        const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
-        if (jailbreakArgs) {
-          this.jailbreakManager.drawBehindCandles(jailbreakArgs);
+    try {
+      const hideCandles = this.jailbreakManager?.hasSettingEnabled('hideCandles') ?? false;
+
+      if (passes.has('main-price-base')) {
+        // Jailbreak indicators: draw behind candles
+        if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
+          const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
+          if (jailbreakArgs) {
+            this.jailbreakManager.drawBehindCandles(jailbreakArgs);
+          }
+        }
+
+        // Draw candles (skip if a jailbreak indicator has hideCandles enabled)
+        if (!hideCandles && !passOptions?.suppressMainSeries) {
+          this.drawCandlesInPane(bars, viewport, pane, plots, passOptions?.timeContentOverscanPx);
         }
       }
 
-      // Draw candles (skip if a jailbreak indicator has hideCandles enabled)
-      if (!hideCandles && !passOptions?.suppressMainSeries) {
-        this.drawCandlesInPane(bars, viewport, pane, plots, passOptions?.timeContentOverscanPx);
+      if (passes.has('main-volume-content') && options.showVolume && !hideCandles) {
+        this.drawVolumeInPane(bars, viewport, pane, passOptions?.timeContentOverscanPx);
       }
-    }
 
-    if (passes.has('main-volume-content') && options.showVolume && !hideCandles) {
-      this.drawVolumeInPane(bars, viewport, pane, passOptions?.timeContentOverscanPx);
-    }
+      if (passes.has('main-price-overlay-content')) {
+        this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'price');
+      }
 
-    if (passes.has('main-price-overlay-content')) {
-      this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'price');
-    }
+      if (passes.has('main-overlay-content')) {
+        // Jailbreak indicators: draw after candles
+        if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
+          const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
+          if (jailbreakArgs) {
+            this.jailbreakManager.drawAfterCandles(jailbreakArgs);
+          }
+        }
 
-    if (passes.has('main-overlay-content')) {
-      // Jailbreak indicators: draw after candles
-      if (this.jailbreakManager && this.jailbreakManager.size > 0 && bars.length > 0) {
-        const jailbreakArgs = this.buildJailbreakDrawArgs(bars, viewport, pane);
-        if (jailbreakArgs) {
-          this.jailbreakManager.drawAfterCandles(jailbreakArgs);
+        // Draw overlay indicator plots (plots that share main pane Y-axis)
+        this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'time');
+
+        this.placedFillMarkers = [];
+        if (executionLines && executionLines.length > 0) {
+          this.drawExecutionMarkersInPane(executionLines, viewport, pane, hideCandles ? [] : bars);
+        }
+
+        if (drawings && drawings.length > 0) {
+          const drawingPartition = partitionTealScriptDrawings(drawings);
+          this.renderTealScriptDrawings(drawingPartition, bars, viewport, pane);
         }
       }
-
-      // Draw overlay indicator plots (plots that share main pane Y-axis)
-      this.renderOverlayIndicatorPlots(plots, indicatorPaneInfo, bars, viewport, pane, plotStyleOverrides, 'time');
-
-      this.placedFillMarkers = [];
-      if (executionLines && executionLines.length > 0) {
-        this.drawExecutionMarkersInPane(executionLines, viewport, pane, hideCandles ? [] : bars);
-      }
-
-      if (drawings && drawings.length > 0) {
-        const drawingPartition = partitionTealScriptDrawings(drawings);
-        this.renderTealScriptDrawings(drawingPartition, bars, viewport, pane);
-      }
+    } finally {
+      ctx.restore();
     }
 
     if (passes.has('main-axis')) {
