@@ -1,6 +1,6 @@
 /** What the page itself remembers. Each chart saves its indicators and drawings in a layout of its own. */
-import type { TealchartKeyValueStorage } from '../chart';
 import type { Market } from '../feed/types';
+import type { DataStore } from './data-store';
 
 export type Theme = 'dark' | 'light';
 
@@ -24,7 +24,7 @@ export interface Settings {
   theme: Theme;
 }
 
-const KEY = 'tealchart:settings';
+const KEY = 'settings';
 
 const isMarket = (value: any): value is Market =>
   ['id', 'symbol', 'name'].every((field) => typeof value?.[field] === 'string' && value[field]) &&
@@ -58,8 +58,9 @@ export function readSettings(text: string | null, defaults: Settings): Settings 
   };
 }
 
-export const loadSettings = async (store: TealchartKeyValueStorage, defaults: Settings): Promise<Settings> =>
-  readSettings(await store.getItem(KEY), defaults);
+/** A browser that keeps nothing has told the visitor so already, and everything else works without. */
+export const loadSettings = async (store: DataStore, defaults: Settings): Promise<Settings> =>
+  readSettings(await store.get(KEY).catch(() => null), defaults);
 
-export const saveSettings = async (store: TealchartKeyValueStorage, settings: Settings): Promise<void> =>
-  store.setItem(KEY, JSON.stringify(settings));
+export const saveSettings = (store: DataStore, settings: Settings): Promise<void> =>
+  store.update(KEY, () => JSON.stringify(settings)).catch(() => {});

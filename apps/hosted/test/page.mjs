@@ -162,6 +162,25 @@ async function usePage(browser, url, size) {
       await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
     });
 
+    if (size === 'desktop') {
+      await step('two tabs draw on one market, and both drawings stay', async () => {
+        const other = await context.newPage();
+        await other.goto(url);
+        await waitUntil('the other tab shows the line', async () => (await countDots(other, counter, LINE_COLOR)) > 100);
+        for (const [tab, y] of [[page, 120], [other, 180]]) {
+          await tab.bringToFront();
+          await tab.getByLabel('Lines drawing tools').click();
+          await tab.getByLabel('Horizontal line', { exact: true }).click();
+          await tab.waitForTimeout(200);
+          await tab.mouse.click(500, y);
+          await tab.waitForTimeout(1_500);
+        }
+        await other.close();
+        const count = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('/drawings/')).map((key) => JSON.parse(localStorage[key]).map(({ kind }) => kind).join()).join(';')); // prettier-ignore
+        await waitUntil('all three are stored', async () => (await count()).split('horizontalLine').length === 3 && (await count()).includes('trendLine'));
+      });
+    }
+
     await step('a link opens its market and interval, not those of the last visit', async () => {
       assert.equal(new URL(page.url()).search, '?market=HYPE/USDC&interval=1m');
       await page.goto(`${url}?market=xyz.gold&interval=1h`);

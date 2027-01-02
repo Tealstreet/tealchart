@@ -1,11 +1,10 @@
 import type { ExchangeFeed, FeedStatus, Market, MarketQuote } from './feed/types';
-import { StorageSaveLoadAdapter } from './chart';
 import { ChartPane } from './chart-pane';
 import { HyperliquidFeed } from './feed/hyperliquid';
 import { formatPrice } from './format';
 import { intervalOfResolution, readLink, writeLink } from './link';
 import { MarketDialog } from './market-dialog';
-import { createBrowserStore } from './store/browser-store';
+import { createBrowserStore } from './store/data-store';
 import { countFor, loadSettings, saveSettings, type ChartCount, type Theme } from './store/settings';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -21,7 +20,6 @@ const perp = (id: string, priceDecimals: number): Market => ({ id, symbol: id, n
 
 const feed: ExchangeFeed = new HyperliquidFeed();
 const store = createBrowserStore((problem) => showNotice(`This browser does not keep your changes. ${problem}`));
-const layouts = new StorageSaveLoadAdapter(store);
 const settings = await loadSettings(store, {
   views: [perp('BTC', 0), perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({ market, resolution: '60' })),
   count: 1,
@@ -136,7 +134,7 @@ function createPane(index: number): ChartPane {
     view,
     theme: settings.theme,
     feed,
-    layouts,
+    store,
     findMarket,
     onMarketClick: () => {
       activate(index);

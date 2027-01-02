@@ -1,9 +1,10 @@
 /** One chart of the page. */
 import type { ExchangeFeed, FeedStatus, Market } from './feed/types';
+import type { DataStore } from './store/data-store';
 import type { Theme, View } from './store/settings';
-import { createTealchartWidget, type ISaveLoadAdapter, type ResolutionString } from './chart';
+import { createTealchartWidget, type ResolutionString } from './chart';
 import { ChartDatafeed } from './chart-datafeed';
-import { layoutsForChart } from './store/layouts';
+import { ChartLayouts } from './store/chart-layouts';
 
 const AUTO_SAVE_SECONDS = 1;
 
@@ -14,7 +15,7 @@ export interface ChartPaneOptions {
   view: View;
   theme: Theme;
   feed: ExchangeFeed;
-  layouts: ISaveLoadAdapter;
+  store: DataStore;
   findMarket: (id: string) => Promise<Market | undefined>;
   onMarketClick: () => void;
   onResolution: (resolution: string) => void;
@@ -48,7 +49,7 @@ export class ChartPane {
       chartKey: options.key,
       autosize: true,
       keepNewestCandleClearOfPriceAxis: true,
-      save_load_adapter: layoutsForChart(options.layouts, view.resolution),
+      save_load_adapter: new ChartLayouts(options.store, view.resolution),
       auto_save_delay: AUTO_SAVE_SECONDS,
       // The feed notices a lost connection itself and then reloads the chart. Silence alone only means that nobody trades.
       gapDetection: { enabled: false },
