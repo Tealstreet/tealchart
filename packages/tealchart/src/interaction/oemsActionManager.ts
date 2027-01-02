@@ -563,7 +563,7 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     this.onChange?.();
   }
 
-  /** Tells the host that the chart dropped a move the trader made. Nothing was sent for it (TEAL-1599). */
+  /** Tells the host that the chart dropped a move the trader made. Nothing was sent for it. */
   reportRefusedMove(move: Pick<OemsActionFailure, 'objectType' | 'objectId' | 'kind'>, message: string): void {
     this.reportFailure({
       objectType: move.objectType,

@@ -81,7 +81,7 @@ function fixture() {
 
 const frame = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 40))));
 
-describe('two quick moves (TEAL-1599)', () => {
+describe('two quick moves', () => {
   it('sends both when the second starts before the first is answered', () => {
     const f = fixture();
     f.move('a', 110);
@@ -172,5 +172,83 @@ describe('two quick moves (TEAL-1599)', () => {
     f.commit('b', 80, gesture);
     expect(f.sent).toEqual([]);
     expect(f.failures).toMatchObject([{ kind: 'orderMove', reason: 'refused' }]);
+  });
+
+  /** The next finger taps elsewhere: the touch number goes up, the first move's preview stays. */
+  const tapElsewhere = (f: ReturnType<typeof fixture>) => {
+    f.state.touchSequence.value += 1;
+    f.state.touchStartedAt.value = Date.now();
+  };
+  const dropped = (f: ReturnType<typeof fixture>, id: string) => {
+    const gesture = f.down(id);
+    f.begin(id, gesture);
+    f.state.activePrice.value = 110;
+    f.up();
+    tapElsewhere(f);
+    return gesture;
+  };
+
+  it('draws a refused move at its real price again, also after a tap elsewhere', async () => {
+    const f = fixture();
+    f.move('a', 105);
+    const gesture = dropped(f, 'a');
+    f.commit('a', 110, gesture);
+    expect(f.sent).toEqual([['a', 105]]);
+    expect(f.failures).toHaveLength(1);
+    expect(f.state.activeObjectId.value).toBe('');
+  });
+
+  it('draws a replaced line at its real price again, also after a tap elsewhere', () => {
+    const f = fixture();
+    const gesture = f.down('b');
+    f.begin('b', gesture);
+    source.orders = source.orders.map((order) => ({ ...order, callbacks: { onMove: vi.fn() } }) as OrderLineRenderData);
+    f.rerender(f.input);
+    f.up();
+    tapElsewhere(f);
+    f.commit('b', 80, gesture);
+    expect(f.sent).toEqual([]);
+    expect(f.failures).toHaveLength(1);
+    expect(f.state.activeObjectId.value).toBe('');
+  });
+
+  it.each([true, false])('lets go of the preview once a move is answered (%s), also after a tap elsewhere', async (moved) => {
+    const f = fixture();
+    f.commit('a', 110, dropped(f, 'a'));
+    expect(f.sent).toEqual([['a', 110]]);
+    await f.answer(0, moved);
+    if (moved) source.orders = [{ ...source.orders[0], price: 110 }, source.orders[1]];
+    f.rerender(f.input);
+    await frame();
+    expect(f.state.activeObjectId.value).toBe('');
+    expect(f.result.current.lineSnapshot.orderLines.find(({ id }) => id === 'a')?.price).toBe(moved ? 110 : 100);
+  });
+
+  it.each(['answered', 'refused', 'replaced'])('keeps a finger that has just landed armed when the first move is %s', async (how) => {
+    const f = fixture();
+    const arm = () => {
+      tapElsewhere(f);
+      f.state.touchArmed.value = true;
+      f.state.touchObjectId.value = 'b';
+    };
+    if (how === 'answered') {
+      f.move('a', 110);
+      arm();
+      await f.answer(0);
+      source.orders = [{ ...source.orders[0], price: 110 }, source.orders[1]];
+      f.rerender(f.input);
+      await frame();
+    } else {
+      if (how === 'refused') f.move('a', 105);
+      const gesture = f.down('a');
+      f.begin('a', gesture);
+      if (how === 'replaced') source.orders = source.orders.map((order) => ({ ...order, callbacks: { onMove: vi.fn() } }) as OrderLineRenderData);
+      f.rerender(f.input);
+      f.up();
+      arm();
+      f.commit('a', 110, gesture);
+    }
+    expect(f.state.activeObjectId.value).toBe('');
+    expect([f.state.touchArmed.value, f.state.touchObjectId.value]).toEqual([true, 'b']);
   });
 });

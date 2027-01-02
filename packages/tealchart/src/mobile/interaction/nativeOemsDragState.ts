@@ -145,6 +145,15 @@ export function clearNativeOrderDragState(state: NativeOrderDragInteractionState
 }
 
 /**
+ * Takes down the preview of a finished drag and nothing else: a live drag keeps drawing, and a finger that has
+ * landed since stays armed. Disarmed, its drag would never start, and its move would be lost without a word.
+ */
+export function clearNativeOrderDragPreview(state: NativeOrderDragInteractionState): void {
+  'worklet';
+  if (!state.active.value) state.activeObjectId.value = '';
+}
+
+/**
  * A menu opened on this touch: an active drag snaps back, and one still pending never
  * claims its line, so nothing the finger does afterwards can amend the order. A preview
  * left over from an earlier drag's hand-off is not this touch's and stays. Declared below

@@ -66,7 +66,7 @@ export function startNativeOrderMoveAction({
     },
   });
 
-  // The manager refuses a second click quietly; a move is seen to jump back, so the trader is told (TEAL-1599).
+  // The manager refuses a second click quietly; a move is seen to jump back, so the trader is told.
   if (result.reason === 'conflicting-action')
     manager.reportRefusedMove({ objectType: 'order', objectId, kind: 'orderMove' }, NATIVE_MOVE_UNANSWERED);
 

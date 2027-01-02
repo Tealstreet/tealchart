@@ -24,6 +24,7 @@ import { reuseNativeRenderList } from '../utils/nativeLineSnapshotReuse';
 import { getNativeOrderObjectId, getNativePositionObjectId } from '../utils/tradeLineLayout';
 import {
   clearNativeBracketDragState,
+  clearNativeOrderDragPreview,
   clearNativeOrderDragState,
   hasNativeBracketTouchState,
   hasNativeOrderTouchState,
@@ -401,6 +402,17 @@ export function useNativeOemsLineRuntime({
     clearNativeOrderDragState(orderDragState);
   }, [orderDragState, orderMoveLease]);
 
+  /** A newer finger may be on its way to a drag of its own, which `clearNativeOrderDrag` would end. */
+  const clearCommittedOrderPreview = useCallback(
+    (sameTouch: boolean) => {
+      if (sameTouch) return clearNativeOrderDrag();
+      orderHandoffRef.current = null;
+      orderHandoffSeqRef.current += 1;
+      clearNativeOrderDragPreview(orderDragState);
+    },
+    [clearNativeOrderDrag, orderDragState],
+  );
+
   /**
    * Hands the line back a frame late, on purpose.
    *
@@ -419,7 +431,7 @@ export function useNativeOemsLineRuntime({
   const releaseNativeOrderDragAfterCommit = useCallback(
     (handoff: NativeOemsDragHandoff | null) => {
       if (!handoff) {
-        clearNativeOrderDragState(orderDragState);
+        clearNativeOrderDragPreview(orderDragState);
         return;
       }
       orderHandoffSeqRef.current = handoff.seq;
@@ -432,7 +444,7 @@ export function useNativeOemsLineRuntime({
             latestSeq: orderHandoffSeqRef.current,
           })
         ) {
-          clearNativeOrderDragState(orderDragState);
+          clearNativeOrderDragPreview(orderDragState);
         }
       });
     },
@@ -539,16 +551,17 @@ export function useNativeOemsLineRuntime({
         !!gesture &&
         orderDragState.touchSequence.value === gesture.sequence &&
         orderDragState.touchStartedAt.value === gesture.startedAt;
+      // The next finger can land before this release is delivered. The move still goes out, and only that finger's
+      // own drag is left alone: this move's preview has to go, or the line stays drawn where nothing rests.
+      const ownsPreview = !orderDragState.active.value && orderDragState.activeObjectId.value === objectId;
       if (!captured) {
-        if (sameTouch) clearNativeOrderDrag();
+        if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
         return;
       }
-      // The next finger can land before this release is delivered. The state is that touch's then, so the move
-      // goes out and leaves the state alone (TEAL-1599).
       if (!canCommitNativeMove(orderDragState, objectId, gesture, sameTouch)) return;
       const current = latestOrderLinesRef.current.find((line) => getNativeOrderObjectId(line) === objectId);
       if (!current || current.callbacks?.onMove !== captured.callbacks?.onMove) {
-        if (sameTouch) clearNativeOrderDrag();
+        if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
         oemsActions.reportRefusedMove({ objectType: 'order', objectId, kind: 'orderMove' }, NATIVE_MOVE_LINE_CHANGED);
         return;
       }
@@ -558,9 +571,11 @@ export function useNativeOemsLineRuntime({
         objectId,
         nextPrice,
       });
-      if (sameTouch && result.clearDrag) {
-        clearNativeOrderDrag();
-      } else if (sameTouch) {
+      if (!sameTouch && !ownsPreview) {
+        // A newer drag draws now.
+      } else if (result.clearDrag) {
+        clearCommittedOrderPreview(sameTouch);
+      } else {
         const seq = orderHandoffSeqRef.current + 1;
         orderHandoffSeqRef.current = seq;
         orderHandoffRef.current = { objectId, seq };
@@ -569,7 +584,7 @@ export function useNativeOemsLineRuntime({
         forceUpdate();
       }
     },
-    [clearNativeOrderDrag, forceUpdate, oemsActions, orderMoveLease, orderMoveLifetime, orderDragState],
+    [clearCommittedOrderPreview, forceUpdate, oemsActions, orderMoveLease, orderMoveLifetime, orderDragState],
   );
 
   const commitBracketMove = useCallback(
@@ -592,12 +607,20 @@ export function useNativeOemsLineRuntime({
         return;
       }
       const captured = bracketMoveLease.consume(nativeBracketLeaseKey(objectType, objectId, bracketType), gesture);
+      const ownsTouch = sameTouch();
+      const { active, activeBracketType, activeObjectId, activeObjectType } = bracketDragInteractionState;
+      // As for an order move: after a tap elsewhere the preview is still this move's.
+      const ownsState =
+        ownsTouch ||
+        (!active.value &&
+          activeObjectId.value === objectId &&
+          activeObjectType.value === objectType &&
+          activeBracketType.value === bracketType);
       if (!captured) {
-        if (sameTouch()) clearNativeBracketDrag();
+        if (ownsState) clearNativeBracketDrag();
         return;
       }
-      const ownsState = sameTouch();
-      if (!canCommitNativeMove(bracketDragInteractionState, objectId, gesture, ownsState)) return;
+      if (!canCommitNativeMove(bracketDragInteractionState, objectId, gesture, ownsTouch)) return;
       const current = findNativeBracketLine(
         latestOrderLinesRef.current,
         latestPositionLinesRef.current,

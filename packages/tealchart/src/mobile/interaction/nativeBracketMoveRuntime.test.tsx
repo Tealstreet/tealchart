@@ -80,7 +80,7 @@ function fixture() {
   return { ...hook, input, state, touch, lift, onTPMoveEnd };
 }
 
-describe('two quick TP and SL moves (TEAL-1599)', () => {
+describe('two quick TP and SL moves', () => {
   const both = () => {
     const f = fixture();
     const onSLMoveEnd = vi.fn();
@@ -125,6 +125,36 @@ describe('two quick TP and SL moves (TEAL-1599)', () => {
     f.lift();
     act(() => f.result.current.commitBracketMove('order', 'order-1', 'sl', 88, undefined, second));
     expect(f.onSLMoveEnd).toHaveBeenCalledExactlyOnceWith(88, undefined);
+  });
+
+  it.each(['refused', 'replaced', 'answered no'])('takes the preview down when the move is %s, also after a tap elsewhere', async (how) => {
+    const f = both();
+    let answer: (moved: boolean) => void = () => undefined;
+    f.onSLMoveEnd.mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)));
+    if (how === 'refused') {
+      f.onTPMoveEnd.mockReturnValue(new Promise(() => undefined));
+      const first = f.touch(1);
+      act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', first));
+      f.lift();
+      act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, first));
+    }
+    const gesture = f.touch(2);
+    f.state.activeBracketType.value = 'sl';
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'sl', gesture));
+    if (how === 'replaced') {
+      source.orders = [{ ...source.orders[0], callbacks: { onSLMoveEnd: vi.fn() } } as unknown as OrderLineRenderData];
+      f.rerender(f.input);
+    }
+    f.lift();
+    f.state.touchSequence.value = 3;
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'sl', 88, undefined, gesture));
+    if (how === 'answered no') {
+      expect(f.onSLMoveEnd).toHaveBeenCalledExactlyOnceWith(88, undefined);
+      await act(async () => answer(false));
+      f.rerender(f.input);
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 40))));
+    } else expect(f.failures).toMatchObject([{ kind: 'orderSlMove', reason: 'refused' }]);
+    expect(f.state.activeObjectId.value).toBe('');
   });
 
   // A line that is gone closes its drag at once, in sight: nativeBracketDragSnapshotRetire.test.tsx.

@@ -1806,7 +1806,9 @@ Capture depends on the required `onMove` callback; the optional `onMoving`
 preview notification never decides whether an admitted order may commit.
 A released move whose next touch already owns the drag state still goes out, and
 leaves that state alone: the UI thread numbers a touch before JS has delivered the
-last release (TEAL-1599). A move the chart drops, because the line changed under the
+last release. Its own preview still goes, or the line stays drawn where
+nothing rests. Releasing a preview never disarms a finger that has landed since:
+`clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. A move the chart drops, because the line changed under the
 finger or its last change has no answer yet, is reported through
 `onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
 
