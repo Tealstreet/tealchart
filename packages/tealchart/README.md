@@ -40,8 +40,13 @@ clients; APIs may move without notice until 1.0.
 
 ## Install
 
-These packages are distributed as **source** (not published to npm). Vendor
-them from the tealchart source mirror — e.g. as a git submodule — and let your
+For a web app, use the built npm package, `@tealstreet/tealchart`. It needs no
+React and no setup in your bundler; its guide is
+[`src/standalone/README.md`](src/standalone/README.md). `yarn build:package`
+builds it from this repository.
+
+React Native, and apps that change the chart itself, use the **source**. Vendor
+it from the tealchart source mirror — e.g. as a git submodule — and let your
 bundler transpile the TypeScript (Next.js: add them to `transpilePackages`;
 Metro / React Native: handled automatically).
 
@@ -59,11 +64,14 @@ const widget = createTealchartWidget({
   symbol: 'BTCUSDT',
   interval: '1h',
   datafeed: yourDatafeed, // implements TradingView-style datafeed API
+  // Indicators need it. In the npm package the file is '@tealstreet/tealchart/tealscript-worker'.
+  createTealscriptWorker: () =>
+    new Worker(new URL('@tealstreet/tealscript/src/worker/worker.ts', import.meta.url), { type: 'module' }),
 });
 
 widget.onChartReady(() => {
   const chart = widget.activeChart();
-  chart.createStudy('RSI', false, false, { length: 14 });
+  void chart.addBuiltinIndicator('rsi');
 });
 ```
 

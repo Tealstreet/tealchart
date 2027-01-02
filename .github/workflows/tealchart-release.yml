@@ -1,0 +1,75 @@
+# Publishes the chart to npm as @tealstreet/tealchart when a tag like `tealchart-v0.1.0` is pushed on master.
+# The version comes from the tag; nothing is committed. It signs in with npm trusted publishing (OIDC), so there
+# is no token here. Steps for a release: packages/tealchart/CONTRIBUTING.md.
+name: tealchart release
+
+on:
+  push:
+    tags:
+      - 'tealchart-v*'
+
+concurrency:
+  group: tealchart-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE: '@tealstreet/tealchart'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Read the version from the tag
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#tealchart-v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "The tag must look like tealchart-v1.2.3, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "$GITHUB_REF_NAME is not on master" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      # No `registry-url`: it expects a token. No cache, so nothing from another run gets into the package.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          check-latest: true
+      - name: Use an npm that knows trusted publishing
+        run: npm install -g npm@^11.5.1
+      - run: yarn install --frozen-lockfile --network-timeout 600000
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - run: yarn install --frozen-lockfile --network-timeout 600000
+        working-directory: apps/example
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+      - run: yarn build:package
+      - name: Stamp the version
+        working-directory: packages/tealchart/dist
+        run: npm pkg set "version=$VERSION"
+      - run: yarn check:package
+        working-directory: apps/example
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
+      - name: Publish
+        working-directory: packages/tealchart/dist
+        run: |
+          npm publish --access public --provenance
+          echo "Released https://www.npmjs.com/package/$PACKAGE/v/$VERSION" >> "$GITHUB_STEP_SUMMARY"
