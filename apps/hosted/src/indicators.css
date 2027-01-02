@@ -1,0 +1,128 @@
+.list-page section {
+  padding: clamp(28px, 4vw, 48px) 0 0;
+}
+.list-page section:last-of-type {
+  padding-bottom: 0;
+}
+.indicators {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px 32px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.indicators a {
+  display: block;
+  color: var(--text);
+  text-decoration: none;
+}
+.indicators a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.indicators b {
+  display: block;
+  margin-top: 12px;
+  font-weight: 620;
+}
+.indicators p {
+  margin: 4px 0 0 !important;
+  font-size: 15px;
+}
+.indicator-picture {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.indicator-picture .level {
+  stroke: var(--muted);
+  stroke-width: 0.75;
+  stroke-dasharray: 3 3;
+}
+/* Behind the indicator, which is what the picture is about. */
+#candles {
+  opacity: 0.55;
+}
+#candles .up {
+  fill: var(--up);
+  stroke: var(--up);
+  stroke-width: 0.5;
+}
+#candles .down {
+  fill: var(--down);
+  stroke: var(--down);
+  stroke-width: 0.5;
+}
+
+.opening .back {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.opening .back a {
+  color: var(--muted);
+  text-underline-offset: 3px;
+}
+#front-chart.tall {
+  height: clamp(380px, 60vh, 600px);
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 48px;
+  padding-inline: var(--column);
+}
+.columns section {
+  padding-inline: 0;
+  padding-bottom: 0 !important;
+}
+.settings {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+}
+.settings :is(th, td) {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+}
+.settings thead th {
+  color: var(--muted);
+  font-size: 13px;
+}
+.front pre {
+  overflow-x: auto;
+  margin: 14px 0 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  font:
+    14px/1.55 ui-monospace,
+    monospace;
+}
+.more a {
+  display: inline-block;
+  margin: 0 20px 8px 0;
+}
+
+@media (max-width: 1000px) {
+  .indicators {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 800px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .indicators {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -10,7 +10,7 @@ yarn dev         # http://localhost:5173, without the rules of public/_headers
 yarn build       # checks the types, then builds into dist/
 yarn test        # the logic
 yarn playwright install chromium-headless-shell
-yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange
+yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange. Add names, such as `markets`, for parts of it.
 ```
 
 | Path                    | What                                                                                                                                                                                                                                                                 |
@@ -18,6 +18,7 @@ yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange
 | `site/`, `*.html`       | One HTML file for each page. The build writes the shared head, header and footer into it.                                                                                                                                                                            |
 | `src/front-page.ts`     | The front page. Its text is in the HTML, this adds prices and then the chart.                                                                                                                                                                                        |
 | `src/markets-page.ts`   | The list of all markets. Only the rows on the screen are live.                                                                                                                                                                                                       |
+| `src/indicators/`       | What the site knows about an indicator, and the words for those that come with the chart. A new one in the package stops the build until it has its words.                                                                                                           |
 | `src/chart-page.ts`     | Connects the parts. Start reading here.                                                                                                                                                                                                                              |
 | `src/feed/`             | Market data. `types.ts` is all that the app knows about an exchange. To add one, write a connector with recorded answers as its test, name it in `registry.ts`, and allow its addresses in `public/_headers`. Its code loads only when somebody opens that exchange. |
 | `src/chart-pane.ts`     | One chart. All charts share one connection to the exchange.                                                                                                                                                                                                          |

@@ -14,21 +14,23 @@ const SOURCE = 'https://github.com/Tealstreet/tealchart';
 const NAVIGATION = [
   { path: '/chart', name: 'Chart' },
   { path: '/markets', name: 'Markets' },
+  { path: '/indicators', name: 'Indicators' },
 ];
 
-const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
+export const escapeHtml = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
 
 /** `theme.js` runs before the first paint, so that nobody sees the other colors first. */
 export const renderHead = ({ path, title, description }: Page) => `
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>${escape(title)}</title>
-    <meta name="description" content="${escape(description)}" />
+    <title>${escapeHtml(title)}</title>
+    <meta name="description" content="${escapeHtml(description)}" />
     <link rel="canonical" href="${ORIGIN}${path}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Tealchart" />
-    <meta property="og:title" content="${escape(title)}" />
-    <meta property="og:description" content="${escape(description)}" />
+    <meta property="og:title" content="${escapeHtml(title)}" />
+    <meta property="og:description" content="${escapeHtml(description)}" />
     <meta property="og:url" content="${ORIGIN}${path}" />
     <meta property="og:image" content="${ORIGIN}/picture.png" />
     <meta property="og:image:width" content="1200" />
@@ -43,7 +45,8 @@ const LOGO = `<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"
 
 const renderLinks = (current: string) =>
   NAVIGATION.map(
-    ({ path, name }) => `<a href="${path}"${path === current ? ' aria-current="page"' : ''}>${name}</a>`,
+    ({ path, name }) =>
+      `<a href="${path}"${path === current ? ' aria-current="page"' : current.startsWith(`${path}/`) ? ' aria-current="true"' : ''}>${name}</a>`,
   ).join('\n        ');
 
 const ABOUT_LINKS = `<a href="${SOURCE}">Source</a>

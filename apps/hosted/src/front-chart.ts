@@ -16,7 +16,7 @@ const NOTHING: DataStore = {
   keys: async () => [],
 };
 
-export function showFrontChart(parent: HTMLElement, feed: HyperliquidFeed): void {
+export function showFrontChart(parent: HTMLElement, feed: HyperliquidFeed): ChartPane {
   const container = document.createElement('div');
   // The link above it is what a keyboard and a screen reader use.
   container.inert = true;
@@ -36,4 +36,5 @@ export function showFrontChart(parent: HTMLElement, feed: HyperliquidFeed): void
     onNews: () => {},
   });
   onTheme((theme) => pane.setTheme(theme));
+  return pane;
 }
