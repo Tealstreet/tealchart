@@ -3,8 +3,6 @@ import type { Market } from '../feed/types';
 import type { DataStore } from './data-store';
 import { pack, unpackStored } from './stored-form';
 
-export type Theme = 'dark' | 'light';
-
 /** What one chart shows. */
 export interface View {
   /** All of the market, so that the chart can load before the list of markets is there. */
@@ -22,7 +20,6 @@ export interface Settings {
   count: ChartCount;
   /** The chart that was used last. A phone shows only this one. */
   active: number;
-  theme: Theme;
 }
 
 const KEY = 'settings';
@@ -57,7 +54,6 @@ export function readSettings(text: string | null, defaults: Settings, hasExchang
     }),
     count,
     active: Number.isInteger(saved?.active) && saved.active >= 0 && saved.active < count ? saved.active : 0,
-    theme: saved?.theme === 'dark' || saved?.theme === 'light' ? saved.theme : defaults.theme,
   };
 }
 

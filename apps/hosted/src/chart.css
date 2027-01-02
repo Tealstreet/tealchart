@@ -1,69 +1,13 @@
-:root {
-  --background: #16171a;
-  --raised: #202124;
-  --text: #e4e5e7;
-  --muted: #9ba0a8;
-  --line: #2b2d31;
-  --up: #2ebd85;
-  --down: #f6465d;
-  --warning: #e0a030;
-  color-scheme: dark;
-  font:
-    13px/1.4 system-ui,
-    sans-serif;
-}
-:root[data-theme='light'] {
-  --background: #fff;
-  --raised: #f1f1f3;
-  --text: #18181b;
-  --muted: #63636b;
-  --line: #e1e1e5;
-  --up: #0b7d55;
-  --down: #c5283d;
-  --warning: #8a5a00;
-  color-scheme: light;
-}
-* {
-  box-sizing: border-box;
-}
-[hidden] {
-  display: none !important;
-}
-body {
+/* The chart page fills the window exactly. */
+.app {
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  margin: 0;
   overflow: hidden;
-  background: var(--background);
-  color: var(--text);
 }
-button,
-select,
-input {
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--raised);
-  color: inherit;
-  font: inherit;
+:fullscreen #site {
+  display: none;
 }
-button,
-select {
-  cursor: pointer;
-}
-:focus-visible {
-  outline: 2px solid var(--muted);
-  outline-offset: 1px;
-}
-.unseen {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
 #notice {
   margin: 0;
   padding: 6px 12px;
@@ -130,31 +74,11 @@ body:not([data-charts='1']) #charts [data-active]::after {
   transition: opacity 0.3s 1.5s;
 }
 
-footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 3px 12px max(3px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 12px;
-}
-footer button,
-footer select {
-  padding: 2px 8px;
-}
 #status {
-  white-space: nowrap;
-}
-footer nav {
-  display: flex;
-  gap: 12px;
-  margin-left: auto;
-  white-space: nowrap;
-}
-footer a {
-  padding: 4px 0;
-  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
 }
 #status[data-feed='reconnecting'] {
   color: var(--warning);
@@ -248,14 +172,12 @@ footer a {
 #market-list small {
   color: var(--muted);
 }
-[data-direction='up'] {
-  color: var(--up);
-}
-[data-direction='down'] {
-  color: var(--down);
-}
 
 @media (max-width: 600px) {
+  /* The header needs the room, and the chart has a dot that says the same. */
+  #status[data-feed='live'] {
+    display: none;
+  }
   #markets {
     height: 100dvh;
     margin: 0;
@@ -266,14 +188,6 @@ footer a {
     grid-template-columns: 1fr 84px 66px;
   }
   #market-list span:last-child {
-    display: none;
-  }
-  footer,
-  footer nav {
-    gap: 8px;
-  }
-  /* No room. It is also in the repository that "Source" opens. */
-  footer [href='/LICENSE.txt'] {
     display: none;
   }
 }

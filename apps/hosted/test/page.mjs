@@ -45,7 +45,8 @@ async function countDots(page, counter, [red, green, blue]) {
   );
 }
 
-async function usePage(browser, url, size) {
+async function usePage(browser, site, size) {
+  const url = `${site}chart`;
   const exchange = new FakeExchange();
   const context = await browser.newContext({ ...SIZES[size], colorScheme: 'dark' });
   await exchange.install(context);
@@ -54,6 +55,7 @@ async function usePage(browser, url, size) {
   const counter = await (await browser.newContext()).newPage();
   const page = await context.newPage();
   const problems = [];
+  let dotsWithoutLine = 0;
   page.on('console', (message) => {
     // The browser itself reports each request that fails while the test breaks something.
     if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue && !okx.isRefusing)
@@ -71,7 +73,7 @@ async function usePage(browser, url, size) {
     waitUntil(`the browser has saved ${text}`, () =>
       page.evaluate((text) => Object.values(localStorage).some((value) => value.includes(text)), text),
     );
-  const isLive = () => page.locator('#status', { hasText: /^Live$/ }).waitFor({ timeout: WAIT });
+  const isLive = () => page.locator('#status', { hasText: /^Live$/ }).waitFor({ state: 'attached', timeout: WAIT });
   const chooseInterval = async (name) => {
     await page.getByLabel('Select interval').click();
     await page.getByText(name, { exact: true }).click();
@@ -82,8 +84,34 @@ async function usePage(browser, url, size) {
   };
 
   try {
+    await step('the front page has its text without scripts, and live prices with them', async () => {
+      const plain = await browser.newContext({ javaScriptEnabled: false });
+      const text = await plain.newPage();
+      await text.goto(site);
+      assert.match(await text.locator('main').innerText(), /Live charts for crypto markets[^]*Open source/);
+      await plain.close();
+      await page.goto(site);
+      await page
+        .locator('#front-markets tbody tr', { hasText: 'BTC' })
+        .filter({ hasText: '50,000' })
+        .waitFor({ timeout: WAIT });
+      exchange.prices.BTC = 50_001;
+      await page.locator('#front-price', { hasText: '50,001' }).waitFor({ timeout: WAIT });
+      await waitUntil('the chart is drawn', async () => (await countDots(page, counter, [14, 203, 129])) > 200);
+      assert.equal(exchange.connections, 1);
+      exchange.prices.BTC = 50_000;
+    });
+
+    await step('an unknown address says so', async () => {
+      const answer = await page.request.get(`${site}nothing`);
+      assert.equal(answer.status(), 404);
+      assert.match(await answer.text(), /There is no such page/);
+    });
+
     await step('candles appear', async () => {
-      await page.goto(url);
+      await page.goto(site);
+      await page.getByRole('link', { name: 'Open the chart', exact: true }).click();
+      await page.waitForURL(/\/chart\?market=BTC/);
       await isLive();
       await shows('50,000');
       await waitUntil('candles are drawn', async () => (await countDots(page, counter, [14, 203, 129])) > 200);
@@ -161,7 +189,8 @@ async function usePage(browser, url, size) {
 
     if (size === 'desktop') {
       await step('a drawing', async () => {
-        assert.equal(await countDots(page, counter, LINE_COLOR), 0);
+        // The edges of letters can have such colors too, depending on the system.
+        dotsWithoutLine = await countDots(page, counter, LINE_COLOR);
         await page.getByLabel('Lines drawing tools').click();
         await page.getByLabel('Trend line', { exact: true }).click();
         // The chart takes the tool with its next frame, and a click before that does not draw.
@@ -169,7 +198,10 @@ async function usePage(browser, url, size) {
         await page.mouse.click(400, 300);
         await page.mouse.move(700, 200, { steps: 4 });
         await page.mouse.click(700, 200);
-        await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
+        await waitUntil(
+          'the line is drawn',
+          async () => (await countDots(page, counter, LINE_COLOR)) > dotsWithoutLine + 100,
+        );
         await saved('trendLine');
       });
       await step('an indicator, calculated in the worker', async () => {
@@ -188,7 +220,10 @@ async function usePage(browser, url, size) {
       await shows('25.00');
       if (size !== 'desktop') return;
       await shows(CALCULATED_RSI);
-      await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
+      await waitUntil(
+        'the line is drawn',
+        async () => (await countDots(page, counter, LINE_COLOR)) > dotsWithoutLine + 100,
+      );
     });
 
     if (size === 'desktop') {
@@ -197,7 +232,7 @@ async function usePage(browser, url, size) {
         await other.goto(url);
         await waitUntil(
           'the other tab shows the line',
-          async () => (await countDots(other, counter, LINE_COLOR)) > 100,
+          async () => (await countDots(other, counter, LINE_COLOR)) > dotsWithoutLine + 100,
         );
         for (const [tab, y] of [
           [page, 120],
@@ -353,6 +388,13 @@ async function usePage(browser, url, size) {
       await page.reload();
       await shows('50,777');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      await page.goto(site);
+      assert.equal(
+        await page.locator('html').getAttribute('data-theme'),
+        'light',
+        'The whole site has the same colors.',
+      );
+      await page.goto(url);
     });
 
     await step('a browser that forbids to keep anything still shows the chart', async () => {

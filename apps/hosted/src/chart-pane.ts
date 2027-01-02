@@ -2,7 +2,8 @@
 import type { Exchanges } from './feed/exchanges';
 import type { FeedStatus, Market } from './feed/types';
 import type { DataStore } from './store/data-store';
-import type { Theme, View } from './store/settings';
+import type { Theme } from './site/theme';
+import type { View } from './store/settings';
 import { createTealchartWidget, getChartStore, type ResolutionString } from './chart';
 import { ChartDatafeed } from './chart-datafeed';
 import { ChartLayouts } from './store/chart-layouts';
@@ -26,6 +27,8 @@ export interface ChartPaneOptions {
   view: View;
   /** For a small screen, or one of several charts. */
   isCompact: boolean;
+  /** Without any controls, for a page that only shows a chart. */
+  isPicture?: boolean;
   theme: Theme;
   exchanges: Exchanges;
   store: DataStore;
@@ -68,6 +71,7 @@ export class ChartPane {
       datafeed: this.datafeed,
       theme: themeName(options.theme),
       chartKey: options.key,
+      showTopBar: !options.isPicture,
       autosize: true,
       keepNewestCandleClearOfPriceAxis: true,
       save_load_adapter: new ChartLayouts(options.store, view.resolution),

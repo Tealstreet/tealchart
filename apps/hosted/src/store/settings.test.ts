@@ -8,7 +8,6 @@ const defaults: Settings = {
   views: ['BTC', 'ETH', 'SOL', 'HYPE'].map((id) => ({ market: market(id), resolution: '60' })),
   count: 1,
   active: 0,
-  theme: 'dark',
 };
 
 const readSettings = (text: string | null, settings: Settings) => readAny(text, settings, (id) => id === 'A');
@@ -18,7 +17,6 @@ test('what was saved comes back', () => {
     views: ['ZEC', 'ETH', 'SOL', 'XRP'].map((id) => ({ market: market(id), resolution: '5' })),
     count: 4,
     active: 3,
-    theme: 'light',
   };
   expect(readSettings(pack(saved), defaults)).toEqual(saved);
 });
@@ -27,7 +25,7 @@ test('what cannot be used is replaced, one part at a time', () => {
   expect(readSettings(null, defaults)).toEqual(defaults);
   expect(readSettings('{broken', defaults)).toEqual(defaults);
   expect(readSettings('{"version":2,"value":{}}', defaults)).toEqual(defaults);
-  const odd = { views: [{ market: { id: 'ETH' }, resolution: '1D' }], count: 3, active: 2, theme: 'pink' };
+  const odd = { views: [{ market: { id: 'ETH' }, resolution: '1D' }], count: 3, active: 2 };
   expect(readSettings(pack(odd), defaults)).toEqual({
     ...defaults,
     views: [{ market: market('BTC'), resolution: '1D' }, ...defaults.views.slice(1)],

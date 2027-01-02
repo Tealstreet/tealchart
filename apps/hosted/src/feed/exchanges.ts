@@ -1,4 +1,4 @@
-/** All exchanges of the app. To add one, write an `ExchangeFeed` and name it in `main.ts`. */
+/** All exchanges of the app. To add one, write an `ExchangeFeed` and name it in `registry.ts`. */
 import type { ExchangeFeed, Listing, Market } from './types';
 
 export class Exchanges {

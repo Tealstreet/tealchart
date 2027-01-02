@@ -1,0 +1,238 @@
+.front {
+  --gutter: max(5vw, 16px);
+  --column: max(var(--gutter), (100vw - 1240px) / 2);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.front #site {
+  font-size: 14px;
+}
+.front main {
+  overflow-x: clip;
+}
+.front h1 {
+  margin: 0;
+  font-size: clamp(30px, 4.4vw, 48px);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.front h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+.opening {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px 48px;
+  padding: clamp(32px, 5vw, 64px) var(--column) clamp(24px, 3vw, 40px);
+}
+.opening > div {
+  max-width: 640px;
+}
+.opening p {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 17px;
+  text-wrap: pretty;
+}
+.main-button {
+  padding: 12px 22px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 620;
+  text-decoration: none;
+}
+.main-button:hover {
+  filter: brightness(1.08);
+}
+
+/* The chart reaches from one edge of the window to the other: it is the picture of this page. */
+.front figure {
+  margin: 0;
+  border-block: 1px solid var(--line);
+}
+.front figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px var(--column);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+}
+.front figcaption b {
+  color: var(--text);
+  font-weight: 600;
+}
+#front-price {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+#front-chart {
+  position: relative;
+  height: clamp(320px, 52vh, 560px);
+}
+#front-chart > div {
+  height: 100%;
+}
+#front-chart > a {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+}
+#front-chart > a:focus-visible {
+  outline-offset: -3px;
+}
+/* Only the drawing itself. The bar above has the name and the price, and on a phone the chart's own line covers candles. */
+#front-chart [data-tealchart-root] > :first-child > :nth-child(n + 2) {
+  display: none !important;
+}
+#front-chart [data-feed='reconnecting'] {
+  opacity: 0.45;
+}
+
+.front section {
+  padding: clamp(36px, 5vw, 64px) var(--column) 0;
+}
+.front section:last-of-type {
+  padding-bottom: clamp(36px, 5vw, 64px);
+}
+.front section p {
+  max-width: 68ch;
+  margin: 12px 0 0;
+  color: var(--muted);
+}
+.front section a {
+  color: var(--text);
+  text-underline-offset: 3px;
+}
+
+#front-markets {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+#front-markets th {
+  padding: 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: right;
+}
+#front-markets :is(th, td):first-child {
+  width: 16%;
+  text-align: left;
+}
+#front-markets :is(th, td):nth-child(2) {
+  width: 40%;
+  text-align: left;
+}
+#front-markets tr {
+  position: relative;
+}
+#front-markets tbody tr {
+  border-top: 1px solid var(--line);
+}
+#front-markets tbody tr:hover {
+  background: var(--raised);
+}
+#front-markets td {
+  height: 52px;
+  padding: 0 0 0 16px;
+  text-align: right;
+}
+#front-markets td:first-child {
+  padding-left: 0;
+}
+/* The whole row leads to the chart of its market. */
+#front-markets td a {
+  font-weight: 600;
+  text-decoration: none;
+}
+#front-markets td a::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+#front-markets svg {
+  width: 100%;
+  height: 30px;
+  overflow: visible;
+  vertical-align: middle;
+}
+#front-markets polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+#front-markets[data-feed='reconnecting'] tbody {
+  opacity: 0.45;
+}
+
+.front dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 48px;
+  margin: 14px 0 0;
+}
+.front dl > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.front dt {
+  font-weight: 600;
+}
+.front dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (max-width: 800px) {
+  .front dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .main-button {
+    width: 100%;
+    text-align: center;
+  }
+  .front figcaption span {
+    display: none;
+  }
+  .front dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  #front-markets :is(th, td):last-child {
+    display: none;
+  }
+  #front-markets td {
+    padding-left: 10px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #front-chart > div {
+    animation: appear 0.3s;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}

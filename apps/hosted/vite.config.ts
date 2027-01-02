@@ -1,8 +1,10 @@
 import { copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { createSite, PAGE_FILES } from './site/plugin';
 
 const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const fromPage = (file: string) => fromHere(`./${file}`);
 const packages = fromHere('../../packages');
 
 const shipLicense: Plugin = {
@@ -12,7 +14,8 @@ const shipLicense: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [shipLicense],
+  appType: 'mpa',
+  plugins: [createSite(), shipLicense],
   resolve: {
     alias: [
       { find: '@tealstreet/tealchart/src', replacement: `${packages}/tealchart/src` },
@@ -25,6 +28,7 @@ export default defineConfig({
   build: {
     target: 'es2023',
     rolldownOptions: {
+      input: PAGE_FILES.map(fromPage),
       treeshake: {
         // TealScript compiles a helper with `new Function` as soon as it loads. The page needs only its types.
         moduleSideEffects: (id) => !id.startsWith(`${packages}/`),
