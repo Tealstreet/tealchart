@@ -1,5 +1,6 @@
 /** Hyperliquid's public market data, from the browser and without a key. */
 import type { Candle, CandleRange, ExchangeFeed, FeedStatus, Interval, Market, MarketQuote } from './types';
+import { isCalendarInterval, joinDays, startOfPeriod, type CalendarInterval } from './calendar';
 import { HyperliquidStream } from './hyperliquid-stream';
 
 const INFO_URL = 'https://api.hyperliquid.xyz/info';
@@ -167,13 +168,15 @@ export class HyperliquidFeed implements ExchangeFeed {
     return lists.flat().sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd);
   }
 
-  async loadCandles(market: Market, interval: Interval, { from, to }: CandleRange, signal?: AbortSignal) {
-    const req = { coin: market.symbol, interval, startTime: Math.max(from, 0), ...(to ? { endTime: to } : {}) };
-    const raw = await ask<RawCandle[] | null>({ type: 'candleSnapshot', req }, signal);
-    return (raw ?? []).map(readCandle);
+  /** Hyperliquid's own `1M` is always 30 days, and its `1w` starts on Thursdays. So both are joined from days here. */
+  async loadCandles(market: Market, interval: Interval, range: CandleRange, signal?: AbortSignal): Promise<Candle[]> {
+    if (!isCalendarInterval(interval)) return this.requestCandles(market, interval, range, signal);
+    const from = startOfPeriod(Math.max(range.from, 0), interval);
+    return joinDays(await this.requestCandles(market, '1d', { ...range, from }, signal), interval);
   }
 
   followCandles(market: Market, interval: Interval, onCandle: (candle: Candle) => void): () => void {
+    if (isCalendarInterval(interval)) return this.followPeriod(market, interval, onCandle);
     return this.stream.subscribe<RawCandle>({ type: 'candle', coin: market.symbol, interval }, (raw) =>
       onCandle(readCandle(raw)),
     );
@@ -181,5 +184,51 @@ export class HyperliquidFeed implements ExchangeFeed {
 
   onStatus(listener: (status: FeedStatus) => void): () => void {
     return this.stream.onStatus(listener);
+  }
+
+  private async requestCandles(market: Market, interval: Interval, { from, to }: CandleRange, signal?: AbortSignal) {
+    const req = { coin: market.symbol, interval, startTime: Math.max(from, 0), ...(to ? { endTime: to } : {}) };
+    const raw = await ask<RawCandle[] | null>({ type: 'candleSnapshot', req }, signal);
+    return (raw ?? []).map(readCandle);
+  }
+
+  /** The stream sends only today, so the days before it in this week or month are loaded, and again after each drop. */
+  private followPeriod(market: Market, interval: CalendarInterval, onCandle: (candle: Candle) => void): () => void {
+    const days = new Map<number, Candle>();
+    let request = new AbortController();
+    let isComplete = false;
+    const send = () => {
+      const newest = joinDays([...days.values()].sort((a, b) => a.time - b.time), interval).at(-1); // prettier-ignore
+      if (isComplete && newest) onCandle(newest);
+    };
+    const loadDays = async ({ signal }: AbortController) => {
+      const from = startOfPeriod(Date.now(), interval);
+      const loaded = await this.requestCandles(market, '1d', { from }, signal);
+      if (signal.aborted) return;
+      for (const day of loaded) if (!days.has(day.time)) days.set(day.time, day);
+      isComplete = true;
+      send();
+    };
+    const stopStatus = this.stream.onStatus((status) => {
+      request.abort();
+      isComplete = false;
+      if (status !== 'live') return;
+      days.clear();
+      request = new AbortController();
+      const { signal } = request;
+      loadDays(request).catch((error) => {
+        if (!signal.aborted) console.error(`The days of this ${interval} did not load:`, error);
+      });
+    });
+    const stopCandles = this.stream.subscribe<RawCandle>({ type: 'candle', coin: market.symbol, interval: '1d' }, (raw) => {
+      const day = readCandle(raw);
+      days.set(day.time, day);
+      send();
+    }); // prettier-ignore
+    return () => {
+      request.abort();
+      stopStatus();
+      stopCandles();
+    };
   }
 }

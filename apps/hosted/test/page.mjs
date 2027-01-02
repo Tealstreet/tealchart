@@ -112,6 +112,19 @@ async function usePage(browser, url, size) {
       );
     });
 
+    await step('a month is joined from its days', async () => {
+      await page.getByLabel('Select interval').click();
+      await page.getByText('1 month', { exact: true }).click();
+      await shows('HYPE/USDC · 1M');
+      exchange.prices['@1'] = 26;
+      await shows('C 26.00');
+      assert.ok(!exchange.requests.some(({ req }) => req?.interval === '1M'), 'The months of the exchange have 30 days.');
+      exchange.prices['@1'] = 25;
+      await page.locator('#chart').getByText('1m', { exact: true }).click();
+      await shows('HYPE/USDC · 1m');
+      await shows('C 25.00');
+    });
+
     if (size === 'desktop') {
       await step('a drawing', async () => {
         assert.equal(await countDots(page, counter, LINE_COLOR), 0);
