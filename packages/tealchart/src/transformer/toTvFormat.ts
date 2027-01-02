@@ -172,6 +172,7 @@ function buildTvContent(settings: ChartSettings): TvChartContent {
       viewport: settings.viewport,
       userDrawingState: serializeUserDrawingStateForLayout(settings.userDrawingState),
       marketDrawings: settings.marketDrawings,
+      unreadPanes: settings.unreadPanes,
       chartProperties: settings.chartProperties,
       preservedTvProperties: settings.preservedTvProperties,
       preservedTradingViewStudies: settings.preservedTradingViewStudies,
