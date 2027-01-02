@@ -51,6 +51,7 @@ function fixture() {
     pricePerPixel: value(1),
     touchSequence: value(0),
     touchStartedAt: value(0),
+    activeTouchSequence: value(0),
   };
   const input = {
     chartApi: {} as TealchartApi,
@@ -69,6 +70,7 @@ function fixture() {
   const touch = (sequence: number, startedAt = Date.now()) => {
     state.touchSequence.value = sequence;
     state.touchStartedAt.value = startedAt;
+    state.activeTouchSequence.value = sequence;
     state.activeObjectId.value = 'order-1';
     state.activeObjectType.value = 'order';
     state.active.value = true;
@@ -79,6 +81,128 @@ function fixture() {
   };
   return { ...hook, input, state, touch, lift, onTPMoveEnd };
 }
+
+describe('two quick TP and SL moves', () => {
+  const both = () => {
+    const f = fixture();
+    const onSLMoveEnd = vi.fn();
+    const failures: unknown[] = [];
+    source.orders = [
+      {
+        ...source.orders[0],
+        brackets: { takeProfit: 110, stopLoss: 90 },
+        callbacks: { ...source.orders[0].callbacks, onSLMoveEnd },
+      } as OrderLineRenderData,
+    ];
+    const input = { ...f.input, onOemsActionFailed: (failure: unknown) => void failures.push(failure) };
+    f.rerender(input);
+    return { ...f, input, onSLMoveEnd, failures };
+  };
+
+  it('tells the host when the SL moves before the TP of the same order is answered', () => {
+    const f = both();
+    f.onTPMoveEnd.mockReturnValue(new Promise(() => undefined));
+    for (const [sequence, type, price] of [[1, 'tp', 112], [2, 'sl', 88]] as const) {
+      const gesture = f.touch(sequence);
+      act(() => f.result.current.beginBracketMove('order', 'order-1', type, gesture));
+      f.lift();
+      act(() => f.result.current.commitBracketMove('order', 'order-1', type, price, undefined, gesture));
+    }
+    expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(112, undefined);
+    expect(f.onSLMoveEnd).not.toHaveBeenCalled();
+    expect(f.failures).toMatchObject([{ objectId: 'order-1', kind: 'orderSlMove', reason: 'refused' }]);
+  });
+
+  it('sends the first move when the next finger lands before its release is delivered', () => {
+    const f = both();
+    const first = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', first));
+    f.lift();
+    const second = f.touch(2);
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, first));
+    expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(112, undefined);
+    // The state is the second touch's, still down.
+    expect([f.state.active.value, f.state.activeObjectId.value]).toEqual([true, 'order-1']);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'sl', second));
+    f.lift();
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'sl', 88, undefined, second));
+    expect(f.onSLMoveEnd).toHaveBeenCalledExactlyOnceWith(88, undefined);
+  });
+
+  it.each(['refused', 'replaced', 'answered no'])('takes the preview down when the move is %s, also after a tap elsewhere', async (how) => {
+    const f = both();
+    let answer: (moved: boolean) => void = () => undefined;
+    f.onSLMoveEnd.mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)));
+    if (how === 'refused') {
+      f.onTPMoveEnd.mockReturnValue(new Promise(() => undefined));
+      const first = f.touch(1);
+      act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', first));
+      f.lift();
+      act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, first));
+    }
+    const gesture = f.touch(2);
+    f.state.activeBracketType.value = 'sl';
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'sl', gesture));
+    if (how === 'replaced') {
+      source.orders = [{ ...source.orders[0], callbacks: { onSLMoveEnd: vi.fn() } } as unknown as OrderLineRenderData];
+      f.rerender(f.input);
+    }
+    f.lift();
+    f.state.touchSequence.value = 3;
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'sl', 88, undefined, gesture));
+    if (how === 'answered no') {
+      expect(f.onSLMoveEnd).toHaveBeenCalledExactlyOnceWith(88, undefined);
+      await act(async () => answer(false));
+      f.rerender(f.input);
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 40))));
+    } else expect(f.failures).toMatchObject([{ kind: 'orderSlMove', reason: 'refused' }]);
+    expect(f.state.activeObjectId.value).toBe('');
+  });
+
+  it('sends the TP when JS gets its whole drag only after the next finger has landed', () => {
+    const f = both();
+    const one = f.touch(1);
+    f.lift();
+    f.touch(2);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', one));
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, one));
+    expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(112, undefined);
+  });
+
+  it('keeps a second drag of the same TP whose release waits while the first is refused', async () => {
+    const f = both();
+    const one = f.touch(1);
+    f.state.activeBracketType.value = 'tp';
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', one));
+    const onTPMoveEnd = vi.fn();
+    source.orders = [{ ...source.orders[0], callbacks: { onTPMoveEnd } } as unknown as OrderLineRenderData];
+    f.rerender(f.input);
+    f.lift();
+    const two = f.touch(2);
+    f.lift();
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, one));
+    f.rerender(f.input);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 40))));
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', two));
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 115, undefined, two));
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.failures).toEqual([]);
+    expect(onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(115, undefined);
+  });
+
+  // A line that is gone closes its drag at once, in sight: nativeBracketDragSnapshotRetire.test.tsx.
+  it('tells the host when the line is replaced under the finger', () => {
+    const f = both();
+    const gesture = f.touch(1);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', gesture));
+    source.orders = [{ ...source.orders[0], callbacks: { onTPMoveEnd: vi.fn() } } as unknown as OrderLineRenderData];
+    f.rerender(f.input);
+    f.lift();
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, gesture));
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.failures).toMatchObject([{ kind: 'orderTpMove', reason: 'refused' }]);
+  });
+});
 
 describe('native bracket move hook admission', () => {
   it('commits a leased TP drag once and accepts the next touch', () => {

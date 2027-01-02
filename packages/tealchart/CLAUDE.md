@@ -1804,6 +1804,16 @@ The lease and native-hook regression suites ship beside the implementation;
 consumer checkouts must not supply untracked copies of this financial guard.
 Capture depends on the required `onMove` callback; the optional `onMoving`
 preview notification never decides whether an admitted order may commit.
+A released move whose next touch already owns the drag state still goes out, and
+leaves that state alone: the UI thread numbers a touch before JS has delivered the
+last release. A busy JS thread gets even the drag's start that late
+(`canBeginNativeMove`). Its own preview still goes, or the line stays drawn where
+nothing rests. Releasing a preview never disarms a finger that has landed since:
+`clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. Nor does it take
+down the preview of a newer drag that JS has not handled (`activeTouchSequence`),
+even of the same line; that newer drag then replaces the older move. A move the chart drops, because the line changed under the
+finger or its last change has no answer yet, is reported through
+`onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
 
 `setBracketsEditable(editable)` is a Tealstreet order-line extension. Omitted
 keeps the old behaviour (the tag's TP/SL handles drag, the lines do not); `true`

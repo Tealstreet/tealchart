@@ -563,6 +563,17 @@ export class OemsActionManager<TState extends OemsActionState = OemsActionState>
     this.onChange?.();
   }
 
+  /** Tells the host that the chart dropped a move the trader made. Nothing was sent for it. */
+  reportRefusedMove(move: Pick<OemsActionFailure, 'objectType' | 'objectId' | 'kind'>, message: string): void {
+    this.reportFailure({
+      objectType: move.objectType,
+      objectId: move.objectId,
+      kind: move.kind,
+      reason: 'refused',
+      error: new OemsActionRefusedError(message),
+    });
+  }
+
   // A host listener that throws must not turn a refused action into a broken gesture.
   private reportFailure(failure: OemsActionFailure): void {
     try {
