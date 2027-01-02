@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { joinLists, priceDecimals, readPerps, readSpot } from './hyperliquid';
+import { priceDecimals, readPerps, readSpot } from './hyperliquid';
 
 const stats = (markPx: string, midPx: string | null = markPx, coin?: string) => ({
   coin,
@@ -48,13 +48,4 @@ test('spot pairs get the names of their tokens, and their own numbers', () => {
     price: 25,
     priceDecimals: 3,
   });
-});
-
-test('a list that did not load is named, and the others stay', () => {
-  const markets = readPerps([{ name: 'BTC', szDecimals: 5 }], [stats('110')]);
-  const results: PromiseSettledResult<typeof markets>[] = [
-    { status: 'fulfilled', value: markets },
-    { status: 'rejected', reason: new Error('HTTP 500.') },
-  ];
-  expect(joinLists(['Perpetuals', 'xyz'], results)).toEqual({ markets, problems: ['xyz did not load. HTTP 500.'] });
 });

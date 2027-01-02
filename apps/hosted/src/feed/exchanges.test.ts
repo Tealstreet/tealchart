@@ -16,24 +16,21 @@ const quote = (exchange: string, id: string, dayVolumeUsd: number): MarketQuote 
 const feed = (loadMarkets: () => Promise<MarketQuote[]>, problems: string[] = []) =>
   vi.fn(() => ({ loadMarkets: async () => ({ markets: await loadMarkets(), problems }) }) as unknown as ExchangeFeed);
 
-test('markets of all exchanges come in one list, the largest first', async () => {
-  const exchanges = new Exchanges({
-    A: feed(async () => [quote('A', 'BTC', 5), quote('A', 'ETH', 1)]),
-    B: feed(async () => [quote('B', 'BTC', 3)]),
-  });
-  const { markets, problems } = await exchanges.loadMarkets();
-  expect(markets.map((market) => exchanges.keyOf(market))).toEqual(['A:BTC', 'B:BTC', 'A:ETH']);
-  expect(problems).toEqual([]);
+test('the list of one exchange comes with its largest market first, and only once for all who ask', async () => {
+  const load = vi.fn(async () => [quote('A', 'ETH', 1), quote('A', 'BTC', 5)]);
+  const other = feed(async () => []);
+  const exchanges = new Exchanges({ A: feed(load), B: other });
+  const [{ markets }] = await Promise.all([exchanges.loadMarkets('A'), exchanges.loadMarkets('A')]);
+  expect(markets.map((market) => exchanges.keyOf(market))).toEqual(['A:BTC', 'A:ETH']);
+  expect(load).toHaveBeenCalledOnce();
+  expect(other).not.toHaveBeenCalled();
 });
 
-test('an exchange that fails does not hide the others, and its markets are not called unknown', async () => {
-  const exchanges = new Exchanges({
-    A: feed(async () => [quote('A', 'BTC', 5)]),
-    B: feed(() => Promise.reject(new Error('B is away.'))),
-  });
-  expect(await exchanges.loadMarkets()).toMatchObject({ markets: [{ id: 'BTC' }], problems: ['B is away.'] });
-  expect(await exchanges.find('btc')).toMatchObject({ exchange: 'A' });
-  await expect(exchanges.find('B:BTC')).rejects.toThrow('B is away.');
+test('a market is not called unknown when a part of the list is missing', async () => {
+  const exchanges = new Exchanges({ A: feed(async () => [quote('A', 'BTC', 5)], ['Spot did not load.']) });
+  expect(await exchanges.find('btc')).toMatchObject({ id: 'BTC' });
+  await expect(exchanges.find('ETH/USDC')).rejects.toThrow('Spot did not load.');
+  expect(await exchanges.find('C:BTC')).toBeUndefined();
 });
 
 test('a market that is known needs no list and no second exchange', async () => {

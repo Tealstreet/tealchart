@@ -26,10 +26,7 @@ test('the market with exactly this name comes first, then those that start with 
 
 test('a venue and a kind narrow it down', () => {
   expect(names('xyz:tsla')).toEqual(['TSLA']);
-  expect(names('', { place: 'HYPERLIQUID xyz' })).toEqual(['TSLA']);
-  expect(names('tsla', { place: 'HYPERLIQUID' })).toEqual([]);
-  expect(names('hyperliquid tsla')).toEqual(['TSLA']);
-  expect(names('hyper')).toEqual([]);
+  expect(names('', { venue: 'xyz' })).toEqual(['TSLA']);
   expect(names('btc spot')).toEqual(['UBTC/USDC']);
   expect(names('', { kind: 'spot' })).toEqual(['UBTC/USDC']);
 });

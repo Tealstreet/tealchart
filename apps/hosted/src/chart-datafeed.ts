@@ -12,6 +12,7 @@ const RESOLUTIONS: Record<Interval, string> = {
   '1h': '60',
   '2h': '120',
   '4h': '240',
+  '6h': '360',
   '8h': '480',
   '12h': '720',
   '1d': '1D',
@@ -32,6 +33,8 @@ export interface ChartDatafeedEvents {
   onNewest?: (market: Market, candle: Candle) => void;
   /** Of the exchange that the chart shows. Calls back at once, and again after a change to another exchange. */
   onStatus?: (status: FeedStatus) => void;
+  /** Why the chart has no candles, and nothing once it has some. */
+  onProblem?: (reason?: string) => void;
 }
 
 export class ChartDatafeed implements IBasicDataFeed {
@@ -105,8 +108,7 @@ export class ChartDatafeed implements IBasicDataFeed {
         });
       })
       .catch((error) => {
-        this.hasFailedToLoad = true;
-        onError(messageOf(error));
+        this.fail(error, onError);
       });
   }
 
@@ -124,13 +126,13 @@ export class ChartDatafeed implements IBasicDataFeed {
       const range = { from: from * 1_000, ...(firstDataRequest ? {} : { to: to * 1_000 }) };
       const candles = await this.feed.loadCandles(market, interval, range);
       this.hasFailedToLoad = false;
+      this.events.onProblem?.();
       onResult(candles, { noData: candles.length === 0 });
       if (firstDataRequest && candles.length && this.following?.key === keyOf(market, interval))
         this.events.onNewest?.(market, candles.at(-1)!);
     };
     load().catch((error) => {
-      this.hasFailedToLoad = true;
-      onError(messageOf(error));
+      this.fail(error, onError);
     });
   }
 
@@ -157,6 +159,13 @@ export class ChartDatafeed implements IBasicDataFeed {
     this.resets.delete(listenerId);
     this.stops.get(listenerId)?.();
     this.stops.delete(listenerId);
+  }
+
+  private fail(error: unknown, onError: (reason: string) => void): void {
+    const reason = error instanceof Error ? error.message : String(error);
+    this.hasFailedToLoad = true;
+    this.events.onProblem?.(reason);
+    onError(reason);
   }
 
   /** Asks the chart to load its candles again, for example those from while the connection was lost. */
@@ -202,4 +211,3 @@ export class ChartDatafeed implements IBasicDataFeed {
 }
 
 const keyOf = (market: Market, interval: Interval) => `${market.exchange} ${market.id} ${interval}`;
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

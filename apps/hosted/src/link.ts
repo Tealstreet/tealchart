@@ -45,8 +45,8 @@ export function readLink(query: string): LinkedView[] {
 
 export function writeLink(views: readonly Required<LinkedView>[]): string {
   const parts = views.map(({ marketId, resolution }) => {
-    // A slash may stand in a query as it is, and `HYPE/USDC` reads better than `HYPE%2FUSDC`.
-    const market = encodeURIComponent(marketId).replaceAll('%2F', '/');
+    // Slash and colon may stand in a query as they are, and `OKX:BTC` reads better than `OKX%3ABTC`.
+    const market = encodeURIComponent(marketId).replaceAll('%2F', '/').replaceAll('%3A', ':');
     return `market=${market}&interval=${intervalOfResolution(resolution)}`;
   });
   return `?${parts.join('&')}`;
