@@ -660,6 +660,8 @@ const isNamedIndicator = isShape({ ...INDICATOR_FIELDS, source: (value) => isLis
 const isIndicator: Check = (value) =>
   (isBuiltinIndicator(value) || isNamedIndicator(value)) &&
   getUtf8Size(JSON.stringify(value)) <= SHARED_SESSION_LIMITS.indicatorBytes;
+/** Checks one indicator, as a chart does before it sends one. */
+export const parseSharedIndicator = (value: SharedIndicator): SharedIndicator | null => (isIndicator(value) ? value : null);
 const isRecordOfIndicator = isShape({ indicator: isIndicator, z: isOrderKey, rev: isCount, by: isId });
 const isIndicatorListOf = (check: Check): Check => isListOf(check, 0, SHARED_SESSION_LIMITS.indicators);
 

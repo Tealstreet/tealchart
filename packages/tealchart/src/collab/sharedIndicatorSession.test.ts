@@ -1,0 +1,318 @@
+// @vitest-environment node
+import type { BuiltinIndicator } from '../indicators/builtinIndicators';
+import type { SharedSessionOptions } from './SharedDrawingSession';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { FakeSharedRoom } from '../test/fakeSharedRoom';
+import { IndicatorChart, indicatorOf, lineOn } from '../test/sharedIndicatorChart';
+import { listSharedIndicators } from './protocol';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_700_000_000_000);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+/** Runs microtasks too, where a chart reports what it was given. */
+const settle = (ms = 1_000) => vi.advanceTimersByTimeAsync(ms);
+
+const secret: BuiltinIndicator = {
+  id: 'my-script',
+  name: 'My secret edge',
+  category: 'other',
+  overlay: false,
+  code: 'plot(close * 1.2345)',
+  sourceKind: 'custom_tealchart_study',
+  sourceId: 'internal-row-77',
+  sourceHash: 'hash-99',
+};
+const ownScript = indicatorOf('my-script', 'mine', {
+  name: 'My secret edge',
+  sourceKind: 'custom_tealchart_study',
+  sourceId: 'internal-row-77',
+  sourceHash: 'hash-99',
+  inputs: { input_Key: 'tell nobody' },
+});
+
+type Own = ConstructorParameters<typeof IndicatorChart>[1];
+const join = async (room: FakeSharedRoom, name: string, own: Own = {}, options: Partial<SharedSessionOptions> = {}) => {
+  const chart = new IndicatorChart(room.join(name, name === 'ann' ? 'owner' : 'editor'), own, options);
+  chart.connection.open();
+  await settle();
+  return chart;
+};
+const startPair = async (annOwn: Own = {}, bobOwn: Own = {}) => {
+  const room = new FakeSharedRoom();
+  const ann = await join(room, 'ann', annOwn, { shareOwnDrawings: true });
+  const bob = await join(room, 'bob', bobOwn);
+  return { room, ann, bob };
+};
+const rejections = (chart: IndicatorChart) => chart.events.filter(({ type }) => type === 'rejected');
+
+describe('indicators in a shared session', () => {
+  it('gives everyone the owner’s indicators, panes and the drawings on them, and their own back at the end', async () => {
+    const own = { indicators: [indicatorOf('ema', 'e', { inputs: { input_Length: 50 } }), indicatorOf('rsi', 'r')] };
+    const guest = { indicators: [indicatorOf('macd', 'm')], drawings: [lineOn('mine', 'pane:m')] };
+    const { ann, bob } = await startPair({ ...own, drawings: [lineOn('a'), lineOn('b', 'pane:r')] }, guest);
+    expect(bob.indicators).toMatchObject([
+      { id: 'e', builtinId: 'ema', inputs: { input_Length: 50 }, paneId: undefined },
+      { id: 'r', builtinId: 'rsi', paneId: 'pane:r' },
+    ]);
+    expect(bob.drawingIds).toEqual(['a', 'b']);
+    expect(ann.indicators).toEqual(own.indicators);
+    bob.session.leave();
+    expect([bob.indicators, bob.drawings]).toEqual([guest.indicators, guest.drawings]);
+    expect([ann.ownChanges, bob.ownChanges]).toEqual([0, 0]);
+  });
+
+  it('brings every change to the others, and keeps the objects of what did not change', async () => {
+    const { ann, bob } = await startPair({ indicators: [indicatorOf('ema', 'e')] });
+    const untouched = bob.get('e');
+    ann.add(indicatorOf('rsi', 'r'));
+    await settle();
+    expect(bob.ids).toEqual(['e', 'r']);
+    bob.edit('r', { inputs: { input_Length: 7 }, styleOverrides: [{ plotId: 'plot_RSI', color: '#ff0000' }] });
+    await settle();
+    expect(ann.get('r')).toMatchObject({ inputs: { input_Length: 7 }, styleOverrides: [{ plotId: 'plot_RSI', color: '#ff0000' }] });
+    ann.edit('r', { isVisible: false });
+    await settle();
+    expect(bob.get('r')).toMatchObject({ isVisible: false, inputs: { input_Length: 7 } });
+    ann.edit('r', { paneId: undefined });
+    await settle();
+    expect(bob.get('r')!.paneId).toBeUndefined();
+    expect(bob.get('e')).toBe(untouched);
+    bob.remove('r');
+    await settle();
+    expect(ann.ids).toEqual(['e']);
+  });
+
+  it('keeps both when two people change different settings of one indicator at once', async () => {
+    const { ann, bob } = await startPair({ indicators: [indicatorOf('macd', 'm')] });
+    ann.edit('m', { inputs: { 'input_Fast Length': 5 } });
+    await settle();
+    ann.connection.break();
+    ann.edit('m', { inputs: { 'input_Fast Length': 5, 'input_Slow Length': 30 } });
+    bob.edit('m', { isVisible: false });
+    await settle();
+    ann.connection.open();
+    await settle();
+    expect(ann.get('m')).toMatchObject({ isVisible: false, inputs: { 'input_Fast Length': 5, 'input_Slow Length': 30 } });
+    expect(bob.get('m')).toMatchObject(ann.get('m')!);
+  });
+
+  it('sends nothing of a private indicator but that it is there, and its owner still sees it', async () => {
+    const { room, ann, bob } = await startPair({ indicators: [ownScript], custom: [secret] });
+    ann.edit('mine', { inputs: { input_Key: 'still nobody' } });
+    await settle();
+    ann.edit('mine', { isVisible: false });
+    await settle();
+    const traffic = JSON.stringify([room.received, room.state.indicators.get('mine')]);
+    for (const text of ['secret', 'nobody', 'internal', 'hash-99', 'close', 'my-script']) expect(traffic).not.toContain(text);
+    expect(bob.get('mine')).toMatchObject({ name: '', builtinId: '', isVisible: false, paneId: 'pane:mine', sharedNotice: 'private' });
+    expect(ann.get('mine')).toMatchObject({ ...ownScript, isVisible: false, inputs: { input_Key: 'still nobody' } });
+    bob.edit('mine', { isVisible: true });
+    await settle();
+    expect(ann.get('mine')).toMatchObject({ builtinId: 'my-script', isVisible: true, inputs: { input_Key: 'still nobody' } });
+  });
+
+  it('shows a listed one by its name, and to somebody who has it with its default settings', async () => {
+    const indicators = { getListing: () => ({ ref: 'public-5', name: 'Squeeze Pro' }) };
+    const room = new FakeSharedRoom();
+    await join(room, 'ann', { indicators: [ownScript], custom: [secret] }, { shareOwnDrawings: true, indicators });
+    const bob = await join(room, 'bob');
+    const findListed = (ref: string) => (ref === 'public-5' ? 'bought' : null);
+    const cat = await join(room, 'cat', { custom: [{ ...secret, id: 'bought' }] }, { indicators: { findListed } });
+    expect(bob.get('mine')).toMatchObject({ name: 'Squeeze Pro', sharedNotice: 'notAvailable' });
+    expect(cat.get('mine')).toMatchObject({ builtinId: 'bought', sharedNotice: 'defaultSettings', inputs: {} });
+    expect(JSON.stringify(room.received)).not.toContain('tell nobody');
+  });
+
+  it('keeps one that shows the account on its own chart, where its owner can still change it', async () => {
+    const { room, ann, bob } = await startPair({ indicators: [indicatorOf('pnlCard', 'pnl'), indicatorOf('ema', 'e')] });
+    expect([ann.ids, bob.ids]).toEqual([['e', 'pnl'], ['e']]);
+    ann.edit('pnl', { isVisible: false });
+    bob.add(indicatorOf('risk', 'risk'));
+    await settle();
+    expect([ann.ownChanges, bob.ownChanges]).toEqual([1, 1]);
+    expect(ann.session.ownIndicators.find(({ id }) => id === 'pnl')!.isVisible).toBe(false);
+    expect(JSON.stringify(room.received)).not.toMatch(/pnl|risk/);
+    expect(bob.events).toContainEqual({ type: 'notShared', drawingId: 'risk', error: 'this indicator is not shared' });
+    bob.session.leave();
+    expect(bob.ids).toEqual(['risk']);
+  });
+
+  it('undoes only the own changes, drawings and indicators in the order they were made', async () => {
+    const { ann, bob } = await startPair({ indicators: [indicatorOf('ema', 'e')] });
+    ann.add(indicatorOf('rsi', 'r'));
+    await settle();
+    ann.draw([...ann.drawings, lineOn('onPane', 'pane:r')]);
+    await settle();
+    bob.edit('e', { isVisible: false });
+    ann.remove('r');
+    await settle();
+    expect([bob.ids, bob.drawingIds]).toEqual([['e'], ['onPane']]);
+    expect(ann.session.undo()).toBe(true);
+    await settle();
+    expect(bob.ids).toEqual(['e', 'r']);
+    expect([ann.session.undo(), ann.session.undo(), ann.session.undo()]).toEqual([true, true, false]);
+    await settle();
+    expect([bob.ids, bob.drawingIds, ann.get('e')!.isVisible]).toEqual([['e'], [], false]);
+    expect([ann.session.redo(), ann.session.redo(), ann.session.redo()]).toEqual([true, true, true]);
+    await settle();
+    expect([bob.ids, bob.drawingIds]).toEqual([['e'], ['onPane']]);
+  });
+
+  it('does not undo what somebody else changed since, and says so', async () => {
+    const { ann, bob } = await startPair({ indicators: [indicatorOf('ema', 'e')] });
+    ann.edit('e', { inputs: { input_Length: 9 } });
+    await settle();
+    bob.edit('e', { inputs: { input_Length: 99 } });
+    await settle();
+    expect(ann.session.undo()).toBe(false);
+    const drawings = [{ id: 'e', kind: 'indicator', memberId: 'bob', name: 'bob' }];
+    expect(ann.events.at(-1)).toEqual({ type: 'undoSkipped', action: 'undo', drawings });
+    expect(ann.get('e')!.inputs).toEqual({ input_Length: 99 });
+  });
+
+  it('brings a removed private indicator back to its owner as it was', async () => {
+    const { ann, bob } = await startPair({ indicators: [ownScript], custom: [secret] });
+    ann.remove('mine');
+    await settle();
+    expect(bob.ids).toEqual([]);
+    ann.session.undo();
+    await settle();
+    expect(ann.get('mine')).toMatchObject(ownScript);
+    expect(bob.get('mine')).toMatchObject({ sharedNotice: 'private' });
+  });
+
+  it('puts a viewer’s change back', async () => {
+    const { room, ann, bob } = await startPair({ indicators: [indicatorOf('ema', 'e')] });
+    room.setRole(bob.connection, 'viewer');
+    await settle();
+    bob.edit('e', { isVisible: false });
+    bob.remove('e');
+    await settle();
+    expect(bob.get('e')).toMatchObject({ isVisible: true });
+    expect(ann.get('e')!.isVisible).toBe(true);
+    expect(rejections(bob)).toEqual(Array(2).fill({ type: 'rejected', reason: 'readOnly', drawingIds: ['e'] }));
+  });
+
+  it('keeps to the limit, and says so', async () => {
+    const many = Array.from({ length: 30 }, (_, index) => indicatorOf('ema', `e${index}`));
+    const { room, ann, bob } = await startPair({ indicators: many });
+    expect([room.state.indicators.size, bob.ids.length]).toEqual([25, 25]);
+    bob.add(indicatorOf('ema', 'more'));
+    await settle();
+    expect(rejections(bob)).toEqual([{ type: 'rejected', reason: 'tooManyIndicators', drawingIds: ['more'] }]);
+    expect([bob.ids.length, ann.ids.length]).toEqual([25, 25]);
+  });
+
+  it('sends edits made while away with the next session, private ones too', async () => {
+    const { room, ann, bob } = await startPair({ indicators: [indicatorOf('ema', 'e'), ownScript], custom: [secret] });
+    ann.connection.break();
+    ann.edit('e', { inputs: { input_Length: 33 } });
+    ann.add(indicatorOf('rsi', 'r'));
+    ann.session.leave();
+    const ended = ann.events.at(-1);
+    const unsentEdits = ended?.type === 'ended' ? JSON.parse(JSON.stringify(ended.unsent)) : undefined;
+    const again = await join(room, 'ann', { indicators: [...ann.indicators], custom: [secret] }, { unsentEdits });
+    expect(bob.get('e')!.inputs).toEqual({ input_Length: 33 });
+    expect(bob.ids).toEqual(['e', 'mine', 'r']);
+    expect(again.get('mine')).toMatchObject(ownScript);
+  });
+
+  it('gives an indicator another id, and its pane too, when the room has used it', async () => {
+    const { room, ann, bob } = await startPair({ indicators: [indicatorOf('rsi', 'r')] });
+    ann.remove('r');
+    await settle();
+    bob.add(indicatorOf('rsi', 'r'));
+    await settle();
+    const [record] = listSharedIndicators(room.state);
+    expect(record!.indicator.id).not.toBe('r');
+    expect(record!.indicator.paneId).toBe(`pane:${record!.indicator.id}`);
+    expect([ann.ids, bob.ids]).toEqual([[record!.indicator.id], [record!.indicator.id]]);
+  });
+
+  it('takes a layout into the user’s own, never into the room', async () => {
+    const { ann, bob } = await startPair({ indicators: [indicatorOf('ema', 'e')] });
+    const layout = [indicatorOf('macd', 'm'), indicatorOf('pnlCard', 'pnl')];
+    bob.session.replaceOwnIndicators(layout);
+    await settle();
+    expect([ann.ids, bob.ids]).toEqual([['e'], ['e', 'pnl']]);
+    bob.session.leave();
+    expect(bob.indicators).toEqual(layout);
+  });
+
+  it.each([
+    ['the host did not ask for it', {}, { indicators: undefined }],
+    ['the room cannot', { sharesIndicators: false }, {}],
+  ])('shares drawings only when %s', async (_why, server, options) => {
+    const room = Object.assign(new FakeSharedRoom(), server);
+    const own = { indicators: [indicatorOf('rsi', 'r')], drawings: [lineOn('a'), lineOn('b', 'pane:r')] };
+    const ann = await join(room, 'ann', own, { shareOwnDrawings: true, ...options });
+    ann.edit('r', { isVisible: false });
+    await settle();
+    expect([room.drawings.map(({ id }) => id), room.state.indicators.size]).toEqual([['a'], 0]);
+    expect([ann.ids, ann.drawingIds, ann.session.sharesIndicators]).toEqual([['r'], ['a', 'b'], false]);
+  });
+
+  it('settles: a chart that is given indicators sends nothing back', async () => {
+    const own = { indicators: [indicatorOf('cci', 'old'), indicatorOf('rsi', 'r'), ownScript], custom: [secret], copies: true };
+    const { room } = await startPair(own, { copies: true });
+    const sent = room.received.filter(({ type }) => type === 'change').length;
+    await settle(20_000);
+    expect(sent).toBe(1);
+    expect(room.received.filter(({ type }) => type === 'change')).toHaveLength(1);
+  });
+
+  it.each([1, 2, 3, 4])('ends the same on every chart after random work on a bad network (%i)', async (seed) => {
+    let state = seed * 7_919;
+    const random = (limit: number) => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return state % limit;
+    };
+    const network = {
+      delay: () => random(80),
+      isDuplicated: () => random(10) === 0,
+      isLateAfterBreak: () => random(3) === 0,
+    };
+    const room = new FakeSharedRoom('TEST:BTCUSDT', network);
+    const charts = [
+      await join(room, 'ann', { indicators: [indicatorOf('ema', 'e'), ownScript], custom: [secret] }, { shareOwnDrawings: true }),
+      await join(room, 'bob', { copies: true }),
+      await join(room, 'cat'),
+    ];
+    let made = 0;
+    for (let round = 0; round < 250; round++) {
+      const chart = charts[random(charts.length)]!;
+      const shared = chart.indicators.filter(({ id }) => id !== 'pnl');
+      const pick = shared[random(shared.length || 1)];
+      const action = random(9);
+      if (action === 0 && shared.length < 12) chart.add(indicatorOf(random(2) ? 'rsi' : 'macd', `i${made++}`));
+      else if (action === 1 && pick) chart.remove(pick.id);
+      else if (action === 2 && pick) chart.edit(pick.id, { isVisible: !pick.isVisible });
+      else if (action === 3 && pick?.builtinId === 'rsi') chart.edit(pick.id, { inputs: { input_Length: 2 + random(50) } });
+      else if (action === 4) chart.draw([...chart.drawings, lineOn(`d${made++}`, pick?.paneId, random(500))]);
+      else if (action === 5) chart.draw(chart.drawings.slice(1));
+      else if (action === 6) chart.session.undo();
+      else if (action === 7) chart.session.redo();
+      else if (random(4) === 0) {
+        chart.connection.break();
+        await settle(random(60));
+        chart.connection.open();
+      }
+      if (random(2)) await settle(random(120));
+    }
+    await settle(60_000);
+    const expected = listSharedIndicators(room.state).map(({ indicator }) => indicator);
+    for (const chart of charts) {
+      expect(chart.events.filter(({ type }) => type === 'ended')).toEqual([]);
+      expect(chart.session.isSynced).toBe(true);
+      expect(chart.ids).toEqual(expected.map(({ id }) => id));
+      expect(chart.indicators.map(({ isVisible }) => isVisible)).toEqual(expected.map(({ visible }) => visible));
+      expect(chart.drawings).toEqual(room.drawings);
+    }
+  });
+});

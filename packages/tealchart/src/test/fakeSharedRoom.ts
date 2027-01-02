@@ -34,6 +34,8 @@ const INSTANT: FakeNetwork = { delay: () => 0, isDuplicated: () => false, isLate
 /** A room server in memory, on timers a test controls. It runs the real protocol code on JSON text. */
 export class FakeSharedRoom {
   state: SharedRoomState = createSharedRoom();
+  /** False for a room that takes `can` but does not share indicators. */
+  sharesIndicators = true;
   /** Every message a client sent, as the room read it. */
   readonly received: SharedClientMessage[] = [];
   private readonly _clients = new Map<string, FakeConnection>();
@@ -68,7 +70,7 @@ export class FakeSharedRoom {
         const members = [...this._clients.values()].map(({ member }) => member);
         const drawings = listSharedDrawings(this.state);
         const { role } = client.member;
-        client.sharesIndicators = message.can?.includes('indicators') ?? false;
+        client.sharesIndicators = (this.sharesIndicators && message.can?.includes('indicators')) ?? false;
         client.isWelcome = true;
         client.deliver({
           type: 'welcome',

@@ -1,12 +1,16 @@
 /** One chart in a shared session. Web and native use the same class. The rules are in CLAUDE.md. */
 
 import type { UserDrawing, UserDrawingState } from '../drawings/types';
+import type { IndicatorInstance } from '../state/chartState';
+import type { FindIndicator, SharedIndicatorHost } from './chartIndicators';
 import type {
   ChangeMessage,
   ChangesMessage,
   RejectedMessage,
   SharedChangeRejection,
   SharedDrawingRecord,
+  SharedIndicator,
+  SharedIndicatorRecord,
   SharedMember,
   SharedPresence,
   SharedRoomCopy,
@@ -20,10 +24,12 @@ import type { OrderedDrawing } from './sharedDrawingOrder';
 
 import { createUserDrawingId } from '../drawings/drawingId';
 import { isSameMarket } from '../drawings/marketDrawings';
+import { createIndicatorPaneId } from '../indicators/indicatorPanes';
+import { generateIndicatorId } from '../state/indicatorActions';
+import { mergeIndicatorEdit, toChartIndicator, toSharedIndicator } from './chartIndicators';
 import {
   applyToSharedCopy,
   canSendSharedMessage,
-  compareSharedDrawings,
   decodeSharedClientMessage,
   getUtf8Size,
   isSameSharedValue,
@@ -69,6 +75,18 @@ export interface SharedDrawingChart {
   onViewOnlyChange(viewOnly: boolean): void;
   /** `canUndo` or `canRedo` changed. */
   onUndoChange(): void;
+  /** Without it, indicators and drawings on their panes stay on this chart. */
+  indicators?: SharedIndicatorChart;
+}
+
+/** The chart's indicators, as its layout would save them. */
+export interface SharedIndicatorChart {
+  getIndicators(): readonly IndicatorInstance[];
+  /** Shows these, in this order of panes, without an unsaved edit. Ones that stay must keep running. */
+  showIndicators(indicators: readonly IndicatorInstance[]): void;
+  findIndicator: FindIndicator;
+  /** The user edited an indicator that is not shared, so the layout has something to save. */
+  onOwnIndicatorsChange(): void;
 }
 
 export type SharedSessionEndCause =
@@ -81,13 +99,15 @@ export type SharedSessionEndCause =
   | 'limitExceeded'
   | 'unknownMember';
 
-/** A drawing somebody else changed or deleted. */
+/** A drawing or an indicator somebody else changed or deleted. */
 export interface SkippedDrawing {
   id: string;
-  kind: UserDrawing['kind'];
+  kind: SharedItemKind;
   memberId: string | null;
   name: string | null;
 }
+
+export type SharedItemKind = UserDrawing['kind'] | 'indicator';
 
 export type SharedSessionEvent =
   | { type: 'status'; status: SharedSessionStatus }
@@ -120,9 +140,12 @@ export type SharedSessionEvent =
       action: 'deleted' | 'changed';
       memberId: string | null;
       name: string | null;
-      drawings: readonly { id: string; kind: UserDrawing['kind'] }[];
+      drawings: readonly { id: string; kind: SharedItemKind }[];
     }
-  /** This drawing cannot be shared, as an image. It stays on this chart only; an edit of a shared one is undone. */
+  /**
+   * This drawing cannot be shared, as an image, or this indicator, as one that shows the account. It stays on this
+   * chart only; an edit of a shared one is undone.
+   */
   | { type: 'notShared'; drawingId: string; error: string }
   /**
    * Someone deleted these drawings before the user's edits of them reached the room, so those edits are lost. Also
@@ -141,6 +164,11 @@ export interface SharedSessionOptions {
   shareOwnDrawings?: boolean;
   /** What the session before this one could not send, from its `ended` event. It goes out after the first `welcome`. */
   unsentEdits?: SharedUnsentEdits;
+  /**
+   * Shares indicators too, when the room can. Leave it out until the room server knows `can` in a `hello`: one from
+   * before refuses it.
+   */
+  indicators?: SharedIndicatorHost;
   onEvent?: (event: SharedSessionEvent) => void;
 }
 
@@ -176,10 +204,75 @@ export interface SharedUnsentEdits {
   })[];
 }
 
+/** An indicator goes through the same queue, history and rules as a drawing. */
+interface IndicatorItem {
+  id: string;
+  kind: 'indicator';
+  indicator: SharedIndicator;
+}
+type SharedItem = UserDrawing | IndicatorItem;
+
 interface ShownRecord {
-  drawing: UserDrawing;
+  drawing: SharedItem;
   z: string;
 }
+
+interface RoomRecord extends ShownRecord {
+  rev: number;
+  by: string;
+}
+
+const isIndicatorItem = (item: SharedItem): item is IndicatorItem => item.kind === 'indicator';
+const toItem = (indicator: SharedIndicator): IndicatorItem => ({ id: indicator.id, kind: 'indicator', indicator });
+
+const ROOM_RECORDS = new WeakMap<SharedIndicatorRecord, RoomRecord>();
+/** The same object for the same record, so an unchanged indicator is recognised as a drawing is. */
+const toRoomRecord = (record: SharedIndicatorRecord): RoomRecord => {
+  const { indicator, ...rest } = record;
+  const known = ROOM_RECORDS.get(record) ?? { ...rest, drawing: toItem(indicator) };
+  ROOM_RECORDS.set(record, known);
+  return known;
+};
+
+const ROOMS = new WeakMap<SharedRoomCopy, ReadonlyMap<string, RoomRecord>>();
+/** Everything in the room under its id, which drawings and indicators never have in common. */
+const listRoom = (copy: SharedRoomCopy | null): ReadonlyMap<string, RoomRecord> => {
+  if (!copy) return new Map();
+  const known = ROOMS.get(copy);
+  if (known) return known;
+  const room = new Map<string, RoomRecord>(copy.drawings);
+  for (const [id, record] of copy.indicators) room.set(id, toRoomRecord(record));
+  ROOMS.set(copy, room);
+  return room;
+};
+
+const compareRecords = (a: ShownRecord, b: ShownRecord): number => {
+  if (a.z !== b.z) return a.z < b.z ? -1 : 1;
+  if (a.drawing.id === b.drawing.id) return 0;
+  return a.drawing.id < b.drawing.id ? -1 : 1;
+};
+
+type MessageUpsert = ShownRecord & { baseRev: number; restore?: boolean };
+
+/** Splits upserts into the fields a message has for each. Without indicators it reads as it always did. */
+const splitUpserts = (upserts: readonly MessageUpsert[]): Pick<ChangeMessage, 'upserts' | 'indicatorUpserts'> => {
+  const drawings = upserts.flatMap(({ drawing, ...rest }) => (isIndicatorItem(drawing) ? [] : [{ drawing, ...rest }]));
+  const indicators = upserts.flatMap(({ drawing, ...rest }) =>
+    isIndicatorItem(drawing) ? [{ indicator: drawing.indicator, ...rest }] : [],
+  );
+  return { upserts: drawings, ...(indicators.length > 0 && { indicatorUpserts: indicators }) };
+};
+
+const hasIndicators = ({ upserts, message }: Pick<PendingChange, 'upserts' | 'message'>): boolean =>
+  upserts.some(({ drawing }) => isIndicatorItem(drawing)) || Boolean(message?.indicatorUpserts ?? message?.indicatorDeletes);
+
+const listMessageIds = (message: ChangeMessage) => ({
+  upserts: [
+    ...message.upserts.map(({ drawing }) => drawing.id),
+    ...(message.indicatorUpserts ?? []).map(({ indicator }) => indicator.id),
+  ],
+  deletes: [...message.deletes, ...(message.indicatorDeletes ?? [])].map(({ id }) => id),
+});
 
 /** One drawing in the room as an own edit found and left it. Null is a drawing that is not there. */
 interface UndoItem {
@@ -196,6 +289,13 @@ interface UndoStep {
 
 const isSameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((item, index) => item === b[index]);
+
+/** Whether a chart shows the same for both. A chart can hand out new objects each time. */
+const isSameInstance = (a: IndicatorInstance, b: IndicatorInstance): boolean => {
+  if (a === b) return true;
+  const [first, second] = [a, b].map((instance) => ({ ...instance, styleOverrides: instance.styleOverrides ?? [], createdAt: 0 }));
+  return isSameSharedValue(first, second);
+};
 
 /** Undefined, which no message is, for text that is not JSON. */
 const readJson = (text: string): unknown => {
@@ -222,7 +322,7 @@ const checkUnsentChange = (change: SharedUnsentEdits['changes'][number]): Pendin
   const upserts = change.upserts.map(({ kind, drawing, z }) => ({ drawing, z, baseRev: kind === 'create' ? 0 : 1 }));
   const deletes = change.deletes.map((id) => ({ id, baseRev: 1 }));
   // The way it would be sent, so the room's own check applies.
-  const edits = decodeSharedClientMessage(JSON.stringify({ type: 'change', opId, upserts, deletes }));
+  const edits = decodeSharedClientMessage(JSON.stringify({ type: 'change', opId, ...splitUpserts(upserts), deletes }));
   if (!edits.ok) return edits.error;
   const sent = message && decodeSharedClientMessage(JSON.stringify(message));
   if (sent && !sent.ok) return sent.error;
@@ -231,7 +331,7 @@ const checkUnsentChange = (change: SharedUnsentEdits['changes'][number]): Pendin
   }
   return {
     opId,
-    upserts: edits.value.upserts.map(({ drawing, z }, index) => ({ kind: change.upserts[index]!.kind, drawing, z })),
+    upserts: change.upserts.map(({ kind, drawing, z }) => JSON.parse(JSON.stringify({ kind, drawing, z })) as PendingUpsert),
     deletes: [...change.deletes],
     message: sent?.value.type === 'change' ? sent.value : null,
   };
@@ -341,8 +441,21 @@ export class SharedDrawingSession {
   private _own: readonly UserDrawing[] = [];
   /** Drawings this user made in the session. */
   private _made = new Set<string>();
-  /** Own main-pane drawings that cannot be shared but stay in sight. */
+  /** Own drawings and indicators that cannot be shared but stay in sight. */
   private _notShared = new Set<string>();
+  /** Decided by the first `welcome`. */
+  private _sharesIndicators = false;
+  /** The user's own indicators. The layout keeps saving these. */
+  private _ownIndicators: readonly IndicatorInstance[] = [];
+  /** What the chart showed of the room's indicators before the edits since. */
+  private _shownIndicators = new Map<string, SharedIndicator>();
+  /**
+   * The chart's version of each indicator, and what the room had of it then. Kept after a removal, as it holds what
+   * the room never gets of an indicator that is not built in.
+   */
+  private _instances = new Map<string, { shared: SharedIndicator; instance: IndicatorInstance }>();
+  /** What the chart has, as it was last given or last read. */
+  private _givenIndicators: readonly IndicatorInstance[] | null = null;
 
   /** Own edits only, shared and private in the order they were made. */
   private _undoSteps: UndoStep[] = [];
@@ -450,6 +563,16 @@ export class SharedDrawingSession {
     return this._own;
   }
 
+  /** The room's indicators are on the chart, and its own are `ownIndicators`. */
+  get sharesIndicators(): boolean {
+    return this._active && this._sharesIndicators;
+  }
+
+  /** The indicators the user's own layout keeps while the chart shows the room. */
+  get ownIndicators(): readonly IndicatorInstance[] {
+    return this._ownIndicators;
+  }
+
   get canUndo(): boolean {
     return this._canUndo;
   }
@@ -503,6 +626,21 @@ export class SharedDrawingSession {
   handleChartChange(): void {
     if (!this._active || this._writing) return;
     this._captureEdits();
+    this._show();
+  }
+
+  /** The chart calls this after every change of its indicators. */
+  handleIndicatorChange(): void {
+    if (!this.sharesIndicators || this._writing) return;
+    this._captureIndicatorEdits();
+    this._show();
+  }
+
+  /** A layout was loaded, which changes the user's own indicators and never the room's. */
+  replaceOwnIndicators(indicators: readonly IndicatorInstance[]): void {
+    if (!this.sharesIndicators) return;
+    this._ownIndicators = indicators;
+    this._keepUnsharedIndicators();
     this._show();
   }
 
@@ -583,6 +721,7 @@ export class SharedDrawingSession {
       type: 'hello',
       v: SHARED_SESSION_VERSION,
       clientId: this._clientId,
+      ...(this._options.indicators && this._chart.indicators && { can: ['indicators'] }),
       ...(this._copy && { lastSeq: this._copy.seq }),
     });
   }
@@ -709,7 +848,7 @@ export class SharedDrawingSession {
     const changed = new Map<string, UserDrawing>();
     for (const id of ids) {
       const record = this._base.get(id);
-      if (!record || held.has(id)) continue;
+      if (!record || isIndicatorItem(record.drawing) || held.has(id)) continue;
       const latest = this._getLatest(id, record.drawing);
       if (this._shown.get(id) !== latest) changed.set(id, latest);
     }
@@ -723,6 +862,10 @@ export class SharedDrawingSession {
     if (this._ready && this._copy && message.seq < this._copy.seq) return;
     if (!isSameMarket(message.market, this._chart.getMarket())) {
       this._end('marketMismatch');
+      return;
+    }
+    if (this.sharesIndicators && !message.indicators) {
+      this._end('invalidMessage', 'the room stopped sharing indicators');
       return;
     }
     this._stopWaiting();
@@ -752,8 +895,10 @@ export class SharedDrawingSession {
     for (const event of others) this._emit(event);
   }
 
-  private _activate({ role, seq, drawings }: WelcomeMessage): void {
+  private _activate({ role, seq, drawings, indicators }: WelcomeMessage): void {
     this._own = this._chart.getDrawings();
+    this._sharesIndicators = Boolean(this._options.indicators && this._chart.indicators && indicators);
+    if (this._sharesIndicators) this._ownIndicators = this._chart.indicators!.getIndicators();
     this._active = true;
     this._writing = true;
     try {
@@ -762,10 +907,15 @@ export class SharedDrawingSession {
       this._writing = false;
     }
     this._keepImages();
+    this._keepUnsharedIndicators();
     // Drawings that were still to be shared are among them, so they are not shared a second time.
     if (this._takeUnsentEdits()) return;
     if (!this._options.shareOwnDrawings || role !== 'owner' || seq > 0 || drawings.length > 0) return;
-    const shared = this._own.filter((drawing) => drawing.visible && !this._isOwnOnly(drawing));
+    const ownIndicators = this._sharesIndicators ? this._shareOwnIndicators() : [];
+    const panes = new Set([SHARED_SESSION_PANE_ID, ...ownIndicators.map(({ drawing }) => drawing.indicator.paneId)]);
+    const shared = this._own.filter(
+      (drawing) => drawing.visible && panes.has(drawing.paneId) && !this._isOwnOnly(drawing),
+    );
     const keys = assignOrderKeys(shared.map(({ id }) => ({ id, z: null })));
     const upserts: PendingUpsert[] = [];
     for (const drawing of shared) {
@@ -773,7 +923,7 @@ export class SharedDrawingSession {
       if (wire) upserts.push({ kind: 'create', drawing: wire, z: keys.get(drawing.id)! });
       else this._notShared.add(drawing.id);
     }
-    this._queueChange(upserts, []);
+    this._queueChange([...ownIndicators, ...upserts], []);
   }
 
   /** Queues what an earlier session of this person could not send. False when there is nothing to take. */
@@ -785,7 +935,8 @@ export class SharedDrawingSession {
       return false;
     }
     for (const change of unsent.changes) {
-      const checked = checkUnsentChange(change);
+      const checked =
+        !this._sharesIndicators && hasIndicators(change) ? 'indicators are not shared' : checkUnsentChange(change);
       if (typeof checked === 'string') {
         for (const { drawing } of change.upserts)
           this._emit({ type: 'notShared', drawingId: drawing.id, error: checked });
@@ -836,37 +987,43 @@ export class SharedDrawingSession {
 
   /** Takes over the room's new version. Drawings that did not change keep the chart's own objects. */
   private _takeCopy(copy: SharedRoomCopy, own?: PendingChange, by?: string): ChangedByOther[] {
-    const previous = this._copy?.drawings;
+    const previous = this._copy && listRoom(this._copy);
+    const room = listRoom(copy);
     const others = this._findOthersChanges(copy, by);
     this._copy = copy;
     const steps = [...this._undoSteps, ...this._redoSteps].flatMap(({ shared }) => shared.map(({ id }) => id));
     const waiting = this._pending.flatMap(({ upserts }) => upserts.map(({ drawing }) => drawing.id));
     const needed = new Set([...steps, ...waiting]);
     // A welcome does not say who deleted what, but only a change that was sent can have done it.
-    const sent = this._pending[0]?.message?.deletes ?? [];
+    const sent = this._listSentDeletes();
     for (const id of needed) {
       const known = previous?.get(id);
-      const next = copy.drawings.get(id);
+      const next = room.get(id);
       if (!known || known === next) continue;
       if (next) {
         const isOther = next.by !== this._memberId && !isSameSharedValue(known.drawing, next.drawing);
         if (isOther) this._changedBy.set(id, next.by);
         continue;
       }
-      const isOwn = by === undefined ? sent.some((item) => item.id === id) : by === this._memberId;
+      const isOwn = by === undefined ? sent.includes(id) : by === this._memberId;
       this._gone.set(id, { rev: known.rev, isOwn });
       if (!isOwn) this._changedBy.set(id, by ?? null);
     }
-    for (const id of this._gone.keys()) if (!needed.has(id) || copy.drawings.has(id)) this._gone.delete(id);
+    for (const id of this._gone.keys()) if (!needed.has(id) || room.has(id)) this._gone.delete(id);
     for (const id of this._changedBy.keys()) if (!needed.has(id)) this._changedBy.delete(id);
     for (const [id, record] of copy.drawings) {
       const known = previous?.get(id);
       if (known === record) continue;
       const sent = own?.upserts.find(({ drawing }) => drawing.id === id)?.drawing ?? known?.drawing;
-      const shown = sent && (this._chartCopies.get(sent) ?? sent);
+      const shown = sent && !isIndicatorItem(sent) && (this._chartCopies.get(sent) ?? sent);
       if (shown && isSameSharedValue(shown, record.drawing)) this._chartCopies.set(record.drawing, shown);
     }
     return others;
+  }
+
+  private _listSentDeletes(): string[] {
+    const sent = this._pending[0]?.message;
+    return sent ? listMessageIds(sent).deletes : [];
   }
 
   private _getName(memberId: string | null): string | null {
@@ -876,15 +1033,16 @@ export class SharedDrawingSession {
   /** What others did to drawings this user made or has selected. Without `by` it is a welcome. */
   private _findOthersChanges(copy: SharedRoomCopy, by?: string): ChangedByOther[] {
     const watched = new Set([...this._made, ...this._chart.getSelectedDrawingIds()]);
-    const sent = this._pending[0]?.message?.deletes ?? [];
+    const sent = this._listSentDeletes();
+    const [before, room] = [listRoom(this._copy), listRoom(copy)];
     const events = new Map<string, ChangedByOther>();
     for (const id of watched) {
-      const known = this._copy?.drawings.get(id);
-      const next = copy.drawings.get(id);
+      const known = before.get(id);
+      const next = room.get(id);
       // Without a place on the chart the user deleted it themselves.
       if (!known || known === next || !this._base.has(id)) continue;
       if (next && isSameSharedValue(known.drawing, next.drawing)) continue;
-      if (!next && by === undefined && sent.some((item) => item.id === id)) continue;
+      if (!next && by === undefined && sent.includes(id)) continue;
       const memberId = next?.by ?? by ?? null;
       if (memberId === this._memberId) continue;
       const action = next ? 'changed' : 'deleted';
@@ -923,12 +1081,13 @@ export class SharedDrawingSession {
     for (const event of others) this._emit(event);
   }
 
-  private _handleRejected({ opId, reason, current }: RejectedMessage): void {
+  private _handleRejected({ opId, reason, current, currentIndicators = [] }: RejectedMessage): void {
     const change = this._pending[0];
     if (!change?.message || change.message.opId !== opId) return;
-    const { upserts, deletes } = change.message;
-    const named = new Set([...upserts.map(({ drawing }) => drawing.id), ...deletes.map(({ id }) => id)]);
-    if (current.some(({ drawing }) => !named.has(drawing.id))) {
+    const { upserts, deletes } = listMessageIds(change.message);
+    const named = new Set([...upserts, ...deletes]);
+    const known = new Set([...current.map(({ drawing }) => drawing.id), ...currentIndicators.map(({ indicator }) => indicator.id)]);
+    if ([...known].some((id) => !named.has(id))) {
       this._end('invalidMessage', 'rejected names other drawings');
       return;
     }
@@ -938,7 +1097,7 @@ export class SharedDrawingSession {
     }
     this._stopWaiting();
     const drawingIds = [...change.upserts.map(({ drawing }) => drawing.id), ...change.deletes];
-    const isSettled = reason === 'gone' ? this._dropGone(change, current) : reason === 'idTaken' && this._renew(change);
+    const isSettled = reason === 'gone' ? this._dropGone(change, known) : reason === 'idTaken' && this._renew(change);
     if (isSettled) {
       change.message = null;
       change.opId = createRandomId('op');
@@ -963,8 +1122,7 @@ export class SharedDrawingSession {
   }
 
   /** Leaves out the edits of drawings someone deleted, so the rest can go again. False when there were none. */
-  private _dropGone(change: PendingChange, current: readonly SharedDrawingRecord[]): boolean {
-    const known = new Set(current.map(({ drawing }) => drawing.id));
+  private _dropGone(change: PendingChange, known: ReadonlySet<string>): boolean {
     const isGone = ({ kind, drawing }: PendingUpsert) => kind === 'edit' && !known.has(drawing.id);
     const gone = change.upserts.filter(isGone);
     change.upserts = change.upserts.filter((upsert) => !isGone(upsert));
@@ -974,13 +1132,30 @@ export class SharedDrawingSession {
 
   /** Gives the change's new drawings new ids, here and in the changes after it. False when it has none. */
   private _renew(change: PendingChange): boolean {
-    const created = change.upserts.filter(({ kind }) => kind === 'create').map(({ drawing }) => drawing.id);
-    const ids = new Map(created.map((id) => [id, createUserDrawingId()]));
+    const created = change.upserts.filter(({ kind }) => kind === 'create').map(({ drawing }) => drawing);
+    const ids = new Map(
+      created.map((item) => [item.id, isIndicatorItem(item) ? generateIndicatorId('shared') : createUserDrawingId()]),
+    );
+    const panes = new Map(
+      created.flatMap((item) =>
+        isIndicatorItem(item) ? [[createIndicatorPaneId(item.id), createIndicatorPaneId(ids.get(item.id)!)]] : [],
+      ),
+    );
+    for (const [old, id] of ids) {
+      const known = this._instances.get(old);
+      if (known) this._instances.set(id, known);
+    }
     const renew = <T extends ShownRecord>(record: T): T => {
       const id = ids.get(record.drawing.id);
       if (id === undefined) return record;
-      const drawing = { ...record.drawing, id };
-      this._chartCopies.set(drawing, { ...(this._chartCopies.get(record.drawing) ?? record.drawing), id });
+      if (isIndicatorItem(record.drawing)) {
+        const { indicator } = record.drawing;
+        const paneId = panes.get(indicator.paneId) ?? indicator.paneId;
+        return { ...record, drawing: toItem({ ...indicator, id, paneId }) };
+      }
+      const paneId = panes.get(record.drawing.paneId) ?? record.drawing.paneId;
+      const drawing = { ...record.drawing, id, paneId };
+      this._chartCopies.set(drawing, { ...(this._chartCopies.get(record.drawing) ?? record.drawing), id, paneId });
       return { ...record, drawing };
     };
     for (const pending of this._pending) {
@@ -1084,6 +1259,7 @@ export class SharedDrawingSession {
     if (this._active) {
       this._active = false;
       this._writing = true;
+      if (this._sharesIndicators) this._chart.indicators!.showIndicators(this._ownIndicators);
       this._chart.showDrawings(this._own);
       this._undoSteps = [];
       this._redoSteps = [];
@@ -1114,7 +1290,8 @@ export class SharedDrawingSession {
   }
 
   private _isOwnOnly({ id, paneId }: UserDrawing): boolean {
-    return !this._shown.has(id) && (paneId !== SHARED_SESSION_PANE_ID || this._notShared.has(id));
+    const isPaneShared = paneId === SHARED_SESSION_PANE_ID || this._sharesIndicators;
+    return !this._shown.has(id) && (!isPaneShared || this._notShared.has(id));
   }
 
   /** Compares the chart with what it was last given. Commands and their affected ids are not asked. */
@@ -1151,7 +1328,7 @@ export class SharedDrawingSession {
       }
       // Deleted by someone else while this edit was under way.
       if (original && !newest) continue;
-      const edited = original ? mergeDrawingEdit(original, drawing, newest!.drawing) : drawing;
+      const edited = original ? mergeDrawingEdit(original, drawing, newest!.drawing as UserDrawing) : drawing;
       const wire = this._toWire(edited);
       if (wire && !(newest && isSameSharedValue(wire, newest.drawing))) edits.set(id, wire);
       if (wire || newest) order.push({ id, z: newest?.z ?? null });
@@ -1177,6 +1354,133 @@ export class SharedDrawingSession {
     if (preview || this._isPreviewing) this._previewSender.push(preview);
     this._isPreviewing = preview !== null;
     this._sendNextChange();
+  }
+
+  /** One that shows the account stays in sight, and the host hears that nobody else sees it. */
+  private _keepUnsharedIndicators(): void {
+    if (!this._sharesIndicators) return;
+    for (const indicator of this._ownIndicators) {
+      if (this._notShared.has(indicator.id) || toSharedIndicator(indicator, this._options.indicators!)) continue;
+      this._notShared.add(indicator.id);
+      this._emit({ type: 'notShared', drawingId: indicator.id, error: 'this indicator is not shared' });
+    }
+  }
+
+  /** The user's own indicators as the first ones of the room, without the hidden ones. */
+  private _shareOwnIndicators(): (PendingUpsert & { drawing: IndicatorItem })[] {
+    const shared = this._ownIndicators.flatMap((instance) => {
+      const indicator = instance.isVisible ? toSharedIndicator(instance, this._options.indicators!) : null;
+      if (!indicator) return [];
+      this._instances.set(instance.id, { shared: indicator, instance });
+      return indicator;
+    });
+    const first = shared.slice(0, SHARED_SESSION_LIMITS.indicators);
+    const keys = assignOrderKeys(first.map(({ id }) => ({ id, z: null })));
+    return first.map((indicator) => ({ kind: 'create', drawing: toItem(indicator), z: keys.get(indicator.id)! }));
+  }
+
+  /** Compares the chart's indicators with what it was last given. A viewer's edits are put back. */
+  private _captureIndicatorEdits(): void {
+    const list = this._chart.indicators!.getIndicators();
+    this._givenIndicators = list;
+    this._captureOwnIndicators(list);
+    const present = new Set<string>();
+    const order: OrderedDrawing[] = [];
+    const edits = new Map<string, SharedIndicator>();
+    const changed: string[] = [];
+    for (const instance of list) {
+      const { id } = instance;
+      if (this._notShared.has(id)) continue;
+      present.add(id);
+      const original = this._shownIndicators.get(id);
+      const newest = this._base.get(id);
+      const shared = toSharedIndicator(instance, this._options.indicators!, original);
+      if (!shared) continue;
+      const isEdit = !original || !isSameSharedValue(shared, original);
+      if (this._isViewOnly) {
+        if (isEdit) changed.push(id);
+        continue;
+      }
+      // Also without an edit: the settings of one that is not built in change on this chart only.
+      this._instances.set(id, { shared, instance });
+      // Deleted by someone else while this edit was under way.
+      if (original && !newest) continue;
+      order.push({ id, z: newest?.z ?? null });
+      if (!isEdit) continue;
+      const latest = newest?.drawing as IndicatorItem | undefined;
+      const merged = original && latest ? mergeIndicatorEdit(original, shared, latest.indicator) : shared;
+      if (!latest || !isSameSharedValue(merged, latest.indicator)) edits.set(id, merged);
+    }
+    const deletes = [...this._shownIndicators.keys()].filter((id) => !present.has(id) && this._base.has(id));
+    if (this._isViewOnly) {
+      const drawingIds = [...changed, ...deletes];
+      if (drawingIds.length > 0) this._emit({ type: 'rejected', reason: 'readOnly', drawingIds });
+      return;
+    }
+    const keys = assignOrderKeys(order);
+    const upserts = [...new Set([...edits.keys(), ...keys.keys()])].map((id): PendingUpsert => {
+      const known = this._base.get(id);
+      const edit = edits.get(id);
+      return { kind: known ? 'edit' : 'create', drawing: edit ? toItem(edit) : known!.drawing, z: keys.get(id) ?? known!.z };
+    });
+    if (upserts.length + deletes.length === 0) return;
+    const items = [
+      ...deletes.map((id): UndoItem => ({ id, before: this._base.get(id)!, after: null })),
+      ...upserts.map(({ drawing, z }): UndoItem => {
+        return { id: drawing.id, before: this._base.get(drawing.id) ?? null, after: { drawing, z } };
+      }),
+    ];
+    this._queueChange(upserts, deletes);
+    this._rebuildBase();
+    this._recordStep(items, null, this._seenHeld);
+    this._sendNextChange();
+  }
+
+  /** Takes over edits of indicators that stay on this chart. They belong to the user's own layout. */
+  private _captureOwnIndicators(list: readonly IndicatorInstance[]): void {
+    for (const instance of list) {
+      const isKnown = this._notShared.has(instance.id) || this._shownIndicators.has(instance.id);
+      if (isKnown || toSharedIndicator(instance, this._options.indicators!)) continue;
+      this._notShared.add(instance.id);
+      this._emit({ type: 'notShared', drawingId: instance.id, error: 'this indicator is not shared' });
+    }
+    const now = new Map(list.filter(({ id }) => this._notShared.has(id)).map((instance) => [instance.id, instance]));
+    const own = this._ownIndicators.flatMap((instance) =>
+      this._notShared.has(instance.id) ? (now.get(instance.id) ?? []) : instance,
+    );
+    const known = new Set(own.map(({ id }) => id));
+    own.push(...[...now.values()].filter(({ id }) => !known.has(id)));
+    if (isSameSharedValue(own, this._ownIndicators)) return;
+    this._ownIndicators = own;
+    this._chart.indicators!.onOwnIndicatorsChange();
+  }
+
+  private _showIndicators(): void {
+    const { findIndicator, showIndicators } = this._chart.indicators!;
+    const host = this._options.indicators!;
+    const shown = new Map<string, SharedIndicator>();
+    const indicators = [...this._base.values()].flatMap(({ drawing }) => {
+      if (!isIndicatorItem(drawing)) return [];
+      const { id, indicator } = drawing;
+      shown.set(id, indicator);
+      const known = this._instances.get(id);
+      if (known && isSameSharedValue(known.shared, indicator)) return known.instance;
+      const local = known?.instance ?? this._ownIndicators.find((own) => own.id === id);
+      const instance = toChartIndicator(indicator, host, findIndicator, local);
+      this._instances.set(id, { shared: indicator, instance });
+      return instance;
+    });
+    indicators.push(...this._ownIndicators.filter(({ id }) => this._notShared.has(id)));
+    this._shownIndicators = shown;
+    const given = this._givenIndicators;
+    if (given?.length === indicators.length && indicators.every((item, index) => isSameInstance(item, given[index]!))) return;
+    this._givenIndicators = indicators;
+    this._writing = true;
+    try {
+      showIndicators.call(this._chart.indicators, indicators);
+    } finally {
+      this._writing = false;
+    }
   }
 
   /** Remembers one thing the user did. All that happens during one drag or text placement is one step. */
@@ -1315,6 +1619,7 @@ export class SharedDrawingSession {
     for (const { kind, drawing } of upserts) if (kind === 'create') this._made.add(drawing.id);
     let change: PendingChange | undefined;
     let size = 0;
+    let indicators = 0;
     const open = (item: unknown): PendingChange => {
       const itemSize = getUtf8Size(JSON.stringify(item)) + 50;
       if (!change || size + itemSize > SHARED_SESSION_LIMITS.messageBytes) {
@@ -1326,28 +1631,35 @@ export class SharedDrawingSession {
       return change;
     };
     for (const id of deletes) open(id).deletes.push(id);
-    for (const upsert of upserts) open(upsert).upserts.push(upsert);
+    for (const upsert of upserts) {
+      // A message takes no more than a room does.
+      const isFull = isIndicatorItem(upsert.drawing) && ++indicators > SHARED_SESSION_LIMITS.indicators;
+      if (isFull) [change, indicators] = [undefined, 1];
+      open(upsert).upserts.push(upsert);
+    }
   }
 
   /** The change as the room can take it now, or null when someone deleted all it was about. */
   private _createMessage({ opId, upserts, deletes }: PendingChange): ChangeMessage | null {
-    const room = this._copy!.drawings;
-    const message: ChangeMessage = {
-      type: 'change',
-      opId,
-      upserts: upserts.flatMap(({ kind, drawing, z }) => {
+    const room = listRoom(this._copy);
+    const edits = upserts.flatMap(({ kind, drawing, z }): MessageUpsert | [] => {
         if (kind === 'create') return { drawing, z, baseRev: 0 };
         const baseRev = room.get(drawing.id)?.rev;
         if (baseRev !== undefined) return { drawing, z, baseRev };
         const gone = this._gone.get(drawing.id);
         return kind === 'restore' && gone?.isOwn ? { drawing, z, baseRev: gone.rev, restore: true } : [];
-      }),
-      deletes: deletes.flatMap((id) => {
-        const baseRev = room.get(id)?.rev;
-        return baseRev === undefined ? [] : { id, baseRev };
-      }),
+    });
+    const removed = deletes.flatMap((id) => room.get(id) ?? []);
+    const toDelete = ({ drawing, rev }: RoomRecord) => ({ id: drawing.id, baseRev: rev });
+    const indicatorDeletes = removed.filter(({ drawing }) => isIndicatorItem(drawing)).map(toDelete);
+    if (edits.length + removed.length === 0) return null;
+    return {
+      type: 'change',
+      opId,
+      ...splitUpserts(edits),
+      deletes: removed.filter(({ drawing }) => !isIndicatorItem(drawing)).map(toDelete),
+      ...(indicatorDeletes.length > 0 && { indicatorDeletes }),
     };
-    return message.upserts.length + message.deletes.length > 0 ? message : null;
   }
 
   /** One at a time: a change that has to be sent again can then never land on top of a later one. */
@@ -1357,7 +1669,7 @@ export class SharedDrawingSession {
     for (let change = this._pending[0]; change; change = this._pending[0]) {
       if (!change.message) {
         change.message = this._createMessage(change);
-        const sent = new Set(change.message?.upserts.map(({ drawing }) => drawing.id));
+        const sent = new Set(change.message && listMessageIds(change.message).upserts);
         skipped.push(...change.upserts.filter(({ drawing }) => !sent.has(drawing.id)));
         change.upserts = change.upserts.filter(({ drawing }) => sent.has(drawing.id));
       }
@@ -1374,7 +1686,7 @@ export class SharedDrawingSession {
   // -- The chart --------------------------------------------------------------------------------
 
   private _rebuildBase(): void {
-    const base = new Map<string, ShownRecord>(this._copy?.drawings);
+    const base = new Map<string, ShownRecord>(listRoom(this._copy));
     for (const { upserts, deletes } of this._pending) {
       for (const id of deletes) base.delete(id);
       for (const { kind, drawing, z } of upserts) {
@@ -1383,7 +1695,7 @@ export class SharedDrawingSession {
         if (!isLost || base.has(drawing.id)) base.set(drawing.id, { drawing, z });
       }
     }
-    this._base = new Map([...base.values()].sort(compareSharedDrawings).map((record) => [record.drawing.id, record]));
+    this._base = new Map([...base.values()].sort(compareRecords).map((record) => [record.drawing.id, record]));
   }
 
   private _getHeldIds(): readonly string[] {
@@ -1420,12 +1732,15 @@ export class SharedDrawingSession {
   /** Puts the room, the own changes on it and the other members' drags on the chart. */
   private _show(): void {
     if (!this._active || this._writing) return;
+    // First, as they open the panes the drawings are on.
+    if (this._sharesIndicators) this._showIndicators();
     const current = this._chart.getDrawings();
     const held = new Set(this._getHeldIds());
     const heldDrawings = new Map(current.filter(({ id }) => held.has(id)).map((drawing) => [drawing.id, drawing]));
     const shown = new Map<string, UserDrawing>();
     const drawings: UserDrawing[] = [];
     for (const [id, { drawing }] of this._base) {
+      if (isIndicatorItem(drawing) || (!this._sharesIndicators && drawing.paneId !== SHARED_SESSION_PANE_ID)) continue;
       const latest = this._getLatest(id, drawing);
       const heldDrawing = heldDrawings.get(id);
       drawings.push(heldDrawing ?? latest);
