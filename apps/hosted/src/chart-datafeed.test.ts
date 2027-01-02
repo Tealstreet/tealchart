@@ -57,7 +57,10 @@ test('a candle that arrives before the chart follows is not lost', async () => {
   datafeed.subscribeBars(info, '60' as never, onTick, 'a', vi.fn());
   await settled();
   feed.send!(candle(3));
-  expect(onTick.mock.calls.map(([bar]) => [bar.time, bar.close])).toEqual([[2, 6], [3, 1]]); // prettier-ignore
+  expect(onTick.mock.calls.map(([bar]) => [bar.time, bar.close])).toEqual([
+    [2, 6],
+    [3, 1],
+  ]);
 });
 
 test('the newest candles are asked for without an end, older ones with one', async () => {

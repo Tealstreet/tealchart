@@ -95,7 +95,10 @@ async function usePage(browser, url, size) {
       await exchange.cut();
       await page.locator('#status', { hasText: 'old prices' }).waitFor({ timeout: WAIT });
       await waitUntil('the chart is dimmed', () =>
-        page.locator('#charts section').first().evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
+        page
+          .locator('#charts section')
+          .first()
+          .evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
       );
       assert.equal(await page.title(), 'BTC · Tealchart', 'The title must not show an old price.');
       exchange.prices.BTC = 50_777;
@@ -114,7 +117,13 @@ async function usePage(browser, url, size) {
       await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).waitFor();
       await page.getByLabel('Search markets').fill('');
       await page.getByLabel('Who runs the market').selectOption('xyz on Hyperliquid');
-      assert.deepEqual(await page.locator('#market-list li').allInnerTexts().then((rows) => rows.length), 1);
+      assert.deepEqual(
+        await page
+          .locator('#market-list li')
+          .allInnerTexts()
+          .then((rows) => rows.length),
+        1,
+      );
       await page.getByLabel('Who runs the market').selectOption('All venues');
       await page.getByLabel('Search markets').fill('h');
       await page.keyboard.press('ArrowDown');
@@ -136,7 +145,10 @@ async function usePage(browser, url, size) {
       await shows('HYPE/USDC · 1M');
       exchange.prices['@1'] = 26;
       await shows('C 26.00');
-      assert.ok(!exchange.requests.some(({ req }) => req?.interval === '1M'), 'The months of the exchange have 30 days.');
+      assert.ok(
+        !exchange.requests.some(({ req }) => req?.interval === '1M'),
+        'The months of the exchange have 30 days.',
+      );
       exchange.prices['@1'] = 25;
       await chooseInterval('1 minute');
       await shows('HYPE/USDC · 1m');
@@ -179,8 +191,14 @@ async function usePage(browser, url, size) {
       await step('two tabs draw on one market, and both drawings stay', async () => {
         const other = await context.newPage();
         await other.goto(url);
-        await waitUntil('the other tab shows the line', async () => (await countDots(other, counter, LINE_COLOR)) > 100);
-        for (const [tab, y] of [[page, 120], [other, 180]]) {
+        await waitUntil(
+          'the other tab shows the line',
+          async () => (await countDots(other, counter, LINE_COLOR)) > 100,
+        );
+        for (const [tab, y] of [
+          [page, 120],
+          [other, 180],
+        ]) {
           await tab.bringToFront();
           await tab.getByLabel('Lines drawing tools').click();
           await tab.getByLabel('Horizontal line', { exact: true }).click();
@@ -189,8 +207,21 @@ async function usePage(browser, url, size) {
           await tab.waitForTimeout(1_500);
         }
         await other.close();
-        const count = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('/drawings/')).map((key) => JSON.parse(localStorage[key]).map(({ kind }) => kind).join()).join(';')); // prettier-ignore
-        await waitUntil('all three are stored', async () => (await count()).split('horizontalLine').length === 3 && (await count()).includes('trendLine'));
+        const count = () =>
+          page.evaluate(() =>
+            Object.keys(localStorage)
+              .filter((key) => key.includes('/drawings/'))
+              .map((key) =>
+                JSON.parse(localStorage[key])
+                  .map(({ kind }) => kind)
+                  .join(),
+              )
+              .join(';'),
+          );
+        await waitUntil(
+          'all three are stored',
+          async () => (await count()).split('horizontalLine').length === 3 && (await count()).includes('trendLine'),
+        );
       });
     }
 
@@ -219,7 +250,9 @@ async function usePage(browser, url, size) {
     });
 
     await step('four charts, over one connection', async () => {
-      await page.goto(`${url}?market=BTC&interval=1h&market=ETH&interval=1m&market=xyz.GOLD&interval=1h&market=HYPE/USDC&interval=1d`);
+      await page.goto(
+        `${url}?market=BTC&interval=1h&market=ETH&interval=1m&market=xyz.GOLD&interval=1h&market=HYPE/USDC&interval=1d`,
+      );
       if (size === 'phone') {
         await shows('BTC · 1h');
         assert.equal(await page.locator('#charts section').count(), 1);
@@ -229,9 +262,15 @@ async function usePage(browser, url, size) {
       await shows('C 2,500.0');
       if (size === 'desktop') {
         for (const text of ['BTC · 1h', 'GOLD · 1h', 'HYPE/USDC · 1D', 'C 4,000.0', 'C 25.00']) await shows(text);
-        await page.locator('#charts section').nth(1).click({ position: { x: 300, y: 150 } });
+        await page
+          .locator('#charts section')
+          .nth(1)
+          .click({ position: { x: 300, y: 150 } });
       }
-      await waitUntil('the title is that of the chart in use', async () => (await page.title()) === 'ETH 2,500.0 · Tealchart');
+      await waitUntil(
+        'the title is that of the chart in use',
+        async () => (await page.title()) === 'ETH 2,500.0 · Tealchart',
+      );
       assert.equal(exchange.connections, 1);
       await page.reload();
       await shows('ETH · 1m');

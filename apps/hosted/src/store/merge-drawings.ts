@@ -18,7 +18,11 @@ export const fingerprint = (value: unknown): string =>
  * New drawings of both stay. A change or a deletion on one side counts if the other side did not touch the drawing.
  * Of two changes the later one wins, and a change wins over a deletion.
  */
-export function mergeDrawings<T extends StoredDrawing>(base: readonly T[], mine: readonly T[], theirs: readonly T[]): T[] {
+export function mergeDrawings<T extends StoredDrawing>(
+  base: readonly T[],
+  mine: readonly T[],
+  theirs: readonly T[],
+): T[] {
   const before = byId(base);
   const own = byId(mine);
   const other = byId(theirs);
@@ -43,7 +47,8 @@ export function mergeDrawings<T extends StoredDrawing>(base: readonly T[], mine:
   return [...ids].flatMap((id) => pick(id) ?? []);
 }
 
-const byId = <T extends StoredDrawing>(drawings: readonly T[]) => new Map(drawings.map((drawing) => [drawing.id, drawing]));
+const byId = <T extends StoredDrawing>(drawings: readonly T[]) =>
+  new Map(drawings.map((drawing) => [drawing.id, drawing]));
 
 /** Whether the drawings that are in both lists have the same order. */
 function isSameOrder(a: readonly StoredDrawing[], b: readonly StoredDrawing[]): boolean {

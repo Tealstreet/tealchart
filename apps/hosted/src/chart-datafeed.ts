@@ -4,10 +4,21 @@ import type { Exchanges } from './feed/exchanges';
 import type { Candle, ExchangeFeed, FeedStatus, Interval, Market } from './feed/types';
 
 const RESOLUTIONS: Record<Interval, string> = {
-  '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30',
-  '1h': '60', '2h': '120', '4h': '240', '8h': '480', '12h': '720',
-  '1d': '1D', '3d': '3D', '1w': '1W', '1M': '1M',
-}; // prettier-ignore
+  '1m': '1',
+  '3m': '3',
+  '5m': '5',
+  '15m': '15',
+  '30m': '30',
+  '1h': '60',
+  '2h': '120',
+  '4h': '240',
+  '8h': '480',
+  '12h': '720',
+  '1d': '1D',
+  '3d': '3D',
+  '1w': '1W',
+  '1M': '1M',
+};
 
 /** A chart asks for candles first and follows them after that. What happens in between is kept here for it. */
 interface Following {
@@ -75,26 +86,28 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 
   resolveSymbol(symbol: string, onResolve: (info: LibrarySymbolInfo) => void, onError: (reason: string) => void): void {
-    this.marketOf(symbol).then((market) => {
-      onResolve({
-        name: symbol,
-        ticker: symbol,
-        exchange: this.feed.name,
-        description: market.name,
-        type: market.kind,
-        session: '24x7',
-        timezone: 'Etc/UTC',
-        minmov: 1,
-        pricescale: 10 ** market.priceDecimals,
-        has_intraday: true,
-        has_daily: true,
-        has_weekly_and_monthly: true,
-        supported_resolutions: this.resolutions(),
+    this.marketOf(symbol)
+      .then((market) => {
+        onResolve({
+          name: symbol,
+          ticker: symbol,
+          exchange: this.feed.name,
+          description: market.name,
+          type: market.kind,
+          session: '24x7',
+          timezone: 'Etc/UTC',
+          minmov: 1,
+          pricescale: 10 ** market.priceDecimals,
+          has_intraday: true,
+          has_daily: true,
+          has_weekly_and_monthly: true,
+          supported_resolutions: this.resolutions(),
+        });
+      })
+      .catch((error) => {
+        this.hasFailedToLoad = true;
+        onError(messageOf(error));
       });
-    }).catch((error) => {
-      this.hasFailedToLoad = true;
-      onError(messageOf(error));
-    }); // prettier-ignore
   }
 
   getBars(

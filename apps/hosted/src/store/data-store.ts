@@ -35,7 +35,9 @@ export function createBrowserStore(onProblem: (problem: string) => void): DataSt
     remove: (key) => attempt(() => localStorage.removeItem(PREFIX + key)),
     keys: (prefix) =>
       attempt(() =>
-        Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!).filter((key) => key.startsWith(PREFIX + prefix)).map((key) => key.slice(PREFIX.length)),
-      ), // prettier-ignore
+        Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!)
+          .filter((key) => key.startsWith(PREFIX + prefix))
+          .map((key) => key.slice(PREFIX.length)),
+      ),
   };
 }

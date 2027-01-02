@@ -81,7 +81,9 @@ export class ChartLayouts implements ISaveLoadAdapter {
   }
 
   async getAllCharts(): Promise<{ id: string; name: string; symbol: string }[]> {
-    const ids = (await this.store.keys(LAYOUTS)).map((key) => key.slice(LAYOUTS.length)).filter((id) => !id.includes('/')); // prettier-ignore
+    const ids = (await this.store.keys(LAYOUTS))
+      .map((key) => key.slice(LAYOUTS.length))
+      .filter((id) => !id.includes('/'));
     const layouts = await Promise.all(ids.map(async (id) => ({ id, rest: await this.readRest(id) })));
     return layouts.flatMap(({ id, rest }) => (rest ? { id, name: rest.name, symbol: rest.symbol } : []));
   }
@@ -102,10 +104,12 @@ export class ChartLayouts implements ISaveLoadAdapter {
     const rest = await this.readRest(id);
     if (!rest) return undefined;
     const prefix = drawingsPrefix(id);
-    const entries = (await this.store.keys(prefix)).map(async (key): Promise<[string, StoredDrawing[]]> => [
-      decodeURIComponent(key.slice(prefix.length)),
-      JSON.parse((await this.store.get(key)) ?? '[]'),
-    ]); // prettier-ignore
+    const entries = (await this.store.keys(prefix)).map(
+      async (key): Promise<[string, StoredDrawing[]]> => [
+        decodeURIComponent(key.slice(prefix.length)),
+        JSON.parse((await this.store.get(key)) ?? '[]'),
+      ],
+    );
     const drawings = new Map(await Promise.all(entries));
     return { layout: joinLayout(rest, drawings), drawings };
   }

@@ -34,6 +34,8 @@ export default defineConfig({
   worker: {
     format: 'es',
     // A folder of their own, because public/_headers gives them other rules than the page.
-    rolldownOptions: { output: { entryFileNames: 'worker/[name]-[hash].js', chunkFileNames: 'worker/[name]-[hash].js' } },
+    rolldownOptions: {
+      output: { entryFileNames: 'worker/[name]-[hash].js', chunkFileNames: 'worker/[name]-[hash].js' },
+    },
   },
 });

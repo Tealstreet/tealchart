@@ -41,5 +41,11 @@ test('spot pairs get the names of their tokens, and their own numbers', () => {
   ];
   const universe = [{ name: '@107', tokens: [150, 0] as [number, number] }];
   const [market] = readSpot(universe, tokens, [stats('9', '9', '@1'), stats('25', '25', '@107')]);
-  expect(market).toMatchObject({ exchange: 'HYPERLIQUID', id: 'HYPE/USDC', symbol: '@107', price: 25, priceDecimals: 3 });
+  expect(market).toMatchObject({
+    exchange: 'HYPERLIQUID',
+    id: 'HYPE/USDC',
+    symbol: '@107',
+    price: 25,
+    priceDecimals: 3,
+  });
 });

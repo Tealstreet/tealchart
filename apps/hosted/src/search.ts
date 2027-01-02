@@ -10,8 +10,15 @@ export interface MarketFilter {
 export const placeOf = ({ exchange, venue }: Market): string => (venue ? `${exchange} ${venue}` : exchange);
 
 /** Markets whose name has every word of the text. Those whose name starts with it come first, otherwise the order stays. */
-export function searchMarkets<T extends Market>(markets: readonly T[], text: string, { kind, place }: MarketFilter = {}): T[] {
-  const words = text.toLowerCase().split(/[\s:]+/).filter(Boolean); // prettier-ignore
+export function searchMarkets<T extends Market>(
+  markets: readonly T[],
+  text: string,
+  { kind, place }: MarketFilter = {},
+): T[] {
+  const words = text
+    .toLowerCase()
+    .split(/[\s:]+/)
+    .filter(Boolean);
   const found = markets.filter((market) => {
     const { exchange, venue = '', name } = market;
     const searched = `${venue} ${name} ${market.kind}`.toLowerCase();

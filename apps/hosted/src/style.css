@@ -8,7 +8,9 @@
   --down: #f6465d;
   --warning: #e0a030;
   color-scheme: dark;
-  font: 13px/1.4 system-ui, sans-serif;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
 }
 :root[data-theme='light'] {
   --background: #fff;

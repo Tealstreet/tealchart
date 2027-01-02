@@ -93,7 +93,10 @@ export class MarketDialog {
   private showPlaces(): void {
     const chosen = this.places.value;
     const places = new Map(this.markets.map((market) => [placeOf(market), this.nameOfPlace(market)]));
-    this.places.replaceChildren(new Option('All venues', ''), ...[...places].map(([place, name]) => new Option(name, place)));
+    this.places.replaceChildren(
+      new Option('All venues', ''),
+      ...[...places].map(([place, name]) => new Option(name, place)),
+    );
     this.places.value = places.has(chosen) ? chosen : '';
     this.places.hidden = places.size < 2;
   }

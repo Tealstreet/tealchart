@@ -28,12 +28,17 @@ const perp = (id: string, priceDecimals: number): Market => ({
 });
 
 const exchanges = new Exchanges({ HYPERLIQUID: () => new HyperliquidFeed() });
-replaceBlockedStorage(() => showNotice('This browser forbids the page to keep anything. Your changes are gone when you close it.'));
+replaceBlockedStorage(() =>
+  showNotice('This browser forbids the page to keep anything. Your changes are gone when you close it.'),
+);
 const store = createBrowserStore((problem) => showNotice(`This browser does not keep your changes. ${problem}`));
 const settings = await loadSettings(
   store,
   {
-    views: [perp('BTC', 0), perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({ market, resolution: '60' })),
+    views: [perp('BTC', 0), perp('ETH', 1), perp('SOL', 3), perp('HYPE', 3)].map((market) => ({
+      market,
+      resolution: '60',
+    })),
     count: 1,
     active: 0,
     theme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
