@@ -436,6 +436,8 @@ export class ChartCore {
   private labelPressTap: PlotTap | null = null;
   private crosshairCanvas: HTMLCanvasElement | null = null;
   private ownCursor: { x: number; y: number } | null = null;
+  /** Its last place was reported and nothing points there any more: the chart moving under it is no news. */
+  private ownCursorLifted = false;
   private peerCursors: readonly PeerCursorTrack[] = [];
   /** By font and name, for the people here now: measuring and cutting a name every frame adds up. */
   private peerCursorNames = new Map<string, { text: string; width: number }>();
@@ -830,9 +832,11 @@ export class ChartCore {
         if (!this.priceLineManager.updateHoverAt(x, y)) this.priceLineManager.clearHover();
       },
       onPlotLeave: () => this.hideResetButtonFn(),
-      onOwnCursor: (point) => {
+      onOwnCursor: (point, lifted = false) => {
         this.ownCursor = point && { x: point.x, y: point.y };
+        this.ownCursorLifted = false;
         this.reportOwnCursor();
+        this.ownCursorLifted = lifted;
       },
       holdsPlotPress: (x, y) => this.holdsPlotPress(x, y),
       resolvePlotHover: (x, y) => this.resolvePlotHoverAt(x, y),
@@ -3221,7 +3225,7 @@ export class ChartCore {
 
   /** Also after the chart moved under a still pointer, which is then at another time and price. */
   private reportOwnCursor(): void {
-    if (!this.options.isOwnCursorWanted?.()) return;
+    if (this.ownCursorLifted || !this.options.isOwnCursorWanted?.()) return;
     const point = this.ownCursor;
     if (!point || !this.viewport || this.bars.length === 0 || this.getPaneAtY(point.y)?.paneId !== 'main') {
       this.options.onOwnCursor?.(null);

@@ -1973,6 +1973,12 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   );
   const nativeDrawingInputEnabled = nativeUserDrawingState.activeTool !== 'select';
   const nativeDrawingSelectionEnabled = nativeUserDrawingState.activeTool === 'select' && !userDrawingsViewOnly;
+  const reportDrawingFinger = useNativeOwnCursor({
+    chartApi,
+    crosshair,
+    frame: hasDataViewport ? frame : null,
+    sharedViewport,
+  });
   const handleNativeUserDrawingTap = useCallback(
     (x: number, y: number) => {
       if (!frame || !nativeUserDrawingCoordinateSpaces || !nativeDrawingInputEnabled) return;
@@ -1986,6 +1992,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         y,
       });
       if (!point) return;
+      reportDrawingFinger(x, y);
       handleNativeUserDrawingInput(point);
     },
     [
@@ -1996,6 +2003,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeRenderViewport,
       nativeUserDrawingCoordinateSpaces,
       nativeUserDrawingState,
+      reportDrawingFinger,
     ],
   );
   const handleNativeUserDrawingSelectionTap = useCallback(
@@ -2069,15 +2077,15 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     (x: number, y: number) => {
       const dragPoint = resolveNativeUserDrawingEditDragPoint(x, y);
       if (!dragPoint) return;
-      beginNativeUserDrawingEditDragAtPoint(dragPoint.point, dragPoint.spacesByPaneId);
+      if (beginNativeUserDrawingEditDragAtPoint(dragPoint.point, dragPoint.spacesByPaneId)) reportDrawingFinger(x, y);
     },
-    [beginNativeUserDrawingEditDragAtPoint, resolveNativeUserDrawingEditDragPoint],
+    [beginNativeUserDrawingEditDragAtPoint, reportDrawingFinger, resolveNativeUserDrawingEditDragPoint],
   );
   const handleNativeUserDrawingEditDragMove = useCallback(
     (x: number, y: number) => {
-      updateNativeUserDrawingEditDrag({ x, y });
+      if (updateNativeUserDrawingEditDrag({ x, y })) reportDrawingFinger(x, y);
     },
-    [updateNativeUserDrawingEditDrag],
+    [reportDrawingFinger, updateNativeUserDrawingEditDrag],
   );
   const handleNativeSelectedDrawingAction = useCallback(
     (command: UserDrawingSelectedActionSurfaceCommand) => {
@@ -2709,7 +2717,6 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     (time: number, price: number) => chartApi.emitCrossHairMoved({ time, price }),
     [chartApi],
   );
-  useNativeOwnCursor({ chartApi, crosshair, frame: hasDataViewport ? frame : null, sharedViewport });
   useNativeCrossHairEvents({
     crosshair,
     frame: hasDataViewport ? frame : null,
