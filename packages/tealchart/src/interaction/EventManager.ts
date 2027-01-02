@@ -72,8 +72,11 @@ export interface EventManagerCallbacks {
   onPlotHover?: (x: number, y: number) => void;
   /** The pointer left the chart. */
   onPlotLeave?: () => void;
-  /** Where the pointer, or on touch the crosshair, is over the panes, whatever it covers. Null when it goes. */
-  onOwnCursor?: (point: { x: number; y: number } | null) => void;
+  /**
+   * Where the pointer is over the panes, whatever it covers, holds or draws. On touch: the crosshair, or a finger that
+   * draws. Null when it goes. `lifted`: nothing points there any more, so the chart moving under it means nothing.
+   */
+  onOwnCursor?: (point: { x: number; y: number } | null, lifted?: boolean) => void;
   /** Called when render is needed */
   onRender?: () => void;
   /** Called when cursor should change */
@@ -540,6 +543,13 @@ export class EventManager {
     return x < dims.width - dims.priceAxisWidth && y > dims.height - dims.timeAxisHeight;
   }
 
+  private resolveChromeAt(x: number, y: number, dims: ReturnType<EventManagerCallbacks['getDimensions']>) {
+    return {
+      isOverPriceAxis: x >= dims.width - dims.priceAxisWidth,
+      inDeadZone: y < dims.topMargin || y > dims.height - dims.timeAxisHeight,
+    };
+  }
+
   private resolveCrosshairHitState(
     x: number,
     y: number,
@@ -553,10 +563,9 @@ export class EventManager {
     plotHover: PlotHover | null;
     divider: ReturnType<NonNullable<EventManagerCallbacks['getDividerAtY']>> | null;
   } {
-    const isOverPriceAxis = x >= dims.width - dims.priceAxisWidth;
+    const { isOverPriceAxis, inDeadZone } = this.resolveChromeAt(x, y, dims);
     const divider = this.callbacks.getDividerAtY?.(y) ?? null;
     const isOverPaneDivider = divider !== null && divider !== undefined;
-    const inDeadZone = y < dims.topMargin || y > dims.height - dims.timeAxisHeight;
     const isOverChrome = isOverPriceAxis || isOverPaneDivider || inDeadZone;
     // Anything that would take the click owns the pointer while it is under it,
     // so the crosshair stands down rather than drawing itself over the thing
@@ -641,10 +650,22 @@ export class EventManager {
     if (onCandle) this.callbacks.onCandleReadout?.(x, y);
   }
 
-  private reportOwnCursor(point: { x: number; y: number } | null): void {
+  private reportOwnCursor(point: { x: number; y: number } | null, lifted = false): void {
     if (!point && !this.hasOwnCursor) return;
-    this.hasOwnCursor = point !== null;
-    this.callbacks.onOwnCursor?.(point);
+    this.hasOwnCursor = point !== null && !lifted;
+    this.callbacks.onOwnCursor?.(point, lifted);
+  }
+
+  /** A press that draws, edits or holds something: no hover move is handled until it ends. */
+  private reportPressedCursor(x: number, y: number, lifted = false): void {
+    const dims = this.callbacks.getDimensions();
+    const { isOverPriceAxis, inDeadZone } = this.resolveChromeAt(x, y, dims);
+    this.reportOwnCursor(x < dims.leftMargin || isOverPriceAxis || inDeadZone ? null : { x, y }, lifted);
+  }
+
+  private isPressOnPlotContent(): boolean {
+    const { dragMode } = this.state;
+    return dragMode === 'drawing' || dragMode === 'pendingDrawing' || dragMode === 'heldPress';
   }
 
   private updateCrosshairForPanDrag(x: number, y: number, options?: DrawingInputEventOptions): void {
@@ -1082,6 +1103,8 @@ export class EventManager {
       return;
     }
 
+    if (this.isPressOnPlotContent()) this.reportPressedCursor(x, y);
+
     if (this.state.dragMode === 'pendingDrawing') {
       const distance = Math.hypot(x - this.state.dragStartX, y - this.state.dragStartY);
       if (distance < 5) return;
@@ -1180,6 +1203,7 @@ export class EventManager {
       });
     }
 
+    this.reportPressedCursor(pointerX, pointerY, true);
     if (this.state.isDragging) {
       if (wasDrawingDrag) {
         this.callbacks.onDrawingDragEnd?.('mouse');
@@ -1208,6 +1232,7 @@ export class EventManager {
     if (this.state.dragMode === 'drawing') {
       this.callbacks.onDrawingDragCancel?.('mouse');
     }
+    this.reportOwnCursor(null);
     this.resetDragState();
     this.detachPointerDragListeners();
     this.callbacks.onCursorChange?.('crosshair');
@@ -1258,6 +1283,10 @@ export class EventManager {
     } else if (this.state.dragMode === 'timeAxisZoom') {
       this.handleTimeAxisZoom(mouseX);
     }
+
+    // `pointerOverPlot` is false after a drag that left the chart and came back, and after a press before any hover.
+    const releasedOverChart = this.pointerOverPlot || (e.target instanceof Node && this.container.contains(e.target));
+    if (releasedOverChart && this.isPressOnPlotContent()) this.reportPressedCursor(mouseX, mouseY);
 
     let wasDrawingDrag = this.state.dragMode === 'drawing';
     this.applyQueuedDrawingDragAt(mouseX, mouseY, 'mouse', getMouseDrawingDragOptions(e));
@@ -1352,7 +1381,7 @@ export class EventManager {
 
     // Remove window listeners
     this.detachWindowDragListeners();
-    if (!this.pointerOverPlot) this.reportOwnCursor(null);
+    if (!releasedOverChart) this.reportOwnCursor(null);
 
     this.scheduleRender();
   }
@@ -1795,6 +1824,7 @@ export class EventManager {
         this.isTouchDragging = true;
         this.clearLongPressTimer();
         this.state.isDragging = true;
+        if (this.isPressOnPlotContent()) this.reportPressedCursor(x, y);
 
         if (this.state.dragMode === 'pendingDrawing') {
           if (
@@ -1948,8 +1978,10 @@ export class EventManager {
       } else if (this.state.isDragging) {
         if (this.state.dragMode === 'drawing') {
           if (e.type === 'touchcancel') {
+            this.reportOwnCursor(null);
             this.callbacks.onDrawingDragCancel?.('touch');
           } else {
+            this.reportPressedCursor(endX, endY, true);
             this.callbacks.onDrawingDragEnd?.('touch');
           }
         } else {
@@ -2041,6 +2073,7 @@ export class EventManager {
 
   private handleTap(x: number, y: number): void {
     const plotTap = this.dispatchPlotTap(x, y, 'touch');
+    if (plotTap?.target === 'drawingTool') this.reportPressedCursor(x, y, true);
     if (plotTap && !plotTap.allowPaneDoubleClick) {
       this.scheduleRender();
       return;

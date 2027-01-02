@@ -28,7 +28,12 @@ type InteractionRuntime = ReturnType<
   typeof import('./interaction/useNativeSkiaInteractionRuntime').useNativeSkiaInteractionRuntime
 >;
 
+type GestureInput = Parameters<
+  typeof import('./interaction/useNativeChartGestureRuntime').useNativeChartGestureRuntime
+>[0];
+
 const captured = vi.hoisted(() => ({
+  gestures: null as unknown,
   interaction: null as unknown,
   input: null as unknown,
   runtime: null as unknown,
@@ -53,6 +58,16 @@ vi.mock('./interaction/useNativeSkiaInteractionRuntime', async (original) => {
     useNativeSkiaInteractionRuntime: (input: Parameters<typeof actual.useNativeSkiaInteractionRuntime>[0]) => {
       captured.interaction = actual.useNativeSkiaInteractionRuntime(input);
       return captured.interaction;
+    },
+  };
+});
+vi.mock('./interaction/useNativeChartGestureRuntime', async (original) => {
+  const actual = await original<typeof import('./interaction/useNativeChartGestureRuntime')>();
+  return {
+    ...actual,
+    useNativeChartGestureRuntime: (input: GestureInput) => {
+      captured.gestures = input;
+      return actual.useNativeChartGestureRuntime(input);
     },
   };
 });
@@ -151,6 +166,7 @@ async function openNativeChart(chartKey: string, props: Partial<React.ComponentP
   return {
     changes,
     chart,
+    handle: () => ref.current!,
     input: () => captured.input as RuntimeInput,
     runtime: () => captured.runtime as Runtime,
     react: () => act(() => captured.reactions.forEach((reaction) => reaction())),
@@ -544,5 +560,64 @@ describe('the chart view on native', () => {
     react();
     act(() => void vi.advanceTimersByTime(200));
     expect(cursors.slice(2)).toEqual([{ state: 'left' }]);
+  });
+
+  it('takes a finger that draws for the own cursor, and leaves it where it was lifted', async () => {
+    const { chart, handle, input, react } = await openNativeChart('native-drawing-cursor');
+    const gestures = () => captured.gestures as GestureInput;
+    const cursors: ChartCursor[] = [];
+    vi.useFakeTimers();
+    act(() => chart.ownCursorChanged().subscribe(null, (cursor) => cursors.push(cursor)));
+    /** The hidden crosshair reports after every frame, and must not take the cursor away. */
+    const expectAt = (x: number, y: number) => {
+      react();
+      act(() => void vi.advanceTimersByTime(100));
+      const { startTime, endTime, priceMin, priceMax } = input().sharedViewport;
+      const { contentLeft, contentWidth, mainPane } = input().frame!;
+      const cursor = cursors.at(-1) as Extract<ChartCursor, { state: 'moved' }>;
+      expect(cursor.state).toBe('moved');
+      const share = (x - contentLeft) / contentWidth;
+      expect(cursor.time).toBeCloseTo(startTime.value + share * (endTime.value - startTime.value), 0);
+      const depth = (y - mainPane.top) / mainPane.height;
+      expect(cursor.price).toBeCloseTo(priceMax.value - depth * (priceMax.value - priceMin.value), 3);
+    };
+
+    act(() => gestures().onDrawingTap(100, 100));
+    react();
+    expect(cursors).toEqual([]);
+
+    act(() => void handle().setUserDrawingState({ ...handle().getUserDrawingState(), activeTool: 'trendLine' }));
+    for (const [x, y] of [
+      [100, 100],
+      [200, 160],
+    ]) {
+      act(() => gestures().onDrawingTap(x, y));
+      expectAt(x, y);
+    }
+    expect(handle().getUserDrawingState().drawings).toHaveLength(1);
+
+    const { drawings } = handle().getUserDrawingState();
+    act(() => gestures().onDrawingEditDragBegin(150, 130));
+    for (const [x, y] of [
+      [160, 140],
+      [190, 170],
+    ]) {
+      act(() => gestures().onDrawingEditDragMove(x, y));
+      expectAt(x, y);
+    }
+    act(() => gestures().onDrawingEditDragEnd());
+    expectAt(190, 170);
+    expect(handle().getUserDrawingState().drawings).not.toEqual(drawings);
+    expect(cursors.every(({ state }) => state === 'moved')).toBe(true);
+
+    // A crosshair that shows and goes takes over from there.
+    const { crosshair } = captured.interaction as InteractionRuntime;
+    crosshair.visible.value = true;
+    crosshair.x.value = 120;
+    crosshair.y.value = 90;
+    expectAt(120, 90);
+    crosshair.visible.value = false;
+    react();
+    expect(cursors.at(-1)).toEqual({ state: 'left' });
   });
 });
