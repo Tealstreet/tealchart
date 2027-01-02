@@ -1,11 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": [
-      "ES2023",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
@@ -16,35 +12,16 @@
     "checkJs": false,
     "resolveJsonModule": true,
     "jsx": "react-jsx",
-    "types": [
-      "vite/client",
-      "node"
-    ],
+    "types": ["vite/client", "node"],
     "paths": {
-      "@tealstreet/tealchart/src/*": [
-        "../../packages/tealchart/src/*"
-      ],
-      "@tealstreet/tealscript": [
-        "../../packages/tealscript/src/index.ts"
-      ],
-      "@tealstreet/tealscript/worker": [
-        "../../packages/tealscript/src/worker/worker.ts"
-      ],
-      "konva": [
-        "./node_modules/konva"
-      ],
-      "nanostores": [
-        "./node_modules/nanostores"
-      ],
-      "react": [
-        "./node_modules/@types/react"
-      ]
+      "@tealstreet/tealchart/src/*": ["../../packages/tealchart/src/*"],
+      "@tealstreet/tealscript": ["../../packages/tealscript/src/index.ts"],
+      "@tealstreet/tealscript/worker": ["../../packages/tealscript/src/worker/worker.ts"],
+      "konva": ["./node_modules/konva"],
+      "nanostores": ["./node_modules/nanostores"],
+      "react": ["./node_modules/@types/react"]
     },
     "allowImportingTsExtensions": true
   },
-  "include": [
-    "src",
-    "test",
-    "vite.config.ts"
-  ]
+  "include": ["src", "test", "vite.config.ts"]
 }

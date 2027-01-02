@@ -17,7 +17,8 @@ async function ask(path) {
 
 // Only pushes: a pull request from a fork can bring its own `ci`.
 const runsOf = async (query) => (await ask(`actions/workflows/ci.yml/runs?event=push&${query}`)).workflow_runs;
-const packagesOf = async (commit) => (await ask(`git/trees/${commit}`)).tree.find(({ path }) => path === 'packages')?.sha;
+const packagesOf = async (commit) =>
+  (await ask(`git/trees/${commit}`)).tree.find(({ path }) => path === 'packages')?.sha;
 
 const packages = execFileSync('git', ['rev-parse', 'HEAD:packages'], { encoding: 'utf8' }).trim();
 for (const { head_sha: commit, html_url: url } of await runsOf('status=success&per_page=30')) {

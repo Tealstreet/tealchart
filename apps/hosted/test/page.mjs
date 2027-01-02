@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { FakeExchange } from './fake-exchange.mjs';
+import { checkWhatIsKept } from './kept.mjs';
 import { serveDist } from './serve.mjs';
 
 const SCREENSHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
@@ -53,11 +54,12 @@ async function usePage(browser, url, size) {
   const problems = [];
   page.on('console', (message) => {
     // The browser itself reports each request that fails while the test breaks something.
-    if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue) problems.push(message.text());
+    if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue)
+      problems.push(message.text());
   });
   page.on('pageerror', (error) => problems.push(error.stack ?? error.message));
 
-  const chartText = async () => (await page.locator('#chart').innerText()).replace(/\s+/g, ' ');
+  const chartText = async () => (await page.locator('#charts').innerText()).replace(/\s+/g, ' ');
   const shows = (expected) =>
     waitUntil(`the chart shows ${expected}`, async () => {
       const text = await chartText();
@@ -68,6 +70,10 @@ async function usePage(browser, url, size) {
       page.evaluate((text) => Object.values(localStorage).some((value) => value.includes(text)), text),
     );
   const isLive = () => page.locator('#status', { hasText: /^Live$/ }).waitFor({ timeout: WAIT });
+  const chooseInterval = async (name) => {
+    await page.getByLabel('Select interval').click();
+    await page.getByText(name, { exact: true }).click();
+  };
   const step = async (name, action) => {
     await action();
     console.log(`${size}: ${name}`);
@@ -84,11 +90,19 @@ async function usePage(browser, url, size) {
     await step('the newest candle follows the exchange', async () => {
       exchange.prices.BTC = 50_432;
       await shows('50,432');
+      await waitUntil('the title has the price', async () => (await page.title()) === 'BTC 50,432 · Tealchart');
     });
 
     await step('a lost connection shows, and what it missed is filled', async () => {
       await exchange.cut();
-      await page.locator('#status', { hasText: 'Disconnected' }).waitFor({ timeout: WAIT });
+      await page.locator('#status', { hasText: 'old prices' }).waitFor({ timeout: WAIT });
+      await waitUntil('the chart is dimmed', () =>
+        page
+          .locator('#charts section')
+          .first()
+          .evaluate((chart) => Number(getComputedStyle(chart).opacity) < 0.5),
+      );
+      assert.equal(await page.title(), 'BTC · Tealchart', 'The title must not show an old price.');
       exchange.prices.BTC = 50_777;
       const before = exchange.requests.length;
       exchange.restore();
@@ -102,9 +116,25 @@ async function usePage(browser, url, size) {
     await step('another market and interval', async () => {
       await page.getByLabel('Change symbol').click();
       await page.getByLabel('Search markets').fill('hype');
-      await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).click();
+      await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).waitFor();
+      await page.getByLabel('Search markets').fill('');
+      await page.getByLabel('Who runs the market').selectOption('xyz on Hyperliquid');
+      assert.deepEqual(
+        await page
+          .locator('#market-list li')
+          .allInnerTexts()
+          .then((rows) => rows.length),
+        1,
+      );
+      await page.getByLabel('Who runs the market').selectOption('All venues');
+      await page.getByLabel('Search markets').fill('h');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      assert.match(await page.locator('#market-list button:focus').innerText(), /^ETH/);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('Enter');
       await shows('25.00');
-      await page.locator('#chart').getByText('1m', { exact: true }).click();
+      await chooseInterval('1 minute');
       await shows('HYPE/USDC · 1m');
       await saved('"resolution":"1"');
       await waitUntil('its candles are loaded', () =>
@@ -113,14 +143,16 @@ async function usePage(browser, url, size) {
     });
 
     await step('a month is joined from its days', async () => {
-      await page.getByLabel('Select interval').click();
-      await page.getByText('1 month', { exact: true }).click();
+      await chooseInterval('1 month');
       await shows('HYPE/USDC · 1M');
       exchange.prices['@1'] = 26;
       await shows('C 26.00');
-      assert.ok(!exchange.requests.some(({ req }) => req?.interval === '1M'), 'The months of the exchange have 30 days.');
+      assert.ok(
+        !exchange.requests.some(({ req }) => req?.interval === '1M'),
+        'The months of the exchange have 30 days.',
+      );
       exchange.prices['@1'] = 25;
-      await page.locator('#chart').getByText('1m', { exact: true }).click();
+      await chooseInterval('1 minute');
       await shows('HYPE/USDC · 1m');
       await shows('C 25.00');
     });
@@ -140,7 +172,7 @@ async function usePage(browser, url, size) {
       });
       await step('an indicator, calculated in the worker', async () => {
         await page.getByRole('button', { name: 'Indicators' }).first().click();
-        await page.locator('#chart').getByText('Relative Strength Index').click();
+        await page.locator('#charts').getByText('Relative Strength Index').click();
         await page.keyboard.press('Escape');
         await shows(CALCULATED_RSI);
         await saved('STD;RSI');
@@ -157,6 +189,100 @@ async function usePage(browser, url, size) {
       await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
     });
 
+    if (size === 'desktop') {
+      await step('two tabs draw on one market, and both drawings stay', async () => {
+        const other = await context.newPage();
+        await other.goto(url);
+        await waitUntil(
+          'the other tab shows the line',
+          async () => (await countDots(other, counter, LINE_COLOR)) > 100,
+        );
+        for (const [tab, y] of [
+          [page, 120],
+          [other, 180],
+        ]) {
+          await tab.bringToFront();
+          await tab.getByLabel('Lines drawing tools').click();
+          await tab.getByLabel('Horizontal line', { exact: true }).click();
+          await tab.waitForTimeout(200);
+          await tab.mouse.click(500, y);
+          await tab.waitForTimeout(1_500);
+        }
+        await other.close();
+        const count = () =>
+          page.evaluate(() =>
+            Object.keys(localStorage)
+              .filter((key) => key.includes('/drawings/'))
+              .map((key) =>
+                JSON.parse(localStorage[key])
+                  .value.map(({ kind }) => kind)
+                  .join(),
+              )
+              .join(';'),
+          );
+        await waitUntil(
+          'all three are stored',
+          async () => (await count()).split('horizontalLine').length === 3 && (await count()).includes('trendLine'),
+        );
+      });
+    }
+
+    await step('a link opens its market and interval, not those of the last visit', async () => {
+      assert.equal(new URL(page.url()).search, '?market=HYPE/USDC&interval=1m');
+      await page.goto(`${url}?market=xyz.gold&interval=1h`);
+      await shows('GOLD · 1h');
+      await waitUntil('the title has the price', async () => (await page.title()) === 'GOLD 4,000.0 · Tealchart');
+      // The layout of the last visit comes later than the chart.
+      await page.waitForTimeout(1_000);
+      await shows('GOLD · 1h');
+      await page.goto(`${url}?market=NOPE`);
+      await page.locator('#notice', { hasText: 'no market "NOPE"' }).waitFor({ timeout: WAIT });
+      await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
+      await shows('HYPE/USDC · 1m');
+      await shows('C 25.00');
+    });
+
+    await step('a page opened while the exchange is away recovers by itself', async () => {
+      await exchange.cut();
+      await page.reload();
+      await shows('Retry');
+      exchange.restore();
+      await isLive();
+      await shows('C 25.00');
+    });
+
+    await step('four charts, over one connection', async () => {
+      await page.goto(
+        `${url}?market=BTC&interval=1h&market=ETH&interval=1m&market=xyz.GOLD&interval=1h&market=HYPE/USDC&interval=1d`,
+      );
+      if (size === 'phone') {
+        await shows('BTC · 1h');
+        assert.equal(await page.locator('#charts section').count(), 1);
+        await page.getByRole('button', { name: 'ETH 1m' }).click();
+      }
+      await shows('ETH · 1m');
+      await shows('C 2,500.0');
+      if (size === 'desktop') {
+        for (const text of ['BTC · 1h', 'GOLD · 1h', 'HYPE/USDC · 1D', 'C 4,000.0', 'C 25.00']) await shows(text);
+        await page
+          .locator('#charts section')
+          .nth(1)
+          .click({ position: { x: 300, y: 150 } });
+      }
+      await waitUntil(
+        'the title is that of the chart in use',
+        async () => (await page.title()) === 'ETH 2,500.0 · Tealchart',
+      );
+      assert.equal(exchange.connections, 1);
+      await page.reload();
+      await shows('ETH · 1m');
+      await page.locator('#count').selectOption('1');
+      await waitUntil('one chart is left', async () => (await page.locator('#charts section').count()) === 1);
+      assert.equal(new URL(page.url()).searchParams.getAll('market').join(), 'BTC');
+      await page.goto(`${url}?market=HYPE/USDC&interval=1m`);
+      await shows('C 25.00');
+    });
+
     await step('a venue that fails does not hide the other markets', async () => {
       exchange.brokenVenue = 'xyz';
       await page.getByLabel('Change symbol').click();
@@ -167,13 +293,16 @@ async function usePage(browser, url, size) {
     });
 
     await step('a saved market that is gone makes way, and the connection comes back', async () => {
+      await page.goto(`${url}?market=BTC&interval=1m`);
+      await shows('C 50,777');
       const save = (market) =>
         page.evaluate((market) => {
           const saved = JSON.parse(localStorage['tealchart:settings']);
-          localStorage['tealchart:settings'] = JSON.stringify({ ...saved, market: { ...saved.market, ...market } });
+          Object.assign(saved.value.views[0].market, market);
+          localStorage['tealchart:settings'] = JSON.stringify(saved);
         }, market);
       await save({ id: 'GONE', symbol: 'GONE', name: 'GONE' });
-      await page.reload();
+      await page.goto(url);
       await page.locator('#notice', { hasText: 'does not list GONE any more' }).waitFor({ timeout: WAIT });
       await isLive();
       await shows('BTC · 1m');
@@ -183,7 +312,8 @@ async function usePage(browser, url, size) {
     await step('the scale follows a price that has moved far', async () => {
       await page.evaluate(() => {
         const saved = JSON.parse(localStorage['tealchart:settings']);
-        localStorage['tealchart:settings'] = JSON.stringify({ ...saved, market: { ...saved.market, priceDecimals: 3 } });
+        saved.value.views[0].market.priceDecimals = 3;
+        localStorage['tealchart:settings'] = JSON.stringify(saved);
       });
       await page.reload();
       await shows('C 50,777.000');
@@ -196,6 +326,23 @@ async function usePage(browser, url, size) {
       await page.reload();
       await shows('50,777');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    });
+
+    await step('a browser that forbids to keep anything still shows the chart', async () => {
+      const strict = await browser.newContext({ ...SIZES[size], colorScheme: 'dark' });
+      await exchange.install(strict);
+      await strict.addInitScript(() => {
+        const get = () => {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        };
+        Object.defineProperty(window, 'localStorage', { get, configurable: true });
+      });
+      const tab = await strict.newPage();
+      tab.on('pageerror', (error) => problems.push(error.stack ?? error.message));
+      await tab.goto(url);
+      await tab.locator('#notice', { hasText: 'forbids' }).waitFor({ timeout: WAIT });
+      await waitUntil('candles are drawn', async () => (await countDots(tab, counter, [14, 203, 129])) > 200);
+      await strict.close();
     });
 
     assert.deepEqual(problems, [], 'The browser reported problems.');
@@ -211,7 +358,10 @@ async function usePage(browser, url, size) {
 await mkdir(SCREENSHOTS, { recursive: true });
 const { url, stop } = await serveDist();
 const browser = await chromium.launch();
-const results = await Promise.allSettled(Object.keys(SIZES).map((size) => usePage(browser, url, size)));
+const results = await Promise.allSettled([
+  ...Object.keys(SIZES).map((size) => usePage(browser, url, size)),
+  ...Object.entries(SIZES).map(([size, options]) => checkWhatIsKept(browser, url, size, options)),
+]);
 await browser.close();
 stop();
 for (const { reason } of results) if (reason) console.error(reason);

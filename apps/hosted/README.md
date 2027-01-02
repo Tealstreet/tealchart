@@ -13,14 +13,16 @@ yarn playwright install chromium-headless-shell
 yarn test:page   # opens dist/ in a browser and uses it, with a fake exchange
 ```
 
-| Path | What |
-| --- | --- |
-| `src/main.ts` | Connects the parts. Start reading here. |
-| `src/feed/` | Market data. `types.ts` is all that the app knows about an exchange; to add one, write another `ExchangeFeed`. |
-| `src/chart-datafeed.ts` | Gives the chart the candles of a feed, and lets it fill what a lost connection missed |
-| `src/chart.ts` | The only file that imports the chart's package |
-| `src/store/` | What is kept between visits. It stays in the browser. |
-| `public/_headers` | What the page may load and run. Only TealScript's worker may turn text into code, and it can reach no server. |
+| Path                    | What                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`           | Connects the parts. Start reading here.                                                                                                 |
+| `src/feed/`             | Market data. `types.ts` is all that the app knows about an exchange. To add one, write another `ExchangeFeed` and name it in `main.ts`. |
+| `src/chart-pane.ts`     | One chart. All charts share one connection to the exchange.                                                                             |
+| `src/chart-datafeed.ts` | Gives the chart the candles of a feed, and lets it fill what a lost connection missed                                                   |
+| `src/link.ts`           | The address of a view: `/?market=ETH&interval=15m`, with both repeated for several charts                                               |
+| `src/chart.ts`          | The only file that imports the chart's package                                                                                          |
+| `src/store/`            | What is kept between visits. `data-store.ts` says where: in the browser. Two tabs that draw on one market keep the drawings of both.    |
+| `public/_headers`       | What the page may load and run. Only TealScript's worker may turn text into code, and it can reach no server.                           |
 
 ## Deploys
 

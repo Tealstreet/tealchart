@@ -1,12 +1,24 @@
 /** Gives a chart the candles of an exchange, in the form that the chart asks for. */
 import type { DatafeedBar, IBasicDataFeed, LibrarySymbolInfo, ResolutionString } from './chart';
-import type { Candle, ExchangeFeed, Interval, Market } from './feed/types';
+import type { Exchanges } from './feed/exchanges';
+import type { Candle, ExchangeFeed, FeedStatus, Interval, Market } from './feed/types';
 
 const RESOLUTIONS: Record<Interval, string> = {
-  '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30',
-  '1h': '60', '2h': '120', '4h': '240', '8h': '480', '12h': '720',
-  '1d': '1D', '3d': '3D', '1w': '1W', '1M': '1M',
-}; // prettier-ignore
+  '1m': '1',
+  '3m': '3',
+  '5m': '5',
+  '15m': '15',
+  '30m': '30',
+  '1h': '60',
+  '2h': '120',
+  '4h': '240',
+  '8h': '480',
+  '12h': '720',
+  '1d': '1D',
+  '3d': '3D',
+  '1w': '1W',
+  '1M': '1M',
+};
 
 /** A chart asks for candles first and follows them after that. What happens in between is kept here for it. */
 interface Following {
@@ -16,30 +28,53 @@ interface Following {
   stop: () => void;
 }
 
+export interface ChartDatafeedEvents {
+  onNewest?: (market: Market, candle: Candle) => void;
+  /** Of the exchange that the chart shows. Calls back at once, and again after a change to another exchange. */
+  onStatus?: (status: FeedStatus) => void;
+}
+
 export class ChartDatafeed implements IBasicDataFeed {
+  /** The chart follows a market only after a load that worked. Without one, a new connection does not reach it. */
+  hasFailedToLoad = false;
+  private feed: ExchangeFeed;
   private following?: Following;
   private resets = new Map<string, () => void>();
   private stops = new Map<string, () => void>();
+  private stopStatus: () => void;
 
-  /** `findMarket` may take as long as the exchange needs to list its markets. */
   constructor(
-    private feed: ExchangeFeed,
-    private findMarket: (id: string) => Promise<Market | undefined>,
+    private exchanges: Exchanges,
+    market: Market,
+    private events: ChartDatafeedEvents = {},
   ) {
+    this.feed = exchanges.feedOf(market.exchange);
+    this.stopStatus = this.watchStatus();
+  }
+
+  /** Has to be called before the chart gets a market, because that can be at another exchange. */
+  prepare(market: Market): void {
+    const feed = this.exchanges.feedOf(market.exchange);
+    this.exchanges.remember(market);
+    if (feed === this.feed) return;
+    this.stopStatus();
+    this.feed = feed;
+    this.stopStatus = this.watchStatus();
+  }
+
+  /** For a chart that is taken away. */
+  close(): void {
+    this.stopStatus();
+    this.stopFollowing();
+  }
+
+  private watchStatus(): () => void {
     let wasLost = false;
-    feed.onStatus((status) => {
+    return this.feed.onStatus((status) => {
       if (status === 'live' && wasLost) this.reload();
       wasLost = status === 'reconnecting';
+      this.events.onStatus?.(status);
     });
-  }
-
-  /** The name of a market in the chart and in its saved drawings. */
-  symbolOf(market: Market): string {
-    return `${this.feed.id}:${market.id}`;
-  }
-
-  getSourceIdentity(): string {
-    return this.feed.id;
   }
 
   onReady(callback: (configuration: { supported_resolutions: ResolutionString[] }) => void): void {
@@ -51,23 +86,28 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 
   resolveSymbol(symbol: string, onResolve: (info: LibrarySymbolInfo) => void, onError: (reason: string) => void): void {
-    this.marketOf(symbol).then((market) => {
-      onResolve({
-        name: symbol,
-        ticker: symbol,
-        exchange: this.feed.name,
-        description: market.name,
-        type: market.kind,
-        session: '24x7',
-        timezone: 'Etc/UTC',
-        minmov: 1,
-        pricescale: 10 ** market.priceDecimals,
-        has_intraday: true,
-        has_daily: true,
-        has_weekly_and_monthly: true,
-        supported_resolutions: this.resolutions(),
+    this.marketOf(symbol)
+      .then((market) => {
+        onResolve({
+          name: symbol,
+          ticker: symbol,
+          exchange: this.feed.name,
+          description: market.name,
+          type: market.kind,
+          session: '24x7',
+          timezone: 'Etc/UTC',
+          minmov: 1,
+          pricescale: 10 ** market.priceDecimals,
+          has_intraday: true,
+          has_daily: true,
+          has_weekly_and_monthly: true,
+          supported_resolutions: this.resolutions(),
+        });
+      })
+      .catch((error) => {
+        this.hasFailedToLoad = true;
+        onError(messageOf(error));
       });
-    }).catch((error) => onError(messageOf(error))); // prettier-ignore
   }
 
   getBars(
@@ -83,9 +123,15 @@ export class ChartDatafeed implements IBasicDataFeed {
       if (firstDataRequest) this.follow(market, interval);
       const range = { from: from * 1_000, ...(firstDataRequest ? {} : { to: to * 1_000 }) };
       const candles = await this.feed.loadCandles(market, interval, range);
+      this.hasFailedToLoad = false;
       onResult(candles, { noData: candles.length === 0 });
+      if (firstDataRequest && candles.length && this.following?.key === keyOf(market, interval))
+        this.events.onNewest?.(market, candles.at(-1)!);
     };
-    load().catch((error) => onError(messageOf(error)));
+    load().catch((error) => {
+      this.hasFailedToLoad = true;
+      onError(messageOf(error));
+    });
   }
 
   subscribeBars(
@@ -119,11 +165,12 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 
   private follow(market: Market, interval: Interval): Following {
-    const key = `${market.id} ${interval}`;
+    const key = keyOf(market, interval);
     if (this.following?.key === key) return this.following;
     this.stopFollowing();
     const following: Following = { key, missed: [], stop: () => {} };
     following.stop = this.feed.followCandles(market, interval, (candle) => {
+      this.events.onNewest?.(market, candle);
       if (following.onCandle) return following.onCandle(candle);
       if (following.missed.at(-1)?.time === candle.time) following.missed.pop();
       following.missed.push(candle);
@@ -138,9 +185,8 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 
   private async marketOf(symbol: string): Promise<Market> {
-    const id = symbol.slice(symbol.indexOf(':') + 1);
-    const market = await this.findMarket(id);
-    if (!market) throw new Error(`${this.feed.name} does not list ${id}.`);
+    const market = await this.exchanges.find(symbol);
+    if (!market) throw new Error(`There is no market ${symbol}.`);
     return market;
   }
 
@@ -155,4 +201,5 @@ export class ChartDatafeed implements IBasicDataFeed {
   }
 }
 
+const keyOf = (market: Market, interval: Interval) => `${market.exchange} ${market.id} ${interval}`;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

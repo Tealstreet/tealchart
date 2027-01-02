@@ -38,6 +38,8 @@ export interface RawCandle {
   v: string;
 }
 
+const EXCHANGE = 'HYPERLIQUID';
+
 class FeedError extends Error {}
 
 const wait = (ms: number, signal?: AbortSignal) =>
@@ -100,6 +102,7 @@ export function readPerps(universe: RawPerp[], stats: RawStats[]): MarketQuote[]
     const [coin, venue] = perp.name.split(':').reverse();
     const quote = readQuote(stats[index]);
     return {
+      exchange: EXCHANGE,
       id: venue ? `${venue}.${coin}` : coin,
       symbol: perp.name,
       name: coin,
@@ -121,6 +124,7 @@ export function readSpot(universe: RawPair[], tokens: RawToken[], stats: RawStat
     if (!base || !quote || !entry) return [];
     const name = `${base.name}/${quote.name}`;
     return {
+      exchange: EXCHANGE,
       id: name,
       symbol: pair.name,
       name,
@@ -153,11 +157,24 @@ export function joinLists(names: string[], results: PromiseSettledResult<MarketQ
 }
 
 export class HyperliquidFeed implements ExchangeFeed {
-  readonly id = 'HYPERLIQUID';
+  readonly id = EXCHANGE;
   readonly name = 'Hyperliquid';
   readonly intervals: readonly Interval[] = [
-    '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '8h', '12h', '1d', '3d', '1w', '1M',
-  ]; // prettier-ignore
+    '1m',
+    '3m',
+    '5m',
+    '15m',
+    '30m',
+    '1h',
+    '2h',
+    '4h',
+    '8h',
+    '12h',
+    '1d',
+    '3d',
+    '1w',
+    '1M',
+  ];
   private stream = new HyperliquidStream();
 
   async loadMarkets(signal?: AbortSignal): Promise<Listing> {
@@ -180,7 +197,7 @@ export class HyperliquidFeed implements ExchangeFeed {
     const [perps, others, spot] = await Promise.allSettled([loadPerps(''), loadOtherVenues(), loadSpot()]);
     const own = joinLists(['Perpetuals', 'Spot'], [perps, spot]);
     const venues = others.status === 'fulfilled' ? others.value : joinLists(['Other venues'], [others]);
-    const markets = [...own.markets, ...venues.markets].sort((a, b) => b.dayVolumeUsd - a.dayVolumeUsd);
+    const markets = [...own.markets, ...venues.markets];
     const problems = [...own.problems, ...venues.problems];
     if (!markets.length && problems.length) throw new FeedError(problems[0]);
     return { markets, problems };
@@ -216,7 +233,10 @@ export class HyperliquidFeed implements ExchangeFeed {
     let request = new AbortController();
     let isComplete = false;
     const send = () => {
-      const newest = joinDays([...days.values()].sort((a, b) => a.time - b.time), interval).at(-1); // prettier-ignore
+      const newest = joinDays(
+        [...days.values()].sort((a, b) => a.time - b.time),
+        interval,
+      ).at(-1);
       if (isComplete && newest) onCandle(newest);
     };
     const loadDays = async ({ signal }: AbortController) => {
@@ -238,11 +258,14 @@ export class HyperliquidFeed implements ExchangeFeed {
         if (!signal.aborted) console.error(`The days of this ${interval} did not load:`, error);
       });
     });
-    const stopCandles = this.stream.subscribe<RawCandle>({ type: 'candle', coin: market.symbol, interval: '1d' }, (raw) => {
-      const day = readCandle(raw);
-      days.set(day.time, day);
-      send();
-    }); // prettier-ignore
+    const stopCandles = this.stream.subscribe<RawCandle>(
+      { type: 'candle', coin: market.symbol, interval: '1d' },
+      (raw) => {
+        const day = readCandle(raw);
+        days.set(day.time, day);
+        send();
+      },
+    );
     return () => {
       request.abort();
       stopStatus();

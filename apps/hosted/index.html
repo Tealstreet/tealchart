@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Tealchart</title>
     <meta name="description" content="Live charts for every market on Hyperliquid, with indicators and drawings." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Tealchart" />
+    <meta property="og:title" content="Tealchart" />
+    <meta property="og:description" content="Live charts for every market on Hyperliquid, with indicators and drawings." />
+    <meta property="og:image" content="https://tealchart.flowstack.build/picture.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A candle chart of BTC in Tealchart" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#16171a" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://api.hyperliquid.xyz" crossorigin />
@@ -14,10 +23,16 @@
   <body>
     <h1 class="unseen">Tealchart</h1>
     <p id="notice" role="status" hidden></p>
-    <main id="chart"><noscript>Tealchart needs JavaScript.</noscript></main>
+    <div id="tabs" role="group" aria-label="Charts" hidden></div>
+    <main id="charts"><noscript>Tealchart needs JavaScript.</noscript></main>
     <footer>
       <button id="theme" type="button">Light</button>
-      <span id="status" data-status="connecting">Connecting</span>
+      <select id="count" name="count" aria-label="Number of charts">
+        <option value="1">1 chart</option>
+        <option value="2">2 charts</option>
+        <option value="4">4 charts</option>
+      </select>
+      <span id="status" role="status">Connecting</span>
       <nav>
         <a href="https://github.com/Tealstreet/tealchart" target="_blank" rel="noopener">Source</a>
         <a href="/LICENSE.txt" target="_blank">License</a>
@@ -27,13 +42,14 @@
 
     <dialog id="markets" aria-label="Markets">
       <form method="dialog">
-        <input id="market-search" type="search" placeholder="Search markets" aria-label="Search markets" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <input id="market-search" name="market-search" type="search" placeholder="Search markets" aria-label="Search markets" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <button>Close</button>
       </form>
       <div id="market-kinds" role="group" aria-label="Kind of market">
         <button type="button" data-kind="" aria-pressed="true">All</button>
         <button type="button" data-kind="perp" aria-pressed="false">Perps</button>
         <button type="button" data-kind="spot" aria-pressed="false">Spot</button>
+        <select id="market-place" name="market-place" aria-label="Who runs the market" hidden></select>
       </div>
       <p id="market-message" role="status"></p>
       <ul id="market-list"></ul>

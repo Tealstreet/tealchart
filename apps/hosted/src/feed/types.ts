@@ -1,9 +1,25 @@
 /** What the app needs from an exchange. Everything else in the app knows only this file, never an exchange. */
 
-export type Interval = '1m' | '3m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | '8h' | '12h' | '1d' | '3d' | '1w' | '1M';
+export type Interval =
+  | '1m'
+  | '3m'
+  | '5m'
+  | '15m'
+  | '30m'
+  | '1h'
+  | '2h'
+  | '4h'
+  | '8h'
+  | '12h'
+  | '1d'
+  | '3d'
+  | '1w'
+  | '1M';
 
 export interface Market {
-  /** Names the market in saved drawings and settings, so it must never change. Without a colon. */
+  /** The `id` of its `ExchangeFeed`. */
+  exchange: string;
+  /** Names the market at this exchange in saved drawings and settings, so it must never change. Without a colon. */
   id: string;
   /** What the exchange calls it in requests. */
   symbol: string;

@@ -8,18 +8,30 @@ const ANSWERS = {
     dex
       ? [{ universe: [{ name: `${dex}:GOLD`, szDecimals: 2 }] }, [stats('4000')]]
       : [
-          { universe: [{ name: 'BTC', szDecimals: 5 }, { name: 'ETH', szDecimals: 4 }, { name: 'OLD', szDecimals: 1, isDelisted: true }] },
+          {
+            universe: [
+              { name: 'BTC', szDecimals: 5 },
+              { name: 'ETH', szDecimals: 4 },
+              { name: 'OLD', szDecimals: 1, isDelisted: true },
+            ],
+          },
           [stats('50000'), stats('2500'), stats('1')],
         ],
   perpDexs: () => [null, { name: 'xyz' }],
   spotMetaAndAssetCtxs: () => [
-    { universe: [{ name: '@1', tokens: [1, 0] }], tokens: [{ name: 'USDC', index: 0, szDecimals: 8 }, { name: 'HYPE', index: 1, szDecimals: 2 }] },
+    {
+      universe: [{ name: '@1', tokens: [1, 0] }],
+      tokens: [
+        { name: 'USDC', index: 0, szDecimals: 8 },
+        { name: 'HYPE', index: 1, szDecimals: 2 },
+      ],
+    },
     [{ ...stats('25'), coin: '@1' }],
   ],
 };
 
 export class FakeExchange {
-  prices = { BTC: 50_000, ETH: 2_500, 'xyz:GOLD': 4_000, '@1': 25 };
+  prices = { BTC: 50_000, ETH: 2_500, SOL: 80, HYPE: 30, 'xyz:GOLD': 4_000, '@1': 25 };
   /** While true, the exchange takes no connections. */
   isDown = false;
   /** This venue answers with an error. */
@@ -33,7 +45,9 @@ export class FakeExchange {
       const body = route.request().postDataJSON();
       this.requests.push(body);
       if (body.dex && body.dex === this.brokenVenue) return route.fulfill({ status: 500 });
-      return route.fulfill({ json: body.type === 'candleSnapshot' ? this.#history(body.req) : ANSWERS[body.type](body) });
+      return route.fulfill({
+        json: body.type === 'candleSnapshot' ? this.#history(body.req) : ANSWERS[body.type](body),
+      });
     });
     await context.routeWebSocket('wss://api.hyperliquid.xyz/ws', (socket) => {
       if (this.isDown) return void socket.close();
@@ -48,7 +62,11 @@ export class FakeExchange {
       });
       socket.onClose(() => this.#sockets.delete(socket));
     });
-    this.timer = setInterval(() => this.#send(), 250);
+    this.timer ??= setInterval(() => this.#send(), 250);
+  }
+
+  get connections() {
+    return this.#sockets.size;
   }
 
   stop() {
@@ -73,7 +91,8 @@ export class FakeExchange {
   #send() {
     for (const [socket, subscriptions] of this.#sockets) {
       for (const { type, coin, interval } of subscriptions.values()) {
-        const data = type === 'candle' ? this.#candle(coin, interval, 0) : { coin, ctx: stats(String(this.prices[coin])) };
+        const data =
+          type === 'candle' ? this.#candle(coin, interval, 0) : { coin, ctx: stats(String(this.prices[coin])) };
         socket.send(JSON.stringify({ channel: type, data }));
       }
     }
@@ -85,7 +104,18 @@ export class FakeExchange {
     const t = (Math.floor(Date.now() / length) - back) * length;
     const wave = (n) => this.prices[coin] * (1 + 0.02 * Math.sin(n / 5));
     const [o, c] = back ? [wave(back + 1), wave(back)] : [wave(1), this.prices[coin]];
-    return { t, T: t + length - 1, s: coin, i: interval, o: `${o}`, c: `${c}`, h: `${Math.max(o, c) * 1.003}`, l: `${Math.min(o, c) * 0.997}`, v: `${10 + (back % 7)}`, n: 5 };
+    return {
+      t,
+      T: t + length - 1,
+      s: coin,
+      i: interval,
+      o: `${o}`,
+      c: `${c}`,
+      h: `${Math.max(o, c) * 1.003}`,
+      l: `${Math.min(o, c) * 0.997}`,
+      v: `${10 + (back % 7)}`,
+      n: 5,
+    };
   }
 
   #history({ coin, interval, startTime, endTime = Infinity }) {
