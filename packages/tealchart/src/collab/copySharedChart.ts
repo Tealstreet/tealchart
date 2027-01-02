@@ -6,7 +6,8 @@ import type { IndicatorInstance } from '../state/chartState';
 import { createUserDrawingId } from '../drawings/drawingId';
 import { createIndicatorPaneId, isUndrawnIndicator } from '../indicators/indicatorPanes';
 import { generateIndicatorId, UNLISTED_INDICATOR_ID } from '../state/indicatorActions';
-import { SHARED_SESSION_PANE_ID } from './protocol';
+import { createPaneNaming, isSameIndicator, toSharedIndicator } from './chartIndicators';
+import { isSameSharedValue, SHARED_SESSION_PANE_ID } from './protocol';
 
 export interface SharedChartCopy {
   drawings: UserDrawing[];
@@ -40,6 +41,52 @@ export const copySharedChart = (
       return paneId === undefined ? [] : { ...structuredCopy(drawing), id: createUserDrawingId(), paneId };
     }),
   };
+};
+
+export interface SharedChartEnd {
+  /** Drawings of the session for the owner's chart as it is, on the price and on panes it has. */
+  kept: UserDrawing[];
+  /** What else the session made, which is gone unless they take a copy. */
+  offered: SharedChartCopy;
+}
+
+/** Whether the session left this indicator of the owner's own as it was. */
+const isUnchanged = (own: IndicatorInstance, shown: Readonly<IndicatorInstance>, namePane: (paneId: string) => string) => {
+  const [before, after] = [own, shown].map((instance) => toSharedIndicator(instance, {}, namePane));
+  // One that is never shared is the owner's own all along, its edits too.
+  if (!before || !after) return true;
+  const isSamePlace = before.paneId === after.paneId && before.visible === after.visible;
+  if (before.source.type !== 'builtin') {
+    const settings = [own, shown].map(({ inputs, styleOverrides }) => ({ inputs, styles: styleOverrides ?? [] }));
+    return isSamePlace && isSameSharedValue(settings[0], settings[1]);
+  }
+  return isSamePlace && isSameSharedValue(before.inputs, after.inputs) && isSameSharedValue(before.styles, after.styles);
+};
+
+/**
+ * What an owner has of a session when it is over. Their own indicators come back as they were, so a new one and a new
+ * setting of an own one are offered as a copy, and a drawing stays only where their chart has its pane.
+ */
+export const splitSharedChart = (
+  drawings: readonly UserDrawing[],
+  indicators: readonly Readonly<IndicatorInstance>[],
+  ownIndicators: readonly IndicatorInstance[],
+): SharedChartEnd => {
+  const namePane = createPaneNaming(ownIndicators, new Set());
+  const ownPanes = new Map([[SHARED_SESSION_PANE_ID, SHARED_SESSION_PANE_ID]]);
+  for (const { paneId } of ownIndicators) if (paneId !== undefined) ownPanes.set(namePane(paneId), paneId);
+  const isMade = (shown: Readonly<IndicatorInstance>): boolean => {
+    const own = ownIndicators.find((candidate) => isSameIndicator(candidate, shown.id));
+    return !own || !isUnchanged(own, shown, namePane);
+  };
+  const kept: UserDrawing[] = [];
+  const others: UserDrawing[] = [];
+  for (const drawing of drawings) {
+    const paneId = ownPanes.get(drawing.paneId);
+    if (paneId === undefined) others.push(drawing);
+    else kept.push(paneId === drawing.paneId ? drawing : { ...drawing, paneId });
+  }
+  return { kept, offered: copySharedChart(others, indicators.filter(isMade)) };
 };
 
 /** Both are plain data, and not every native runtime has `structuredClone`. */

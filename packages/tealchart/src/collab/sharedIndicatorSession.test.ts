@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSharedRoom } from '../test/fakeSharedRoom';
 import { IndicatorChart, indicatorOf, lineOn } from '../test/sharedIndicatorChart';
 import { createSharedSnapshot, listSharedIndicators } from './protocol';
+import { splitSharedChart } from './SharedDrawingSession';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -301,6 +302,64 @@ describe('indicators in a shared session', () => {
     expect([ann.ids, bob.ids]).toEqual([['e'], ['e', 'pnl']]);
     bob.session.leave();
     expect(bob.indicators).toEqual(layout);
+  });
+
+  describe('what the owner has when it is over', () => {
+    const script = { ...ownScript, id: 'my-script_1700', paneId: 'pane:my-script_1700' };
+    const own = {
+      indicators: [indicatorOf('ema', 'e'), indicatorOf('rsi', 'r'), script, indicatorOf('pnlCard', 'pnl')],
+      custom: [secret],
+    };
+    const end = (chart: IndicatorChart) => splitSharedChart(chart.drawings, chart.indicators, chart.session.ownIndicators);
+
+    it('offers nothing of a session that only drew where their chart has a place, also after a reload', async () => {
+      const { room, ann, bob } = await startPair(own);
+      const paneIds = ['main', 'pane:r', bob.indicators[2]!.paneId!];
+      bob.draw(paneIds.map((paneId, index) => lineOn(`d${index}`, paneId)));
+      await settle();
+      const nothing = { drawings: [], indicators: [] };
+      const places = ['main', 'pane:r', script.paneId];
+      expect(end(ann).kept.map(({ paneId }) => paneId)).toEqual(places);
+      expect(end(ann).offered).toEqual(nothing);
+      ann.session.leave();
+      const again = await join(room, 'ann', own);
+      expect(end(again).kept.map(({ paneId }) => paneId)).toEqual(places);
+      expect(end(again).offered).toEqual(nothing);
+    });
+
+    it('offers new indicators with the drawings on them, and new settings of the own ones, which stay as they were', async () => {
+      const { ann, bob } = await startPair(own);
+      const [, , hidden] = ann.indicators;
+      ann.edit('e', { inputs: { input_Length: 77 } });
+      ann.edit(hidden!.id, { inputs: { input_Key: 'new' } });
+      ann.edit('pnl', { isVisible: false });
+      bob.add(indicatorOf('macd', 'm'));
+      await settle();
+      bob.draw([lineOn('a'), lineOn('onMacd', 'pane:m')]);
+      await settle();
+      const { kept, offered } = end(ann);
+      expect(kept.map(({ id }) => id)).toEqual(['a']);
+      expect(offered.indicators).toMatchObject([
+        { builtinId: 'ema', inputs: { input_Length: 77 } },
+        { builtinId: 'my-script', inputs: { input_Key: 'new' } },
+        { builtinId: 'macd' },
+      ]);
+      expect(offered.drawings.map(({ paneId }) => paneId)).toEqual([offered.indicators[2]!.paneId]);
+      ann.session.leave();
+      const [ema, rsi, mine, pnl] = ann.indicators;
+      expect([ema, rsi, mine]).toEqual(own.indicators.slice(0, 3));
+      expect(pnl!.isVisible).toBe(false);
+    });
+
+    it('counts only what a copy can hold, not somebody else’s private indicator', async () => {
+      const { ann, bob } = await startPair({ indicators: [] }, { custom: [secret] });
+      bob.add(ownScript);
+      await settle();
+      bob.draw([lineOn('onPrivate', `pane:${MINE}`)]);
+      await settle();
+      expect(ann.drawings).toHaveLength(1);
+      expect(end(ann)).toEqual({ kept: [], offered: { drawings: [], indicators: [] } });
+    });
   });
 
   it.each([

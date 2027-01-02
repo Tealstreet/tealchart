@@ -43,7 +43,7 @@ import {
 } from './protocol';
 import { assignOrderKeys } from './sharedDrawingOrder';
 
-export { copySharedChart, type SharedChartCopy } from './copySharedChart';
+export { copySharedChart, splitSharedChart, type SharedChartCopy, type SharedChartEnd } from './copySharedChart';
 export type { SharedIndicatorHost } from './chartIndicators';
 
 /** Below the server's rates, so uneven timing never crosses them. */
