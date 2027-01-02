@@ -179,6 +179,14 @@ function nativeBracketField(bracketType: NativeTradeLineBracketType) {
   return bracketType === 'tp' ? 'takeProfit' : 'stopLoss';
 }
 
+/**
+ * Whether the preview on screen is of a released drag that JS has not handled yet. Nothing else may take it down:
+ * its queued begin would find the line gone and refuse, and the move would be lost without a word.
+ */
+function isNativePreviewUnhandled(state: { activeTouchSequence?: { value: number } }, handledTouch: number): boolean {
+  return !!state.activeTouchSequence && state.activeTouchSequence.value > handledTouch;
+}
+
 /** Whether a captured, released move may go out. Its touch either still owns the drag state, or a newer one does. */
 function canCommitNativeMove(
   state: {
@@ -344,6 +352,9 @@ export function useNativeOemsLineRuntime({
     seq: number;
   } | null>(null);
   const orderHandoffSeqRef = useRef(0);
+  // The newest touch whose release reached JS, for `isNativePreviewUnhandled`.
+  const handledOrderTouchRef = useRef(0);
+  const handledBracketTouchRef = useRef(0);
   const bracketHandoffSeqRef = useRef(0);
   // `resolveNativeDragBusyMask` as the UI thread last reported it. Idle drags with no
   // hand-off are skipped by the snapshot sync without reading their shared values.
@@ -430,10 +441,11 @@ export function useNativeOemsLineRuntime({
    */
   const releaseNativeOrderDragAfterCommit = useCallback(
     (handoff: NativeOemsDragHandoff | null) => {
-      if (!handoff) {
-        clearNativeOrderDragPreview(orderDragState);
-        return;
-      }
+      const release = () => {
+        if (!isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current))
+          clearNativeOrderDragPreview(orderDragState);
+      };
+      if (!handoff) return release();
       orderHandoffSeqRef.current = handoff.seq;
       requestAnimationFrame(() => {
         if (
@@ -444,7 +456,7 @@ export function useNativeOemsLineRuntime({
             latestSeq: orderHandoffSeqRef.current,
           })
         ) {
-          clearNativeOrderDragPreview(orderDragState);
+          release();
         }
       });
     },
@@ -456,10 +468,11 @@ export function useNativeOemsLineRuntime({
    *  shared value, and the release-hold controller owns the timing seam. */
   const releaseNativeBracketDragAfterCommit = useCallback(
     (handoff: NativeOemsBracketDragHandoff | null) => {
-      if (!handoff) {
-        clearNativeBracketDragState(bracketDragInteractionState);
-        return;
-      }
+      const release = () => {
+        if (!isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current))
+          clearNativeBracketDragState(bracketDragInteractionState);
+      };
+      if (!handoff) return release();
       requestAnimationFrame(() => {
         if (
           shouldApplyNativeBracketPreviewRelease({
@@ -470,7 +483,7 @@ export function useNativeOemsLineRuntime({
             latestSeq: bracketHandoffSeqRef.current,
           })
         ) {
-          clearNativeBracketDragState(bracketDragInteractionState);
+          release();
         }
       });
     },
@@ -546,6 +559,7 @@ export function useNativeOemsLineRuntime({
         orderMoveLease.retire();
         return;
       }
+      if (gesture) handledOrderTouchRef.current = Math.max(handledOrderTouchRef.current, gesture.sequence);
       const captured = orderMoveLease.consume(objectId, gesture);
       const sameTouch =
         !!gesture &&
@@ -553,7 +567,10 @@ export function useNativeOemsLineRuntime({
         orderDragState.touchStartedAt.value === gesture.startedAt;
       // The next finger can land before this release is delivered. The move still goes out, and only that finger's
       // own drag is left alone: this move's preview has to go, or the line stays drawn where nothing rests.
-      const ownsPreview = !orderDragState.active.value && orderDragState.activeObjectId.value === objectId;
+      const ownsPreview =
+        !orderDragState.active.value &&
+        orderDragState.activeObjectId.value === objectId &&
+        !isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current);
       if (!captured) {
         if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
         return;
@@ -606,6 +623,7 @@ export function useNativeOemsLineRuntime({
         bracketMoveLease.retire();
         return;
       }
+      if (gesture) handledBracketTouchRef.current = Math.max(handledBracketTouchRef.current, gesture.sequence);
       const captured = bracketMoveLease.consume(nativeBracketLeaseKey(objectType, objectId, bracketType), gesture);
       const ownsTouch = sameTouch();
       const { active, activeBracketType, activeObjectId, activeObjectType } = bracketDragInteractionState;
@@ -615,7 +633,8 @@ export function useNativeOemsLineRuntime({
         (!active.value &&
           activeObjectId.value === objectId &&
           activeObjectType.value === objectType &&
-          activeBracketType.value === bracketType);
+          activeBracketType.value === bracketType &&
+          !isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current));
       if (!captured) {
         if (ownsState) clearNativeBracketDrag();
         return;
@@ -668,6 +687,7 @@ export function useNativeOemsLineRuntime({
         setTimeout(() => {
           if (bracketHandoffRef.current?.seq !== seq) return;
           bracketHandoffRef.current = null;
+          if (isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current)) return;
           clearNativeBracketDrag();
         }, NATIVE_BRACKET_PREVIEW_HANDOFF_TIMEOUT_MS);
       }
@@ -695,6 +715,7 @@ export function useNativeOemsLineRuntime({
       gesture: NativeOrderMoveGesture,
     ) => {
       if (!bracketMoveLifetime.active) return;
+      if (gesture) handledBracketTouchRef.current = Math.max(handledBracketTouchRef.current, gesture.sequence);
       const captured = bracketMoveLease.consume(nativeBracketLeaseKey('position', objectId, bracketType), gesture);
       const color = bracketDragInteractionState.activeLineColor.value;
       const line = latestPositionLinesRef.current.find((candidate) => getNativePositionObjectId(candidate) === objectId);

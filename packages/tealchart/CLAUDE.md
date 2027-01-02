@@ -1808,7 +1808,9 @@ A released move whose next touch already owns the drag state still goes out, and
 leaves that state alone: the UI thread numbers a touch before JS has delivered the
 last release. Its own preview still goes, or the line stays drawn where
 nothing rests. Releasing a preview never disarms a finger that has landed since:
-`clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. A move the chart drops, because the line changed under the
+`clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. Nor does it take
+down the preview of a newer drag that JS has not handled (`activeTouchSequence`),
+even of the same line. A move the chart drops, because the line changed under the
 finger or its last change has no answer yet, is reported through
 `onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
 

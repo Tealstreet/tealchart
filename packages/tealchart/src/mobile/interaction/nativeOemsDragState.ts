@@ -27,6 +27,8 @@ export interface NativeOrderDragInteractionState extends NativeOrderDragSharedVa
   touchObjectId?: SharedValue<string>;
   touchSequence?: SharedValue<number>;
   touchStartedAt?: SharedValue<number>;
+  /** The `touchSequence` of the drag on screen, as for brackets: a second drag of one line has the same object id. */
+  activeTouchSequence?: SharedValue<number>;
   active: SharedValue<boolean>;
   startPrice: SharedValue<number>;
   pricePerPixel: SharedValue<number>;

@@ -42,6 +42,7 @@ function fixture() {
     touchArmed: { value: false },
     touchObjectId: { value: '' },
     touchSequence: { value: 0 },
+    activeTouchSequence: { value: 0 },
     touchStartedAt: { value: 0 },
   };
   const input = {
@@ -60,6 +61,7 @@ function fixture() {
   const down = (id: string) => {
     const gesture = { sequence: state.touchSequence.value + 1, startedAt: Date.now() };
     state.touchSequence.value = gesture.sequence;
+    state.activeTouchSequence.value = gesture.sequence;
     state.touchStartedAt.value = gesture.startedAt;
     state.activeObjectId.value = id;
     state.active.value = true;
@@ -251,4 +253,40 @@ describe('two quick moves', () => {
     expect(f.state.activeObjectId.value).toBe('');
     expect([f.state.touchArmed.value, f.state.touchObjectId.value]).toEqual([true, 'b']);
   });
+
+  // UI thread: drag, lift, drag the same line again, lift. Only then does JS get begin, commit, begin, commit.
+  it.each(['its line was replaced', 'an earlier move has no answer', 'it is sent'])(
+    'keeps a second drag of the same line whose release waits while the first is handled: %s',
+    async (first) => {
+      const f = fixture();
+      if (first === 'an earlier move has no answer') f.move('a', 105);
+      const one = f.down('a');
+      f.begin('a', one);
+      if (first === 'its line was replaced') {
+        const onMove = (to: number) => void f.sent.push(['new a', to]);
+        source.orders = source.orders.map((order) => ({ ...order, callbacks: { onMove } }) as unknown as OrderLineRenderData);
+        f.rerender(f.input);
+      }
+      f.up();
+      const two = f.down('a');
+      f.up();
+      f.commit('a', 110, one);
+      f.rerender(f.input);
+      await frame();
+      expect(f.state.activeObjectId.value).toBe('a');
+      f.begin('a', two);
+      f.commit('a', 120, two);
+      if (first === 'its line was replaced') {
+        expect(f.sent).toEqual([['new a', 120]]);
+        expect(f.failures).toHaveLength(1);
+      } else {
+        // Each of the two was either sent or told.
+        expect(f.sent).toEqual(first === 'it is sent' ? [['a', 110]] : [['a', 105]]);
+        expect(f.failures).toHaveLength(first === 'it is sent' ? 1 : 2);
+      }
+      f.rerender(f.input);
+      await frame();
+      if (first !== 'it is sent') expect(f.state.activeObjectId.value).toBe('');
+    },
+  );
 });

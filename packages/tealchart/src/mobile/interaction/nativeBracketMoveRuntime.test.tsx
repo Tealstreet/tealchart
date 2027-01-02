@@ -51,6 +51,7 @@ function fixture() {
     pricePerPixel: value(1),
     touchSequence: value(0),
     touchStartedAt: value(0),
+    activeTouchSequence: value(0),
   };
   const input = {
     chartApi: {} as TealchartApi,
@@ -69,6 +70,7 @@ function fixture() {
   const touch = (sequence: number, startedAt = Date.now()) => {
     state.touchSequence.value = sequence;
     state.touchStartedAt.value = startedAt;
+    state.activeTouchSequence.value = sequence;
     state.activeObjectId.value = 'order-1';
     state.activeObjectType.value = 'order';
     state.active.value = true;
@@ -155,6 +157,27 @@ describe('two quick TP and SL moves', () => {
       await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 40))));
     } else expect(f.failures).toMatchObject([{ kind: 'orderSlMove', reason: 'refused' }]);
     expect(f.state.activeObjectId.value).toBe('');
+  });
+
+  it('keeps a second drag of the same TP whose release waits while the first is refused', async () => {
+    const f = both();
+    const one = f.touch(1);
+    f.state.activeBracketType.value = 'tp';
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', one));
+    const onTPMoveEnd = vi.fn();
+    source.orders = [{ ...source.orders[0], callbacks: { onTPMoveEnd } } as unknown as OrderLineRenderData];
+    f.rerender(f.input);
+    f.lift();
+    const two = f.touch(2);
+    f.lift();
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, one));
+    f.rerender(f.input);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 40))));
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', two));
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 115, undefined, two));
+    expect(f.onTPMoveEnd).not.toHaveBeenCalled();
+    expect(f.failures).toHaveLength(1);
+    expect(onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(115, undefined);
   });
 
   // A line that is gone closes its drag at once, in sight: nativeBracketDragSnapshotRetire.test.tsx.
