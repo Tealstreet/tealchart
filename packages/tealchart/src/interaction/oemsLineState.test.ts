@@ -508,10 +508,121 @@ describe('a second change to a line whose first is still waiting for its echo', 
     const f = setup('order');
     await f.answered('TpMove', { takeProfit: 120 });
     await f.answered('TpMove', { takeProfit: 125 });
-    f.start('TpMove', { takeProfit: 120 }, new Promise(() => {}));
+    await f.answered('TpMove', { takeProfit: 120 });
     f.show({ ...HOST, takeProfit: 120 });
     expect(f.drawn()).toMatchObject({ takeProfit: 120 });
+    // It may be the first one's echo. None follows, so it was the last.
+    await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS);
+    expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: false });
     expect(f.manager.getActions()).toEqual([]);
+  });
+
+  describe('a third move, back to the price of the first', () => {
+    const backToFirst = async () => {
+      const f = setup('order');
+      await f.answered('TpMove', { takeProfit: 120 });
+      await f.answered('TpMove', { takeProfit: 125 });
+      let answer = (_result?: false): void => {};
+      f.start('TpMove', { takeProfit: 120 }, new Promise((resolve) => (answer = resolve)));
+      const reply = async (result?: false) => {
+        answer(result);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      return { ...f, reply };
+    };
+
+    it.each(['before', 'after'])(
+      'stays where it was dropped while the echoes come in (%s its answer)',
+      async (when) => {
+        const f = await backToFirst();
+        if (when === 'after') await f.reply();
+        for (const takeProfit of [110, 120, 120, 125]) {
+          f.show({ ...HOST, takeProfit });
+          expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: true });
+        }
+        f.show({ ...HOST, takeProfit: 120 });
+        expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: false });
+        if (when === 'before') await f.reply();
+        expect(f.manager.getActions()).toEqual([]);
+      },
+    );
+
+    it('goes back to the second when it is refused', async () => {
+      const f = await backToFirst();
+      f.show({ ...HOST, takeProfit: 120 });
+      await f.reply(false);
+      expect(f.drawn()).toEqual({ ...HOST, takeProfit: 125, pending: false });
+    });
+
+    it('has its whole deadline while the host shows none of them', async () => {
+      const f = await backToFirst();
+      await f.reply();
+      f.show(HOST);
+      await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS * 3);
+      expect(f.drawn()).toEqual({ ...HOST, takeProfit: 120, pending: true });
+    });
+  });
+
+  // Two prices a tick apart count as one, as the exchange rounds what it is sent.
+  describe('a move of one tick', () => {
+    const nudge = (takeProfit: number) => {
+      const f = setup('order');
+      let answer = (_result?: false): void => {};
+      f.start('TpMove', { takeProfit }, new Promise((resolve) => (answer = resolve)));
+      const reply = async (result?: false) => {
+        answer(result);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      return { ...f, reply };
+    };
+
+    it('does not take the old price for the answer', async () => {
+      const f = nudge(110.1);
+      f.show(HOST);
+      expect(f.drawn()).toEqual({ ...HOST, takeProfit: 110.1, pending: true });
+      expect(f.start('TpMove', { takeProfit: 130 }).accepted).toBe(false);
+      await f.reply();
+      f.show(HOST);
+      expect(f.drawn()).toMatchObject({ takeProfit: 110.1 });
+      f.show({ ...HOST, takeProfit: 110.1 });
+      expect(f.settled).toEqual(['orderTpMove confirmed']);
+    });
+
+    it('goes back when it is refused', async () => {
+      const f = nudge(110.1);
+      f.show(HOST);
+      await f.reply(false);
+      expect(f.settled).toEqual(['orderTpMove failed']);
+      expect(f.drawn()).toEqual({ ...HOST, pending: false });
+    });
+
+    it('waits only a moment after its answer, as the exchange may have rounded it away', async () => {
+      const f = nudge(110.04);
+      await f.reply();
+      f.show(HOST);
+      await vi.advanceTimersByTimeAsync(OEMS_STALE_ECHO_WAIT_MS);
+      expect(f.settled).toEqual(['orderTpMove confirmed']);
+    });
+
+    it('keeps the line until the answer when it was dropped where it was, and no longer', async () => {
+      const f = nudge(110);
+      f.show(HOST);
+      expect(f.start('TpMove', { takeProfit: 130 }).accepted).toBe(false);
+      await f.reply();
+      expect(f.settled).toEqual(['orderTpMove confirmed']);
+    });
+
+    it('follows another of one tick', async () => {
+      const f = setup('order');
+      await f.answered('TpMove', { takeProfit: 110.1 });
+      await f.answered('TpMove', { takeProfit: 110.2 });
+      for (const takeProfit of [110, 110.1]) {
+        f.show({ ...HOST, takeProfit });
+        expect(f.drawn()).toEqual({ ...HOST, takeProfit: 110.2, pending: true });
+      }
+      f.show({ ...HOST, takeProfit: 110.2 });
+      expect(f.manager.getActions()).toEqual([]);
+    });
   });
 
   it('keeps an earlier move of another price when the host shows a later one first', async () => {
