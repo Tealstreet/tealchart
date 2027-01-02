@@ -14,6 +14,12 @@ import { getChartStore, type IndicatorInstance } from './chartState';
 // ============================================================================
 
 /**
+ * Starts the ids of indicators that are not built in, in place of the id of their catalog. In a shared session
+ * others see these ids.
+ */
+export const UNLISTED_INDICATOR_ID = 'private';
+
+/**
  * Generate an ID for an indicator instance, unique across charts and devices
  */
 export function generateIndicatorId(builtinId: string): string {

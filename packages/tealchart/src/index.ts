@@ -724,6 +724,7 @@ export type {
 } from './viewport/chartView';
 export type { PeerCursor } from './rendering/peerCursors';
 export type { ChartCursor } from './interaction/ownCursor';
+export type { IndicatorChange, IndicatorChangeType } from './indicators/indicatorChanges';
 export { DEFAULT_RENDER_OPTIONS, DEFAULT_MARGINS } from './types';
 
 // Cross-platform chart themes

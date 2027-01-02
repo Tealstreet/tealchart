@@ -223,6 +223,33 @@ describe('NativeChartLegendOverlay', () => {
     );
   });
 
+  it('says why somebody else’s indicator in a shared session is not drawn', () => {
+    const legend = NativeChartLegendOverlayImpl({
+      activeIndicators: [
+        { id: 'a', inputs: {}, isVisible: true, name: '', sharedNotice: 'private' },
+        { id: 'b', inputs: {}, isVisible: true, name: 'Squeeze', sharedNotice: 'notAvailable' },
+      ],
+      bars,
+      downColor: '#f04465',
+      frame,
+      indicatorPaneInfo: { a: { name: '', overlay: true }, b: { name: 'Squeeze', overlay: true } },
+      interval: '15',
+      isLoading: false,
+      leftToolRailLayout: null,
+      mutedTextColor: '#8a8f98',
+      onRemoveIndicator: vi.fn(),
+      pricePrecision: 0.1,
+      symbol: 'BTC-USD',
+      textColor: '#f0f3fa',
+      upColor: '#12c48b',
+    });
+    const texts = collectElementsByType(legend, Text).map((element) => element.props.children);
+    expect(texts).toEqual(expect.arrayContaining(['Private indicator', 'Only its owner can see it.', 'Squeeze']));
+    expect(texts).toContain('You don’t have this indicator, so it isn’t drawn.');
+    const labels = collectElementsByType(legend, Pressable).map((button) => button.props.accessibilityLabel);
+    expect(labels).toContain('Remove Private indicator');
+  });
+
   it('routes overlay indicator actions through the buttons own onPress', () => {
     const onRemoveIndicator = vi.fn();
     const onToggleIndicator = vi.fn();

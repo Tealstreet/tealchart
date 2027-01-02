@@ -63,7 +63,13 @@ import type {
 } from './mobile/utils/tradeLineLayout';
 import type { NativeLayoutApplyContext } from './mobile/useNativeLayoutPersistence';
 import type { ChartSettingsControlContext } from './settings/chartSettingsControls';
-import type { ChartSettings, CurrentLayoutState, PlotStyleOverride, SaveStatus } from './state/chartState';
+import type {
+  ChartSettings,
+  CurrentLayoutState,
+  IndicatorInstance,
+  PlotStyleOverride,
+  SaveStatus,
+} from './state/chartState';
 import type { ChartThemeInput } from './theme';
 import type { ISaveLoadAdapter, LayoutMetadata } from './transformer/saveLoadIntegration';
 import type { TealchartKeyValueStorage } from './transformer/storageSaveLoadAdapter';
@@ -156,6 +162,12 @@ import { ChartViewPublisher } from './viewport/chartView';
 import { PRICE_AXIS_TAG_HEIGHT } from './mobile/render/nativeAxisTagLayout';
 import { NativeChartCanvas } from './mobile/render/NativeChartCanvasLayers';
 import { NativeAnalysisSelectorOverlay } from './mobile/render/NativeAnalysisSelectorOverlay';
+import {
+  createNativeSharedIndicators,
+  removeNativeIndicator,
+  toggleNativeIndicator,
+  type NativeSharedIndicators,
+} from './mobile/nativeSharedIndicators';
 import { NativeChartLegendOverlay } from './mobile/render/NativeChartLegendOverlay';
 import {
   NativeChartSettingsButton,
@@ -453,6 +465,13 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     [markNativeLayoutDirtyIfReady, onSymbolChange],
   );
   const sharedSessionRef = useRef<SharedDrawingSession | null>(null);
+  const sharedIndicatorsRef = useRef<NativeSharedIndicators | null>(null);
+  const [nativeOwnIndicators, setNativeOwnIndicators] = useState<readonly IndicatorInstance[] | null>(null);
+  // In a shared session the indicators are the room's, so the layout has nothing to save.
+  const markNativeIndicatorsDirty = useCallback(() => {
+    const isShared = sharedSessionRef.current?.sharesIndicators || sharedIndicatorsRef.current?.isShowing();
+    if (!isShared) markNativeLayoutDirtyIfReady();
+  }, [markNativeLayoutDirtyIfReady]);
   const handleNativeUserDrawingCommandForLayout: UserDrawingCommandEventListener = useCallback(
     (event) => {
       onUserDrawingCommand?.(event);
@@ -608,7 +627,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onLatestBar: handleNativeLatestBar,
     onLinesChanged: handleNativeLinesChanged,
     onIntervalChange: handleNativeIntervalChangeForLayout,
-    onLayoutDirty: markNativeLayoutDirtyIfReady,
+    onLayoutDirty: markNativeIndicatorsDirty,
     onSymbolChange: handleNativeSymbolChangeForLayout,
     onTealscriptError,
     createTealscriptWorker: nativeTealscriptWebViewWorker.createWorker,
@@ -890,7 +909,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         inputs: indicator.inputs ?? {},
         isVisible: indicator.isVisible,
         name: indicator.indicator.name,
-      })) ?? [],
+      }))
+        .concat(indicatorManager.getUndrawnIndicators()) ?? [],
     [indicatorManager, nativeIndicatorsRevision],
   );
   const nativeLegendIndicatorPaneInfo = useMemo<Readonly<Record<string, NativeLegendIndicatorPaneInfo>>>(() => {
@@ -922,22 +942,33 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
   const handleNativeSaveIndicatorStyle = useCallback(
     (id: string, overrides: PlotStyleOverride[]) => {
       indicatorManager?.updateStyleOverrides(id, overrides);
-      markNativeLayoutDirtyIfReady();
+      markNativeIndicatorsDirty();
     },
-    [indicatorManager, markNativeLayoutDirtyIfReady],
+    [indicatorManager, markNativeIndicatorsDirty],
   );
   const handleNativeToggleIndicator = useCallback(
-    (indicatorId: string) => {
-      chartApi.toggleStudyVisibility(indicatorId);
-    },
-    [chartApi],
+    (indicatorId: string) => toggleNativeIndicator(chartApi, indicatorManager, indicatorId),
+    [chartApi, indicatorManager],
   );
   const handleNativeRemoveIndicator = useCallback(
-    (indicatorId: string) => {
-      chartApi.removeStudy(indicatorId);
-    },
-    [chartApi],
+    (indicatorId: string) => removeNativeIndicator(chartApi, indicatorManager, indicatorId),
+    [chartApi, indicatorManager],
   );
+  const nativeSharedIndicators = useMemo(
+    () => (indicatorManager ? createNativeSharedIndicators(chartApi, indicatorManager) : undefined),
+    [chartApi, indicatorManager],
+  );
+  sharedIndicatorsRef.current = nativeSharedIndicators ?? null;
+  useEffect(() => {
+    const changes = chartApi.indicatorsChanged();
+    const handleChange = () => sharedSessionRef.current?.handleIndicatorChange();
+    changes.subscribe(null, handleChange);
+    chartApi.setOnSavedIndicatorsAdd(nativeSharedIndicators?.add);
+    return () => {
+      changes.unsubscribe(null, handleChange);
+      chartApi.setOnSavedIndicatorsAdd(undefined);
+    };
+  }, [chartApi, nativeSharedIndicators]);
   const nativeViewPublisher = useMemo(
     () => new ChartViewPublisher((change) => chartApi.emitViewChanged(change)),
     [chartApi],
@@ -1674,6 +1705,8 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
     onUserDrawingCommand: handleNativeUserDrawingCommandForLayout,
     onUserDrawingObjectTreeOpen: openNativeObjectTree,
     onUserDrawingStateChange,
+    sharedIndicators: nativeSharedIndicators,
+    onOwnIndicators: setNativeOwnIndicators,
   });
   const startSharedSessionRef = useRef(startNativeSharedSession);
   startSharedSessionRef.current = startNativeSharedSession;
@@ -1716,27 +1749,34 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         chartApi.setResolution(settings.interval);
       }
 
-      for (const study of chartApi.getAllStudies()) {
-        chartApi.removeStudy(study.id);
-      }
-      const savedIndicators = settings.indicators ?? [];
-      const hasUnreadPanes = findNumberedPanes(savedIndicators, getIndicatorById) === 'unknown';
-      indicatorManager?.setLoadedLayout(savedIndicators, hasUnreadPanes);
-      for (const indicator of assignIndicatorPanes(savedIndicators, getIndicatorById)) {
-        const builtinIndicator = getIndicatorById(indicator.builtinId);
-        if (!builtinIndicator) continue;
-        const studyApi = await chartApi.createStudy(
-          builtinIndicator.id,
-          builtinIndicator.overlay,
-          false,
-          resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
-          {},
-          { displayName: indicator.name, indicatorId: indicator.id, paneId: indicator.paneId },
-        );
-        if (indicator.isVisible === false && studyApi) {
-          chartApi.toggleStudyVisibility(studyApi.getId());
+      // In a shared session the chart keeps showing the room's. The layout's come back at its end.
+      const session = sharedSessionRef.current;
+      if (session?.sharesIndicators) {
+        session.replaceOwnIndicators(settings.indicators ?? []);
+        setNativeOwnIndicators(session.ownIndicators);
+      } else await chartApi.indicatorReporter.runAsOne(async () => {
+        for (const study of chartApi.getAllStudies()) {
+          chartApi.removeStudy(study.id);
         }
-      }
+        const savedIndicators = settings.indicators ?? [];
+        const hasUnreadPanes = findNumberedPanes(savedIndicators, getIndicatorById) === 'unknown';
+        indicatorManager?.setLoadedLayout(savedIndicators, hasUnreadPanes);
+        for (const indicator of assignIndicatorPanes(savedIndicators, getIndicatorById)) {
+          const builtinIndicator = getIndicatorById(indicator.builtinId);
+          if (!builtinIndicator) continue;
+          const studyApi = await chartApi.createStudy(
+            builtinIndicator.id,
+            builtinIndicator.overlay,
+            false,
+            resolveSavedIndicatorInputs(builtinIndicator, indicator.inputs ?? {}),
+            {},
+            { displayName: indicator.name, indicatorId: indicator.id, paneId: indicator.paneId },
+          );
+          if (indicator.isVisible === false && studyApi) {
+            chartApi.toggleStudyVisibility(studyApi.getId());
+          }
+        }
+      });
 
       const layoutDrawingState = applyLayoutDrawings(settings, nextSymbol);
       chartStore.settings.set({
@@ -1791,7 +1831,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         chartProperties: nativeChartProperties,
         preservedTvProperties: nativePreservedTvProperties,
         chartType: 'candle',
-        indicators: indicatorManager?.getLayoutIndicators() ?? [],
+        indicators: [...(nativeOwnIndicators ?? indicatorManager?.getLayoutIndicators() ?? [])],
         interval: interval as ResolutionString,
         showIndicatorOutputAxisLabels: nativeShowIndicatorOutputAxisLabels,
         showVolume: nativeShowVolume,
@@ -1811,6 +1851,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       nativeChartProperties,
       nativeIndicatorsRevision,
       nativeLayoutDrawings,
+      nativeOwnIndicators,
       nativePreservedTvProperties,
       nativeShowIndicatorOutputAxisLabels,
       nativeShowVolume,
@@ -2116,15 +2157,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
       const overlayCommand = command as NativeChartSettingsActionCommand | NativeLegendActionCommand | null;
       if (!overlayCommand) return;
       if (!('indicatorId' in overlayCommand) || typeof overlayCommand.indicatorId !== 'string') return;
-      if (overlayCommand.type === 'toggleIndicator') {
-        chartApi.toggleStudyVisibility(overlayCommand.indicatorId);
-        return;
-      }
-      if (overlayCommand.type === 'removeIndicator') {
-        chartApi.removeStudy(overlayCommand.indicatorId);
-      }
+      if (overlayCommand.type === 'toggleIndicator') handleNativeToggleIndicator(overlayCommand.indicatorId);
+      if (overlayCommand.type === 'removeIndicator') handleNativeRemoveIndicator(overlayCommand.indicatorId);
     },
-    [chartApi],
+    [handleNativeRemoveIndicator, handleNativeToggleIndicator],
   );
 
   const {

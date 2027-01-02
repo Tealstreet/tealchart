@@ -55,6 +55,12 @@ export interface ChartTranslations {
   dataNotLive?: string;
   retry?: string;
 
+  // Somebody else's indicators in a shared session
+  privateIndicator?: string;
+  privateIndicatorNotice?: string;
+  indicatorNotAvailable?: string;
+  indicatorDefaultSettings?: string;
+
   // Indicator categories
   categoryTealstreet: string;
   categoryTrend: string;
@@ -92,5 +98,8 @@ export type ChartLoadFailureReason = 'symbolResolutionFailed' | 'candleHistoryLo
 
 export type ChartFailureNoticeTranslations = Pick<
   ChartTranslations,
-  'chartDataUnavailable' | ChartLoadFailureReason | 'retry' | 'dataLive' | 'dataNotLive'
+  'chartDataUnavailable' | ChartLoadFailureReason | 'retry' | 'dataLive' | 'dataNotLive' | SharedNoticeText
 >;
+
+type SharedNoticeText =
+  'privateIndicator' | 'privateIndicatorNotice' | 'indicatorNotAvailable' | 'indicatorDefaultSettings';

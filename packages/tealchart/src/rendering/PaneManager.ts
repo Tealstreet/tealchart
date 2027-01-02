@@ -348,6 +348,12 @@ export class PaneManager {
     }
   }
 
+  /** Puts these panes first, in this order. The main pane stays on top and the others keep their place after them. */
+  orderPanes(paneIds: readonly string[]): void {
+    const place = (pane: ChartPane): number => (pane.type === 'main' ? -1 : paneIds.indexOf(pane.id) >>> 0);
+    this.panes.sort((a, b) => place(a) - place(b));
+  }
+
   /**
    * Reset the pane manager (clear all indicator panes)
    */

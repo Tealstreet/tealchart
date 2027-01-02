@@ -67,6 +67,11 @@ export interface IndicatorInstance {
   paneId?: string;
   /** Style overrides for plots */
   styleOverrides?: PlotStyleOverride[];
+  /**
+   * Only on a chart in a shared session, and never saved. `private` and `notAvailable` are not drawn here, and the
+   * legend says why. `defaultSettings` is a listed one somebody else set up, whose settings are not passed on.
+   */
+  sharedNotice?: 'private' | 'notAvailable' | 'defaultSettings';
   /** Visibility toggle */
   isVisible: boolean;
   /** For ordering */

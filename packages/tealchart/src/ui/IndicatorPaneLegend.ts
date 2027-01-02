@@ -8,8 +8,10 @@
 import type { ActiveIndicator, IndicatorPaneInfo } from './ChartLegend';
 import type { IndicatorOutputReadout } from '../rendering/indicatorOutputReadouts';
 
+import type { ChartFailureNoticeTranslations } from '../i18n/types';
 import type { ChartChromeMetrics } from '../layout/chartGeometry';
 
+import { getSharedNoticeLabel } from '../indicators/sharedNotice';
 import { computeTopLeftLegendRect, rect, WEB_CHART_CHROME_METRICS } from '../layout/chartGeometry';
 import { Component } from './Component';
 import { button, div, icons, span } from './dom';
@@ -28,6 +30,7 @@ export interface IndicatorPaneLegendOptions {
   avoidLeftTools?: boolean;
   /** Resolved chrome metrics, including any collapsed rail width. */
   chromeMetrics?: ChartChromeMetrics;
+  translations?: ChartFailureNoticeTranslations;
   /** Callback when visibility toggle is clicked */
   onToggleIndicator?: (indicatorId: string) => void;
   /** Callback when settings button is clicked */
@@ -208,12 +211,10 @@ export class IndicatorPaneLegend extends Component<IndicatorPaneLegendState> {
     });
 
     // Name
-    row.appendChild(
-      span({
-        text: info?.name || indicator.name,
-        style: styles.indicatorName,
-      }),
-    );
+    const named = { ...indicator, name: info?.name || indicator.name };
+    const { name, notice, hasSettings } = getSharedNoticeLabel(named, this.options.translations);
+    row.appendChild(span({ text: name, style: styles.indicatorName }));
+    if (notice) row.appendChild(span({ text: notice, style: styles.indicatorInputs }));
 
     // Input values
     const inputs = Object.values(indicator.inputs);
@@ -257,11 +258,13 @@ export class IndicatorPaneLegend extends Component<IndicatorPaneLegendState> {
     );
 
     // Settings
-    actions.appendChild(
-      this.createIconButton(icons.gear(14), 'Indicator settings', () =>
-        this.options.onSettingsIndicator?.(indicator.id),
-      ),
-    );
+    if (hasSettings) {
+      actions.appendChild(
+        this.createIconButton(icons.gear(14), 'Indicator settings', () =>
+          this.options.onSettingsIndicator?.(indicator.id),
+        ),
+      );
+    }
 
     // Remove
     actions.appendChild(

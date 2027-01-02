@@ -83,6 +83,17 @@ export function useNativeTealchartCoreRuntime({
     indicatorManagerRef.current.setOnUpdate(forceUpdate);
   }
 
+  useLayoutEffect(() => {
+    const manager = indicatorManagerRef.current!;
+    const { indicatorReporter } = chartApi;
+    indicatorReporter.setSource(() => manager.getLayoutIndicators());
+    manager.setOnIndicatorsChanged(() => indicatorReporter.handleChange());
+    return () => {
+      manager.setOnIndicatorsChanged(null);
+      indicatorReporter.setSource(null);
+    };
+  }, [chartApi]);
+
   const coreResult = useTealchartCore({
     datafeed,
     symbol: propSymbol,

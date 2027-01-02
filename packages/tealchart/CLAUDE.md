@@ -659,6 +659,12 @@ native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only g
 claims its pane before its script loads, or the order of the panes would be that of the loading. Builds from before this
 do not know the new ids: they show no drawings on those panes, but keep them when they save.
 
+**Indicator changes (TEAL-1587).** `TealchartApi.indicatorsChanged()` reports `added`, `settings`, `visibility`, `moved`
+and `removed`, and `getIndicators()` reads the list. One `IndicatorChangeReporter` compares what the layout would save
+before and after, once per task, so a new way to edit an indicator needs no event of its own: on web it has to write the
+chart store, on native to go through `MobileIndicatorManager._advanceIndicators`. Native loads a layout in several steps,
+inside `runAsOne`.
+
 **Volume scale:** web and native scale volume to the bars on screen (`utils/visibleVolume.ts`),
 never to all loaded bars: an indicator's warm-up history must not resize them (GLYDE-1348).
 
@@ -3173,16 +3179,26 @@ drives the real widget, rail and `EventManager`.
 
 Several people draw on one chart. `collab/protocol.ts` holds version 1 of the messages, their validators and
 `applyChange`, the room's rules. The chart and the room server both run this file, so it imports only
-`drawings/types.ts` and `roomMemory.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
+`drawings/types.ts`, `roomMemory.ts` and `sharedIndicators.ts` and uses no DOM, React or Node API. Import it as `@tealstreet/tealchart/collab/protocol`.
 The host supplies a `SharedSessionTransport`; the library opens no socket and sees no credential.
 
 - Every object has a closed field list. A new field, drawing kind or style key is a wire change: older
   clients refuse it, so it needs a new `SHARED_SESSION_VERSION`. A new `UserDrawingKind` does not compile
   until `DRAWING_SHAPES` lists it, and a new style key until `STYLE_OPTIONAL` does.
-- Only the main pane is shared, and only the kinds in `DRAWING_SHAPES`. The protocol cannot tell who made a
+- Only the kinds in `DRAWING_SHAPES` are shared. The protocol cannot tell who made a
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values, so showing a drawing never loads anything from an address. Images are not shared in
   this version: they stay on their owner's chart.
+- **Indicators (TEAL-1421) are version 1 plus an ability.** A client says `can: ['indicators']` in its `hello`, and the
+  server remembers that per connection. Anything for a connection without it goes through `withoutIndicators`, which
+  leaves the words such a page knows. A change of indicators only still moves its `seq`, as deletes of ids it never had.
+  A server from before this refuses `can`, so servers go first. `olderPage.test.ts` runs the session as it was then
+  (`test/fixtures/sharedSessionBeforeIndicators.js`, never to be updated) against a room with indicators.
+- An indicator's code has no field. A built-in goes by its id, a listed one by the id and name of its public listing, and
+  any other only as `private`. Settings go along for a built-in only, and the room keeps of them just what that built-in has
+  (`sharedIndicators.ts`), so they cannot carry text. One that is not a script has to say `showsAccount: false`, or it is refused.
+- Drawings and indicators share one set of ids, and the same rules for `rev`, `restore`, `gone` and `idTaken`. A drawing
+  whose pane is gone stays in the room. The chart does not draw it until the pane is back.
 - The limits apply on both sides. A client ends the session on a message that fails its check, on more than a room may
   hold (`overLimit`) and on a `memberId` the room did not introduce. A preview is at most 16 KB.
 - A drawing's `rev` is the `seq` of the change that last wrote it. The last change wins, whatever its `baseRev`.
@@ -3217,8 +3233,22 @@ what it last put there, by reference, after every change. It never reads command
   read `_getOwnUserDrawingState` (web) or `ownUserDrawingState` (native). Anything that replaces a market's drawings
   runs inside `runWithOwnDrawings`; without it, a layout load would delete everyone's work. A host that saves from
   `onUserDrawingStateChange` gets the room's drawings, so it must use `exportUserDrawingStateForLayout`.
-- Drawings on indicator panes, images and other new ones the protocol refuses stay on this chart and in its own layout,
-  for every role. `notShared` tells the host. `shareOwnDrawings` also leaves out hidden drawings.
+- Images and other new ones the protocol refuses stay on this chart and in its own layout, for every role, and so do
+  drawings on indicator panes while indicators are not shared. `notShared` tells the host. `shareOwnDrawings` also leaves
+  out hidden drawings and indicators.
+- **Indicators** are shared when the host passes `indicators` and the room can. Inside the session one is an
+  `IndicatorItem` in the same queue, history and rules as a drawing, so nothing about sending, undo or `gone` is written
+  twice. The last change of an indicator wins whole. What the chart reports is compared by value, as native hands out new
+  objects each time; a chart reports what it was given too, and that must come out as no change.
+- The room's indicators replace the user's own on the chart, never in the layout: saving reads `ownIndicators`, and a
+  layout loaded meanwhile goes through `replaceOwnIndicators`. One that shows the account stays on this chart.
+- **What is not built in says nothing about itself** (`chartIndicators.ts`). Its id starts with that of its catalog, so a
+  room gets a short hash of it, in pane ids too, and its owner's chart finds it again by the same hash. Its settings stay
+  in `_instances` on this chart, and a change of them is neither sent nor undone. Others get a placeholder with `sharedNotice`,
+  which opens its pane, runs nothing, and says why in the legend (`indicators/sharedNotice.ts`).
+- Each platform changes single running indicators (web `_showSharedIndicators`, native `nativeSharedIndicators.ts`): a new
+  setting never starts a script again, except going back to a default. A script that was loading is brought up to date after.
+- "Save a copy" is `copySharedChart` and `TealchartApi.addSavedIndicators`: new ids, and nothing that was not drawn.
 - `changedByOther` tells the host when someone else changed or deleted a drawing the user made in this session or has
   selected, and who. One event covers all of one change.
 - A viewer's change of a shared drawing is undone. That, and a refused command (`reportViewOnly`), reach the host as

@@ -151,7 +151,9 @@ export type NativeIndicatorPlotsTailCallback = (
  */
 export class MobileIndicatorManager {
   private _paneManager: PaneManager;
+  private _onIndicatorsChanged: (() => void) | null = null;
   private _indicators: ActiveIndicator[] = [];
+  private _undrawn: readonly IndicatorInstance[] = [];
   /** What is left of the layout as it was loaded: an indicator leaves it when it is removed from the chart. */
   private _loadedLayout: readonly IndicatorInstance[] = [];
   private _hasUnreadPanes = false;
@@ -304,6 +306,16 @@ export class MobileIndicatorManager {
     return this._plotsRevision;
   }
 
+  /** Called after every change of the indicators, before plots follow. */
+  setOnIndicatorsChanged(callback: (() => void) | null): void {
+    this._onIndicatorsChanged = callback;
+  }
+
+  private _advanceIndicators(): void {
+    this._indicatorsRevision += 1;
+    this._onIndicatorsChanged?.();
+  }
+
   /** Advances only when indicators are added, removed, retuned or hidden. */
   getIndicatorsRevision(): number {
     return this._indicatorsRevision;
@@ -362,7 +374,7 @@ export class MobileIndicatorManager {
     this._addWorkerScript(instanceId, indicator.code, instanceInputs);
 
     // Recompute plots with new indicator
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
 
     return instanceId;
@@ -435,7 +447,7 @@ export class MobileIndicatorManager {
     this._addWorkerScript(instanceId, indicator.code, replacement.inputs);
     this._tealscriptManager?.setScriptVisibility(instanceId, replacement.isVisible);
 
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
 
     return instanceId;
@@ -480,7 +492,7 @@ export class MobileIndicatorManager {
     this._lastErrorKeys.delete(instanceId);
 
     // Recompute plots without this indicator
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
   };
 
@@ -492,7 +504,7 @@ export class MobileIndicatorManager {
     if (indicator) {
       indicator.inputs = inputs;
       this._tealscriptManager?.setInputs(instanceId, inputs);
-      this._indicatorsRevision += 1;
+      this._advanceIndicators();
       this._recomputePlots();
     }
   }
@@ -506,7 +518,7 @@ export class MobileIndicatorManager {
 
     indicator.isVisible = isVisible;
     this._tealscriptManager?.setScriptVisibility(instanceId, isVisible);
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._recomputePlots();
   }
 
@@ -539,10 +551,11 @@ export class MobileIndicatorManager {
    */
   getLayoutIndicators(): IndicatorInstance[] {
     const active = new Map(this._indicators.map((indicator) => [getLayoutId(indicator), indicator]));
+    const undrawn = new Map(this._undrawn.map((instance) => [instance.id, instance]));
     const loaded = this._loadedLayout.map((saved) => {
       const indicator = active.get(saved.id);
       active.delete(saved.id);
-      if (!indicator) return saved;
+      if (!indicator) return undrawn.get(saved.id) ?? saved;
       const { ownPane, paneId, ...instance } = this._toLayoutIndicator(indicator, saved.createdAt);
       const place = this._hasUnreadPanes ? saved : { ownPane, paneId };
       return {
@@ -563,7 +576,55 @@ export class MobileIndicatorManager {
   setLoadedLayout(indicators: readonly IndicatorInstance[], hasUnreadPanes: boolean): void {
     this._loadedLayout = indicators;
     this._hasUnreadPanes = hasUnreadPanes;
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
+    this._onUpdate?.();
+  }
+
+  /** Somebody else's indicators in a shared session that this chart cannot draw. Each has its pane, and no script. */
+  getUndrawnIndicators(): readonly IndicatorInstance[] {
+    return this._undrawn;
+  }
+
+  /** Shows one that is not drawn, or its newer version. */
+  setUndrawnIndicator(instance: IndicatorInstance): void {
+    const { id, paneId } = instance;
+    const before = this._undrawn.find((known) => known.id === id);
+    if (!before || before.paneId !== paneId) {
+      this._paneManager.removeIndicator(id);
+      this._paneManager.addIndicator({ indicatorId: id, overlay: paneId === undefined, paneId });
+    }
+    this._undrawn = [...this._undrawn.filter((known) => known.id !== id), instance];
+    this._advanceIndicators();
+    this._onUpdate?.();
+  }
+
+  /** False when there is no such indicator. */
+  removeUndrawnIndicator(id: string): boolean {
+    if (!this._undrawn.some((known) => known.id === id)) return false;
+    this._undrawn = this._undrawn.filter((known) => known.id !== id);
+    this._loadedLayout = this._loadedLayout.filter((known) => known.id !== id);
+    this._paneManager.removeIndicator(id);
+    this._advanceIndicators();
+    this._onUpdate?.();
+    return true;
+  }
+
+  /** Puts the indicators and their panes in this order, by their ids in the layout. */
+  orderIndicators(layoutIds: readonly string[], paneIds: readonly string[]): void {
+    const place = (indicator: ActiveIndicator): number => layoutIds.indexOf(getLayoutId(indicator)) >>> 0;
+    this._indicators = [...this._indicators].sort((a, b) => place(a) - place(b));
+    this._paneManager.orderPanes(paneIds);
+    this._advanceIndicators();
+    this._onUpdate?.();
+  }
+
+  /** Takes the styles as they are. `updateStyleOverrides` keeps those of plots that are there, which takes a result. */
+  setSharedStyleOverrides(instanceId: string, styleOverrides?: PlotStyleOverride[]): void {
+    const indicator = this._indicators.find((ind) => ind.instanceId === instanceId);
+    if (!indicator) return;
+    indicator.styleOverrides = styleOverrides;
+    this._plotsRevision += 1;
+    this._advanceIndicators();
     this._onUpdate?.();
   }
 
@@ -625,6 +686,7 @@ export class MobileIndicatorManager {
   getIndicatorPaneInfo(): Record<string, IndicatorPaneInfo> {
     const info: Record<string, IndicatorPaneInfo> = {};
 
+    for (const { id, name, paneId } of this._undrawn) info[id] = { name, overlay: paneId === undefined };
     for (const activeInd of this._indicators) {
       info[activeInd.instanceId] = {
         name: activeInd.indicator.name,
@@ -677,7 +739,7 @@ export class MobileIndicatorManager {
           )
         : undefined;
       this._plotsRevision += 1;
-      this._indicatorsRevision += 1;
+      this._advanceIndicators();
       this._onUpdate?.();
     }
   }
@@ -801,7 +863,7 @@ export class MobileIndicatorManager {
 
   private _handleInputsDiscovered = (instanceId: string, inputs: InputDefinition[]): void => {
     this._inputDefsCache.set(instanceId, inputs);
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._onUpdate?.();
   };
 
@@ -809,7 +871,7 @@ export class MobileIndicatorManager {
     this._declarationCache.set(instanceId, declaration);
     const indicator = this._indicators.find((candidate) => candidate.instanceId === instanceId);
     if (indicator) indicator.declaration = declaration;
-    this._indicatorsRevision += 1;
+    this._advanceIndicators();
     this._onUpdate?.();
     this._onHistoryRequirementChanged?.();
   };

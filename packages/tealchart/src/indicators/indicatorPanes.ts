@@ -7,7 +7,11 @@ import type { BuiltinIndicator } from './builtinIndicators';
 /** A pane is named after the indicator that opened it, and keeps that name when the opener leaves. */
 export const createIndicatorPaneId = (indicatorId: string): string => `pane:${indicatorId}`;
 
-const hasPane = (definition: BuiltinIndicator): boolean => !definition.overlay && !definition.jailbreak;
+/** One that somebody else in a shared session has and this chart cannot draw. Its pane is there, and the legend says why. */
+export const isUndrawnIndicator = ({ sharedNotice }: Pick<IndicatorInstance, 'sharedNotice'>): boolean =>
+  sharedNotice === 'private' || sharedNotice === 'notAvailable';
+
+const hasPane =(definition: BuiltinIndicator): boolean => !definition.overlay && !definition.jailbreak;
 
 /**
  * Gives every indicator that has a pane its `paneId`. One saved without it opens the pane it did before: its own, or

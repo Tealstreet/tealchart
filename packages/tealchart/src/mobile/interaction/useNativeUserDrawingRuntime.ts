@@ -1,4 +1,5 @@
-import type { SharedSessionOptions } from '../../collab/SharedDrawingSession';
+import type { SharedIndicatorChart, SharedSessionOptions } from '../../collab/SharedDrawingSession';
+import type { IndicatorInstance } from '../../state/chartState';
 import type {
   DrawingCoordinateSpace,
   DrawingScreenPoint,
@@ -78,6 +79,10 @@ export interface NativeUserDrawingRuntimeInput {
   onOwnUserDrawingsChange?: () => void;
   /** Drawings are shown but take no input, and every command that would change one is refused. */
   onViewOnlyChange?: (viewOnly: boolean) => void;
+  /** The chart's indicators, for a shared session that shares them too. */
+  sharedIndicators?: SharedIndicatorChart;
+  /** The user's own indicators, which a layout keeps while the chart shows a room's. Null when it does not. */
+  onOwnIndicators?: (indicators: readonly IndicatorInstance[] | null) => void;
 }
 
 export interface NativeUserDrawingRuntime {
@@ -355,6 +360,8 @@ export function useNativeUserDrawingRuntime({
   onUserDrawingStateChange,
   market = '',
   onOwnUserDrawingsChange,
+  onOwnIndicators,
+  sharedIndicators,
   onViewOnlyChange,
 }: NativeUserDrawingRuntimeInput): NativeUserDrawingRuntime {
   const [userDrawingState, setUserDrawingState] = useState(() =>
@@ -377,6 +384,10 @@ export function useNativeUserDrawingRuntime({
   /** The session's own drawings while it shows the room's; null otherwise. */
   const [ownDrawings, setOwnDrawings] = useState<UserDrawingState['drawings'] | null>(null);
   const marketRef = useRef(market);
+  const sharedIndicatorsRef = useRef(sharedIndicators);
+  sharedIndicatorsRef.current = sharedIndicators;
+  const onOwnIndicatorsRef = useRef(onOwnIndicators);
+  onOwnIndicatorsRef.current = onOwnIndicators;
 
   useEffect(() => {
     onCommandRef.current = onUserDrawingCommand;
@@ -573,6 +584,7 @@ export function useNativeUserDrawingRuntime({
             historyRef.current = createUserDrawingCommandHistory({ capacity: historyRef.current.capacity });
             bumpHistoryRevision();
             setOwnDrawings(active ? session.ownDrawings : null);
+            onOwnIndicatorsRef.current?.(session.sharesIndicators ? session.ownIndicators : null);
           },
           onOwnDrawingsChange: () => {
             setOwnDrawings(session.ownDrawings);
@@ -586,6 +598,13 @@ export function useNativeUserDrawingRuntime({
             onViewOnlyChangeRef.current?.(viewOnly);
           },
           onUndoChange: bumpHistoryRevision,
+          indicators: sharedIndicatorsRef.current && {
+            ...sharedIndicatorsRef.current,
+            onOwnIndicatorsChange: () => {
+              onOwnIndicatorsRef.current?.(session.ownIndicators);
+              onOwnDrawingsChangeRef.current?.();
+            },
+          },
         },
         options,
       );
