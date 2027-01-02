@@ -424,7 +424,7 @@ async function usePage(browser, site, size, part) {
         await page.getByRole('link', { name: 'Add to chart' }).click();
         const calculatedMacd = /MACD 12 · 26 · 9 -?\d+/;
         await shows(calculatedMacd);
-        await saved('STD;MACD');
+        await saved('Moving Average Convergence/Divergence');
         await shows(CALCULATED_RSI);
         assert.ok(!page.url().includes('add='));
         await page.reload();
