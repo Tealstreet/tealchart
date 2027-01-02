@@ -9,6 +9,7 @@ export type Interval =
   | '1h'
   | '2h'
   | '4h'
+  | '6h'
   | '8h'
   | '12h'
   | '1d'
@@ -62,10 +63,8 @@ export interface CandleRange {
 /** `live` only while data arrives. An open connection that stays silent counts as `reconnecting`. */
 export type FeedStatus = 'connecting' | 'live' | 'reconnecting';
 
-export interface ExchangeFeed {
-  readonly id: string;
-  readonly name: string;
-  readonly intervals: readonly Interval[];
+/** Talks to one exchange. */
+export interface FeedConnector {
   /** Fails only if it has no market at all. */
   loadMarkets(signal?: AbortSignal): Promise<Listing>;
   /** Oldest first. */
@@ -74,4 +73,10 @@ export interface ExchangeFeed {
   followCandles(market: Market, interval: Interval, onCandle: (candle: Candle) => void): () => void;
   /** Calls back at once, and then whenever the status changes. */
   onStatus(listener: (status: FeedStatus) => void): () => void;
+}
+
+export interface ExchangeFeed extends FeedConnector {
+  readonly id: string;
+  readonly name: string;
+  readonly intervals: readonly Interval[];
 }

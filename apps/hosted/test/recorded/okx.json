@@ -1,0 +1,202 @@
+{
+  "about": "Answers of OKX to public questions, recorded on 2 January 2027 and shortened to a few markets.",
+  "perpInstruments": {
+    "code": "0",
+    "data": [
+      {
+        "instId": "BTC-USD-SWAP",
+        "instType": "SWAP",
+        "tickSz": "0.1",
+        "state": "live"
+      },
+      {
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "tickSz": "0.1",
+        "state": "live"
+      }
+    ],
+    "msg": ""
+  },
+  "perpTickers": {
+    "code": "0",
+    "data": [
+      {
+        "instId": "BTC-USD-SWAP",
+        "instType": "SWAP",
+        "last": "47055.7",
+        "open24h": "49012.6",
+        "volCcy24h": "4991.9785",
+        "vol24h": "2352563.6"
+      },
+      {
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "last": "47105",
+        "open24h": "49083.9",
+        "volCcy24h": "159556.5788",
+        "vol24h": "15955657.88"
+      }
+    ],
+    "msg": ""
+  },
+  "spotInstruments": {
+    "code": "0",
+    "data": [
+      {
+        "instId": "BTC-EUR",
+        "instType": "SPOT",
+        "tickSz": "0.1",
+        "state": "live"
+      },
+      {
+        "instId": "BTC-USDT",
+        "instType": "SPOT",
+        "tickSz": "0.1",
+        "state": "live"
+      },
+      {
+        "instId": "PEPE-USDT",
+        "instType": "SPOT",
+        "tickSz": "0.0000000001",
+        "state": "live"
+      },
+      {
+        "instId": "ETH-BTC",
+        "instType": "SPOT",
+        "tickSz": "0.00001",
+        "state": "live"
+      }
+    ],
+    "msg": ""
+  },
+  "spotTickers": {
+    "code": "0",
+    "data": [
+      {
+        "instId": "BTC-USDT",
+        "instType": "SPOT",
+        "last": "47121.2",
+        "open24h": "49105.2",
+        "volCcy24h": "412091495.015009079",
+        "vol24h": "8737.2609424"
+      },
+      {
+        "instId": "PEPE-USDT",
+        "instType": "SPOT",
+        "last": "0.0000034351",
+        "open24h": "0.000003665",
+        "volCcy24h": "8926840.470495424",
+        "vol24h": "2587634159501"
+      },
+      {
+        "instId": "BTC-EUR",
+        "instType": "SPOT",
+        "last": "44773",
+        "open24h": "46589.3",
+        "volCcy24h": "3513239.141207114",
+        "vol24h": "78.38807734"
+      },
+      {
+        "instId": "ETH-BTC",
+        "instType": "SPOT",
+        "last": "0.03187",
+        "open24h": "0.03282",
+        "volCcy24h": "129.05863775896",
+        "vol24h": "3982.398215"
+      },
+      {
+        "instId": "USDT-EUR",
+        "instType": "SPOT",
+        "last": "0.9498",
+        "open24h": "0.949",
+        "volCcy24h": "1574277.4052279",
+        "vol24h": "1658623.8918"
+      }
+    ],
+    "msg": ""
+  },
+  "perpCandles": {
+    "code": "0",
+    "data": [
+      [
+        "1798916400000",
+        "47376.5",
+        "47387.7",
+        "47022.4",
+        "47105",
+        "358846.29",
+        "3588.4629",
+        "169312273.61876",
+        "0"
+      ],
+      [
+        "1798912800000",
+        "47190",
+        "47708",
+        "47173.9",
+        "47376.5",
+        "685988.11",
+        "6859.8811",
+        "325593671.94395",
+        "1"
+      ],
+      [
+        "1798909200000",
+        "46715.2",
+        "47582.7",
+        "46688",
+        "47190.1",
+        "900835.9",
+        "9008.359",
+        "424812838.0198",
+        "1"
+      ]
+    ],
+    "msg": ""
+  },
+  "spotCandles": {
+    "code": "0",
+    "data": [
+      [
+        "1798848000000",
+        "47380.4",
+        "47714",
+        "46096.7",
+        "47121.2",
+        "6348.20139728",
+        "297922314.686638494",
+        "297922314.686638494",
+        "0"
+      ],
+      [
+        "1798761600000",
+        "49380.1",
+        "49657.1",
+        "47010",
+        "47377",
+        "5484.27431577",
+        "266611427.972759994",
+        "266611427.972759994",
+        "1"
+      ],
+      [
+        "1798675200000",
+        "49996.7",
+        "51725.6",
+        "48867.5",
+        "49387.8",
+        "10329.92572814",
+        "522472032.1935484",
+        "522472032.1935484",
+        "1"
+      ]
+    ],
+    "msg": ""
+  },
+  "unknownMarket": {
+    "code": "51001",
+    "data": [],
+    "msg": "Instrument ID, Instrument ID code, or Spread ID doesn't exist."
+  }
+}

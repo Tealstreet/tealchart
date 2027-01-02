@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { FakeExchange } from './fake-exchange.mjs';
+import { FakeOkx } from './fake-okx.mjs';
 import { serveDist } from './serve.mjs';
 
 const SCREENSHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
@@ -48,12 +49,14 @@ async function usePage(browser, url, size) {
   const exchange = new FakeExchange();
   const context = await browser.newContext({ ...SIZES[size], colorScheme: 'dark' });
   await exchange.install(context);
+  const okx = new FakeOkx();
+  await okx.install(context);
   const counter = await (await browser.newContext()).newPage();
   const page = await context.newPage();
   const problems = [];
   page.on('console', (message) => {
     // The browser itself reports each request that fails while the test breaks something.
-    if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue)
+    if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue && !okx.isRefusing)
       problems.push(message.text());
   });
   page.on('pageerror', (error) => problems.push(error.stack ?? error.message));
@@ -125,7 +128,7 @@ async function usePage(browser, url, size) {
           .then((rows) => rows.length),
         1,
       );
-      await page.getByLabel('Who runs the market').selectOption('All venues');
+      await page.getByLabel('Who runs the market').selectOption('Hyperliquid');
       await page.getByLabel('Search markets').fill('h');
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowDown');
@@ -317,6 +320,31 @@ async function usePage(browser, url, size) {
       await page.reload();
       await shows('C 50,777.000');
       await waitUntil('the decimals are gone', async () => /C 50,777 /.test(await chartText()));
+    });
+
+    await step('another exchange, and only once somebody opens it', async () => {
+      assert.equal(okx.loads, 0);
+      await page.getByLabel('Change symbol').click();
+      await page.getByLabel('Who runs the market').selectOption('OKX');
+      await page.locator('#market-list button', { hasText: 'BTC/USDT perp' }).click();
+      await chooseInterval('1 hour');
+      await shows('C 60,000.0');
+      okx.price = 60_123.4;
+      await shows('C 60,123.4');
+      await isLive();
+      assert.equal(new URL(page.url()).searchParams.get('market'), 'OKX:BTC-USDT-SWAP');
+      await page.reload();
+      await shows('C 60,123.4');
+    });
+
+    await step('an exchange that refuses the visitor says so', async () => {
+      okx.isRefusing = true;
+      await page.reload();
+      await page.locator('#notice', { hasText: 'OKX refuses your connection' }).waitFor({ timeout: WAIT });
+      await page.goto(`${url}?market=BTC&interval=1m`);
+      await shows('C 50,777');
+      assert.ok(await page.locator('#notice').isHidden());
+      okx.isRefusing = false;
     });
 
     await step('light colors', async () => {

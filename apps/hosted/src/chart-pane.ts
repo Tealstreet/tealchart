@@ -31,6 +31,8 @@ export interface ChartPaneOptions {
   store: DataStore;
   onMarketClick: () => void;
   onResolution: (resolution: string) => void;
+  /** The chart itself says only that it has no candles, and not why. */
+  onProblem: (reason?: string) => void;
   /** The price or the status is another one. */
   onNews: () => void;
 }
@@ -56,6 +58,7 @@ export class ChartPane {
         options.onNews();
       },
       onStatus: (status) => this.showStatus(status),
+      onProblem: options.onProblem,
     });
     getChartStore(options.key, { defaultUiPreferences: options.isCompact ? COMPACT : ROOMY });
     this.widget = createTealchartWidget({

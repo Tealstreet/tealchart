@@ -1,12 +1,12 @@
 import type { Exchanges } from './feed/exchanges';
 import type { Market, MarketQuote } from './feed/types';
 import { formatPercent, formatPrice, formatUsd } from './format';
-import { placeOf, searchMarkets } from './search';
+import { searchMarkets } from './search';
 
 const ROWS_AT_ONCE = 60;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** The list of all markets. It loads them anew each time it opens, so its prices are those of that moment. */
+/** The markets of one exchange. It loads them anew each time it opens, so its prices are those of that moment. */
 export class MarketDialog {
   private dialog = $<HTMLDialogElement>('markets');
   private search = $<HTMLInputElement>('market-search');
@@ -15,7 +15,10 @@ export class MarketDialog {
   private markets: MarketQuote[] = [];
   private found: MarketQuote[] = [];
   private kind?: Market['kind'];
+  /** An exchange, or a venue on the one that is shown. */
   private places = $<HTMLSelectElement>('market-place');
+  private exchange = '';
+  private venue?: string;
   private current = '';
 
   constructor(
@@ -41,7 +44,12 @@ export class MarketDialog {
       event.preventDefault();
       this.moveFocus(event.key === 'ArrowDown' ? 1 : -1);
     });
-    this.places.onchange = () => this.show();
+    this.places.onchange = () => {
+      const [exchange, venue] = this.places.value.split(' ');
+      this.venue = venue;
+      if (exchange === this.exchange) this.show();
+      else this.showExchange(exchange);
+    };
     this.list.onscroll = () => {
       if (this.list.scrollTop + this.list.clientHeight > this.list.scrollHeight - 200) this.addRows();
     };
@@ -53,7 +61,15 @@ export class MarketDialog {
   open(current: Market): void {
     this.current = this.exchanges.keyOf(current);
     this.search.value = '';
+    this.venue = undefined;
     this.dialog.showModal();
+    this.showExchange(current.exchange);
+  }
+
+  private showExchange(exchange: string): void {
+    if (exchange !== this.exchange) this.markets = [];
+    this.exchange = exchange;
+    this.showPlaces();
     this.show();
     void this.refresh();
   }
@@ -65,14 +81,17 @@ export class MarketDialog {
   }
 
   private async refresh(): Promise<void> {
+    const { exchange } = this;
     if (!this.markets.length) this.message.textContent = 'Loading markets';
     try {
-      const { markets, problems } = await this.exchanges.loadMarkets();
+      const { markets, problems } = await this.exchanges.loadMarkets(exchange);
+      if (exchange !== this.exchange) return;
       this.markets = markets;
       this.showPlaces();
       this.show();
       if (problems.length) this.message.textContent = problems.join(' ');
     } catch (error) {
+      if (exchange !== this.exchange) return;
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.textContent = 'Retry';
@@ -82,28 +101,25 @@ export class MarketDialog {
   }
 
   private show(): void {
-    this.found = searchMarkets(this.markets, this.search.value, { kind: this.kind, place: this.places.value });
+    this.found = searchMarkets(this.markets, this.search.value, { kind: this.kind, venue: this.venue });
     this.list.replaceChildren();
     this.list.scrollTop = 0;
     this.addRows();
-    if (this.markets.length) this.message.textContent = this.found.length ? '' : 'No market has this name.';
+    const { name } = this.exchanges.feedOf(this.exchange);
+    if (this.markets.length) this.message.textContent = this.found.length ? '' : `${name} has no such market.`;
   }
 
-  /** The one with the largest market first, as in the list. */
   private showPlaces(): void {
-    const chosen = this.places.value;
-    const places = new Map(this.markets.map((market) => [placeOf(market), this.nameOfPlace(market)]));
+    const venues = new Set(this.markets.flatMap(({ venue }) => venue ?? []));
     this.places.replaceChildren(
-      new Option('All venues', ''),
-      ...[...places].map(([place, name]) => new Option(name, place)),
+      ...this.exchanges.names.flatMap(({ id, name }) => [
+        new Option(name, id),
+        ...(id === this.exchange
+          ? [...venues].map((venue) => new Option(`${venue} on ${name}`, `${id} ${venue}`))
+          : []),
+      ]),
     );
-    this.places.value = places.has(chosen) ? chosen : '';
-    this.places.hidden = places.size < 2;
-  }
-
-  private nameOfPlace({ exchange, venue }: Market): string {
-    const { name } = this.exchanges.feedOf(exchange);
-    return venue ? `${venue} on ${name}` : name;
+    this.places.value = this.venue && venues.has(this.venue) ? `${this.exchange} ${this.venue}` : this.exchange;
   }
 
   private addRows(): void {

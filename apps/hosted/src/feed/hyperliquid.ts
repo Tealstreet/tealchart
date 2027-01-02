@@ -1,12 +1,11 @@
 /** Hyperliquid's public market data, from the browser and without a key. */
 import type { Candle, CandleRange, ExchangeFeed, FeedStatus, Interval, Listing, Market, MarketQuote } from './types';
 import { isCalendarInterval, joinDays, startOfPeriod, type CalendarInterval } from './calendar';
-import { HyperliquidStream } from './hyperliquid-stream';
+import { ask as askExchange } from './ask';
+import { joinLists } from './join-lists';
+import { LiveSocket } from './live-socket';
 
 const INFO_URL = 'https://api.hyperliquid.xyz/info';
-const TIMEOUT = 15_000;
-/** Hyperliquid counts requests per minute, so a refused one is worth repeating for about that long. */
-const WAITS_WHEN_REFUSED = [2_000, 5_000, 15_000, 30_000];
 
 interface RawStats {
   coin?: string;
@@ -40,42 +39,8 @@ export interface RawCandle {
 
 const EXCHANGE = 'HYPERLIQUID';
 
-class FeedError extends Error {}
-
-const wait = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    });
-  });
-
-async function askOnce(body: object, signal?: AbortSignal): Promise<Response> {
-  const timeout = AbortSignal.timeout(TIMEOUT);
-  try {
-    return await fetch(INFO_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new FeedError(timeout.aborted ? 'Hyperliquid took too long to answer.' : 'Could not reach Hyperliquid.');
-  }
-}
-
-async function ask<T>(body: object, signal?: AbortSignal): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    const response = await askOnce(body, signal);
-    if (response.ok) return (await response.json()) as T;
-    if (response.status !== 429) throw new FeedError(`Hyperliquid answered with an error (HTTP ${response.status}).`);
-    const pause = WAITS_WHEN_REFUSED[attempt];
-    if (pause === undefined) throw new FeedError('Hyperliquid refuses more requests for now. Try again in a minute.');
-    await wait(pause, signal);
-  }
-}
+const ask = <T>(body: object, signal?: AbortSignal) =>
+  askExchange<T>({ name: 'Hyperliquid', url: INFO_URL, body, signal });
 
 /** Hyperliquid allows five significant digits, and only so many decimals for the size step of the market. */
 export function priceDecimals(price: number, sizeDecimals: number, kind: Market['kind']): number {
@@ -144,17 +109,10 @@ export const readCandle = (raw: RawCandle): Candle => ({
   volume: Number(raw.v),
 });
 
-/** One list that did not load must not hide the others. */
-export function joinLists(names: string[], results: PromiseSettledResult<MarketQuote[]>[]): Listing {
-  return {
-    markets: results.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])),
-    problems: results.flatMap((result, index) =>
-      result.status === 'rejected'
-        ? `${names[index]} did not load. ${result.reason instanceof Error ? result.reason.message : result.reason}`
-        : [],
-    ),
-  };
-}
+type Channel = { type: 'activeAssetCtx'; coin: string } | { type: 'candle'; coin: string; interval: string };
+
+const keyOf = (channel: Channel) =>
+  channel.type === 'candle' ? `candle ${channel.coin} ${channel.interval}` : `${channel.type} ${channel.coin}`;
 
 export class HyperliquidFeed implements ExchangeFeed {
   readonly id = EXCHANGE;
@@ -175,7 +133,24 @@ export class HyperliquidFeed implements ExchangeFeed {
     '1w',
     '1M',
   ];
-  private stream = new HyperliquidStream();
+  /** It closes the whole connection for a coin that it does not list. */
+  private stream = new LiveSocket<Channel>({
+    url: 'wss://api.hyperliquid.xyz/ws',
+    keyOf,
+    subscribe: (subscription) => JSON.stringify({ method: 'subscribe', subscription }),
+    unsubscribe: (subscription) => JSON.stringify({ method: 'unsubscribe', subscription }),
+    read(text) {
+      const { channel, data } = JSON.parse(text);
+      if (channel === 'error') console.error('Hyperliquid refused a subscription:', data);
+      if (channel === 'candle') return { key: `candle ${data.s} ${data.i}`, data };
+      return channel === 'activeAssetCtx' ? { key: `${channel} ${data.coin}`, data } : undefined;
+    },
+  });
+
+  constructor() {
+    // The numbers of this market come every second, even when nobody trades.
+    this.stream.subscribe({ type: 'activeAssetCtx', coin: 'BTC' }, () => {});
+  }
 
   async loadMarkets(signal?: AbortSignal): Promise<Listing> {
     const loadPerps = async (dex: string) => {
@@ -189,18 +164,15 @@ export class HyperliquidFeed implements ExchangeFeed {
       );
       return readSpot(meta.universe, meta.tokens, stats);
     };
-    const loadOtherVenues = async () => {
+    const loadVenues = async () => {
       const venues = await ask<({ name: string } | null)[]>({ type: 'perpDexs' }, signal);
       const names = venues.flatMap((venue) => venue?.name ?? []);
-      return joinLists(names, await Promise.allSettled(names.map(loadPerps)));
+      return { names, results: await Promise.allSettled(names.map(loadPerps)) };
     };
-    const [perps, others, spot] = await Promise.allSettled([loadPerps(''), loadOtherVenues(), loadSpot()]);
-    const own = joinLists(['Perpetuals', 'Spot'], [perps, spot]);
-    const venues = others.status === 'fulfilled' ? others.value : joinLists(['Other venues'], [others]);
-    const markets = [...own.markets, ...venues.markets];
-    const problems = [...own.problems, ...venues.problems];
-    if (!markets.length && problems.length) throw new FeedError(problems[0]);
-    return { markets, problems };
+    const [perps, spot, venues] = await Promise.allSettled([loadPerps(''), loadSpot(), loadVenues()]);
+    const { names, results } =
+      venues.status === 'fulfilled' ? venues.value : { names: ['Other venues'], results: [venues] };
+    return joinLists(['Perpetuals', 'Spot', ...names], [perps, spot, ...results]);
   }
 
   /** Hyperliquid's own `1M` is always 30 days, and its `1w` starts on Thursdays. So both are joined from days here. */
