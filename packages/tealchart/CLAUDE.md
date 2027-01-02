@@ -3185,7 +3185,7 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   (`test/fixtures/sharedSessionBeforeIndicators.js`, never to be updated) against a room with indicators.
 - An indicator's code has no field. A built-in goes by its id, a listed one by the id and name of its public listing, and
   any other only as `private`. Settings go along for a built-in only, and the room keeps of them just what that built-in has
-  (`sharedIndicators.ts`), so they cannot carry text. One that shows the user's account (`showsAccount`) is refused.
+  (`sharedIndicators.ts`), so they cannot carry text. One that is not a script has to say `showsAccount: false`, or it is refused.
 - Drawings and indicators share one set of ids, and the same rules for `rev`, `restore`, `gone` and `idTaken`. A drawing
   whose pane is gone stays in the room. The chart does not draw it until the pane is back.
 - The limits apply on both sides. A client ends the session on a message that fails its check, on more than a room may

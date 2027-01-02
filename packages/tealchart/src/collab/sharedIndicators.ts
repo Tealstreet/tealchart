@@ -90,10 +90,10 @@ const readScriptFields = (code: string): SharedIndicatorFields => {
 
 const FIELDS = new WeakMap<BuiltinIndicator, SharedIndicatorFields>();
 
-/** Null for an indicator that is not built in, or that shows the user's own account. */
+/** Null for an indicator that is not built in, or that does not say that it shows nothing of the user's account. */
 export const getSharedIndicatorFields = (builtinId: string): SharedIndicatorFields | null => {
   const indicator = getIndicatorById(builtinId);
-  if (!indicator || indicator.jailbreak?.showsAccount) return null;
+  if (!indicator || (indicator.jailbreak && indicator.jailbreak.showsAccount !== false)) return null;
   const known = FIELDS.get(indicator);
   if (known) return known;
   const { jailbreak } = indicator;
