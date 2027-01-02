@@ -270,14 +270,14 @@ describe('two quick moves', () => {
   });
 
   // UI thread: drag, lift, drag the same line again, lift. Only then does JS get begin, commit, begin, commit.
-  it.each(['its line was replaced', 'an earlier move has no answer', 'it is sent'])(
-    'keeps a second drag of the same line whose release waits while the first is handled: %s',
-    async (first) => {
+  it.each(['nothing else happens', 'the line was replaced', 'an earlier move has no answer'])(
+    'ends at the second price when the same line is dragged twice before JS gets the first release: %s',
+    async (meanwhile) => {
       const f = fixture();
-      if (first === 'an earlier move has no answer') f.move('a', 105);
+      if (meanwhile === 'an earlier move has no answer') f.move('a', 105);
       const one = f.down('a');
       f.begin('a', one);
-      if (first === 'its line was replaced') {
+      if (meanwhile === 'the line was replaced') {
         const onMove = (to: number) => void f.sent.push(['new a', to]);
         source.orders = source.orders.map((order) => ({ ...order, callbacks: { onMove } }) as unknown as OrderLineRenderData);
         f.rerender(f.input);
@@ -291,17 +291,24 @@ describe('two quick moves', () => {
       expect(f.state.activeObjectId.value).toBe('a');
       f.begin('a', two);
       f.commit('a', 120, two);
-      if (first === 'its line was replaced') {
-        expect(f.sent).toEqual([['new a', 120]]);
+      if (meanwhile === 'an earlier move has no answer') {
+        expect(f.sent).toEqual([['a', 105]]);
         expect(f.failures).toHaveLength(1);
       } else {
-        // Each of the two was either sent or told.
-        expect(f.sent).toEqual(first === 'it is sent' ? [['a', 110]] : [['a', 105]]);
-        expect(f.failures).toHaveLength(first === 'it is sent' ? 1 : 2);
+        expect(f.sent).toEqual([[meanwhile === 'the line was replaced' ? 'new a' : 'a', 120]]);
+        expect(f.failures).toEqual([]);
       }
-      f.rerender(f.input);
-      await frame();
-      if (first !== 'it is sent') expect(f.state.activeObjectId.value).toBe('');
     },
   );
+
+  it('sends the first price when the finger is still on the same line, since nobody knows where it will lift', () => {
+    const f = fixture();
+    const one = f.down('a');
+    f.begin('a', one);
+    f.up();
+    f.down('a');
+    f.commit('a', 110, one);
+    expect(f.sent).toEqual([['a', 110]]);
+    expect([f.state.active.value, f.state.activeObjectId.value]).toEqual([true, 'a']);
+  });
 });

@@ -186,7 +186,7 @@ describe('two quick TP and SL moves', () => {
     act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', two));
     act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 115, undefined, two));
     expect(f.onTPMoveEnd).not.toHaveBeenCalled();
-    expect(f.failures).toHaveLength(1);
+    expect(f.failures).toEqual([]);
     expect(onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(115, undefined);
   });
 

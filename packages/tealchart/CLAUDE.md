@@ -1811,7 +1811,7 @@ last release. A busy JS thread gets even the drag's start that late
 nothing rests. Releasing a preview never disarms a finger that has landed since:
 `clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. Nor does it take
 down the preview of a newer drag that JS has not handled (`activeTouchSequence`),
-even of the same line. A move the chart drops, because the line changed under the
+even of the same line; that newer drag then replaces the older move. A move the chart drops, because the line changed under the
 finger or its last change has no answer yet, is reported through
 `onOemsActionFailed`; never drop one quietly, the trader believes the stop moved.
 

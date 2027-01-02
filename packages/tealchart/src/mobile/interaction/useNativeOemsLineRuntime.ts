@@ -581,6 +581,14 @@ export function useNativeOemsLineRuntime({
         return;
       }
       if (!canCommitNativeMove(orderDragState, objectId, gesture, sameTouch)) return;
+      // The same line was dragged and let go again already, and that release is on its way: the later price counts.
+      // Sent, this one would only get the later one refused.
+      if (
+        !orderDragState.active.value &&
+        orderDragState.activeObjectId.value === objectId &&
+        isNativePreviewUnhandled(orderDragState, handledOrderTouchRef.current)
+      )
+        return;
       const current = latestOrderLinesRef.current.find((line) => getNativeOrderObjectId(line) === objectId);
       if (!current || current.callbacks?.onMove !== captured.callbacks?.onMove) {
         if (sameTouch || ownsPreview) clearCommittedOrderPreview(sameTouch);
@@ -633,18 +641,20 @@ export function useNativeOemsLineRuntime({
       const ownsTouch = sameTouch();
       const { active, activeBracketType, activeObjectId, activeObjectType } = bracketDragInteractionState;
       // As for an order move: after a tap elsewhere the preview is still this move's.
-      const ownsState =
-        ownsTouch ||
-        (!active.value &&
-          activeObjectId.value === objectId &&
-          activeObjectType.value === objectType &&
-          activeBracketType.value === bracketType &&
-          !isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current));
+      const showsReleasedLine =
+        !active.value &&
+        activeObjectId.value === objectId &&
+        activeObjectType.value === objectType &&
+        activeBracketType.value === bracketType;
+      const unhandled = isNativePreviewUnhandled(bracketDragInteractionState, handledBracketTouchRef.current);
+      const ownsState = ownsTouch || (showsReleasedLine && !unhandled);
       if (!captured) {
         if (ownsState) clearNativeBracketDrag();
         return;
       }
       if (!canCommitNativeMove(bracketDragInteractionState, objectId, gesture, ownsTouch)) return;
+      // As for an order move: a later drag of this line is on its way.
+      if (showsReleasedLine && unhandled) return;
       const current = findNativeBracketLine(
         latestOrderLinesRef.current,
         latestPositionLinesRef.current,
