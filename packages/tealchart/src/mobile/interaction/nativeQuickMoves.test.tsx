@@ -130,6 +130,21 @@ describe('two quick moves', () => {
     expect(f.sent).toEqual([['a', 110], ['b', 80]]);
   });
 
+  it.each(['still down', 'lifted'])('sends both when JS gets everything only after the second finger has landed (%s)', (second) => {
+    const f = fixture();
+    const one = f.down('a');
+    f.up();
+    const two = f.down('b');
+    if (second === 'lifted') f.up();
+    f.begin('a', one);
+    f.commit('a', 110, one);
+    f.begin('b', two);
+    f.up();
+    f.commit('b', 80, two);
+    expect(f.sent).toEqual([['a', 110], ['b', 80]]);
+    expect(f.failures).toEqual([]);
+  });
+
   it('sends the move when the next finger only taps, and keeps that touch', () => {
     const f = fixture();
     const first = f.down('a');

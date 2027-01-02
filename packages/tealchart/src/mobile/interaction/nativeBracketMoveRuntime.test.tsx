@@ -159,6 +159,16 @@ describe('two quick TP and SL moves', () => {
     expect(f.state.activeObjectId.value).toBe('');
   });
 
+  it('sends the TP when JS gets its whole drag only after the next finger has landed', () => {
+    const f = both();
+    const one = f.touch(1);
+    f.lift();
+    f.touch(2);
+    act(() => f.result.current.beginBracketMove('order', 'order-1', 'tp', one));
+    act(() => f.result.current.commitBracketMove('order', 'order-1', 'tp', 112, undefined, one));
+    expect(f.onTPMoveEnd).toHaveBeenCalledExactlyOnceWith(112, undefined);
+  });
+
   it('keeps a second drag of the same TP whose release waits while the first is refused', async () => {
     const f = both();
     const one = f.touch(1);

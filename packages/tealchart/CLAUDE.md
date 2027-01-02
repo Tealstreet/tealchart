@@ -1806,7 +1806,8 @@ Capture depends on the required `onMove` callback; the optional `onMoving`
 preview notification never decides whether an admitted order may commit.
 A released move whose next touch already owns the drag state still goes out, and
 leaves that state alone: the UI thread numbers a touch before JS has delivered the
-last release. Its own preview still goes, or the line stays drawn where
+last release. A busy JS thread gets even the drag's start that late
+(`canBeginNativeMove`). Its own preview still goes, or the line stays drawn where
 nothing rests. Releasing a preview never disarms a finger that has landed since:
 `clearNativeOrderDragPreview`, not `clearNativeOrderDragState`. Nor does it take
 down the preview of a newer drag that JS has not handled (`activeTouchSequence`),

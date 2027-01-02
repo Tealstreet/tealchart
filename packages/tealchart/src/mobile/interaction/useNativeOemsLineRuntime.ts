@@ -187,6 +187,21 @@ function isNativePreviewUnhandled(state: { activeTouchSequence?: { value: number
   return !!state.activeTouchSequence && state.activeTouchSequence.value > handledTouch;
 }
 
+/**
+ * Whether a drag's start may still capture its line when it reaches JS. A busy JS thread gets it after the next
+ * finger has landed, and the state is that touch's by then. Refused, the finished move would be lost.
+ */
+function canBeginNativeMove(
+  state: { touchSequence: { value: number }; touchStartedAt: { value: number } },
+  gesture: NativeOrderMoveGesture,
+  showsLine: boolean,
+): boolean {
+  if (!gesture) return false;
+  const sequence = state.touchSequence.value;
+  if (sequence !== gesture.sequence) return sequence > gesture.sequence;
+  return state.touchStartedAt.value === gesture.startedAt && showsLine;
+}
+
 /** Whether a captured, released move may go out. Its touch either still owns the drag state, or a newer one does. */
 function canCommitNativeMove(
   state: {
@@ -506,14 +521,10 @@ export function useNativeOemsLineRuntime({
     ) => {
       if (!bracketMoveLifetime.active) return;
       if (!hasNativeBracketTouchState(bracketDragInteractionState)) return;
-      if (
-        !gesture ||
-        bracketDragInteractionState.touchSequence.value !== gesture.sequence ||
-        bracketDragInteractionState.touchStartedAt.value !== gesture.startedAt ||
-        bracketDragInteractionState.activeObjectId.value !== objectId ||
-        bracketDragInteractionState.activeObjectType.value !== objectType
-      )
-        return;
+      const showsLine =
+        bracketDragInteractionState.activeObjectId.value === objectId &&
+        bracketDragInteractionState.activeObjectType.value === objectType;
+      if (!canBeginNativeMove(bracketDragInteractionState, gesture, showsLine)) return;
       const line = findNativeBracketLine(
         latestOrderLinesRef.current,
         latestPositionLinesRef.current,
@@ -537,14 +548,8 @@ export function useNativeOemsLineRuntime({
     (objectId: string, gesture: NativeOrderMoveGesture) => {
       if (!orderMoveLifetime.active) return;
       if (!hasNativeOrderTouchState(orderDragState)) return;
-      if (
-        !gesture ||
-        orderDragState.touchSequence.value !== gesture.sequence ||
-        orderDragState.touchStartedAt.value !== gesture.startedAt ||
-        orderDragState.activeObjectId.value !== objectId ||
-        orderDragState.touchArmed.value
-      )
-        return;
+      const showsLine = orderDragState.activeObjectId.value === objectId && !orderDragState.touchArmed.value;
+      if (!canBeginNativeMove(orderDragState, gesture, showsLine)) return;
       const line = latestOrderLinesRef.current.find((candidate) => getNativeOrderObjectId(candidate) === objectId);
       const captured = line?.callbacks?.onMove ? { ...line, callbacks: { ...line.callbacks } } : undefined;
       orderMoveLease.begin(objectId, gesture, captured);
