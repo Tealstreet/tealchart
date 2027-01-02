@@ -55,6 +55,7 @@ async function usePage(browser, site, size) {
   const counter = await (await browser.newContext()).newPage();
   const page = await context.newPage();
   const problems = [];
+  let dotsWithoutLine = 0;
   page.on('console', (message) => {
     // The browser itself reports each request that fails while the test breaks something.
     if (['error', 'warning'].includes(message.type()) && !exchange.isDown && !exchange.brokenVenue && !okx.isRefusing)
@@ -188,7 +189,8 @@ async function usePage(browser, site, size) {
 
     if (size === 'desktop') {
       await step('a drawing', async () => {
-        assert.equal(await countDots(page, counter, LINE_COLOR), 0);
+        // The edges of letters can have such colors too, depending on the system.
+        dotsWithoutLine = await countDots(page, counter, LINE_COLOR);
         await page.getByLabel('Lines drawing tools').click();
         await page.getByLabel('Trend line', { exact: true }).click();
         // The chart takes the tool with its next frame, and a click before that does not draw.
@@ -196,7 +198,10 @@ async function usePage(browser, site, size) {
         await page.mouse.click(400, 300);
         await page.mouse.move(700, 200, { steps: 4 });
         await page.mouse.click(700, 200);
-        await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
+        await waitUntil(
+          'the line is drawn',
+          async () => (await countDots(page, counter, LINE_COLOR)) > dotsWithoutLine + 100,
+        );
         await saved('trendLine');
       });
       await step('an indicator, calculated in the worker', async () => {
@@ -215,7 +220,10 @@ async function usePage(browser, site, size) {
       await shows('25.00');
       if (size !== 'desktop') return;
       await shows(CALCULATED_RSI);
-      await waitUntil('the line is drawn', async () => (await countDots(page, counter, LINE_COLOR)) > 100);
+      await waitUntil(
+        'the line is drawn',
+        async () => (await countDots(page, counter, LINE_COLOR)) > dotsWithoutLine + 100,
+      );
     });
 
     if (size === 'desktop') {
@@ -224,7 +232,7 @@ async function usePage(browser, site, size) {
         await other.goto(url);
         await waitUntil(
           'the other tab shows the line',
-          async () => (await countDots(other, counter, LINE_COLOR)) > 100,
+          async () => (await countDots(other, counter, LINE_COLOR)) > dotsWithoutLine + 100,
         );
         for (const [tab, y] of [
           [page, 120],
