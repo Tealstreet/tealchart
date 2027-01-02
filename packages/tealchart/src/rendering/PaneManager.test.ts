@@ -114,6 +114,16 @@ describe('PaneManager', () => {
     });
   });
 
+  it('renames a maximized pane, which goes back to its own height', () => {
+    for (const indicatorId of ['a', 'b']) pm.addIndicator({ indicatorId, overlay: false });
+    pm.setPaneHeightRatios([{ paneId: 'pane:a', heightRatio: 0.3 }]);
+    pm.toggleMaximizePane('pane:a');
+    pm.renamePane('pane:a', 'pane:z');
+    expect(pm.getMaximizedPaneId()).toBe('pane:z');
+    pm.toggleMaximizePane('pane:z');
+    expect(pm.getIndicatorPanes().map(({ id, heightRatio }) => [id, heightRatio])[0]).toEqual(['pane:z', 0.3]);
+  });
+
   describe('removeIndicator', () => {
     it('removes empty indicator pane after last indicator removed', () => {
       pm.addIndicator({ indicatorId: 'rsi_1', overlay: false });

@@ -283,8 +283,10 @@ function transformIndicators(
     }
   }
 
-  // Sort by createdAt to preserve original order
-  indicators.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  // The order of the save, which numbered panes go by. `createdAt` is new for each indicator TradingView has too.
+  const savedOrder = isTealchartOrigin ? (tvContent._tealstreetOriginalIndicators ?? []).map(({ id }) => id) : [];
+  const place = ({ id }: IndicatorInstance) => savedOrder.indexOf(id) >>> 0;
+  indicators.sort((a, b) => place(a) - place(b) || (a.createdAt ?? 0) - (b.createdAt ?? 0));
 
   return {
     indicators,

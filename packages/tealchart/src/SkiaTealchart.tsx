@@ -23,7 +23,7 @@ import type {
 } from './drawings';
 import type { ChartWidgetBarsChangedContext } from './core/ChartWidgetCore';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
-import { assignIndicatorPanes, nameLayoutPanes } from './indicators/indicatorPanes';
+import { assignIndicatorPanes, findNumberedPanes, nameLayoutPanes } from './indicators/indicatorPanes';
 import type { BarSlotGrid } from './interaction/crosshairSnap';
 import type { OemsActionFailure } from './interaction/oemsActionManager';
 import type { NativeCandleHitBars } from './mobile/interaction/nativeCandleHitTest';
@@ -1706,7 +1706,10 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         for (const study of chartApi.getAllStudies()) {
           chartApi.removeStudy(study.id);
         }
-        for (const indicator of assignIndicatorPanes(settings.indicators ?? [], getIndicatorById)) {
+        const savedIndicators = settings.indicators ?? [];
+        const hasUnreadPanes = findNumberedPanes(savedIndicators, getIndicatorById) === 'unknown';
+        indicatorManager?.setLoadedLayout(savedIndicators, hasUnreadPanes);
+        for (const indicator of assignIndicatorPanes(savedIndicators, getIndicatorById)) {
           const builtinIndicator = getIndicatorById(indicator.builtinId);
           if (!builtinIndicator) continue;
           const studyApi = await chartApi.createStudy(
@@ -1755,7 +1758,7 @@ export const SkiaTealchart = forwardRef<SkiaTealchartHandle, SkiaTealchartProps>
         });
       }
     },
-    [applyLayoutDrawings, applyNativeViewport, chartApi, chartStore, interval, propSymbol, symbol],
+    [applyLayoutDrawings, applyNativeViewport, chartApi, chartStore, indicatorManager, interval, propSymbol, symbol],
   );
   // Writes go straight to the store; the store listener above pushes the value
   // into effectiveRenderOptions, so the sheet does not touch rendering itself.
