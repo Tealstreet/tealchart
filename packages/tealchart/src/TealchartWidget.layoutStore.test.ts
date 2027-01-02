@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import type { TealchartWidget } from './TealchartWidget';
+import type { ResolutionString } from './types';
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createStoreAdapter } from './standalone/store';
 import { getChartStore } from './state/chartState';
 import { createMemoryStore } from './test/memoryStore';
-import { openWebChart, setupWebChartEnvironment, teardownWebChartEnvironment } from './test/openWebChart';
+import {
+  MINUTE,
+  openWebChart,
+  setupWebChartEnvironment,
+  WEB_CHART_START as START,
+  teardownWebChartEnvironment,
+} from './test/openWebChart';
 
 // The chart loads it on demand, which fake timers do not wait for.
 beforeAll(() => import('./transformer'));
@@ -31,7 +38,7 @@ async function openTwice() {
   await settle();
   const id = String(here.layout().layoutId);
   const there = await open('there', id);
-  return { here, there, id, items };
+  return { here, there, id, items, store };
 }
 
 const addIndicator = (widget: TealchartWidget, builtinId: string) =>
@@ -40,6 +47,22 @@ const addIndicator = (widget: TealchartWidget, builtinId: string) =>
     .addSavedIndicators([
       { id: `${builtinId}-1`, builtinId, name: builtinId, inputs: {}, isVisible: true, createdAt: 1 },
     ]);
+const addLine = (widget: TealchartWidget, id: string) =>
+  widget.addUserDrawing(
+    {
+      id,
+      kind: 'horizontalLine',
+      paneId: 'main',
+      visible: true,
+      locked: false,
+      createdAt: 1,
+      updatedAt: 1,
+      price: 200,
+      style: { lineColor: '#f5c542', lineWidth: 1, lineStyle: 'solid' },
+    },
+    { select: false },
+  );
+const lines = (widget: TealchartWidget) => widget.getUserDrawingState().drawings.map(({ id }) => id);
 const indicators = (widget: TealchartWidget) =>
   widget
     .activeChart()
@@ -56,6 +79,50 @@ describe('a layout open on two devices', () => {
     addIndicator(there.widget, 'macd');
     await settle();
     expect(indicators(here.widget)).toEqual(['rsi', 'macd']);
+  });
+
+  it('leaves the view, the timeframe and the selection alone', async () => {
+    const { here, there } = await openTwice();
+    addLine(here.widget, 'mine');
+    await settle();
+    here.widget.selectUserDrawing('mine');
+    const chart = here.widget.activeChart();
+    chart.setView({ startTime: START + 100 * MINUTE, endTime: START + 160 * MINUTE, priceMin: 150, priceMax: 400 });
+    await settle();
+    const view = chart.getView();
+    const studies = chart.getAllStudies().map(({ id }) => id);
+    expect(lines(there.widget)).toEqual(['mine']);
+
+    there.widget.activeChart().setResolution('5' as ResolutionString);
+    addLine(there.widget, 'theirs');
+    await settle();
+    expect(lines(here.widget)).toEqual(['mine', 'theirs']);
+    expect(chart.getView()).toEqual(view);
+    expect(chart.resolution()).toBe('1');
+    expect(here.widget.getUserDrawingState().selection?.drawingId).toBe('mine');
+    expect(chart.getAllStudies().map(({ id }) => id)).toEqual(studies);
+  });
+
+  it('waits with a change while there are edits to save, then takes it in', async () => {
+    const { here, there, store } = await openTwice();
+    const { save } = store;
+    let answer = () => {};
+    store.save = async (...args) => {
+      store.save = save;
+      const saved = await save(...args);
+      await new Promise<void>((resolve) => (answer = resolve));
+      return saved;
+    };
+    addLine(here.widget, 'mine');
+    await settle();
+    expect(lines(there.widget)).toEqual(['mine']);
+    addLine(there.widget, 'theirs');
+    await settle();
+    expect(lines(here.widget)).toEqual(['mine']);
+
+    answer();
+    await settle();
+    expect(lines(here.widget)).toEqual(['mine', 'theirs']);
   });
 
   /** Both edit at once; the other device saves first. */

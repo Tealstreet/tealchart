@@ -1,7 +1,7 @@
 /** Import it once, before `widget.startSharedSession()`. */
-import { replaceShownDrawings, SharedDrawingSession } from '../collab/SharedDrawingSession';
+import { SharedDrawingSession } from '../collab/SharedDrawingSession';
 import { provideSharedSessions } from './optionalParts';
 
-provideSharedSessions({ SharedDrawingSession, replaceShownDrawings });
+provideSharedSessions({ SharedDrawingSession });
 
 export type { SharedDrawingSession, SharedSessionOptions } from '../collab/SharedDrawingSession';

@@ -82,7 +82,7 @@ import type {
   PlotStyleOverride,
 } from './state/chartState';
 import type { ChartThemeInput } from './theme';
-import type { ISaveLoadAdapter, StudyTemplateSaveLoadAdapter } from './transformer/saveLoadIntegration';
+import type { ChangedLayout, ISaveLoadAdapter, StudyTemplateSaveLoadAdapter } from './transformer/saveLoadIntegration';
 import type { CreateStudyTemplateOptions, ReadStudyTemplateResult, TvStudyTemplate } from './transformer/studyTemplate';
 import type { IStudyApi } from './types';
 import type { CustomIndicatorEditorActions } from './ui/IndicatorsModal';
@@ -107,7 +107,7 @@ import {
   trimBarsToHistoryAnchor,
 } from './core/historyWarmup';
 import { isSameSharedValue } from './collab/protocol';
-import { SharedDrawingSession, replaceShownDrawings } from './collab/SharedDrawingSession';
+import { SharedDrawingSession } from './collab/SharedDrawingSession';
 import { ResolutionResampler, resolveOfferedResolutions } from './core/ResolutionResampler';
 import {
   isTealchartIndicatorAuditEnabled,
@@ -150,6 +150,7 @@ import {
   undoUserDrawingCommand as undoUserDrawingCommandHistory,
 } from './drawings';
 import { createUserDrawingId } from './drawings/drawingId';
+import { replaceShownDrawings } from './drawings/shownDrawings';
 import { withFingerReach } from './drawings/hitTesting';
 import { clearUserDrawingInput, isUserDrawingCommandAllowedInViewOnly } from './drawings/viewOnly';
 import {
@@ -229,6 +230,9 @@ type EventCallback = (...args: unknown[]) => void;
 
 /** Auto-save debounce applied only when the default localStorage adapter is used. */
 const DEFAULT_AUTO_SAVE_DELAY_SECONDS = 1;
+
+/** How soon a layout changed elsewhere is tried again while this chart has edits to save or a drawing in hand. */
+const CHANGED_LAYOUT_RETRY_MS = 500;
 
 /**
  * Fall back to a localStorage-backed layout adapter (with a short auto-save delay)
@@ -463,6 +467,9 @@ export class TealchartWidget implements ITealchartWebWidget {
   /** The layout whose stored copy is newer than what this chart holds. */
   private _layoutConflict: string | null = null;
   private _stopListeningToStore?: () => void;
+  /** The newest change reported; the answer to an older one is not taken in any more. */
+  private _changedElsewhere: ChangedLayout | null = null;
+  private _changedElsewhereTimer: ReturnType<typeof setTimeout> | null = null;
   /** Drawings are shown but take no input, and every command that would change one is refused. */
   private _userDrawingsViewOnly = false;
   private _textPlacementPressed = false;
@@ -714,8 +721,8 @@ export class TealchartWidget implements ITealchartWebWidget {
       this.applyOverrides(options.overrides);
     }
 
-    this._stopListeningToStore = this._options.save_load_adapter?.onChartChanged?.((layoutId) =>
-      this._handleLayoutChangedElsewhere(layoutId),
+    this._stopListeningToStore = this._options.save_load_adapter?.onChartChanged?.((change) =>
+      this._handleLayoutChangedElsewhere(change),
     );
 
     // Set up chart API callbacks
@@ -3477,12 +3484,70 @@ export class TealchartWidget implements ITealchartWebWidget {
     }
   }
 
-  /** Another window or device saved a layout. Unsaved edits here stay, and their save then asks what to do. */
-  private _handleLayoutChangedElsewhere(layoutId: string): void {
+  /**
+   * Another window or device saved a layout. This chart takes it in when nothing here is unsaved or in hand, and
+   * tries again until then. Unsaved edits that the store refuses ask the user instead.
+   */
+  private _handleLayoutChangedElsewhere(change: ChangedLayout): void {
+    if (this._disposed || !this._holdsLayout(change.chartId)) return;
+    if (this._changedElsewhereTimer) clearTimeout(this._changedElsewhereTimer);
+    this._changedElsewhereTimer = null;
+    this._changedElsewhere = change;
+    const revision = this._layoutSelectionRevision;
+    const canTakeIn = () =>
+      !this._disposed &&
+      this._changedElsewhere === change &&
+      this._holdsLayout(change.chartId) &&
+      revision === this._layoutSelectionRevision;
+    const again = () => {
+      if (!canTakeIn() || this._changedElsewhereTimer) return;
+      this._changedElsewhereTimer = setTimeout(() => this._handleLayoutChangedElsewhere(change), CHANGED_LAYOUT_RETRY_MS);
+    };
+    if (this._isLayoutInUse()) return again();
+
+    Promise.all([change.read(), import('./transformer')])
+      .then(([stored, { parseLayout }]) => {
+        if (!stored || !canTakeIn()) return;
+        if (this._isLayoutInUse()) return again();
+        const { data, warnings, contentUnavailable } = parseLayout(stored.content);
+        if (contentUnavailable) throw new Error(warnings.join('; '));
+        stored.accept();
+        this._takeInLayout(data);
+      })
+      .catch((error) => this._logger?.error(LogCategory.Layout, 'Failed to read a layout changed elsewhere', error));
+  }
+
+  private _holdsLayout(layoutId: string): boolean {
     const held = this._chartStore?.currentLayout.get().layoutId;
-    if (this._disposed || held == null || String(held) !== layoutId) return;
-    if (this._isStartupLayoutOwed() || this._layoutSelectionPending || this._chartStore?.isDirty.get()) return;
-    this._handleLoadLayoutById(layoutId);
+    return held != null && String(held) === layoutId;
+  }
+
+  /** Whether taking in another copy of the layout now could lose an edit or pull a drawing out of the user's hand. */
+  private _isLayoutInUse(): boolean {
+    return Boolean(
+      this._isStartupLayoutOwed() ||
+        this._layoutSelectionPending ||
+        this._layoutSave ||
+        this._chartStore?.isDirty.get() ||
+        this._userDrawingEditDrag ||
+        this._userDrawingState.textEdit ||
+        this._sharedSession?.isActive,
+    );
+  }
+
+  /** Shows what another device changed in this layout. The view, the timeframe and the selection stay. */
+  private _takeInLayout(saved: ChartSettings): void {
+    const settings = this._nameLayoutPanes(saved);
+    const before = this._chartStore!.settings.get().indicators;
+    this._applyLayoutSettings(settings);
+    if (!isSameSharedValue(before, settings.indicators)) this._replaceRuntimeIndicators(settings.indicators);
+    this._marketDrawings = readLayoutDrawings(settings);
+    const state = replaceShownDrawings(this._userDrawingState, this._takeMarketDrawings());
+    this._storeMarketDrawings(state);
+    if (!isUserDrawingLayoutStateEqual(this._userDrawingState, state)) {
+      this.setUserDrawingState(state, { markLayoutDirty: false, notifyCommand: true, source: 'layout' });
+    }
+    this._scheduler.markDirty(DIRTY.FULL);
   }
 
   private _ownsChartStore(): boolean {
@@ -4195,6 +4260,7 @@ export class TealchartWidget implements ITealchartWebWidget {
     // Mark as disposed to invalidate all in-flight async callbacks
     this._disposed = true;
     this._stopListeningToStore?.();
+    if (this._changedElsewhereTimer) clearTimeout(this._changedElsewhereTimer);
     this._clearQueuedLeftHistoryBackfill();
 
     // Unsubscribe from bars
@@ -6029,6 +6095,34 @@ export class TealchartWidget implements ITealchartWebWidget {
     });
   }
 
+  /** What a layout says about the chart, apart from its indicators at work, its drawings and its view. */
+  private _applyLayoutSettings(settings: ChartSettings): void {
+    // Apply loaded settings to the in-memory store so auto-save can read them
+    if (this._chartStore) {
+      this._chartStore.settings.setKey('showVolume', settings.showVolume);
+      this._chartStore.settings.setKey('showIndicatorOutputAxisLabels', settings.showIndicatorOutputAxisLabels);
+      this._chartStore.settings.setKey('volumeHeight', settings.volumeHeight);
+      this._chartStore.settings.setKey('chartType', settings.chartType || 'candle');
+      this._chartStore.settings.setKey('chartProperties', settings.chartProperties);
+      this._chartStore.settings.setKey('preservedTvProperties', settings.preservedTvProperties);
+      if (!this.sharesIndicators) this._chartStore.settings.setKey('indicators', settings.indicators || []);
+      this._chartStore.settings.setKey('preservedTradingViewStudies', settings.preservedTradingViewStudies);
+    }
+
+    // The store alone does not render. Volume is drawn from _renderOptions, so a
+    // loaded layout has to reach it or the chart shows the previous layout's
+    // volume while claiming the new one's on the next save.
+    // Rebuilt from the base rather than merged into the current options.
+    // _renderOptions is cumulative: merging would leave the previous layout's
+    // colours in place for any property the new layout does not set, so the
+    // chart would draw layout A while saving layout B.
+    this._setRenderOptions({
+      ...applyChartOverridesToRenderOptions(this._baseRenderOptions(), settings.chartProperties ?? {}),
+      showVolume: settings.showVolume,
+      showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
+    });
+  }
+
   /**
    * Handle loading a layout from the LayoutSelector
    */
@@ -6063,32 +6157,9 @@ export class TealchartWidget implements ITealchartWebWidget {
       this._chartApi.setResolution(settings.interval);
     }
 
-    // Apply loaded settings to the in-memory store so auto-save can read them
-    if (this._chartStore) {
-      this._chartStore.settings.setKey('showVolume', settings.showVolume);
-      this._chartStore.settings.setKey('showIndicatorOutputAxisLabels', settings.showIndicatorOutputAxisLabels);
-      this._chartStore.settings.setKey('volumeHeight', settings.volumeHeight);
-      this._chartStore.settings.setKey('chartType', settings.chartType || 'candle');
-      this._chartStore.settings.setKey('autoScale', settings.autoScale);
-      this._chartStore.settings.setKey('chartProperties', settings.chartProperties);
-      this._chartStore.settings.setKey('preservedTvProperties', settings.preservedTvProperties);
-      this._chartStore.settings.setKey('interval', settings.interval || this._interval);
-      if (!this.sharesIndicators) this._chartStore.settings.setKey('indicators', settings.indicators || []);
-      this._chartStore.settings.setKey('preservedTradingViewStudies', settings.preservedTradingViewStudies);
-    }
-
-    // The store alone does not render. Volume is drawn from _renderOptions, so a
-    // loaded layout has to reach it or the chart shows the previous layout's
-    // volume while claiming the new one's on the next save.
-    // Rebuilt from the base rather than merged into the current options.
-    // _renderOptions is cumulative: merging would leave the previous layout's
-    // colours in place for any property the new layout does not set, so the
-    // chart would draw layout A while saving layout B.
-    this._setRenderOptions({
-      ...applyChartOverridesToRenderOptions(this._baseRenderOptions(), settings.chartProperties ?? {}),
-      showVolume: settings.showVolume,
-      showIndicatorOutputAxisLabels: settings.showIndicatorOutputAxisLabels,
-    });
+    this._applyLayoutSettings(settings);
+    this._chartStore?.settings.setKey('autoScale', settings.autoScale);
+    this._chartStore?.settings.setKey('interval', settings.interval || this._interval);
     // In a shared session the chart keeps showing the room's. The layout's come back at its end.
     if (this.sharesIndicators) this._sharedSession!.replaceOwnIndicators(settings.indicators || []);
     else this._replaceRuntimeIndicators(settings.indicators || []);

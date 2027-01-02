@@ -71,7 +71,7 @@ it('reports changes from elsewhere, not its own', async () => {
   expect(changed).not.toHaveBeenCalled();
 
   await there.updateChart!(id, () => layout('theirs', id));
-  expect(changed).toHaveBeenCalledExactlyOnceWith(id);
+  expect(changed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chartId: id }));
   stop();
   expect(listeners.size).toBe(0);
 });
@@ -85,4 +85,29 @@ it('keeps indicator templates by name', async () => {
   expect(await adapter.getStudyTemplateContent({ name: 'Trend' })).toBe('two');
   await adapter.removeStudyTemplate({ name: 'Trend' });
   expect(items.size).toBe(0);
+});
+
+it('reports a version newer than its own save, also while that save is still running', async () => {
+  const { store } = createMemoryStore();
+  const adapter = createStoreAdapter(store);
+  const id = await adapter.saveChart(layout('first'));
+  const changed = vi.fn();
+  adapter.onChartChanged!(changed);
+  const there = createStoreAdapter(store);
+  const { save } = store;
+  // What a store does that merges: it answers with one version and already holds the next.
+  store.save = async (...args) => {
+    store.save = save;
+    const answer = await save(...args);
+    await there.updateChart!(id, () => layout('merged', id));
+    return answer;
+  };
+  await adapter.updateChart!(id, () => layout('second', id));
+
+  expect(changed).toHaveBeenCalledTimes(1);
+  const stored = (await changed.mock.calls[0][0].read())!;
+  expect(stored.content).toBe('merged');
+  await expect(adapter.updateChart!(id, () => layout('third', id))).rejects.toThrow(StoreConflictError);
+  stored.accept();
+  await adapter.updateChart!(id, () => layout('third', id));
 });

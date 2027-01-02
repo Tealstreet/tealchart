@@ -14,7 +14,8 @@ import {
   noteSharedPresence,
   SHARED_SESSION_LIMITS,
 } from './protocol';
-import { mergeDrawingEdit, replaceShownDrawings, SharedDrawingSession } from './SharedDrawingSession';
+import { replaceShownDrawings } from '../drawings/shownDrawings';
+import { mergeDrawingEdit, SharedDrawingSession } from './SharedDrawingSession';
 
 const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const space: DrawingCoordinateSpace = {

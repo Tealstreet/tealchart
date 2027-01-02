@@ -1,4 +1,4 @@
-import type { ISaveLoadAdapter, StudyTemplateSaveLoadAdapter } from '../transformer/saveLoadIntegration';
+import type { ChangedLayout, ISaveLoadAdapter, StudyTemplateSaveLoadAdapter } from '../transformer/saveLoadIntegration';
 import type { TvChartData } from '../transformer/types';
 
 import { isStoreConflict } from '../transformer/storeConflict';
@@ -37,7 +37,11 @@ export interface TealchartStore {
   /** Rejects with a `StoreConflictError`, writing nothing, when the stored version is not `item.version`. */
   save(kind: StoredKind, item: ItemToSave): Promise<{ id: string; version: string }>;
   delete(kind: StoredKind, id: string): Promise<void>;
-  /** Calls back when an item was saved, by this page or elsewhere, and returns how to stop. */
+  /**
+   * Calls back when an item was saved, by this page or elsewhere, and returns how to stop. The chart goes by the
+   * version: one that is not its own last save is a change it takes in. So a store that merges what it is sent
+   * with what it holds reports a newer version than `save` returned, and the chart then shows the merged one.
+   */
   onChange?(listener: (change: { kind: StoredKind; id: string; version: string }) => void): () => void;
 }
 
@@ -56,12 +60,33 @@ export function createStoreAdapter(store: TealchartStore): ISaveLoadAdapter & St
   /** Data sent and not yet confirmed. An answer can be lost after the store has saved. */
   const sent = new Map<string, Set<string>>();
 
+  const report = (id: string, version: string) => {
+    if (sent.has(id)) {
+      reported.set(id, version);
+      return;
+    }
+    if (known.get(id)?.version === version) return;
+    const change: ChangedLayout = {
+      chartId: id,
+      async read() {
+        const item = await store.load('layout', id);
+        if (!item) return null;
+        const { version: read, data } = item;
+        return { content: data, accept: () => void known.set(id, { version: read, data }) };
+      },
+    };
+    for (const listener of listeners) listener(change);
+  };
+
   const read = async (id: string): Promise<StoredItem | null> => {
     const item = await store.load('layout', id);
     if (item) known.set(id, { version: item.version, data: item.data });
     return item;
   };
 
+  /** The newest version reported while a save of this chart was running, which may be that save. */
+  const reported = new Map<string, string>();
+  const listeners = new Set<(change: ChangedLayout) => void>();
   const lastWrite = new Map<string, number>();
   let writes = 0;
   const write = async (id: string, { name, symbol, content }: TvChartData, version: string): Promise<string> => {
@@ -71,7 +96,11 @@ export function createStoreAdapter(store: TealchartStore): ISaveLoadAdapter & St
     sent.set(id, unconfirmed.add(content));
     const settle = () => {
       unconfirmed.delete(content);
-      if (unconfirmed.size === 0) sent.delete(id);
+      if (unconfirmed.size > 0) return;
+      sent.delete(id);
+      const version = reported.get(id);
+      reported.delete(id);
+      if (version !== undefined) report(id, version);
     };
     const save = (expected: string) => store.save('layout', { id, name, symbol, data: content, version: expected });
     const saved = await save(version).catch(async (error) => {
@@ -121,13 +150,14 @@ export function createStoreAdapter(store: TealchartStore): ISaveLoadAdapter & St
       known.delete(id);
     },
     onChartChanged(listener) {
-      return (
-        store.onChange?.(({ kind, id, version }) => {
-          // While a save of this chart runs, the change is most likely that one.
-          if (kind !== 'layout' || sent.has(id) || known.get(id)?.version === version) return;
-          listener(id);
-        }) ?? (() => {})
-      );
+      listeners.add(listener);
+      const stop = store.onChange?.(({ kind, id, version }) => {
+        if (kind === 'layout') report(id, version);
+      });
+      return () => {
+        listeners.delete(listener);
+        stop?.();
+      };
     },
     async getAllStudyTemplates() {
       return (await store.list('template')).map(({ name }) => ({ name }));

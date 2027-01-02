@@ -1770,7 +1770,8 @@ tags and keeps their countdown going. The package check in CI fails when a page 
 
 An outside app's `store` (`standalone/store.ts`) becomes an `ISaveLoadAdapter` of its own per chart, which remembers the
 version that chart last read or saved. So never read a layout through it just to look at it: that would count as having
-seen a newer one, and the next autosave would overwrite it. `getAllCharts` therefore answers `isTealchart` itself. Web
+seen a newer one, and the next autosave would overwrite it. `getAllCharts` therefore answers `isTealchart` itself. A layout changed
+elsewhere comes through `onChartChanged` and counts as seen only after `accept()`, when the chart really shows it. Web
 only: native does not know `StoreConflictError` or `onChartChanged`.
 
 ## Web + Mobile Feature Parity

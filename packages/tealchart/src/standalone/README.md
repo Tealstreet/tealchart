@@ -56,7 +56,10 @@ const store: TealchartStore = {
 - The server makes up a new `version` with every save. It must refuse a save whose `version` is not the stored one, and
   compare and write in one step.
 - When a save is refused, the chart writes nothing more to that layout and asks: load the newer one, or save a copy.
-- With `onChange`, a chart without unsaved edits loads a layout again when it was saved elsewhere.
+- With `onChange`, a chart takes in what was saved elsewhere, as soon as it has no unsaved edits and no drawing in hand.
+  Its view, timeframe, selection and open menus stay. Undo starts afresh when drawings changed.
+- A store may merge instead of refusing. If it then holds more than the chart sent, let `save` return one version and
+  report a newer one through `onChange`: the chart goes by the version and takes in the merged layout.
 - Which layout a chart had open is still kept in the browser.
 
 A complete app is in [`apps/example`](https://github.com/Tealstreet/tealchart/tree/master/apps/example).
