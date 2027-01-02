@@ -643,7 +643,7 @@ line and the price scale (GLYDE-1347); the shared readout code still shows every
 legend reads the same after a reload (GLYDE-1349). An `input.source` default arrives as its price,
 so the legends leave it out.
 
-**Pane ids (`indicators/indicatorPanes.ts`, TEAL-1587).** A pane is `main` or `pane:<id of the indicator that opened
+**Pane ids (`indicators/indicatorPanes.ts`).** A pane is `main` or `pane:<id of the indicator that opened
 it>`. Each indicator in it saves that as `paneId`, so the pane keeps its id through a rebuild, a reload, on another device
 and when its opener is removed. `PaneManager` opens or joins the pane it is told to and decides nothing about sharing.
 Panes used to be numbered, and layouts hold drawings on `pane_2`. `nameLayoutPanes` gives a layout's indicators their panes
@@ -661,7 +661,7 @@ native reload too (`ActiveIndicator.layoutId`); a study id (`study_3`) is only g
 claims its pane before its script loads, or the order of the panes would be that of the loading. Builds from before this
 do not know the new ids: they show no drawings on those panes, but keep them when they save.
 
-**Indicator changes (TEAL-1587).** `TealchartApi.indicatorsChanged()` reports `added`, `settings`, `visibility`, `moved`
+**Indicator changes.** `TealchartApi.indicatorsChanged()` reports `added`, `settings`, `visibility`, `moved`
 and `removed`, and `getIndicators()` reads the list. One `IndicatorChangeReporter` compares what the layout would save
 before and after, once per task, so a new way to edit an indicator needs no event of its own: on web it has to write the
 chart store, on native to go through `MobileIndicatorManager._advanceIndicators`. Native loads a layout in several steps,
@@ -3191,7 +3191,7 @@ The host supplies a `SharedSessionTransport`; the library opens no socket and se
   drawing, so whatever sends one must send the user's own drawings only, never a host's trade or alert lines.
 - Colors are plain color values, so showing a drawing never loads anything from an address. Images are not shared in
   this version: they stay on their owner's chart.
-- **Indicators (TEAL-1421) are version 1 plus an ability.** A client says `can: ['indicators']` in its `hello`, and the
+- **Indicators are version 1 plus an ability.** A client says `can: ['indicators']` in its `hello`, and the
   server remembers that per connection. Anything for a connection without it goes through `withoutIndicators`, which
   leaves the words such a page knows. A change of indicators only still moves its `seq`, as deletes of ids it never had.
   A server from before this refuses `can`, so servers go first. `olderPage.test.ts` runs the session as it was then

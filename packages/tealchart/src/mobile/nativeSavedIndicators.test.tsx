@@ -137,7 +137,7 @@ const openOnWeb = (settings: ChartSettings, customTealscriptIndicators: BuiltinI
   return opened;
 };
 
-it('saves a layout with an indicator it does not know so that web still finds the numbered panes (TEAL-1587)', async () => {
+it('saves a layout with an indicator it does not know so that web still finds the numbered panes', async () => {
   const add = vi.spyOn(MobileIndicatorManager.prototype, 'addTealscriptIndicator');
   add.mockClear();
   const adapter = new StorageSaveLoadAdapter(memoryStorage());
@@ -254,7 +254,7 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
       .map((pane) => pane.indicatorIds!.map((id) => manager.getIndicator(id)!.layoutBuiltinId));
   expect(panes()).toEqual([['rsi', 'stochastic'], ['cci']]);
   expect(add.mock.calls[2][0].inputs).toEqual({ input_Length: 20, input_Source: 'close' });
-  // Saving again keeps the ids the layout came with, and the panes are those a web chart opens from it (TEAL-1587).
+  // Saving again keeps the ids the layout came with, and the panes are those a web chart opens from it.
   expect(manager.getLayoutIndicators().map(({ id, paneId }) => [id, paneId])).toEqual([
     ['rsi_1', 'pane:rsi_1'],
     ['stochastic_2', 'pane:rsi_1'],
@@ -273,7 +273,7 @@ it('opens a saved shared pane and an old CCI as they were, and adds new ones the
   expect(add.mock.calls[5][0].name).toBe('SMA');
   await waitFor(() => expect(chart.current!.activeChart().getAllStudies().at(-1)!.name).toBe('SMA'));
 
-  // The chart tells of each of these, as on web (TEAL-1587).
+  // The chart tells of each of these, as on web.
   const api = chart.current!.activeChart();
   await act(async () => {});
   const reports: string[][] = [];

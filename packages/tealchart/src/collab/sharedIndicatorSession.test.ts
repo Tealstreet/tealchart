@@ -208,6 +208,28 @@ describe('indicators in a shared session', () => {
     expect(JSON.stringify(room.received)).not.toContain('tell nobody');
   });
 
+  it('keeps the settings somebody gave a listed one on their chart, whatever the others and the host do', async () => {
+    const indicators = { getListing: () => ({ ref: 'public-5', name: 'Squeeze Pro' }) };
+    const room = new FakeSharedRoom();
+    const ann = await join(room, 'ann', { indicators: [ownScript], custom: [secret] }, { shareOwnDrawings: true, indicators });
+    const custom = [{ ...secret, id: 'bought' }];
+    const cat = await join(room, 'cat', { custom }, { indicators: { findListed: () => 'bought' } });
+    cat.edit(MINE, { inputs: { input_Key: 'cat’s own' } });
+    await settle();
+    cat.session.handleAvailableIndicators();
+    await settle();
+    expect(cat.get(MINE)).toMatchObject({ builtinId: 'bought', inputs: { input_Key: 'cat’s own' } });
+    ann.edit(MINE, { isVisible: false });
+    await settle();
+    expect(cat.get(MINE)).toMatchObject({ builtinId: 'bought', isVisible: false, inputs: { input_Key: 'cat’s own' } });
+    expect(JSON.stringify(room.received)).not.toContain('cat’s own');
+
+    custom.length = 0;
+    cat.session.handleAvailableIndicators();
+    await settle();
+    expect(cat.get(MINE)).toMatchObject({ name: 'Squeeze Pro', sharedNotice: 'notAvailable' });
+  });
+
   it('keeps one that shows the account on its own chart, where its owner can still change it', async () => {
     const { room, ann, bob } = await startPair({ indicators: [indicatorOf('pnlCard', 'pnl'), indicatorOf('ema', 'e')] });
     expect([ann.ids, bob.ids]).toEqual([['e', 'pnl'], ['e']]);
