@@ -536,6 +536,12 @@ export const USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS: readonly UserDrawingToolCat
     tools: ['pitchfork', 'schiffPitchfork', 'modifiedSchiffPitchfork', 'insidePitchfork', 'pitchfan'],
   },
   {
+    // High up, so it is in sight on a low chart, and under the brush's own icon.
+    id: 'brushes',
+    label: 'Brushes',
+    tools: ['brush', 'highlighter', 'path'],
+  },
+  {
     id: 'gann-and-fibonacci',
     label: 'Gann and Fibonacci',
     tools: [
@@ -610,11 +616,6 @@ export const USER_DRAWING_TOOL_CATEGORY_DESCRIPTORS: readonly UserDrawingToolCat
       'cyclicLines',
       'timeCycles',
     ],
-  },
-  {
-    id: 'brushes',
-    label: 'Brushes',
-    tools: ['path', 'brush', 'highlighter'],
   },
   {
     id: 'annotations',
