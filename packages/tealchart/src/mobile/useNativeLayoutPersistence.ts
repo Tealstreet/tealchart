@@ -735,6 +735,19 @@ export function useNativeLayoutPersistence({
   useEffect(() => clearSaveTimer, [clearSaveTimer]);
   useEffect(() => clearSaveStatusTimers, [clearSaveStatusTimers]);
 
+  /** Saves what autosave still waits with, as the chart goes or gets another store. */
+  const saveBeforeLeaving = useCallback(() => {
+    // A pick saves its edits itself. Without a layout the save would make one that no chart holds.
+    if (!saveLoadAdapter || pickPendingRef.current || !hasEditsToAutoSave()) return;
+    if (!chartStore.currentLayout.get().layoutId) return;
+    // The save status already shows a failure.
+    saveCurrentNativeLayout(saveLoadAdapter).catch(() => undefined);
+  }, [chartStore, hasEditsToAutoSave, saveCurrentNativeLayout, saveLoadAdapter]);
+  const saveBeforeLeavingRef = useRef(saveBeforeLeaving);
+  useEffect(() => {
+    saveBeforeLeavingRef.current = saveBeforeLeaving;
+  }, [saveBeforeLeaving]);
+
   useEffect(() => {
     initialLayoutLoadedRef.current = false;
     setInitialLayoutLoaded(false);
@@ -816,6 +829,8 @@ export function useNativeLayoutPersistence({
 
     return () => {
       cancelled = true;
+      // First, while the settings, the layout and this store still belong together.
+      saveBeforeLeavingRef.current();
       applyingLayoutRef.current = false;
       if (chartStore.saveStatus.get() === 'saving') chartStore.saveStatus.set('idle');
       // A pick still running belongs to this store: it must not write, ask or load any more.
