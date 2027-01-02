@@ -60,7 +60,10 @@ const store: TealchartStore = {
   Its view, timeframe, selection and open menus stay. Undo starts afresh when drawings changed.
 - A store may merge instead of refusing. If it then holds more than the chart sent, let `save` return one version and
   report a newer one through `onChange`: the chart goes by the version and takes in the merged layout.
-- Which layout a chart had open is still kept in the browser.
+- Which layout a chart had open, and view settings such as a folded tool rail, stay in the browser. To have them follow
+  the user, add `settings: { getItem, setItem }` to the store, each with a key and a string, async if you like. The key
+  holds the `chartKey`, so give each chart the same one every time. Until `getItem` has answered, the chart loads and
+  saves no layout.
 
 A complete app is in [`apps/example`](https://github.com/Tealstreet/tealchart/tree/master/apps/example).
 

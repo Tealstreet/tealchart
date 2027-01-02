@@ -1,3 +1,4 @@
+import type { ChartSettingsStorage } from '../state/chartState';
 import type { ChangedLayout, ISaveLoadAdapter, StudyTemplateSaveLoadAdapter } from '../transformer/saveLoadIntegration';
 import type { TvChartData } from '../transformer/types';
 
@@ -37,6 +38,8 @@ export interface TealchartStore {
   /** Rejects with a `StoreConflictError`, writing nothing, when the stored version is not `item.version`. */
   save(kind: StoredKind, item: ItemToSave): Promise<{ id: string; version: string }>;
   delete(kind: StoredKind, id: string): Promise<void>;
+  /** Which layout each chart had open, and view settings. Without it they stay in this browser. */
+  settings?: ChartSettingsStorage;
   /**
    * Calls back when an item was saved, by this page or elsewhere, and returns how to stop. The chart goes by the
    * version: one that is not its own last save is a change it takes in. So a store that merges what it is sent

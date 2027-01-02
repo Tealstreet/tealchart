@@ -5,6 +5,8 @@ import type { ChartProperties, PreservedTvProperties, ResolutionString } from '.
 
 import { atom, computed, map } from 'nanostores';
 
+import { LAYOUT_ANSWER_LIMIT_MS } from '../layoutDefaults';
+import { withTimeLimit } from '../utils/timeLimit';
 import { createLocalStorageKeyValueStorage } from '../transformer/storageSaveLoadAdapter';
 import { formatPriceWithDecimalPlaces } from '../utils/priceFormatters';
 import { CHART_SETTINGS_VERSION } from './safeDeepMerge';
@@ -244,6 +246,8 @@ export interface ChartStore {
   currentLayout: MapStore<CurrentLayoutState>;
   /** Platform UI preferences (persistent when storage is supplied/available) */
   uiPreferences: MapStore<ChartUiPreferences>;
+  /** Settles once `currentLayout` is known; null when it was at once, from this browser's storage. */
+  currentLayoutRead: Promise<void> | null;
   /** Dirty state (transient) - true when there are unsaved changes */
   isDirty: WritableAtom<boolean>;
   /** Save status (transient) - tracks save operation state */
@@ -345,7 +349,7 @@ function readUiPreferences(raw: string | null, defaults: ChartUiPreferences): Ch
   }
 }
 
-function saveUiPreferences(storage: TealchartKeyValueStorage, storageKey: string, state: ChartUiPreferences): void {
+function saveUiPreferences(storage: ChartSettingsStorage, storageKey: string, state: ChartUiPreferences): void {
   try {
     const result = storage.setItem(getUiPreferencesStorageKey(storageKey), JSON.stringify(state));
     if (result && typeof (result as Promise<void>).catch === 'function') {
@@ -362,7 +366,7 @@ interface UiPreferencesStorageBinding {
   defaultUiPreferences: ChartUiPreferences;
   hydrated: boolean;
   listenerAttached: boolean;
-  storage: TealchartKeyValueStorage | null;
+  storage: ChartSettingsStorage | null;
   storageKey: string;
 }
 
@@ -385,9 +389,14 @@ function ensureUiPreferencesStorageListener(
 // Chart Store Factory
 // ============================================================================
 
+/** Small settings by key, such as which layout is open. May answer at once or later. */
+export type ChartSettingsStorage = Pick<TealchartKeyValueStorage, 'getItem' | 'setItem'>;
+
 export interface ChartStoreOptions {
+  /** Where the open layout is remembered. Defaults to localStorage. */
+  currentLayoutStorage?: ChartSettingsStorage;
   /** Storage for chart-keyed UI preferences. Defaults to localStorage on web. */
-  uiPreferencesStorage?: TealchartKeyValueStorage | null;
+  uiPreferencesStorage?: ChartSettingsStorage | null;
   /** Platform defaults for UI preferences. Stored values still win. */
   defaultUiPreferences?: Partial<ChartUiPreferences>;
   /** Start of this chart's storage keys. Only the call that creates the store decides it. */
@@ -423,9 +432,33 @@ function createPersistentLayoutStore(storageKey: string): MapStore<CurrentLayout
   return store;
 }
 
+/** As `createPersistentLayoutStore`, in a storage that may answer later. A layout chosen before the answer stays. */
+function createStoredLayoutStore(storageKey: string, storage: ChartSettingsStorage) {
+  const store = map<CurrentLayoutState>(DEFAULT_CURRENT_LAYOUT);
+  const key = `${storageKey}:layout`;
+  let isApplying = false;
+  let isChosen = false;
+  store.listen((value) => {
+    if (isApplying) return;
+    isChosen = true;
+    void (async () => storage.setItem(key, JSON.stringify(value)))().catch((error) =>
+      console.warn('[tealchart] Could not remember which layout is open:', error),
+    );
+  });
+  const read = withTimeLimit((async () => storage.getItem(key))(), LAYOUT_ANSWER_LIMIT_MS)
+    .then((stored) => {
+      if (!stored || isChosen) return;
+      isApplying = true;
+      store.set(JSON.parse(stored));
+      isApplying = false;
+    })
+    .catch((error) => console.warn('[tealchart] Could not read which layout was open:', error));
+  return { store, read };
+}
+
 function createUiPreferencesStore(
   storageKey: string,
-  storage: TealchartKeyValueStorage | null,
+  storage: ChartSettingsStorage | null,
   defaultUiPreferences: ChartUiPreferences,
 ): MapStore<ChartUiPreferences> {
   const store = map<ChartUiPreferences>({ ...defaultUiPreferences });
@@ -446,7 +479,7 @@ function createUiPreferencesStore(
 
 function bindUiPreferencesStorage(
   store: MapStore<ChartUiPreferences>,
-  storage: TealchartKeyValueStorage | null | undefined,
+  storage: ChartSettingsStorage | null | undefined,
 ): void {
   const binding = uiPreferencesStorageBindings.get(store);
   if (!binding || !storage || binding.storage === storage) return;
@@ -495,7 +528,9 @@ export function getChartStore(chartKey: string, options: ChartStoreOptions = {})
     const defaultUiPreferences = createDefaultChartUiPreferences(options.defaultUiPreferences);
     const storageKey = `${options.storagePrefix ?? DEFAULT_STORAGE_PREFIX}:${chartKey}`;
     const settings = createSettingsStore();
-    const currentLayout = createPersistentLayoutStore(storageKey);
+    const { store: currentLayout, read: currentLayoutRead } = options.currentLayoutStorage
+      ? createStoredLayoutStore(storageKey, options.currentLayoutStorage)
+      : { store: createPersistentLayoutStore(storageKey), read: null };
     const uiPreferences = createUiPreferencesStore(
       storageKey,
       options.uiPreferencesStorage === undefined ? createLocalStorageKeyValueStorage() : options.uiPreferencesStorage,
@@ -510,6 +545,7 @@ export function getChartStore(chartKey: string, options: ChartStoreOptions = {})
     store = {
       settings,
       currentLayout,
+      currentLayoutRead,
       uiPreferences,
       isDirty,
       saveStatus,

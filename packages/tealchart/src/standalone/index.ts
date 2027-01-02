@@ -24,6 +24,7 @@ export function createTealchartWidget({ store, ...options }: TealchartOptions): 
     storagePrefix: options.storagePrefix ?? 'tealchart',
     ...(store && {
       save_load_adapter: createStoreAdapter(store),
+      settingsStorage: options.settingsStorage ?? store.settings,
       auto_save_delay: options.auto_save_delay ?? STORE_AUTO_SAVE_DELAY_SECONDS,
     }),
   });
@@ -55,6 +56,7 @@ export { DARK_CHART_THEME, LIGHT_CHART_THEME } from '../theme';
 export type { ChartTheme, ChartThemeInput } from '../theme';
 
 // Saved layouts
+export type { ChartSettingsStorage } from '../state/chartState';
 export { StoreConflictError } from '../transformer/storeConflict';
 export type { ItemToSave, StoredEntry, StoredItem, StoredKind, TealchartStore } from './store';
 export { createLocalStorageSaveLoadAdapter, StorageSaveLoadAdapter } from '../transformer/storageSaveLoadAdapter';
