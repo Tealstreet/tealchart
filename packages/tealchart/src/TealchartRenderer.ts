@@ -1006,6 +1006,9 @@ export class TealchartRenderer {
       const x = this.timeToX(time, viewport, chartWidth);
       if (x < margins.left - overscanPx || x > options.width + overscanPx) continue;
       const label = this.formatTimeLabel(time, step, startsPeriod);
+      // No label rather than part of one. The settings button fills the corner, a square as high as the axis.
+      const halfWidth = ctx.measureText(label).width / 2;
+      if (x - halfWidth < -overscanPx || x + halfWidth > options.width - margins.bottom + overscanPx) continue;
       ctx.fillText(label, x, axisY);
     }
   }
