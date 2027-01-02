@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-/** Two web charts in one shared session with indicators (TEAL-1421). Only the scripts themselves do not run. */
+/** Two web charts in one shared session with indicators. Only the scripts themselves do not run. */
 import type { UserDrawing } from './drawings';
 import type { BuiltinIndicator } from './indicators/builtinIndicators';
 import type { ChartSettings } from './state/chartState';
