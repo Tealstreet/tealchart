@@ -3,17 +3,29 @@ import type { Exchanges } from './feed/exchanges';
 import type { FeedStatus, Market } from './feed/types';
 import type { DataStore } from './store/data-store';
 import type { Theme, View } from './store/settings';
-import { createTealchartWidget, type ResolutionString } from './chart';
+import { createTealchartWidget, getChartStore, type ResolutionString } from './chart';
 import { ChartDatafeed } from './chart-datafeed';
 import { ChartLayouts } from './store/chart-layouts';
 
 const AUTO_SAVE_SECONDS = 1;
+
+/** What the chart's own buttons look like at first. What a visitor changes there is kept. */
+const ROOMY = {
+  leftToolRailCollapsed: false,
+  favoriteTimeframeValues: ['1', '3', '5', '15', '30', '60', '120', '240'] as ResolutionString[],
+};
+const COMPACT = {
+  leftToolRailCollapsed: true,
+  favoriteTimeframeValues: ['15', '60', '240', '1D'] as ResolutionString[],
+};
 
 export interface ChartPaneOptions {
   container: HTMLElement;
   /** Under this name the chart remembers which layout it had. */
   key: string;
   view: View;
+  /** For a small screen, or one of several charts. */
+  isCompact: boolean;
   theme: Theme;
   exchanges: Exchanges;
   store: DataStore;
@@ -45,6 +57,7 @@ export class ChartPane {
       },
       onStatus: (status) => this.showStatus(status),
     });
+    getChartStore(options.key, { defaultUiPreferences: options.isCompact ? COMPACT : ROOMY });
     this.widget = createTealchartWidget({
       container,
       symbol: exchanges.keyOf(view.market),
@@ -74,6 +87,11 @@ export class ChartPane {
     this.price = undefined;
     this.datafeed.prepare(market);
     this.widget.setSymbol(this.options.exchanges.keyOf(market));
+  }
+
+  setCompact(isCompact: boolean): void {
+    const { uiPreferences } = getChartStore(this.options.key);
+    uiPreferences.set({ ...uiPreferences.get(), ...(isCompact ? COMPACT : ROOMY) });
   }
 
   setTheme(theme: Theme): void {

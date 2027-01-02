@@ -68,6 +68,10 @@ async function usePage(browser, url, size) {
       page.evaluate((text) => Object.values(localStorage).some((value) => value.includes(text)), text),
     );
   const isLive = () => page.locator('#status', { hasText: /^Live$/ }).waitFor({ timeout: WAIT });
+  const chooseInterval = async (name) => {
+    await page.getByLabel('Select interval').click();
+    await page.getByText(name, { exact: true }).click();
+  };
   const step = async (name, action) => {
     await action();
     console.log(`${size}: ${name}`);
@@ -114,7 +118,7 @@ async function usePage(browser, url, size) {
       await page.getByLabel('Who runs the market').selectOption('All venues');
       await page.locator('#market-list button', { hasText: 'HYPE/USDC' }).click();
       await shows('25.00');
-      await page.locator('#charts').getByText('1m', { exact: true }).click();
+      await chooseInterval('1 minute');
       await shows('HYPE/USDC · 1m');
       await saved('"resolution":"1"');
       await waitUntil('its candles are loaded', () =>
@@ -123,14 +127,13 @@ async function usePage(browser, url, size) {
     });
 
     await step('a month is joined from its days', async () => {
-      await page.getByLabel('Select interval').click();
-      await page.getByText('1 month', { exact: true }).click();
+      await chooseInterval('1 month');
       await shows('HYPE/USDC · 1M');
       exchange.prices['@1'] = 26;
       await shows('C 26.00');
       assert.ok(!exchange.requests.some(({ req }) => req?.interval === '1M'), 'The months of the exchange have 30 days.');
       exchange.prices['@1'] = 25;
-      await page.locator('#charts').getByText('1m', { exact: true }).click();
+      await chooseInterval('1 minute');
       await shows('HYPE/USDC · 1m');
       await shows('C 25.00');
     });
@@ -240,6 +243,23 @@ async function usePage(browser, url, size) {
       await page.reload();
       await shows('25.00');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    });
+
+    await step('a browser that forbids to keep anything still shows the chart', async () => {
+      const strict = await browser.newContext({ ...SIZES[size], colorScheme: 'dark' });
+      await exchange.install(strict);
+      await strict.addInitScript(() => {
+        const get = () => {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        };
+        Object.defineProperty(window, 'localStorage', { get, configurable: true });
+      });
+      const tab = await strict.newPage();
+      tab.on('pageerror', (error) => problems.push(error.stack ?? error.message));
+      await tab.goto(url);
+      await tab.locator('#notice', { hasText: 'forbids' }).waitFor({ timeout: WAIT });
+      await waitUntil('candles are drawn', async () => (await countDots(tab, counter, [14, 203, 129])) > 200);
+      await strict.close();
     });
 
     assert.deepEqual(problems, [], 'The browser reported problems.');

@@ -5,6 +5,7 @@ import { HyperliquidFeed } from './feed/hyperliquid';
 import { formatPrice } from './format';
 import { intervalOfResolution, readLink, writeLink } from './link';
 import { MarketDialog } from './market-dialog';
+import { replaceBlockedStorage } from './store/blocked-storage';
 import { createBrowserStore } from './store/data-store';
 import { countFor, loadSettings, saveSettings, type ChartCount, type Theme } from './store/settings';
 
@@ -27,6 +28,7 @@ const perp = (id: string, priceDecimals: number): Market => ({
 });
 
 const exchanges = new Exchanges({ HYPERLIQUID: () => new HyperliquidFeed() });
+replaceBlockedStorage(() => showNotice('This browser forbids the page to keep anything. Your changes are gone when you close it.'));
 const store = createBrowserStore((problem) => showNotice(`This browser does not keep your changes. ${problem}`));
 const settings = await loadSettings(
   store,
@@ -59,6 +61,7 @@ $<HTMLSelectElement>('count').onchange = ({ target }) => {
   settings.count = Number((target as HTMLSelectElement).value) as ChartCount;
   settings.active = Math.min(settings.active, settings.count - 1);
   showCharts();
+  for (const pane of panes.values()) pane.setCompact(isCompact());
 };
 
 /** What a link names counts more than the last visit. */
@@ -96,7 +99,13 @@ function showCharts(): void {
   activate(settings.active);
 }
 
-const containerOf = (index: number) => $('charts').querySelector<HTMLElement>(`[data-chart="${index}"]`);
+function isCompact(): boolean {
+  return smallScreen.matches || settings.count > 1;
+}
+
+function containerOf(index: number): HTMLElement | null {
+  return $('charts').querySelector<HTMLElement>(`[data-chart="${index}"]`);
+}
 
 function createPane(index: number): ChartPane {
   const container = document.createElement('section');
@@ -110,6 +119,7 @@ function createPane(index: number): ChartPane {
     container,
     key: index ? `chart-${index + 1}` : 'main',
     view,
+    isCompact: isCompact(),
     theme: settings.theme,
     exchanges,
     store,

@@ -43,7 +43,7 @@ export class FakeExchange {
       });
       socket.onClose(() => this.#sockets.delete(socket));
     });
-    this.timer = setInterval(() => this.#send(), 250);
+    this.timer ??= setInterval(() => this.#send(), 250);
   }
 
   get connections() {
