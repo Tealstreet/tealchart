@@ -269,18 +269,12 @@ function getStorageKey(chartKey: string): string {
 }
 
 /**
- * Check if we're in a browser environment
- */
-function isBrowser(): boolean {
-  return typeof window !== 'undefined' && typeof localStorage !== 'undefined';
-}
-
-/**
  * Load layout state from localStorage
  */
 function loadLayoutState(chartKey: string): CurrentLayoutState {
-  if (!isBrowser()) return DEFAULT_CURRENT_LAYOUT;
+  if (typeof window === 'undefined') return DEFAULT_CURRENT_LAYOUT;
 
+  // Where a browser forbids storage, even reading `localStorage` throws.
   try {
     const key = `${getStorageKey(chartKey)}:layout`;
     const stored = localStorage.getItem(key);
@@ -295,7 +289,7 @@ function loadLayoutState(chartKey: string): CurrentLayoutState {
  * Save layout state to localStorage
  */
 function saveLayoutState(chartKey: string, state: CurrentLayoutState): void {
-  if (!isBrowser()) return;
+  if (typeof window === 'undefined') return;
 
   try {
     const key = `${getStorageKey(chartKey)}:layout`;
