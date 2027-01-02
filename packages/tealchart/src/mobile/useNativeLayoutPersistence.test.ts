@@ -4,6 +4,7 @@ import type { TealchartKeyValueStorage } from '../transformer/storageSaveLoadAda
 import type { ResolutionString } from '../types';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { Alert } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -598,6 +599,112 @@ describe('a layout picked before the autosave', () => {
     expect(applied).toEqual(end === 'lands' ? [] : ['60']);
     expect(next.currentLayout.get().layoutName).toBe(end === 'lands' ? 'Copy' : DEFAULT_LAYOUT_NAME);
   });
+
+  /** Like the chart, draws the settings of an applied layout after applying it, and not before `release`. */
+  async function openSlowly(key: string) {
+    const chart = await setup(key, 0);
+    let release = () => undefined as void;
+    let fails = false;
+    let gate!: Promise<void>;
+    const hold = () => void (gate = new Promise<void>((resolve) => (release = resolve)));
+    hold();
+    const next = getChartStore(`${key}-next`);
+    next.currentLayout.set({ layoutId: chart.current, layoutName: DEFAULT_LAYOUT_NAME });
+    chart.hook.unmount();
+    const onApply = vi.fn();
+    const hook = renderHook(
+      ({ store }) => {
+        const [settings, setSettings] = useState(at('1D'));
+        return useNativeLayoutPersistence({
+          autoSaveDelay: 0,
+          chartStore: store,
+          currentLayoutStorage: null,
+          currentLayoutStorageKey: null,
+          currentSettings: settings,
+          onApplyLayout: async (applied) => {
+            onApply(applied.interval);
+            await gate;
+            if (fails) throw new Error('not applied');
+            setSettings(applied);
+          },
+          readyToCreateDefaultLayout: false,
+          saveLoadAdapter: chart.adapter,
+        });
+      },
+      { initialProps: { store: next } },
+    );
+    await vi.waitFor(() => expect(onApply).toHaveBeenCalledWith('60'));
+    const saveAs = () => {
+      let saving!: Promise<unknown>;
+      act(() => void (saving = hook.result.current.saveNativeLayoutAs('Copy').catch((error: Error) => error)));
+      return saving;
+    };
+    const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(50)));
+    return { chart, hold, hook, next, onApply, release: () => release(), saveAs, settle, fail: () => (fails = true) };
+  }
+
+  it('saves the startup layout under the new name when a save as comes while it is being applied', async () => {
+    const { chart, next, release, saveAs, settle } = await openSlowly('native-start-apply-save-as');
+    const saving = saveAs();
+    await settle();
+    release();
+    await settle();
+
+    expect(await saving).toBeUndefined();
+    const { layoutId, layoutName } = next.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('60');
+    expect(await chart.saved(chart.current)).toBe('60');
+  });
+
+  it('saves a picked layout under the new name when a save as comes while it is being applied', async () => {
+    const { chart, hold, hook, next, onApply, release, saveAs, settle } = await openSlowly('native-pick-apply-save-as');
+    release();
+    await settle();
+    hold();
+    act(() => void hook.result.current.loadNativeLayout(chart.a));
+    await settle();
+    expect(onApply.mock.calls).toEqual([['60'], ['5']]);
+    const saving = saveAs();
+    await settle();
+    release();
+    await settle();
+
+    expect(await saving).toBeUndefined();
+    const { layoutId, layoutName } = next.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('5');
+    expect(await chart.saved(chart.a)).toBe('5');
+  });
+
+  it('saves what the chart shows when the layout before a save as could not be applied', async () => {
+    const { chart, fail, next, release, saveAs, settle } = await openSlowly('native-start-fails-save-as');
+    const saving = saveAs();
+    fail();
+    release();
+    await settle();
+
+    expect(await saving).toBeUndefined();
+    const { layoutId, layoutName } = next.currentLayout.get();
+    expect(layoutName).toBe('Copy');
+    expect(await chart.saved(String(layoutId))).toBe('1D');
+  });
+
+  it.each(['closes', 'moves to another store'])(
+    'says a waiting save as did not happen when the chart %s',
+    async (how) => {
+      const { chart, hook, release, saveAs, settle } = await openSlowly(`native-save-as-left-${how}`);
+      const saving = saveAs();
+      await settle();
+      if (how === 'closes') hook.unmount();
+      else act(() => hook.rerender({ store: getChartStore('native-save-as-left-other') }));
+      release();
+      await settle();
+
+      expect(await saving).toBeInstanceOf(Error);
+      expect((await chart.adapter.getAllCharts()).map(({ name }) => name)).not.toContain('Copy');
+    },
+  );
 
   it('writes an edit made during a save as to the new layout before the startup layout has loaded', async () => {
     const chart = await setup('native-start-edit-during-save-as', 0.02);
